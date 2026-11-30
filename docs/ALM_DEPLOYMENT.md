@@ -1,10 +1,10 @@
 # ALM and Deployment
 
-## Phase 2.2C polish corrective release (blocked)
+## Phase 2.2C polish corrective release (published)
 
-The existing deployer accepts the separate [polish release manifest](CANDIDATE_CONSOLE_PHASE_2_2C_POLISH_RELEASE_MANIFEST.json), whose source pins descend from the verified Phase 2.2C publication. The 2026-11-30 read-only preflight and independent Phase 2.2C backup verification are recorded in [Current State](CURRENT_STATE.md#phase-22c-local-ui-polish-and-phase-22d-readiness). No corrective PATCH or publication has been dispatched.
+The [polish release manifest](CANDIDATE_CONSOLE_PHASE_2_2C_POLISH_RELEASE_MANIFEST.json) descends from the verified Phase 2.2C publication. On 2026-11-30, three conditional PATCHes and one exact-three-ID scoped `PublishXml` each returned HTTP 204, with no retries. Independent current, published and served readbacks verified the pins and cache references. See [Current State](CURRENT_STATE.md#phase-22c-ui-polish-and-phase-22d-readiness) for hashes, backup limitations and pending owner browser acceptance.
 
-Before any write, obtain a genuine fresh exclusive publisher-coordination attestation, record its actual receipt timestamp and provenance in the corrective manifest, verify that it is under 15 minutes old and that owner authorization remains valid, and repeat target, backup-integrity, source, live state and individual-row ETag checks. Only then set the corrective manifest to `READY_FOR_DEPLOYMENT`. Use the historical command templates below with the **polish manifest**, a new external evidence path, and the verified Phase 2.2C backup; do not alter the historical manifests. The normal corrective path reuses exact matching approved drafts and conditionally PATCHes remaining ancestor-matching resources; when all three approved drafts match, the existing publish-only path is also available. Stop on any unexpected draft, drift or uncertain result; never use Publish All or automatic rollback. Independently verify current, published and served bytes and cache references afterward.
+The existing deployer supports exact matching approved drafts and conditional PATCHes of ancestor-matching resources. Do not rerun this completed release: any subsequent write requires a separately validated plan, valid authorization, fresh coordination, backup and concurrency checks. Never use Publish All or automatic rollback.
 
 ## Phase 2.2C manifest-driven deployer preparation
 

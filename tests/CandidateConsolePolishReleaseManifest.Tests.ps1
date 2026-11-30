@@ -42,6 +42,16 @@ function Assert-Rejected([scriptblock]$Mutation, [string]$Expected) {
 }
 try {
     $plan = Get-Plan
+    Assert-Test ($plan.Manifest.status -ceq 'PUBLISHED' -and
+        $plan.Manifest.deployment.writesPerformed -eq $true -and
+        $plan.Manifest.deployment.eligible -eq $false) 'Accept the published release without making it eligible'
+    $fixture = $originalRelease | ConvertFrom-Json -DateKind String
+    $fixture.status = 'BLOCKED_PREDEPLOY_GATES_NOT_VERIFIED'
+    $fixture.publisherCoordinationAttestation = $null
+    $fixture.deployment.writesPerformed = $false
+    $originalRelease = $fixture | ConvertTo-Json -Depth 20
+    [IO.File]::WriteAllText($releasePath, $originalRelease)
+    $plan = Get-Plan
     Assert-Test ($plan.Manifest.status -ceq 'PREPARED_BLOCKED' -and
         $plan.Manifest.exclusivePublishingWindow -ceq 'NOT_CONFIRMED_FOR_THIS_RELEASE' -and
         $plan.Manifest.baseline.release -ceq 'PHASE_2_2C' -and @($plan.Manifest.resources).Count -eq 3) `
@@ -83,6 +93,11 @@ try {
         $item.rollback.backupManifestSha256 = ''
         [IO.File]::WriteAllText($releasePath, ($item | ConvertTo-Json -Depth 20))
     } 'CANDIDATE_CONSOLE_POLISH_RELEASE_MANIFEST_INVALID') 'Reject ready status without backup'
+    Assert-Test (Assert-Rejected {
+        $item = $originalRelease | ConvertFrom-Json -DateKind String
+        $item.status = 'PUBLISHED'
+        [IO.File]::WriteAllText($releasePath, ($item | ConvertTo-Json -Depth 20))
+    } 'CANDIDATE_CONSOLE_POLISH_RELEASE_MANIFEST_INVALID') 'Reject published status without recorded writes'
     Assert-Test (Assert-Rejected {
         $item = $originalRelease | ConvertFrom-Json
         $item.deployment.allowedResources[0] = $item.deployment.allowedResources[1]

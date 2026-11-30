@@ -1,8 +1,8 @@
 # Recruitment Dashboard
 
-## Local UI polish (not deployed)
+## UI polish (published; acceptance pending)
 
-The local source improves the native Online/Offline radio layout and replaces the provider-unavailable message with the requested Vietnamese text. Availability and booking remain fail-closed. The existing helper supports the separate [corrective release manifest](CANDIDATE_CONSOLE_PHASE_2_2C_POLISH_RELEASE_MANIFEST.json); deployment remains blocked pending fresh coordination and final checks. See [Current State](CURRENT_STATE.md#phase-22c-local-ui-polish-and-phase-22d-readiness) for release gates and backend readiness.
+The published UI improves the native Online/Offline radio layout and replaces the provider-unavailable message with the requested Vietnamese text. Availability and booking remain fail-closed. Independent readback verified all three resources; owner browser acceptance remains pending. See the [corrective release manifest](CANDIDATE_CONSOLE_PHASE_2_2C_POLISH_RELEASE_MANIFEST.json) and [Current State](CURRENT_STATE.md#phase-22c-ui-polish-and-phase-22d-readiness).
 
 ## Phase 2.2C published Candidate Console UX
 

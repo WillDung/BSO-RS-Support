@@ -7,18 +7,27 @@ using System.Text;
 namespace os_sr_cact
 {
     public enum Round1BusyState { Unknown, Free, Busy, Tentative, OutOfOffice }
+    public enum Round1InterviewMode { Online, Offline }
 
     public sealed class Round1Selection
     {
         public Round1Selection(Guid actor, Guid candidate, Guid room, Guid ta, DateTime date,
             TimeSpan opens, TimeSpan closes, Guid correlation)
+            : this(actor, candidate, room, ta, date, opens, closes, correlation, Round1InterviewMode.Offline)
         {
-            if (new[] { actor, candidate, room, ta, correlation }.Any(id => id == Guid.Empty) ||
+        }
+
+        public Round1Selection(Guid actor, Guid candidate, Guid room, Guid ta, DateTime date,
+            TimeSpan opens, TimeSpan closes, Guid correlation, Round1InterviewMode mode)
+        {
+            if (new[] { actor, candidate, ta, correlation }.Any(id => id == Guid.Empty) ||
+                (mode != Round1InterviewMode.Online && mode != Round1InterviewMode.Offline) ||
+                (mode == Round1InterviewMode.Online ? room != Guid.Empty : room == Guid.Empty) ||
                 date.Kind != DateTimeKind.Unspecified || date.TimeOfDay != TimeSpan.Zero ||
                 date.Year >= 9999 || opens < TimeSpan.Zero || closes > TimeSpan.FromDays(1) || opens >= closes)
                 throw new OperationError("AVAILABILITY_REQUEST_INVALID");
             Actor = actor; Candidate = candidate; Room = room; Ta = ta; Date = date;
-            Opens = opens; Closes = closes; Correlation = correlation;
+            Opens = opens; Closes = closes; Correlation = correlation; Mode = mode;
         }
         public Guid Actor { get; }
         public Guid Candidate { get; }
@@ -28,10 +37,11 @@ namespace os_sr_cact
         public TimeSpan Opens { get; }
         public TimeSpan Closes { get; }
         public Guid Correlation { get; }
+        public Round1InterviewMode Mode { get; }
         public bool Matches(Round1Selection other) =>
             other != null && Actor == other.Actor && Candidate == other.Candidate && Room == other.Room &&
             Ta == other.Ta && Date == other.Date && Opens == other.Opens && Closes == other.Closes &&
-            Correlation == other.Correlation;
+            Correlation == other.Correlation && Mode == other.Mode;
     }
 
     public sealed class Round1ProviderInterval
@@ -187,7 +197,11 @@ namespace os_sr_cact
                 throw new OperationError("AVAILABILITY_EVIDENCE_MISMATCH");
             var start = Utc(selection.Date.Add(selection.Opens));
             var end = Utc(selection.Date.Add(selection.Closes));
-            var room = ValidateResource(evidence.Room, selection.Room, selection.Correlation, start, end, nowUtc);
+            if (selection.Mode == Round1InterviewMode.Online && evidence.Room != null)
+                throw new OperationError("AVAILABILITY_EVIDENCE_MISMATCH");
+            var room = selection.Mode == Round1InterviewMode.Offline
+                ? ValidateResource(evidence.Room, selection.Room, selection.Correlation, start, end, nowUtc)
+                : null;
             var ta = ValidateResource(evidence.Ta, selection.Ta, selection.Correlation, start, end, nowUtc);
             var slots = new List<Round1Slot>();
             if (selection.Date.DayOfWeek != DayOfWeek.Saturday && selection.Date.DayOfWeek != DayOfWeek.Sunday)
@@ -198,19 +212,25 @@ namespace os_sr_cact
                 {
                     var slotStart = Utc(selection.Date.AddTicks(ticks));
                     var slotEnd = Utc(selection.Date.AddTicks(ticks + step));
-                    if (slotStart <= nowUtc || !FreeForWholeSlot(room, slotStart, slotEnd) ||
+                    if (slotStart <= nowUtc || (room != null && !FreeForWholeSlot(room, slotStart, slotEnd)) ||
                         !FreeForWholeSlot(ta, slotStart, slotEnd)) continue;
                     slots.Add(new Round1Slot(slotStart, slotEnd, selection.Correlation));
                 }
             }
+            var taEvidence = evidence.Ta!;
+            var observedAt = evidence.Room != null && evidence.Room.ObservedAt > taEvidence.ObservedAt
+                ? evidence.Room.ObservedAt : taEvidence.ObservedAt;
+            var expiresAt = evidence.Room != null && evidence.Room.ExpiresAt < taEvidence.ExpiresAt
+                ? evidence.Room.ExpiresAt : taEvidence.ExpiresAt;
             return new Round1AvailabilityResult(selection, evidence.EvidenceId,
-                (evidence.Room!.ObservedAt > evidence.Ta!.ObservedAt ? evidence.Room.ObservedAt : evidence.Ta.ObservedAt).UtcDateTime,
-                (evidence.Room.ExpiresAt < evidence.Ta.ExpiresAt ? evidence.Room.ExpiresAt : evidence.Ta.ExpiresAt).UtcDateTime, slots);
+                observedAt.UtcDateTime, expiresAt.UtcDateTime, slots);
         }
 
         public static Round1Slot ValidateSave(Round1Selection selection, DateTime startUtc,
             DateTime endUtc, IRound1AvailabilityProvider provider, Func<DateTime> utcNow)
         {
+            if (selection.Mode != Round1InterviewMode.Offline)
+                throw new OperationError("AVAILABILITY_REQUEST_INVALID");
             var nowUtc = utcNow();
             if (startUtc.Kind != DateTimeKind.Utc || endUtc.Kind != DateTimeKind.Utc ||
                 endUtc - startUtc != TimeSpan.FromMinutes(30) || startUtc <= nowUtc)

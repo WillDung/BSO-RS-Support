@@ -59,6 +59,50 @@ internal static partial class Program
             result.ToJson().Contains("\"queryId\":\"" + selection.Correlation.ToString("D") + "\"") &&
             result.ToJson().Contains("\"evidenceCorrelationId\":\"" + selection.Correlation.ToString("D") + "\""),
             "Ready availability wire envelope includes local date, query ID and evidence correlation");
+        var online = new Round1Selection(Actor, Candidate, Guid.Empty, selection.Ta, date,
+            selection.Opens, selection.Closes, selection.Correlation, Round1InterviewMode.Online);
+        Round1ProviderEvidence OnlineEvidence(Round1ResourceEvidence? ta, Round1ResourceEvidence? room = null) =>
+            new Round1ProviderEvidence(online, Guid.NewGuid(), room, ta);
+        var onlineResult = Round1Availability.Calculate(online, OnlineEvidence(free.Ta), now);
+        Check(onlineResult.Slots.Count == 16 && onlineResult.Slots[0].StartUtc.Hour == 2 &&
+            onlineResult.Slots.Last().EndUtc.Hour == 10,
+            "Online uses complete TA evidence alone for sixteen Vietnam-time slots");
+        var ta = free.Ta!;
+        foreach (var unavailable in new[] { Round1BusyState.Busy, Round1BusyState.Unknown })
+        {
+            var intervals = ta.Intervals.Select((interval, index) => index == 0
+                ? new Round1ProviderInterval(interval.Start, interval.End, unavailable) : interval);
+            var blockedTa = new Round1ResourceEvidence(online.Ta, online.Correlation,
+                ta.ObservedAt, ta.ExpiresAt, ta.Start, ta.End, true, intervals);
+            Check(Round1Availability.Calculate(online, OnlineEvidence(blockedTa), now).Slots.Count == 15,
+                "Online rejects a complete slot containing TA " + unavailable);
+        }
+        RejectAvailability(() => Round1Availability.Calculate(online, OnlineEvidence(null), now),
+            "AVAILABILITY_EVIDENCE_INCOMPLETE");
+        var incompleteTa = new Round1ResourceEvidence(online.Ta, online.Correlation,
+            ta.ObservedAt, ta.ExpiresAt, ta.Start, ta.End, true, ta.Intervals.Skip(1));
+        RejectAvailability(() => Round1Availability.Calculate(online, OnlineEvidence(incompleteTa), now),
+            "AVAILABILITY_EVIDENCE_INCOMPLETE");
+        var staleTa = new Round1ResourceEvidence(online.Ta, online.Correlation,
+            now.AddMinutes(-3), now.AddMinutes(-2), ta.Start, ta.End, true, ta.Intervals);
+        RejectAvailability(() => Round1Availability.Calculate(online, OnlineEvidence(staleTa), now),
+            "AVAILABILITY_EVIDENCE_STALE");
+        var otherTa = new Round1ResourceEvidence(Guid.NewGuid(), online.Correlation,
+            ta.ObservedAt, ta.ExpiresAt, ta.Start, ta.End, true, ta.Intervals);
+        RejectAvailability(() => Round1Availability.Calculate(online, OnlineEvidence(otherTa), now),
+            "AVAILABILITY_EVIDENCE_MISMATCH");
+        RejectAvailability(() => Round1Availability.Calculate(online, OnlineEvidence(ta, free.Room), now),
+            "AVAILABILITY_EVIDENCE_MISMATCH");
+        RejectAvailability(() => new Round1Selection(Actor, Candidate, selection.Room, selection.Ta, date,
+            selection.Opens, selection.Closes, selection.Correlation, Round1InterviewMode.Online),
+            "AVAILABILITY_REQUEST_INVALID");
+        RejectAvailability(() => new Round1Selection(Actor, Candidate, Guid.Empty, selection.Ta, date,
+            selection.Opens, selection.Closes, selection.Correlation, Round1InterviewMode.Offline),
+            "AVAILABILITY_REQUEST_INVALID");
+        var onlineProvider = new Round1TestProvider { Read = (requested, _) => OnlineEvidence(ta) };
+        RejectAvailability(() => Round1Availability.ValidateSave(online, onlineResult.Slots[0].StartUtc,
+            onlineResult.Slots[0].EndUtc, onlineProvider, () => now), "AVAILABILITY_REQUEST_INVALID");
+        Check(onlineProvider.Reads == 0, "Online availability cannot enable schedule writes");
         foreach (var unavailable in new[] { Round1BusyState.Busy, Round1BusyState.Tentative,
             Round1BusyState.OutOfOffice, Round1BusyState.Unknown, (Round1BusyState)99 })
         {

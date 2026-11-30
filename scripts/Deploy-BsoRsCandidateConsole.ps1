@@ -9,9 +9,11 @@ param(
     [string]$NormalReferenceSelectorsReleaseManifestPath,
     [string]$NormalModeReleaseManifestPath,
     [string]$CandidateConsolePhase22AReleaseManifestPath,
+    [string]$CandidateConsolePhase22BReleaseManifestPath,
     [Alias('RecordCallReleaseManifestPath', 'SchedulingUiReleaseManifestPath', 'Round1SchedulingReleaseManifestPath')][string]$CandidatePaginationReleaseManifestPath,
     [switch]$PublishOnly,
     [switch]$ReconcilePublishOnly,
+    [switch]$ExclusivePublishingWindowConfirmed,
     [switch]$CreateNewResources,
     [ValidateSet(
         'os_/bso/candidate-console.html',
@@ -47,6 +49,20 @@ $target = [ordered]@{
     SiteMapUniqueName = 'srapp'
     WebResourceEntitySet = 'webresourceset'
     WebResourceObjectTypeCode = 61
+    WebResourceIdentities = @{
+        'os_/bso/candidate-console.html' = @{
+            WebResourceId = 'd83e5079-ced1-f111-a05a-7c1e52376817'
+            WebResourceIdUnique = '3647598d-c53f-4e98-88d1-2f2bfbfb14cf'
+        }
+        'os_/bso/candidate-console.css' = @{
+            WebResourceId = 'dbf3efa7-ced1-f111-a05a-002248a1ba20'
+            WebResourceIdUnique = 'dd5427b1-ffec-4429-9242-41eccabd5431'
+        }
+        'os_/bso/candidate-console.js' = @{
+            WebResourceId = '564803aa-ced1-f111-a05c-70a8a581cbfa'
+            WebResourceIdUnique = 'fc5d887b-f80c-4d1e-99bb-559e2b213b70'
+        }
+    }
     NavigationId = 'subarea_bso_candidate_management'
 }
 $acceptedPublicationHashes = @{
@@ -190,10 +206,13 @@ $normalOnlyRelease = $false
 $normalModeRelease = $null
 $candidatePaginationRelease = $null
 $phase22AUiRelease = $null
+$phase22BUiRelease = $null
+$phase22UiRelease = $null
 $sourceAheadRelease = $null
 if (-not [string]::IsNullOrWhiteSpace($NormalReferenceSelectorsReleaseManifestPath)) {
     if (-not [string]::IsNullOrWhiteSpace($NormalModeReleaseManifestPath) -or
         -not [string]::IsNullOrWhiteSpace($CandidateConsolePhase22AReleaseManifestPath) -or
+        -not [string]::IsNullOrWhiteSpace($CandidateConsolePhase22BReleaseManifestPath) -or
         -not [string]::IsNullOrWhiteSpace($CandidatePaginationReleaseManifestPath)) {
         throw 'CANDIDATE_CONSOLE_RELEASE_MANIFEST_AMBIGUOUS'
     }
@@ -263,6 +282,7 @@ if (-not [string]::IsNullOrWhiteSpace($NormalModeReleaseManifestPath)) {
         [IO.Path]::GetFullPath($NormalModeReleaseManifestPath) -cne $expectedManifestPath -or
         -not [string]::IsNullOrWhiteSpace($NormalReferenceSelectorsReleaseManifestPath) -or
         -not [string]::IsNullOrWhiteSpace($CandidateConsolePhase22AReleaseManifestPath) -or
+        -not [string]::IsNullOrWhiteSpace($CandidateConsolePhase22BReleaseManifestPath) -or
         -not [string]::IsNullOrWhiteSpace($CandidatePaginationReleaseManifestPath)) {
         throw 'NORMAL_MODE_RELEASE_AUTHORIZATION_REQUIRED'
     }
@@ -327,7 +347,8 @@ if (-not [string]::IsNullOrWhiteSpace($CandidatePaginationReleaseManifestPath)) 
             [IO.Path]::GetFullPath($CandidatePaginationReleaseManifestPath) -cne $expectedManifestPath) -or
         -not [string]::IsNullOrWhiteSpace($NormalReferenceSelectorsReleaseManifestPath) -or
         -not [string]::IsNullOrWhiteSpace($NormalModeReleaseManifestPath) -or
-        -not [string]::IsNullOrWhiteSpace($CandidateConsolePhase22AReleaseManifestPath)) {
+        -not [string]::IsNullOrWhiteSpace($CandidateConsolePhase22AReleaseManifestPath) -or
+        -not [string]::IsNullOrWhiteSpace($CandidateConsolePhase22BReleaseManifestPath)) {
         throw 'CANDIDATE_PAGINATION_RELEASE_AUTHORIZATION_REQUIRED'
     }
     $candidatePaginationRelease = Get-Content -LiteralPath $CandidatePaginationReleaseManifestPath -Raw | ConvertFrom-Json
@@ -400,6 +421,7 @@ if (-not [string]::IsNullOrWhiteSpace($CandidateConsolePhase22AReleaseManifestPa
         [IO.Path]::GetFullPath($CandidateConsolePhase22AReleaseManifestPath) -cne $expectedManifestPath -or
         -not [string]::IsNullOrWhiteSpace($NormalReferenceSelectorsReleaseManifestPath) -or
         -not [string]::IsNullOrWhiteSpace($NormalModeReleaseManifestPath) -or
+        -not [string]::IsNullOrWhiteSpace($CandidateConsolePhase22BReleaseManifestPath) -or
         -not [string]::IsNullOrWhiteSpace($CandidatePaginationReleaseManifestPath) -or
         $phase22AUiRelease.manifestVersion -ne 1 -or
         $phase22AUiRelease.scope -cne 'PHASE_2_2A_UNIFIED_ROUND1_UI' -or
@@ -453,6 +475,153 @@ if (-not [string]::IsNullOrWhiteSpace($CandidateConsolePhase22AReleaseManifestPa
         'os_/bso/candidate-console-policy.js'
     )
     $sourceAheadRelease = $phase22AUiRelease
+    $phase22UiRelease = $phase22AUiRelease
+}
+if (-not [string]::IsNullOrWhiteSpace($CandidateConsolePhase22BReleaseManifestPath)) {
+    $expectedManifestPath = Join-Path $repositoryRoot 'docs\CANDIDATE_CONSOLE_PHASE_2_2B_RELEASE_MANIFEST.json'
+    $expectedNames = @(
+        'os_/bso/candidate-console.css',
+        'os_/bso/candidate-console.html',
+        'os_/bso/candidate-console.js'
+    )
+    if (-not $DevelopmentSourceAhead -or
+        [IO.Path]::GetFullPath($CandidateConsolePhase22BReleaseManifestPath) -cne $expectedManifestPath -or
+        -not [string]::IsNullOrWhiteSpace($NormalReferenceSelectorsReleaseManifestPath) -or
+        -not [string]::IsNullOrWhiteSpace($NormalModeReleaseManifestPath) -or
+        -not [string]::IsNullOrWhiteSpace($CandidateConsolePhase22AReleaseManifestPath) -or
+        -not [string]::IsNullOrWhiteSpace($CandidatePaginationReleaseManifestPath)) {
+        throw 'CANDIDATE_CONSOLE_RELEASE_MANIFEST_AMBIGUOUS'
+    }
+    $phase22BUiRelease = Get-Content -LiteralPath $CandidateConsolePhase22BReleaseManifestPath -Raw |
+        ConvertFrom-Json
+    $phase22ABaselinePath = Join-Path $repositoryRoot 'docs\CANDIDATE_CONSOLE_PHASE_2_2A_RELEASE_MANIFEST.json'
+    $phase22ABaseline = Get-Content -LiteralPath $phase22ABaselinePath -Raw | ConvertFrom-Json
+    $phase22BResourceMap = @{}
+    foreach ($resource in $phase22BUiRelease.resources) {
+        $phase22BResourceMap[[string]$resource.name] = $resource
+    }
+    $phase22BBaselineMap = @{}
+    foreach ($resource in $phase22BUiRelease.baseline.resources) {
+        $phase22BBaselineMap[[string]$resource.name] = $resource
+    }
+    $phase22ABaselineMap = @{}
+    foreach ($resource in $phase22ABaseline.resources) {
+        $phase22ABaselineMap[[string]$resource.name] = $resource
+    }
+    $actualNames = @($phase22BResourceMap.Keys | Sort-Object -CaseSensitive)
+    $baselineNames = @($phase22BBaselineMap.Keys | Sort-Object -CaseSensitive)
+    if ($phase22BUiRelease.manifestVersion -ne 1 -or
+        $phase22BUiRelease.scope -cne 'PHASE_2_2B_INTERVIEW_TYPE_SEGMENTED_UI' -or
+        $phase22BUiRelease.status -cnotin @('PREPARED_BLOCKED', 'READY_FOR_DEPLOYMENT') -or
+        $phase22BUiRelease.environmentName -cne $target.EnvironmentName -or
+        $phase22BUiRelease.appUniqueName -cne $target.AppUniqueName -or
+        $phase22BUiRelease.solutionUniqueName -cne $target.SolutionUniqueName -or
+        $phase22BUiRelease.ownerDeploymentApproval -cne 'APPROVED_IN_DEPLOYMENT_REQUEST' -or
+        $phase22BUiRelease.deploymentHelperCompatibility -cne 'SUPPORTED_PHASE_2_2B_MANIFEST' -or
+        $phase22BUiRelease.exclusivePublishingWindow -cnotin @(
+            'NOT_CONFIRMED_FOR_THIS_RELEASE',
+            'CONFIRMED_ACTIVE_FOR_THIS_RELEASE'
+        ) -or
+        @($phase22BUiRelease.resources).Count -ne 3 -or
+        [string]::Join('|', $actualNames) -cne [string]::Join('|', $expectedNames) -or
+        $phase22BUiRelease.baseline.release -cne 'PHASE_2_2A' -or
+        $phase22BUiRelease.baseline.manifest -cne 'CANDIDATE_CONSOLE_PHASE_2_2A_RELEASE_MANIFEST.json' -or
+        @($phase22BUiRelease.baseline.resources).Count -ne 3 -or
+        [string]::Join('|', $baselineNames) -cne [string]::Join('|', $expectedNames) -or
+        $phase22BUiRelease.baseline.allCurrentPublishedServedMatch -ne $true -or
+        $phase22BUiRelease.baseline.allDraftCountsZero -ne $true -or
+        @($phase22ABaseline.resources).Count -ne 3 -or
+        [string]::Join('|', @($phase22ABaseline.resources.name | Sort-Object -CaseSensitive)) -cne
+            [string]::Join('|', $expectedNames) -or
+        $phase22BUiRelease.uiContract.control -cne
+            'Required native radio group inside fieldset/legend, styled as a segmented control' -or
+        [string]::Join('|', @($phase22BUiRelease.uiContract.options)) -cne 'Online|Offline' -or
+        $phase22BUiRelease.uiContract.keyboardOperable -ne $true -or
+        $phase22BUiRelease.uiContract.selectedAndFocusVisibleStyles -ne $true -or
+        $phase22BUiRelease.uiContract.onlineHidesAndClearsRoom -ne $true -or
+        $phase22BUiRelease.uiContract.offlineShowsAndRequiresRoom -ne $true -or
+        $phase22BUiRelease.uiContract.candidateDateAndTaContextPreserved -ne $true -or
+        $phase22BUiRelease.uiContract.modeChangeInvalidatesAvailabilityEvidenceAndSelectedSlots -ne $true -or
+        $phase22BUiRelease.uiContract.confirmBookingEnabled -ne $false -or
+        $phase22BUiRelease.uiContract.onlineScheduleWritesEnabled -ne $false -or
+        $phase22BUiRelease.uiContract.availabilityProviderCallsEnabled -ne $false -or
+        $phase22BUiRelease.uiContract.manualSchedulingPreserved -ne $true -or
+        $phase22BUiRelease.uiContract.candidateDashboardListDetailsAndHistoryPreserved -ne $true -or
+        $phase22BUiRelease.deployment.resourceCount -ne 3 -or
+        [string]::Join('|', @($phase22BUiRelease.deployment.allowedResources | Sort-Object -CaseSensitive)) -cne
+            [string]::Join('|', $expectedNames) -or
+        $phase22BUiRelease.deployment.publishAllXml -ne 0 -or
+        $phase22BUiRelease.deployment.siteMapChanges -ne 0 -or
+        $phase22BUiRelease.deployment.automaticRetries -ne 0 -or
+        $phase22BUiRelease.deployment.candidateOrScheduleWrites -ne 0 -or
+        $phase22BUiRelease.deployment.providerCalls -ne 0 -or
+        $phase22BUiRelease.deployment.invitations -ne 0 -or
+        $phase22BUiRelease.rollback.backupCapturedReadOnly -ne $true -or
+        $phase22BUiRelease.rollback.liveRollbackTested -ne $false -or
+        $phase22BUiRelease.rollback.requiresSeparateApprovalAndFreshEtags -ne $true -or
+        $phase22BUiRelease.rollback.backupManifestSha256 -cnotmatch '^[0-9a-f]{64}$') {
+        throw 'CANDIDATE_CONSOLE_PHASE_2_2B_RELEASE_MANIFEST_INVALID'
+    }
+    foreach ($resourceName in $expectedNames) {
+        $pin = $phase22BResourceMap[$resourceName]
+        $baselinePin = $phase22BBaselineMap[$resourceName]
+        $phase22APin = $phase22ABaselineMap[$resourceName]
+        $identity = $target.WebResourceIdentities[$resourceName]
+        if ($null -eq $pin -or $null -eq $baselinePin -or $null -eq $phase22APin -or
+            $null -eq $identity -or
+            $pin.sha256 -cnotmatch '^[0-9a-f]{64}$' -or
+            $pin.previousSha256 -cnotmatch '^[0-9a-f]{64}$' -or
+            $pin.previousSha256 -cne $phase22APin.sha256 -or
+            $baselinePin.sha256 -cne $pin.previousSha256 -or
+            $baselinePin.currentSha256 -cne $pin.previousSha256 -or
+            $baselinePin.publishedSha256 -cne $pin.previousSha256 -or
+            $baselinePin.servedSha256 -cne $pin.previousSha256 -or
+            $baselinePin.draftCount -ne 0 -or
+            $baselinePin.webResourceId -cne $identity.WebResourceId -or
+            $baselinePin.webResourceIdUnique -cne $identity.WebResourceIdUnique -or
+            $baselinePin.publishedVersion -cnotmatch '^[0-9]+$') {
+            throw 'CANDIDATE_CONSOLE_PHASE_2_2B_RELEASE_PIN_INVALID'
+        }
+    }
+    $htmlPin = $phase22BResourceMap['os_/bso/candidate-console.html']
+    $cssPin = $phase22BResourceMap['os_/bso/candidate-console.css']
+    $jsPin = $phase22BResourceMap['os_/bso/candidate-console.js']
+    if ($htmlPin.sha256 -cnotmatch '^[0-9a-f]{64}$' -or
+        $cssPin.sha256 -cnotmatch '^[0-9a-f]{64}$' -or
+        $jsPin.sha256 -cnotmatch '^[0-9a-f]{64}$' -or
+        $cssPin.cacheToken -cne $cssPin.sha256.Substring(0, 12) -or
+        $jsPin.cacheToken -cne $jsPin.sha256.Substring(0, 12) -or
+        $htmlPin.cacheReferences.javascript -cne
+            "candidate-console.js?v=$($jsPin.sha256.Substring(0, 12))" -or
+        $htmlPin.cacheReferences.stylesheet -cne
+            "candidate-console.css?v=$($cssPin.sha256.Substring(0, 12))") {
+        throw 'CANDIDATE_CONSOLE_PHASE_2_2B_CACHE_PIN_INVALID'
+    }
+    if ($Apply -and
+        (-not $ExclusivePublishingWindowConfirmed -or
+         $phase22BUiRelease.exclusivePublishingWindow -cne 'CONFIRMED_ACTIVE_FOR_THIS_RELEASE')) {
+        throw 'CANDIDATE_CONSOLE_PHASE_2_2B_EXCLUSIVE_WINDOW_REQUIRED'
+    }
+    if ($Apply -and $phase22BUiRelease.status -cne 'READY_FOR_DEPLOYMENT') {
+        throw 'CANDIDATE_CONSOLE_PHASE_2_2B_RELEASE_NOT_READY'
+    }
+    if ($ExclusivePublishingWindowConfirmed -and $null -eq $phase22BUiRelease) {
+        throw 'CANDIDATE_CONSOLE_PHASE_2_2B_WINDOW_ATTESTATION_OUT_OF_SCOPE'
+    }
+    if ($ExclusivePublishingWindowConfirmed -and
+        $phase22BUiRelease.exclusivePublishingWindow -cne 'CONFIRMED_ACTIVE_FOR_THIS_RELEASE') {
+        throw 'CANDIDATE_CONSOLE_PHASE_2_2B_EXCLUSIVE_WINDOW_EVIDENCE_REQUIRED'
+    }
+    $developmentSourceAheadHashes = @{}
+    foreach ($resource in $phase22BUiRelease.resources) {
+        $developmentSourceAheadHashes[[string]$resource.name] = [string]$resource.sha256
+    }
+    $developmentSourceAheadUnchangedNames = @(
+        'os_/bso/candidate-console-environment.js',
+        'os_/bso/candidate-console-policy.js'
+    )
+    $sourceAheadRelease = $phase22BUiRelease
+    $phase22UiRelease = $phase22BUiRelease
 }
 if (-not $candidatePaginationRelease -and -not [string]::IsNullOrWhiteSpace($PreviousEnvironmentHtmlPath)) {
     throw 'Previous HTML evidence is accepted only for the Candidate pagination release.'
@@ -465,16 +634,16 @@ if ($DevelopmentSourceAhead) {
         $RefreshResourceNames.Count -ne $allowedDevelopmentNames.Count -or
         [string]::Join('|', $selectedDevelopmentNames) -cne
             [string]::Join('|', $allowedDevelopmentNames) -or
-        ($phase22AUiRelease -and
+        ($phase22UiRelease -and
             (-not [string]::IsNullOrWhiteSpace($EnvironmentConfigurationPath) -or
              -not [string]::IsNullOrWhiteSpace($EnvironmentHtmlPath))) -or
-        (-not $phase22AUiRelease -and
+        (-not $phase22UiRelease -and
             ([string]::IsNullOrWhiteSpace($EnvironmentConfigurationPath) -or
              [string]::IsNullOrWhiteSpace($EnvironmentHtmlPath))) -or
-        ($null -eq $phase22AUiRelease -and
+        ($null -eq $phase22UiRelease -and
             -not [string]::IsNullOrWhiteSpace($BaselineSnapshotPath))) {
-        if ($phase22AUiRelease) {
-            throw 'Phase 2.2A source-ahead refresh requires the exact reviewed three-resource set and no external configuration replacement.'
+        if ($phase22UiRelease) {
+            throw 'Phase 2.2A/2.2B source-ahead refresh requires the exact reviewed three-resource set and no external configuration replacement.'
         }
         throw 'Development source-ahead refresh requires the exact reviewed resource set and matching external DEV configuration.'
     }
@@ -493,7 +662,7 @@ if ($DevelopmentSourceAhead) {
         }
         $expectedCandidateConsoleHashes[$resourceName] = $sourceHash
     }
-    if ($phase22AUiRelease) {
+    if ($phase22UiRelease) {
         $html = [IO.File]::ReadAllText(
             [string]@($allResources | Where-Object Name -CEQ 'os_/bso/candidate-console.html')[0].Path
         )
@@ -504,7 +673,12 @@ if ($DevelopmentSourceAhead) {
         if ($jsTokens.Count -ne 1 -or $cssTokens.Count -ne 1 -or
             [string]$jsTokens[0].Groups[1].Value -cne $jsHash.Substring(0, 12) -or
             [string]$cssTokens[0].Groups[1].Value -cne $cssHash.Substring(0, 12)) {
-            throw 'CANDIDATE_CONSOLE_PHASE_2_2A_CACHE_TOKEN_MISMATCH'
+            $cacheError = if ($null -ne $phase22BUiRelease) {
+                'CANDIDATE_CONSOLE_PHASE_2_2B_CACHE_TOKEN_MISMATCH'
+            } else {
+                'CANDIDATE_CONSOLE_PHASE_2_2A_CACHE_TOKEN_MISMATCH'
+            }
+            throw $cacheError
         }
     }
 }
@@ -612,17 +786,17 @@ if ($ReleaseNeutralProfile -and -not $PublishOnly -and -not $ReconcilePublishOnl
 if (-not [string]::IsNullOrWhiteSpace($BaselineSnapshotPath)) {
     $baselineFullPath = [IO.Path]::GetFullPath($BaselineSnapshotPath)
     $relativeBaselinePath = [IO.Path]::GetRelativePath($repositoryRoot, $baselineFullPath)
-    $phase22ABaselineCapture = $null -ne $phase22AUiRelease -and
+    $phase22BaselineCapture = $null -ne $phase22UiRelease -and
         $DevelopmentSourceAhead -and $RefreshExisting -and -not $Apply -and -not $Continue -and
         $resources.Count -eq 3
-    if ((-not $ReleaseNeutralProfile -and -not $phase22ABaselineCapture) -or
+    if ((-not $ReleaseNeutralProfile -and -not $phase22BaselineCapture) -or
         -not $RefreshExisting -or $Apply -or $Continue -or
         $relativeBaselinePath -eq '.' -or
         (-not [IO.Path]::IsPathRooted($relativeBaselinePath) -and
          $relativeBaselinePath -notmatch '^\.\.(\\|$)') -or
         (Test-Path -LiteralPath $baselineFullPath) -or
         -not (Test-Path -LiteralPath (Split-Path -Parent $baselineFullPath) -PathType Container)) {
-        throw 'Baseline snapshot capture requires a new external path and a read-only release-neutral or exact Phase 2.2A existing-resource preflight.'
+        throw 'Baseline snapshot capture requires a new external path and a read-only release-neutral or exact Phase 2.2A/2.2B existing-resource preflight.'
     }
 }
 if ($CreateNewResources) {
@@ -656,7 +830,7 @@ $hasHtmlResource = $resources.Name -ccontains 'os_/bso/candidate-console.html'
 $environmentConfiguration = $null
 $configurationHash = $null
 if (-not ($PublishOnly -or $ReconcilePublishOnly) -and
-    ($hasEnvironmentResource -or $hasHtmlResource) -and -not $phase22AUiRelease) {
+    ($hasEnvironmentResource -or $hasHtmlResource) -and -not $phase22UiRelease) {
     if ([string]::IsNullOrWhiteSpace($EnvironmentConfigurationPath)) {
         throw 'The selected configuration or HTML refresh requires an externally generated environment configuration.'
     }
@@ -764,7 +938,7 @@ if (-not ($PublishOnly -or $ReconcilePublishOnly) -and
     throw 'An external environment configuration is accepted only for its resource or its matching HTML refresh.'
 }
 if (-not ($PublishOnly -or $ReconcilePublishOnly) -and $hasHtmlResource -and
-    -not $phase22AUiRelease) {
+    -not $phase22UiRelease) {
     if ([string]::IsNullOrWhiteSpace($EnvironmentHtmlPath)) {
         throw 'The HTML refresh requires an externally generated cache-busted HTML file.'
     }
@@ -1108,7 +1282,7 @@ function Get-ExactWebResourceState {
     $effectiveSha256 = $null
     $effectiveEvidence = 'NOT_VERIFIED'
     $servedHeaders = $null
-    if ($null -ne $phase22AUiRelease) {
+    if ($null -ne $phase22UiRelease) {
         $served = Get-ServedWebResourceState -Resource $Resource
         $effectiveSha256 = $served.Sha256
         $effectiveEvidence = 'AUTHENTICATED_DIRECT_WEBRESOURCE_GET'
@@ -1116,6 +1290,14 @@ function Get-ExactWebResourceState {
             CacheControl = $served.CacheControl
             ETag = $served.ETag
             LastModified = $served.LastModified
+        }
+    }
+    if ($null -ne $phase22BUiRelease) {
+        $expectedIdentity = $target.WebResourceIdentities[$Resource.Name]
+        if ($null -eq $expectedIdentity -or
+            $ResourceId -ine [string]$expectedIdentity.WebResourceId -or
+            [string]$published.webresourceidunique -ine [string]$expectedIdentity.WebResourceIdUnique) {
+            throw 'CANDIDATE_CONSOLE_PHASE_2_2B_RESOURCE_IDENTITY_MISMATCH'
         }
     }
     [pscustomobject]@{
@@ -1181,7 +1363,7 @@ function Assert-PublishedWebResourceReadback {
             Save-Journal
             throw "Scoped publication was accepted but published web resource readback differs: $($resource.Name)"
         }
-        if ($null -ne $phase22AUiRelease) {
+        if ($null -ne $phase22UiRelease) {
             $state = Get-ExactWebResourceState -Resource $resource -ResourceId $resourceId
             $expectedSha256 = [Convert]::ToHexString(
                 [Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes($resource.Path))
@@ -1196,7 +1378,8 @@ function Assert-PublishedWebResourceReadback {
                 $entries[0].State = 'CURRENT_PUBLISHED_SERVED_GET_RECONCILIATION_FAILED'
                 $script:Journal.Result = 'PUBLISH_ACCEPTED_RECONCILIATION_FAILED'
                 Save-Journal
-                throw "Published, current, or served Phase 2.2A resource readback differs: $($resource.Name)"
+                $releaseLabel = if ($null -ne $phase22BUiRelease) { '2.2B' } else { '2.2A' }
+                throw "Published, current, or served Phase $releaseLabel resource readback differs: $($resource.Name)"
             }
             $script:Journal.PostPublishState[$resource.Name] = [ordered]@{
                 WebResourceId = $resourceId
@@ -1495,7 +1678,7 @@ try {
             $unchangedId = [string]$unchangedMatches[0].webresourceid
             $unchangedState = Get-ExactWebResourceState `
                 -Resource $unchangedResource[0] -ResourceId $unchangedId
-            $unchangedExpectedHash = if ($null -ne $phase22AUiRelease) {
+            $unchangedExpectedHash = if ($null -ne $phase22UiRelease) {
                 [string]$expectedCandidateConsoleHashes[$unchangedName]
             } elseif ($unchangedName -ceq 'os_/bso/candidate-console-environment.js') {
                 [string]$configurationHash
@@ -1519,7 +1702,7 @@ try {
                 -CurrentSha256 $unchangedState.CurrentSha256 `
                 -ExpectedSha256 $unchangedExpectedHash
             if (-not $unchangedEquivalence.IsReconciled -or
-                ($null -ne $phase22AUiRelease -and
+                ($null -ne $phase22UiRelease -and
                     $unchangedState.EffectiveSha256 -cne $unchangedExpectedHash) -or
                 [int]$unchangedState.CurrentComponentState -ne 0 -or
                 [int]$unchangedState.PublishedComponentState -ne 0 -or
@@ -1591,7 +1774,12 @@ try {
                     $state.PublishedSha256 -cne $pin[0].previousSha256 -or
                     [int]$state.CurrentComponentState -ne 0 -or
                     [int]$state.PublishedComponentState -ne 0 -or
-                    ($null -ne $phase22AUiRelease -and
+                    ($null -ne $phase22BUiRelease -and
+                        ($state.CurrentVersionNumber -cne
+                            [string]$phase22BBaselineMap[$resource.Name].publishedVersion -or
+                         $state.PublishedVersionNumber -cne
+                            [string]$phase22BBaselineMap[$resource.Name].publishedVersion)) -or
+                    ($null -ne $phase22UiRelease -and
                         $state.EffectiveSha256 -cne $pin[0].previousSha256)) {
                     throw "CANDIDATE_CONSOLE_SOURCE_BASELINE_UNRECONCILED:$($resource.Name):CURRENT=$($state.CurrentSha256):PUBLISHED_MATCHES_CURRENT=$($state.PublishedMatchesCurrent):EXPECTED_PREVIOUS=$($pin[0].previousSha256)"
                 }
@@ -1600,7 +1788,7 @@ try {
             $publishedHash = $null
             $publishedMatchesCurrent = $null
             if (-not [string]::IsNullOrWhiteSpace($BaselineSnapshotPath) -and
-                $null -eq $phase22AUiRelease) {
+                $null -eq $phase22UiRelease) {
                 $published = Get-DataverseJson -Path (
                     "$($target.WebResourceEntitySet)($resourceId)?" +
                     "%24select=webresourceid,name,displayname,webresourcetype,content,componentstate,modifiedon"
@@ -1828,10 +2016,12 @@ try {
         if ($RefreshExisting) {
             $baselineVersionsMatch = $true
             if (-not [string]::IsNullOrWhiteSpace($BaselineSnapshotPath)) {
-                $snapshotResourceCount = if ($null -ne $phase22AUiRelease) { 3 } else { 2 }
+                $snapshotResourceCount = if ($null -ne $phase22UiRelease) { 3 } else { 2 }
                 $snapshot = [ordered]@{
                     SchemaVersion = 1
-                    CapturePurpose = if ($null -ne $phase22AUiRelease) {
+                    CapturePurpose = if ($null -ne $phase22BUiRelease) {
+                        'Read-only LIVE Phase 2.2B Candidate Console WebResource rollback capture'
+                    } elseif ($null -ne $phase22AUiRelease) {
                         'Read-only LIVE Phase 2.2A Candidate Console WebResource rollback capture'
                     } else {
                         'VN LMV IT release-neutral Candidate Console source baseline'
@@ -1866,7 +2056,9 @@ try {
             }
             [ordered]@{
                 Result = if ($DevelopmentSourceAhead) {
-                        if ($phase22AUiRelease) {
+                        if ($null -ne $phase22BUiRelease) {
+                            'CANDIDATE_CONSOLE_PHASE_2_2B_RELEASE_PREFLIGHT_READY'
+                        } elseif ($null -ne $phase22AUiRelease) {
                             'CANDIDATE_CONSOLE_PHASE_2_2A_RELEASE_PREFLIGHT_READY'
                         } elseif ($normalOnlyRelease) {
                         'CANDIDATE_CONSOLE_NORMAL_ONLY_RELEASE_PREFLIGHT_READY'
@@ -1896,6 +2088,8 @@ try {
                 NormalOnlyRelease = [bool]$normalOnlyRelease
                 NormalModeRelease = [bool]$normalModeRelease
                 Phase22AUiRelease = $null -ne $phase22AUiRelease
+                Phase22BUiRelease = $null -ne $phase22BUiRelease
+                ExclusivePublishingWindowConfirmed = [bool]$ExclusivePublishingWindowConfirmed
                 Writes = 0
                 AutomaticRetries = 0
             } | ConvertTo-Json -Depth 8
@@ -1931,6 +2125,8 @@ try {
             DevelopmentSourceAhead = [bool]$DevelopmentSourceAhead
             SourceAheadReleaseScope = [string]$sourceAheadRelease.scope
             Phase22AUiRelease = $null -ne $phase22AUiRelease
+            Phase22BUiRelease = $null -ne $phase22BUiRelease
+            ExclusivePublishingWindowConfirmed = [bool]$ExclusivePublishingWindowConfirmed
             NormalModeRelease = [bool]$normalModeRelease
             Dispatches = [System.Collections.Generic.List[object]]::new()
             ResourceIds = @()
@@ -2261,6 +2457,26 @@ try {
                 [int]$readback.webresourcetype -ne $resource.Type) {
                 throw "Refresh resource identity changed after preflight: $($resource.Name)"
             }
+            if ($null -ne $phase22BUiRelease) {
+                $identity = $target.WebResourceIdentities[$resource.Name]
+                $baselinePin = $phase22BBaselineMap[$resource.Name]
+                $preWriteState = Get-ExactWebResourceState `
+                    -Resource $resource -ResourceId $resourceId
+                if ($resourceId -ine [string]$identity.WebResourceId -or
+                    [string]$readback.webresourceid -ine $resourceId -or
+                    [string]$readback.webresourceidunique -ine
+                        [string]$identity.WebResourceIdUnique -or
+                    $preWriteState.CurrentSha256 -cne [string]$baselinePin.currentSha256 -or
+                    $preWriteState.PublishedSha256 -cne [string]$baselinePin.publishedSha256 -or
+                    $preWriteState.EffectiveSha256 -cne [string]$baselinePin.servedSha256 -or
+                    -not $preWriteState.PublishedMatchesCurrent -or
+                    [int]$preWriteState.CurrentComponentState -ne 0 -or
+                    [int]$preWriteState.PublishedComponentState -ne 0 -or
+                    $preWriteState.CurrentVersionNumber -cne [string]$baselinePin.publishedVersion -or
+                    $preWriteState.PublishedVersionNumber -cne [string]$baselinePin.publishedVersion) {
+                    throw 'CANDIDATE_CONSOLE_PHASE_2_2B_PREWRITE_BASELINE_DRIFT'
+                }
+            }
             if ($null -ne $sourceAheadRelease) {
                 $pin = @($sourceAheadRelease.resources | Where-Object name -CEQ $resource.Name)
                 if ($pin.Count -ne 1) {
@@ -2321,6 +2537,23 @@ try {
                     $currentHash -cne $pin[0].sha256) {
                     throw 'CANDIDATE_CONSOLE_SOURCE_BASELINE_PREPUBLICATION_DRIFT'
                 }
+                if ($null -ne $phase22BUiRelease) {
+                    $identity = $target.WebResourceIdentities[$resource.Name]
+                    $baselinePin = $phase22BBaselineMap[$resource.Name]
+                    $prePublishState = Get-ExactWebResourceState `
+                        -Resource $resource -ResourceId $resourceId
+                    if ($resourceId -ine [string]$identity.WebResourceId -or
+                        [string]$current.webresourceidunique -ine
+                            [string]$identity.WebResourceIdUnique -or
+                        $prePublishState.CurrentSha256 -cne [string]$pin[0].sha256 -or
+                        $prePublishState.PublishedSha256 -cne
+                            [string]$baselinePin.publishedSha256 -or
+                        $prePublishState.EffectiveSha256 -cne
+                            [string]$baselinePin.servedSha256 -or
+                        [int]$prePublishState.PublishedComponentState -ne 0) {
+                        throw 'CANDIDATE_CONSOLE_PHASE_2_2B_PREPUBLISH_DRIFT'
+                    }
+                }
             }
         }
         $parameterXml = New-CandidateConsolePublishParameterXml `
@@ -2342,7 +2575,9 @@ try {
         $publishEntry.State = "ACCEPTED:$($publish.StatusCode)"
         $script:Journal.PublishXml = "ACCEPTED:$($publish.StatusCode)"
         Assert-PublishedWebResourceReadback
-        $script:Journal.Result = if ($null -ne $phase22AUiRelease) {
+        $script:Journal.Result = if ($null -ne $phase22BUiRelease) {
+            'CANDIDATE_CONSOLE_PHASE_2_2B_RELEASE_PUBLISHED'
+        } elseif ($null -ne $phase22AUiRelease) {
             'CANDIDATE_CONSOLE_PHASE_2_2A_RELEASE_PUBLISHED'
         } else {
             'CANDIDATE_CONSOLE_REFRESHED'
@@ -2350,7 +2585,9 @@ try {
         Save-Journal
         [ordered]@{
             Result = if ($DevelopmentSourceAhead) {
-                if ($null -ne $phase22AUiRelease) {
+                if ($null -ne $phase22BUiRelease) {
+                    'CANDIDATE_CONSOLE_PHASE_2_2B_RELEASE_PUBLISHED'
+                } elseif ($null -ne $phase22AUiRelease) {
                     'CANDIDATE_CONSOLE_PHASE_2_2A_RELEASE_PUBLISHED'
                 } elseif ($normalOnlyRelease) {
                     'CANDIDATE_CONSOLE_NORMAL_ONLY_RELEASE_PUBLISHED'
@@ -2372,13 +2609,15 @@ try {
             NormalOnlyRelease = [bool]$normalOnlyRelease
             NormalModeRelease = [bool]$normalModeRelease
             Phase22AUiRelease = $null -ne $phase22AUiRelease
+            Phase22BUiRelease = $null -ne $phase22BUiRelease
+            ExclusivePublishingWindowConfirmed = [bool]$ExclusivePublishingWindowConfirmed
             Resources = @($resources | ForEach-Object Name)
             WebResourcePatchCount = $script:Counts.PATCH
             SitemapPatchCount = 0
             PublishXmlCount = 1
             PublishXmlScope = "$($resources.Count) exact web resources"
             PublishAllXml = 0
-            PublishedWebResourceReadback = if ($null -ne $phase22AUiRelease) {
+            PublishedWebResourceReadback = if ($null -ne $phase22UiRelease) {
                 'CURRENT_PUBLISHED_SERVED_GET_RECONCILED'
             } else {
                 'GET_RECONCILED'

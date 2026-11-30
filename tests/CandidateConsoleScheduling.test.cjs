@@ -157,7 +157,7 @@ test("Phase 2.2B release manifest pins local sources and preserves the immutable
   assert.equal(releaseManifest.status, "PREPARED_BLOCKED");
   assert.equal(releaseManifest.ownerDeploymentApproval, "APPROVED_IN_DEPLOYMENT_REQUEST");
   assert.equal(releaseManifest.exclusivePublishingWindow, "NOT_CONFIRMED_FOR_THIS_RELEASE");
-  assert.equal(releaseManifest.deploymentHelperCompatibility, "UNSUPPORTED_PHASE_2_2B_MANIFEST");
+  assert.equal(releaseManifest.deploymentHelperCompatibility, "SUPPORTED_PHASE_2_2B_MANIFEST");
   assert.equal(releaseManifest.baseline.manifest, "CANDIDATE_CONSOLE_PHASE_2_2A_RELEASE_MANIFEST.json");
   assert.equal(releaseManifest.baseline.resources.length, 3);
   assert.equal(releaseManifest.baseline.allCurrentPublishedServedMatch, true);

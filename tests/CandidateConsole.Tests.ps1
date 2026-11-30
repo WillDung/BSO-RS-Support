@@ -483,7 +483,7 @@ Assert-Test ($deployment.Contains('[switch]$PublishOnly') -and
     $deployment.Contains('CANDIDATE_CONSOLE_RESOURCE_INVENTORY_DRIFT') -and
     $deployment.Contains('Publish-only mode does not accept replacement content or a baseline snapshot path.') -and
     $deployment.Contains('if (-not ($PublishOnly -or $ReconcilePublishOnly) -and') -and
-    $deployment.Contains('($hasEnvironmentResource -or $hasHtmlResource) -and -not $phase22AUiRelease') -and
+    $deployment.Contains('($hasEnvironmentResource -or $hasHtmlResource) -and -not $phase22UiRelease') -and
     $deployment.Contains('$runtimeCandidateConsoleNames') -and
     $deployment.Contains('Get-ChildItem -LiteralPath') -and
     $publishOnlyBlock -and
@@ -574,7 +574,7 @@ Assert-Test ($deployment.Contains('[switch]$ReleaseNeutralProfile') -and
     $deployment.Contains('$environmentConfiguration.diagnosticsMode -cne ''OFF''')) `
     'Permit only the exact fail-closed release-neutral configuration and HTML refresh'
 Assert-Test ($deployment.Contains('[string]$BaselineSnapshotPath') -and
-    $deployment.Contains('Baseline snapshot capture requires a new external path and a read-only release-neutral or exact Phase 2.2A existing-resource preflight.') -and
+    $deployment.Contains('Baseline snapshot capture requires a new external path and a read-only release-neutral or exact Phase 2.2A/2.2B existing-resource preflight.') -and
     $deployment.Contains('PublishedContentBase64 = [Convert]::ToBase64String($publishedBytes)') -and
 $deployment.Contains('CurrentContentBase64 = [Convert]::ToBase64String($remoteBytes)') -and
 $deployment.Contains('PublishedMatchesCurrent') -and
@@ -702,7 +702,7 @@ Assert-Test ($phase22BManifest.scope -ceq 'PHASE_2_2B_INTERVIEW_TYPE_SEGMENTED_U
     $phase22BManifest.solutionUniqueName -ceq 'os_sr_bso_rs_support' -and
     $phase22BManifest.ownerDeploymentApproval -ceq 'APPROVED_IN_DEPLOYMENT_REQUEST' -and
     $phase22BManifest.exclusivePublishingWindow -ceq 'NOT_CONFIRMED_FOR_THIS_RELEASE' -and
-    $phase22BManifest.deploymentHelperCompatibility -ceq 'UNSUPPORTED_PHASE_2_2B_MANIFEST' -and
+    $phase22BManifest.deploymentHelperCompatibility -ceq 'SUPPORTED_PHASE_2_2B_MANIFEST' -and
     @($phase22BManifest.resources).Count -eq 3 -and
     [string]::Join('|', $phase22BResourceNames) -ceq
         'os_/bso/candidate-console.css|os_/bso/candidate-console.html|os_/bso/candidate-console.js' -and
@@ -745,9 +745,50 @@ Assert-Test ($deployment.Contains('[string]$CandidateConsolePhase22AReleaseManif
     $deployment.Contains('ServedSha256 = $state.EffectiveSha256') -and
     $deployment.Contains('PostPublishState = [ordered]@{}')) `
     'Require previous-baseline matching and current/published/served versioned readback for Phase 2.2A'
-Assert-Test ($deployment.Contains('$phase22ABaselineCapture = $null -ne $phase22AUiRelease') -and
+Assert-Test ($deployment.Contains('[string]$CandidateConsolePhase22BReleaseManifestPath') -and
+    $deployment.Contains("'SUPPORTED_PHASE_2_2B_MANIFEST'") -and
+    $deployment.Contains('CANDIDATE_CONSOLE_PHASE_2_2B_RELEASE_PREFLIGHT_READY') -and
+    $deployment.Contains('CANDIDATE_CONSOLE_PHASE_2_2B_RELEASE_PUBLISHED') -and
+    $deployment.Contains('CANDIDATE_CONSOLE_PHASE_2_2B_EXCLUSIVE_WINDOW_REQUIRED') -and
+    $deployment.Contains('CANDIDATE_CONSOLE_PHASE_2_2B_RELEASE_NOT_READY') -and
+    $deployment.Contains('CANDIDATE_CONSOLE_PHASE_2_2B_PREWRITE_BASELINE_DRIFT') -and
+    $deployment.Contains('CANDIDATE_CONSOLE_PHASE_2_2B_PREPUBLISH_DRIFT') -and
+    $deployment.Contains('CANDIDATE_CONSOLE_PHASE_2_2B_CACHE_PIN_INVALID') -and
+    $deployment.Contains('$preWriteState.PublishedSha256 -cne [string]$baselinePin.publishedSha256') -and
+    $deployment.Contains('$preWriteState.EffectiveSha256 -cne [string]$baselinePin.servedSha256') -and
+    $deployment.Contains('$prePublishState.PublishedSha256 -cne') -and
+    $deployment.Contains('ExclusivePublishingWindowConfirmed = [bool]$ExclusivePublishingWindowConfirmed') -and
+    $deployment.Contains('New-CandidateConsolePublishParameterXml') -and
+    $deployment.Contains("Invoke-DataverseRequest -Method POST -Path 'PublishXml'") -and
+    -not $deployment.Contains("-Path 'PublishAllXml'")) `
+    'Support Phase 2.2B using exact resource pins, cache hashes, fresh layered reads, conditional PATCH and scoped PublishXml'
+$deploymentPath = Join-Path $root 'scripts\Deploy-BsoRsCandidateConsole.ps1'
+$windowGateEvidencePath = Join-Path $env:TEMP "bso-rs-phase22b-window-gate-$PID.json"
+$windowGateParameters = @{
+    Apply = $true
+    RefreshExisting = $true
+    DevelopmentSourceAhead = $true
+    RefreshResourceNames = @(
+        'os_/bso/candidate-console.html',
+        'os_/bso/candidate-console.css',
+        'os_/bso/candidate-console.js'
+    )
+    CandidateConsolePhase22BReleaseManifestPath = $phase22BManifestPath
+    EnvironmentName = 'VN LMV IT'
+    OrganizationUrl = 'https://org14938ec2.crm4.dynamics.com'
+    ExpectedEnvironmentId = '92e44afb-6c3a-eb1a-8154-4ed51e1e6e42'
+    ExpectedOrganizationId = '0706072c-54ea-f011-872b-000d3ab60060'
+    EvidencePath = $windowGateEvidencePath
+}
+$windowGateError = $null
+try { & $deploymentPath @windowGateParameters } catch { $windowGateError = $_.Exception.Message }
+Assert-Test ($windowGateError -ceq 'CANDIDATE_CONSOLE_PHASE_2_2B_EXCLUSIVE_WINDOW_REQUIRED' -and
+    -not (Test-Path -LiteralPath $windowGateEvidencePath)) `
+    'Reject Phase 2.2B APPLY without active-window attestation before authentication, evidence creation, or production writes'
+Assert-Test ($deployment.Contains('$phase22BaselineCapture = $null -ne $phase22UiRelease') -and
     $deployment.Contains('$resources.Count -eq 3') -and
     $deployment.Contains('Read-only LIVE Phase 2.2A Candidate Console WebResource rollback capture') -and
+    $deployment.Contains('Read-only LIVE Phase 2.2B Candidate Console WebResource rollback capture') -and
     $deployment.Contains('if (@($snapshot.Resources).Count -ne $snapshotResourceCount)') -and
     $deployment.Contains('NoProductionWrites = $true') -and
     $deployment.Contains('After separate owner approval only, re-read each resource by original WebResourceId')) `

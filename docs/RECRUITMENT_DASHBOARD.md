@@ -1,8 +1,8 @@
 # Recruitment Dashboard
 
-## Phase 2.2C local Candidate Console UX
+## Phase 2.2C published Candidate Console UX
 
-The existing Schedule Round 1 form has a local-only automatic slot-discovery UI change; it is **not deployed** and does not change the Phase 2.2B published baseline. The form removes the manual Verify availability action, clears stale slot selections on input changes, and debounces complete authorized Offline inputs before considering an availability request. The currently verified backend remains unavailable and does not support Online TA-only availability, so the UI shows `ProviderUnavailable` and keeps slots non-selectable. Confirm Booking, Online schedule writes, provider calls, and invitations remain disabled; existing Manual Scheduling and Console actions are preserved. The separate [Phase 2.2C release manifest](CANDIDATE_CONSOLE_PHASE_2_2C_RELEASE_MANIFEST.json) is blocked pending deployer compatibility, fresh LIVE/backup checks, environment confirmation, and current publisher coordination. See [Current State](CURRENT_STATE.md#phase-22c-automatic-slot-discovery-ui-local-only-not-deployed) and the [Phase 2.2C source manifest](CANDIDATE_CONSOLE_PHASE_2_2C_LOCAL_MANIFEST.json).
+The existing Schedule Round 1 form's Phase 2.2C automatic slot-discovery UI is **published and independently verified**; owner browser acceptance remains pending. The form removes the manual Verify availability action, clears stale slot selections on input changes, and debounces complete authorized Offline inputs before considering an availability request. The currently verified backend remains unavailable and does not support Online TA-only availability, so the UI shows `ProviderUnavailable` and keeps slots non-selectable. Confirm Booking, Online schedule writes, provider calls, and invitations remain disabled; existing Manual Scheduling and Console actions are preserved. See the [release manifest](CANDIDATE_CONSOLE_PHASE_2_2C_RELEASE_MANIFEST.json) and [Current State](CURRENT_STATE.md#phase-22c-automatic-slot-discovery-ui-published-acceptance-pending).
 
 ## Phase 2.2B segmented UI release gate (2026-11-30)
 

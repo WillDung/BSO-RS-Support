@@ -80,6 +80,7 @@ function Get-TestPlan {
 try {
     $blockedFixture = $originalManifestText | ConvertFrom-Json
     $blockedFixture.status = 'BLOCKED_PREDEPLOY_GATES_NOT_VERIFIED'
+    $blockedFixture.deployment.writesPerformed = $false
     $blockedFixture.publisherCoordinationAttestation = $null
     $blockedFixture.rollback.backupCapturedReadOnly = $false
     $blockedFixture.rollback.backupManifestSha256 = ''
@@ -91,6 +92,20 @@ try {
         $validPlan.Manifest.exclusivePublishingWindow -ceq 'NOT_CONFIRMED_FOR_THIS_RELEASE' -and
         $validPlan.Manifest.resources.Count -eq 3) `
         'Accept the pinned 2.2C manifest as supported while keeping it blocked'
+
+    [IO.File]::WriteAllText($testManifestPath, $originalManifestText)
+    Assert-Test ((Get-TestPlan).Manifest.status -ceq 'PUBLISHED') `
+        'Accept the verified published release record without making it deployable'
+    $incorrectWriteRecord = $originalManifestText | ConvertFrom-Json
+    $incorrectWriteRecord.deployment.writesPerformed = $false
+    [IO.File]::WriteAllText($testManifestPath, (ConvertTo-Json $incorrectWriteRecord -Depth 20))
+    Assert-Test (Assert-Throws { Get-TestPlan } 'CANDIDATE_CONSOLE_PHASE_2_2C_SCOPE_INVALID') `
+        'Reject a published record that denies its deployment writes'
+    $incorrectWriteRecord.status = 'READY_FOR_DEPLOYMENT'
+    $incorrectWriteRecord.deployment.writesPerformed = $true
+    [IO.File]::WriteAllText($testManifestPath, (ConvertTo-Json $incorrectWriteRecord -Depth 20))
+    Assert-Test (Assert-Throws { Get-TestPlan } 'CANDIDATE_CONSOLE_PHASE_2_2C_SCOPE_INVALID') `
+        'Reject a pre-deployment record that already claims writes'
 
     $unsupportedPath = Join-Path $testDocs 'unsupported.json'
     [IO.File]::WriteAllText($unsupportedPath, '{}')

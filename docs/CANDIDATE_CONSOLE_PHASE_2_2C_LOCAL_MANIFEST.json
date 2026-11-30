@@ -1,6 +1,7 @@
 {
   "manifestVersion": 1,
   "scope": "PHASE_2_2C_AUTOMATIC_SLOT_DISCOVERY_UX",
+  "recordKind": "HISTORICAL_LOCAL_SOURCE_PREPARATION_SNAPSHOT",
   "status": "LOCAL_ONLY_NOT_DEPLOYED",
   "baseline": {
     "release": "PHASE_2_2B_PUBLISHED",
@@ -86,7 +87,7 @@
   "deployment": {
     "eligible": false,
     "writesPerformed": false,
-    "reason": "Local-only UI implementation; the verified backend remains fail-closed and Phase 2.2C deployment was not authorized or performed."
+    "reason": "Historical source-preparation snapshot before deployment; current publication status is recorded in CANDIDATE_CONSOLE_PHASE_2_2C_RELEASE_MANIFEST.json."
   },
   "unchangedComponents": [
     "Candidate Core and Custom APIs",

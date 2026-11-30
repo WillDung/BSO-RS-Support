@@ -244,7 +244,7 @@ function Get-CandidateConsolePhase22CReleasePlan {
         throw 'CANDIDATE_CONSOLE_PHASE_2_2C_UI_CONTRACT_INVALID'
     }
     if ($manifest.deployment.eligible -ne $false -or
-        $manifest.deployment.writesPerformed -ne $false -or
+        $manifest.deployment.writesPerformed -ne ($manifest.status -ceq 'PUBLISHED') -or
         $manifest.deployment.resourceCount -ne 3 -or
         [string]::Join('|', @($manifest.deployment.allowedResources | Sort-Object -CaseSensitive)) -cne
             [string]::Join('|', $script:CandidateConsoleReleaseNames) -or

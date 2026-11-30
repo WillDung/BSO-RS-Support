@@ -1,7 +1,7 @@
 {
   "manifestVersion": 1,
   "scope": "PHASE_2_2C_AUTOMATIC_SLOT_DISCOVERY_UI_ONLY",
-  "status": "BLOCKED_PREDEPLOY_GATES_NOT_VERIFIED",
+  "status": "PUBLISHED",
   "ownerDeploymentApproval": "APPROVED_IN_DEPLOYMENT_REQUEST",
   "deploymentHelperCompatibility": "SUPPORTED_PHASE_2_2C_MANIFEST",
   "preparedAtLocal": "2026-11-30T15:56:49.6453574+07:00",
@@ -81,9 +81,9 @@
   "publisherCoordinationAttestation": {
     "status": "CONFIRMED_BY_OWNER_FOR_THIS_DEPLOYMENT",
     "source": "OWNER_CONFIRMATION_IN_DEPLOYMENT_REQUEST",
-    "receivedAtLocal": "2026-11-30T20:07:17.8222159+07:00",
-    "receivedAtUtc": "2026-11-30T13:07:17.8222159Z",
-    "ownerMessageTimestampLocal": "2026-11-30T20:07:06.401+07:00"
+    "receivedAtLocal": "2026-11-30T20:26:10.6227362+07:00",
+    "receivedAtUtc": "2026-11-30T13:26:10.6227362Z",
+    "ownerMessageTimestampLocal": "2026-11-30T20:26:01.458+07:00"
   },
   "preflight": {
     "environmentIdentity": "VERIFIED_PINNED_PAC_AND_DATAVERSE",
@@ -91,17 +91,17 @@
     "unexpectedDraftsOrDrift": "NONE_OBSERVED",
     "freshThreeResourceBackup": "CAPTURED_AND_INDEPENDENTLY_VERIFIED",
     "rollbackToPhase_2_2B": "NOT_REHEARSED; REQUIRES FRESH BACKUP AND ETAGS",
-    "publisherCoordination": "HISTORICAL_ATTESTATION_NEW_CONFIRMATION_REQUIRED",
-    "lastKnownCoordinationAtLocal": "2026-11-30T14:46:55.618+07:00",
+    "publisherCoordination": "OWNER_ATTESTED_FOR_CURRENT_EXECUTION",
+    "lastKnownCoordinationAtLocal": "2026-11-30T20:26:10.6227362+07:00",
     "coordinationFreshnessLimitMinutes": 15,
     "deployerCompatibility": "SUPPORTED_PHASE_2_2C_MANIFEST",
-    "snapshotReference": "phase-2.2c-final-preflight-20261130T130744239Z.json",
-    "snapshotSha256": "dec5d73e14b9dfd81fc2f3ade60c1c59d52a8aea87eb8295f81b221b96673602"
+    "snapshotReference": "phase-2.2c-final-owner-preflight-20261130T1326106227362Z.json",
+    "snapshotSha256": "b539b7148ecc13c3ecf35e679ddf5cf5268a82ed098dda4c3829878bc96ad995"
   },
   "validation": {
     "schedulingNodeTests": "PASS_37_OF_37",
     "candidateConsolePowerShellStaticChecks": "PASS_107",
-    "versionedDeployerOfflineTests": "PASS_20_OF_20",
+    "versionedDeployerOfflineTests": "PASS_53_OF_53",
     "javascriptSyntax": "PASS",
     "gitDiffCheck": "PASS",
     "releaseSourceIntegrity": "KNOWN_BASELINE_FAILURE_P0_REFERENCE_ADMIN_ROLE_ROOT"
@@ -163,11 +163,26 @@
     "candidateOrScheduleWrites": 0,
     "providerCalls": 0,
     "invitations": 0,
-    "patchesDispatched": 0,
-    "publishXmlDispatched": 0,
-    "writesPerformed": 0,
-    "blockers": [
-      "FRESH_PUBLISHER_COORDINATION_AND_IMMEDIATE_PREFLIGHT_REQUIRED"
+    "patchesDispatched": 3,
+    "publishXmlDispatched": 1,
+    "writesPerformed": true,
+    "blockers": []
+  },
+  "publication": {
+    "result": "PUBLISHED_AND_INDEPENDENTLY_VERIFIED",
+    "patchHttpStatuses": [204, 204, 204],
+    "publishXmlHttpStatus": 204,
+    "exactThreeResourceScope": true,
+    "automaticRetries": 0,
+    "independentReadbackAtUtc": "2026-11-30T13:30:54.3330360Z",
+    "independentReadbackSha256": "9ce547147f60eba56e7415d46134290cfcdf4dad6780960e44b090d5571db73f",
+    "deploymentJournalSha256": "bfe1139eb399e1e3820bec8c7cc4db390250b6ee752ed907795e6fd3537ed344",
+    "cacheReferencesVerified": true,
+    "ownerBrowserAcceptance": "PENDING",
+    "resources": [
+      { "name": "os_/bso/candidate-console.html", "version": "15896489", "sha256": "22085837a06e14b0c57d9d79b28d95c6da4cd737c9977b48d81e326c3463f1fa" },
+      { "name": "os_/bso/candidate-console.css", "version": "15896479", "sha256": "856c19cbaa7b4e841e37190843249f827bab30c27d37f6f7302a76c2e8581b54" },
+      { "name": "os_/bso/candidate-console.js", "version": "15896484", "sha256": "efc9af3ae083924fc5289b0ada02e8133e5d23f0fbe662123932c4b68c5e2f0d" }
     ]
   },
   "rollback": {

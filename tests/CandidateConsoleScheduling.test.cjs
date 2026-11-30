@@ -232,7 +232,7 @@ test("Phase 2.2B published release record preserves its immutable 2.2A ancestry"
     `candidate-console.css?v=${releaseManifest.resources[1].sha256.slice(0, 12)}`);
 });
 
-test("Phase 2.2C local-only manifest pins the changed source without altering Phase 2.2B evidence", () => {
+test("Phase 2.2C source and published manifest preserve Phase 2.2B evidence", () => {
   assert.equal(phase22CLocalManifest.scope, "PHASE_2_2C_AUTOMATIC_SLOT_DISCOVERY_UX");
   assert.equal(phase22CLocalManifest.status, "LOCAL_ONLY_NOT_DEPLOYED");
   assert.equal(phase22CLocalManifest.baseline.manifest, "CANDIDATE_CONSOLE_PHASE_2_2B_RELEASE_MANIFEST.json");
@@ -262,17 +262,20 @@ test("Phase 2.2C local-only manifest pins the changed source without altering Ph
   assert.equal(phase22CLocalManifest.uiContract.onlineScheduleWritesEnabled, false);
   assert.equal(phase22CLocalManifest.uiContract.manualSchedulingPreserved, true);
   assert.equal(phase22CReleaseManifest.scope, "PHASE_2_2C_AUTOMATIC_SLOT_DISCOVERY_UI_ONLY");
-  assert.equal(phase22CReleaseManifest.status, "BLOCKED_PREDEPLOY_GATES_NOT_VERIFIED");
+  assert.equal(phase22CReleaseManifest.status, "PUBLISHED");
   assert.equal(phase22CReleaseManifest.sourceManifest, "CANDIDATE_CONSOLE_PHASE_2_2C_LOCAL_MANIFEST.json");
   assert.equal(phase22CReleaseManifest.ancestor.manifest,
     "CANDIDATE_CONSOLE_PHASE_2_2B_RELEASE_MANIFEST.json");
   assert.equal(phase22CReleaseManifest.preflight.deployerCompatibility,
     "SUPPORTED_PHASE_2_2C_MANIFEST");
   assert.equal(phase22CReleaseManifest.preflight.publisherCoordination,
-    "HISTORICAL_ATTESTATION_NEW_CONFIRMATION_REQUIRED");
+    "OWNER_ATTESTED_FOR_CURRENT_EXECUTION");
   assert.equal(phase22CReleaseManifest.deployment.readyForDeployment, false);
-  assert.equal(phase22CReleaseManifest.deployment.patchesDispatched, 0);
-  assert.equal(phase22CReleaseManifest.deployment.publishXmlDispatched, 0);
+  assert.equal(phase22CReleaseManifest.deployment.patchesDispatched, 3);
+  assert.equal(phase22CReleaseManifest.deployment.publishXmlDispatched, 1);
+  assert.equal(phase22CReleaseManifest.deployment.writesPerformed, true);
+  assert.equal(phase22CReleaseManifest.publication.result, "PUBLISHED_AND_INDEPENDENTLY_VERIFIED");
+  assert.equal(phase22CReleaseManifest.publication.ownerBrowserAcceptance, "PENDING");
   assert.deepEqual(phase22CReleaseManifest.resources.map(({ name }) => name),
     phase22CLocalManifest.resources.map(({ name }) => name));
   for (const [index, resource] of phase22CReleaseManifest.resources.entries()) {

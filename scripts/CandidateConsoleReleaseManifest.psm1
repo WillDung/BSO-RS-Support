@@ -367,11 +367,12 @@ function New-CandidateConsoleReleasePublishXml {
     )
     if ($WebResourceIds.Count -ne 3 -or
         @($WebResourceIds | Select-Object -Unique).Count -ne 3 -or
-        [string]::Join('|', $WebResourceIds) -cne [string]::Join('|', $expectedIds)) {
+        [string]::Join('|', @($WebResourceIds | Sort-Object)) -cne
+            [string]::Join('|', @($expectedIds | Sort-Object))) {
         throw 'CANDIDATE_CONSOLE_RELEASE_PUBLISH_SCOPE_INVALID'
     }
     '<importexportxml><webresources>' +
-        (($WebResourceIds | ForEach-Object { "<webresource>$_</webresource>" }) -join '') +
+        (($expectedIds | ForEach-Object { "<webresource>$_</webresource>" }) -join '') +
         '</webresources></importexportxml>'
 }
 
@@ -439,13 +440,15 @@ function New-CandidateConsoleRecoveryBackupPackage {
             [string]$row.Name -cne $resourceName -or
             [string]$row.CurrentSha256 -cne [string]$release.previousSha256 -or
             [string]$row.PublishedSha256 -cne [string]$release.previousSha256 -or
-            [string]$row.ServedSha256 -cne [string]$release.previousSha256 -or
+            [string]$row.EffectiveSha256 -cne [string]$release.previousSha256 -or
             $row.PublishedMatchesCurrent -ne $true -or
             [int]$row.CurrentComponentState -ne 0 -or
             [int]$row.PublishedComponentState -ne 0 -or
             -not [long]::TryParse([string]$row.CurrentVersionNumber, [ref]$currentVersion) -or
             -not [long]::TryParse([string]$row.PublishedVersionNumber, [ref]$publishedVersion) -or
             $currentVersion -ne $publishedVersion -or
+            [string]$row.CurrentETag -cne ('W/"' + $row.CurrentVersionNumber + '"') -or
+            [string]$row.PublishedETag -cne ('W/"' + $row.PublishedVersionNumber + '"') -or
             [string]$row.PublishedWebResourceIdUnique -notmatch
                 '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$' -or
             -not $uniqueLayerIds.Add([string]$row.PublishedWebResourceIdUnique)) {
@@ -471,9 +474,11 @@ function New-CandidateConsoleRecoveryBackupPackage {
             WebResourceId = [string]$identity.WebResourceId
             WebResourceIdUnique = [string]$row.PublishedWebResourceIdUnique
             PublishedVersionNumber = [string]$row.PublishedVersionNumber
+            CurrentETag = [string]$row.CurrentETag
+            PublishedETag = [string]$row.PublishedETag
             CurrentSha256 = [string]$row.CurrentSha256
             PublishedSha256 = [string]$row.PublishedSha256
-            ServedSha256 = [string]$row.ServedSha256
+            ServedSha256 = [string]$row.EffectiveSha256
             BackupSha256 = $contentHash
             Bytes = $content.LongLength
             CurrentComponentState = 0

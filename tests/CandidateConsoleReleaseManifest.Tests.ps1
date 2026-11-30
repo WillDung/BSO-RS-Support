@@ -211,10 +211,82 @@ try {
         $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
         $node.Name -eq 'New-CandidateConsolePublishParameterXml'
     }, $true)
+    $sourceBaselineAst = $deploymentAst.Find({
+        param($node)
+        $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+        $node.Name -eq 'Test-Phase22CSourceBaseline'
+    }, $true)
+    $reconciliationAst = $deploymentAst.Find({
+        param($node)
+        $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+        $node.Name -eq 'Test-Phase22CReconciliationState'
+    }, $true)
+    $publishableDraftAst = $deploymentAst.Find({
+        param($node)
+        $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+        $node.Name -eq 'Test-Phase22BPublishableDraft'
+    }, $true)
     if ($null -eq $windowAst -or $null -eq $requestAst -or
-        $null -eq $backupAst -or $null -eq $publishXmlAst) {
+        $null -eq $backupAst -or $null -eq $publishXmlAst -or $null -eq $sourceBaselineAst -or
+        $null -eq $reconciliationAst -or $null -eq $publishableDraftAst) {
         throw 'Deployment helper gates are missing.'
     }
+    . ([scriptblock]::Create($sourceBaselineAst.Extent.Text))
+    . ([scriptblock]::Create($publishableDraftAst.Extent.Text))
+    . ([scriptblock]::Create($reconciliationAst.Extent.Text))
+    $baselineState = [pscustomobject]@{
+        CurrentSha256 = 'a' * 64
+        PublishedSha256 = 'a' * 64
+        EffectiveSha256 = 'a' * 64
+        PublishedMatchesCurrent = $true
+        CurrentComponentState = 0
+        PublishedComponentState = 0
+        CurrentVersionNumber = '15894657'
+        PublishedVersionNumber = '15894657'
+        CurrentWebResourceIdUnique = '41ea448b-cfa1-44c9-af1a-319409b45972'
+        PublishedWebResourceIdUnique = '41ea448b-cfa1-44c9-af1a-319409b45972'
+        CurrentETag = 'W/"15894657"'
+        PublishedETag = 'W/"15894657"'
+    }
+    Assert-Test (Test-Phase22CSourceBaseline -State $baselineState `
+        -ExpectedSha256 ('a' * 64) -ExpectedVersion '15894657') `
+        'Accept the exact published Phase 2.2B baseline for Phase 2.2C read-only capture'
+    foreach ($mutation in @(
+        @{ Property = 'CurrentSha256'; Value = ('b' * 64) },
+        @{ Property = 'EffectiveSha256'; Value = ('b' * 64) },
+        @{ Property = 'CurrentComponentState'; Value = 1 },
+        @{ Property = 'CurrentVersionNumber'; Value = '15894658' },
+        @{ Property = 'CurrentWebResourceIdUnique'; Value = '00000000-0000-0000-0000-000000000001' },
+        @{ Property = 'CurrentETag'; Value = 'W/"15894658"' }
+    )) {
+        $modified = $baselineState.PSObject.Copy()
+        $modified.($mutation.Property) = $mutation.Value
+        Assert-Test (-not (Test-Phase22CSourceBaseline -State $modified `
+            -ExpectedSha256 ('a' * 64) -ExpectedVersion '15894657')) `
+            "Reject baseline drift in $($mutation.Property)"
+    }
+    $resumeState = $baselineState.PSObject.Copy()
+    $resumeState.CurrentSha256 = 'b' * 64
+    $resumeState.CurrentComponentState = 1
+    $resumeState.CurrentVersionNumber = '15894658'
+    $resumeState.CurrentETag = 'W/"15894658"'
+    $resumeState.PublishedMatchesCurrent = $false
+    Assert-Test ((Test-Phase22CReconciliationState -State $resumeState `
+        -SourceSha256 ('b' * 64) -BaselineSha256 ('a' * 64) `
+        -BaselineVersion '15894657' -PublishOnly) -and
+        -not (Test-Phase22CReconciliationState -State $resumeState `
+            -SourceSha256 ('b' * 64) -BaselineSha256 ('a' * 64) `
+            -BaselineVersion '15894657')) `
+        'Accept a matching draft only for the publish-only continuation'
+    Assert-Test (-not (Test-Phase22CReconciliationState -State $resumeState `
+        -SourceSha256 ('b' * 64) -BaselineSha256 ('a' * 64) `
+        -BaselineVersion '15894656' -PublishOnly)) `
+        'Reject publish-only continuation when the published ancestor version drifts'
+    $resumeState.CurrentSha256 = 'c' * 64
+    Assert-Test (-not (Test-Phase22CReconciliationState -State $resumeState `
+        -SourceSha256 ('b' * 64) -BaselineSha256 ('a' * 64) `
+        -BaselineVersion '15894657' -PublishOnly)) `
+        'Reject an unexpected draft during publish-only reconciliation'
     $deploymentSource = Get-Content -LiteralPath $deploymentPath -Raw
     $manifestModuleLoadIndex = $deploymentSource.IndexOf(
         "Import-Module (Join-Path `$PSScriptRoot 'CandidateConsoleReleaseManifest.psm1') -Force"
@@ -314,6 +386,10 @@ try {
         )
     } 'CANDIDATE_CONSOLE_RELEASE_PUBLISH_SCOPE_INVALID')) `
         'Publish only the exact three authorized WebResource IDs'
+    Assert-Test ((New-CandidateConsoleReleasePublishXml -WebResourceIds @(
+        $expectedIds[1], $expectedIds[0], $expectedIds[2]
+    )) -ceq $scopedXml) `
+        'Generate the same exact scope when validated resource names use a different order'
 
     $backupOutputPath = Join-Path $testRoot 'fresh-recovery-backup'
     $syntheticResources = [System.Collections.Generic.List[object]]::new()
@@ -341,12 +417,14 @@ try {
             PublishedWebResourceIdUnique = $syntheticUniqueIds[$syntheticUniqueIndex]
             CurrentSha256 = $hash
             PublishedSha256 = $hash
-            ServedSha256 = $hash
+            EffectiveSha256 = $hash
             PublishedMatchesCurrent = $true
             CurrentComponentState = 0
             PublishedComponentState = 0
             CurrentVersionNumber = '15894657'
             PublishedVersionNumber = '15894657'
+            CurrentETag = 'W/"15894657"'
+            PublishedETag = 'W/"15894657"'
             CurrentContentBase64 = [Convert]::ToBase64String($content)
             PublishedContentBase64 = [Convert]::ToBase64String($content)
         })
@@ -394,10 +472,57 @@ try {
         ) `
         -RepositoryRoot $root `
         -AllowPublishedLayerUniqueIdDifference
+    $generatedBackup = Get-Content -LiteralPath $backupResult.ManifestPath -Raw | ConvertFrom-Json
     Assert-Test ($backupResult.BackupBytesVerified -and
         $backupValidation.BackupBytesVerified -and
-        $backupValidation.ResourceCount -eq 3) `
+        $backupValidation.ResourceCount -eq 3 -and
+        @($generatedBackup.Resources | Where-Object {
+            $_.CurrentETag -cne 'W/"15894657"' -or
+            $_.PublishedETag -cne 'W/"15894657"' -or
+            $_.ServedSha256 -cne $_.PublishedSha256
+        }).Count -eq 0) `
         'Create a new external read-only recovery package that the deployer independently validates'
+    $sortedBackupValidation = Test-Phase22BRecoveryBackup `
+        -ManifestPath $backupResult.ManifestPath `
+        -ExpectedEnvironment 'VN LMV IT' `
+        -ExpectedApp 'srapp' `
+        -ExpectedSolution 'os_sr_bso_rs_support' `
+        -ExpectedManifestSha256 $backupHash `
+        -ExpectedCapturePurpose $syntheticSnapshot.CapturePurpose `
+        -ResourceIdentities $resourceIdentities `
+        -ReleaseResources $syntheticReleaseResources `
+        -ResourceNames @(
+            'os_/bso/candidate-console.css',
+            'os_/bso/candidate-console.html',
+            'os_/bso/candidate-console.js'
+        ) `
+        -RepositoryRoot $root `
+        -AllowPublishedLayerUniqueIdDifference
+    Assert-Test $sortedBackupValidation.BackupBytesVerified `
+        'Validate the backup with the normalized Phase 2.2C resource order'
+
+    $invalidEtagResources = @($syntheticResources | ForEach-Object { $_.PSObject.Copy() })
+    $invalidEtagResources[0].CurrentETag = 'W/"15894658"'
+    $invalidEtagSnapshot = $syntheticSnapshot.PSObject.Copy()
+    $invalidEtagSnapshot.Resources = $invalidEtagResources
+    Assert-Test (Assert-Throws {
+        New-CandidateConsoleRecoveryBackupPackage `
+            -Snapshot $invalidEtagSnapshot `
+            -OutputDirectoryPath (Join-Path $testRoot 'invalid-etag-backup') `
+            -ExpectedCapturePurpose $syntheticSnapshot.CapturePurpose `
+            -ExpectedEnvironment 'VN LMV IT' `
+            -ExpectedApp 'srapp' `
+            -ExpectedSolution 'os_sr_bso_rs_support' `
+            -ResourceIdentities $resourceIdentities `
+            -ReleaseResources $syntheticReleaseResources `
+            -ResourceNames @(
+                'os_/bso/candidate-console.html',
+                'os_/bso/candidate-console.css',
+                'os_/bso/candidate-console.js'
+            ) `
+            -RepositoryRoot $root
+    } 'CANDIDATE_CONSOLE_RECOVERY_BACKUP_RESOURCE_BASELINE_MISMATCH:os_/bso/candidate-console.html') `
+        'Reject a recovery snapshot with an ETag inconsistent with its version'
 
     $duplicateLayerIdResources = @(
         $syntheticResources | ForEach-Object {

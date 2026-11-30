@@ -1618,6 +1618,45 @@ function Test-Phase22BPublishableDraft {
     }
 }
 
+function Test-Phase22CSourceBaseline {
+    param(
+        [Parameter(Mandatory)][pscustomobject]$State,
+        [Parameter(Mandatory)][string]$ExpectedSha256,
+        [Parameter(Mandatory)][string]$ExpectedVersion
+    )
+    $version = [long]0
+    [long]::TryParse($ExpectedVersion, [ref]$version) -and
+        $State.CurrentSha256 -ceq $ExpectedSha256 -and
+        $State.PublishedSha256 -ceq $ExpectedSha256 -and
+        $State.EffectiveSha256 -ceq $ExpectedSha256 -and
+        $State.PublishedMatchesCurrent -eq $true -and
+        [int]$State.CurrentComponentState -eq 0 -and
+        [int]$State.PublishedComponentState -eq 0 -and
+        [string]$State.CurrentVersionNumber -ceq $ExpectedVersion -and
+        [string]$State.PublishedVersionNumber -ceq $ExpectedVersion -and
+        [string]$State.CurrentWebResourceIdUnique -ceq [string]$State.PublishedWebResourceIdUnique -and
+        [string]$State.CurrentETag -ceq ('W/"' + $ExpectedVersion + '"') -and
+        [string]$State.PublishedETag -ceq ('W/"' + $ExpectedVersion + '"')
+}
+
+function Test-Phase22CReconciliationState {
+    param(
+        [Parameter(Mandatory)][pscustomobject]$State,
+        [Parameter(Mandatory)][string]$SourceSha256,
+        [Parameter(Mandatory)][string]$BaselineSha256,
+        [Parameter(Mandatory)][string]$BaselineVersion,
+        [switch]$PublishOnly
+    )
+    if ($PublishOnly) {
+        return [string]$State.PublishedVersionNumber -ceq $BaselineVersion -and
+            (Test-Phase22BPublishableDraft -State $State `
+            -ExpectedCurrentSha256 $SourceSha256 `
+            -ExpectedPublishedSha256 $BaselineSha256).IsPublishable
+    }
+    Test-Phase22CSourceBaseline -State $State -ExpectedSha256 $BaselineSha256 `
+        -ExpectedVersion $BaselineVersion
+}
+
 function Test-Phase22BStableResourceIdentity {
     param(
         [Parameter(Mandatory)][pscustomobject]$Row,
@@ -1673,7 +1712,11 @@ function Test-Phase22BRecoveryBackup {
     $backupUniqueIds = [System.Collections.Generic.HashSet[string]]::new(
         [StringComparer]::OrdinalIgnoreCase
     )
-    $expectedPublishXml = New-CandidateConsolePublishParameterXml -WebResourceIds $expectedIds
+    $expectedPublishXml = if ($AllowPublishedLayerUniqueIdDifference) {
+        New-CandidateConsoleReleasePublishXml -WebResourceIds $expectedIds
+    } else {
+        New-CandidateConsolePublishParameterXml -WebResourceIds $expectedIds
+    }
     if ($backup.SchemaVersion -ne 1 -or
         $backup.CapturePurpose -cne $ExpectedCapturePurpose -or
         $backup.EnvironmentName -cne $ExpectedEnvironment -or
@@ -2418,16 +2461,23 @@ try {
                 }
                 $state = Get-ExactWebResourceState -Resource $resource `
                     -ResourceId $resourceId `
-                    -AllowDistinctDraftUniqueId:($candidateConsoleReleaseVersion -eq '2.2B') `
+                    -AllowDistinctDraftUniqueId:($candidateConsoleReleaseVersion -eq '2.2B' -or $ResumePhase22BPublishOnly) `
                     -AllowPublishedUniqueIdChange:($null -ne $phase22BUiRelease)
                 $phase22BDraftCheck = $null
-                if ($null -ne $phase22BUiRelease) {
+                if ($null -ne $phase22BUiRelease -and $candidateConsoleReleaseVersion -ne '2.2C') {
                     $phase22BDraftCheck = Test-Phase22BPublishableDraft `
                         -State $state `
                         -ExpectedCurrentSha256 ([string]$pin[0].sha256) `
                         -ExpectedPublishedSha256 ([string]$pin[0].previousSha256)
                 }
-                if (($null -ne $phase22BUiRelease -and
+                if (($candidateConsoleReleaseVersion -eq '2.2C' -and
+                        -not (Test-Phase22CReconciliationState -State $state `
+                            -SourceSha256 ([string]$pin[0].sha256) `
+                            -BaselineSha256 ([string]$pin[0].previousSha256) `
+                            -BaselineVersion ([string]$phase22BBaselineMap[$resource.Name].publishedVersion) `
+                            -PublishOnly:$ResumePhase22BPublishOnly)) -or
+                    ($null -ne $phase22BUiRelease -and
+                        $candidateConsoleReleaseVersion -ne '2.2C' -and
                         -not $phase22BDraftCheck.IsPublishable) -or
                     ($null -eq $phase22BUiRelease -and
                         (-not $state.PublishedMatchesCurrent -or

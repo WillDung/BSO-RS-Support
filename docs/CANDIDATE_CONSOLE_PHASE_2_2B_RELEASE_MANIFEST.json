@@ -123,6 +123,42 @@
     "evidenceSha256": "f8fd58bd2b910ed3f25031f01244341470f3b93c98c4b345b96ff3cbcf4e29b4",
     "rollbackExecuted": false
   },
+  "latestReadOnlyIdentityAudit": {
+    "result": "CANDIDATE_CONSOLE_PHASE_2_2B_IDENTITY_INSPECTION_RECONCILED",
+    "capturedAtUtc": "2026-11-30T07:15:23.0669257Z",
+    "evidenceReference": "phase-2.2b-identity-audit-20261130T1415+07.json",
+    "evidenceSha256": "c72237c777168251b00567ed3f95baa8c4400de456f5bbb6dfa7b3a7a436f128",
+    "exactSixResourceInventory": true,
+    "allThreeStableIdsNamesTypesAndMembershipsMatch": true,
+    "allThreeDraftHashesMatchPhase22B": true,
+    "allThreePublishedAndServedHashesMatchPhase22A": true,
+    "allThreeDraftUniqueIdsDifferFromPublishedLayerIds": true,
+    "draftComponentState": 1,
+    "publishedComponentState": 0,
+    "draftVersionIsSingleSuccessor": true,
+    "currentAndPublishedEtagsMatchTheirVersionNumbers": true,
+    "noCompetingModificationObservedAfterPatch": true,
+    "patchCount": 0,
+    "publishXmlCount": 0,
+    "writes": 0,
+    "classification": "EXPECTED_DRAFT_PUBLISHED_LAYER_ID_DISTINCTION"
+  },
+  "publishOnlyRecoveryPreparation": {
+    "helperImplemented": true,
+    "noPatchPath": true,
+    "exactThreeResourcePublishXmlOnly": true,
+    "stableIdentityChecksPreserved": true,
+    "publishedLayerUniqueIdChangeAllowedOnlyAfterPublish": true,
+    "backupBytesAndIdMappingVerified": true,
+    "backupManifestReference": "phase-2.2b-live-backup-20261130T055445Z/backup-manifest.json",
+    "backupManifestSha256": "5616cdb7626706c8155a6c0d79cfe746094e9c8215ce2efd4de43b9a0f6c9b1e",
+    "liveRollbackTested": false,
+    "coordinationFreshnessLimitMinutes": 15,
+    "latestCoordinationStatus": "FRESH_CONFIRMATION_REQUIRED",
+    "readyForDeployment": false,
+    "publishXmlDispatched": false,
+    "deploymentStatus": "BLOCKED_FRESH_OWNER_COORDINATION_AND_IMMEDIATE_PREFLIGHT_REQUIRED"
+  },
   "resources": [
     {
       "name": "os_/bso/candidate-console.html",

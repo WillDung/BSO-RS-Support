@@ -13,7 +13,10 @@ param(
     [Alias('RecordCallReleaseManifestPath', 'SchedulingUiReleaseManifestPath', 'Round1SchedulingReleaseManifestPath')][string]$CandidatePaginationReleaseManifestPath,
     [switch]$PublishOnly,
     [switch]$ReconcilePublishOnly,
+    [switch]$InspectPhase22BIdentity,
+    [switch]$ResumePhase22BPublishOnly,
     [switch]$ExclusivePublishingWindowConfirmed,
+    [string]$RecoveryBackupManifestPath,
     [switch]$CreateNewResources,
     [ValidateSet(
         'os_/bso/candidate-console.html',
@@ -222,6 +225,7 @@ function Get-Phase22BWindowCheck {
     $start = [DateTimeOffset]::MinValue
     $end = [DateTimeOffset]::MinValue
     $observedAt = [DateTimeOffset]::MinValue
+    $receiptLocal = [DateTimeOffset]::MinValue
     $styles = [Globalization.DateTimeStyles]::RoundtripKind
     $culture = [Globalization.CultureInfo]::InvariantCulture
     if ($PublishingWindow -cne 'CONFIRMED_ACTIVE_FOR_THIS_RELEASE' -or
@@ -231,6 +235,7 @@ function Get-Phase22BWindowCheck {
         $Window.coordinationEvidence -cne 'OWNER_CONFIRMATION_IN_DEPLOYMENT_REQUEST' -or
         [string]$Window.start -notmatch $explicitOffsetPattern -or
         [string]$Window.end -notmatch $explicitOffsetPattern -or
+        [string]$Window.coordinationReceiptTimestampLocal -notmatch $explicitOffsetPattern -or
         [string]$Window.coordinationObservedAtUtc -notmatch 'Z$' -or
         -not [DateTimeOffset]::TryParse(
             [string]$Window.start, $culture, $styles, [ref]$start
@@ -241,8 +246,13 @@ function Get-Phase22BWindowCheck {
         -not [DateTimeOffset]::TryParse(
             [string]$Window.coordinationObservedAtUtc, $culture, $styles, [ref]$observedAt
         ) -or
+        -not [DateTimeOffset]::TryParse(
+            [string]$Window.coordinationReceiptTimestampLocal, $culture, $styles, [ref]$receiptLocal
+        ) -or
         $start.Offset -ne [TimeSpan]::FromHours(7) -or
-        $end.Offset -ne [TimeSpan]::FromHours(7)) {
+        $end.Offset -ne [TimeSpan]::FromHours(7) -or
+        $receiptLocal.Offset -ne [TimeSpan]::FromHours(7) -or
+        $receiptLocal.ToUniversalTime() -ne $observedAt.ToUniversalTime()) {
         throw 'CANDIDATE_CONSOLE_PHASE_2_2B_WINDOW_EVIDENCE_INVALID'
     }
 
@@ -252,6 +262,9 @@ function Get-Phase22BWindowCheck {
         $observedAt -gt $checkedAt -or
         $observedAt -ge $end.ToUniversalTime()) {
         throw 'CANDIDATE_CONSOLE_PHASE_2_2B_EXCLUSIVE_WINDOW_INACTIVE'
+    }
+    if (($checkedAt - $observedAt) -gt [TimeSpan]::FromMinutes(15)) {
+        throw 'CANDIDATE_CONSOLE_PHASE_2_2B_COORDINATION_ATTESTATION_STALE'
     }
 
     [pscustomobject]@{
@@ -539,7 +552,8 @@ if (-not [string]::IsNullOrWhiteSpace($CandidateConsolePhase22BReleaseManifestPa
         'os_/bso/candidate-console.html',
         'os_/bso/candidate-console.js'
     )
-    if (-not $DevelopmentSourceAhead -or
+    if ((-not $DevelopmentSourceAhead -and -not $InspectPhase22BIdentity -and
+            -not $ResumePhase22BPublishOnly) -or
         [IO.Path]::GetFullPath($CandidateConsolePhase22BReleaseManifestPath) -cne $expectedManifestPath -or
         -not [string]::IsNullOrWhiteSpace($NormalReferenceSelectorsReleaseManifestPath) -or
         -not [string]::IsNullOrWhiteSpace($NormalModeReleaseManifestPath) -or
@@ -563,6 +577,9 @@ if (-not [string]::IsNullOrWhiteSpace($CandidateConsolePhase22BReleaseManifestPa
             ).GetString()
             coordinationEvidence = $windowElement.GetProperty(
                 'coordinationEvidence'
+            ).GetString()
+            coordinationReceiptTimestampLocal = $windowElement.GetProperty(
+                'coordinationReceiptTimestampLocal'
             ).GetString()
             coordinationObservedAtUtc = $windowElement.GetProperty(
                 'coordinationObservedAtUtc'
@@ -674,8 +691,7 @@ if (-not [string]::IsNullOrWhiteSpace($CandidateConsolePhase22BReleaseManifestPa
             "candidate-console.css?v=$($cssPin.sha256.Substring(0, 12))") {
         throw 'CANDIDATE_CONSOLE_PHASE_2_2B_CACHE_PIN_INVALID'
     }
-    if ($phase22BUiRelease.exclusivePublishingWindow -ceq
-        'CONFIRMED_ACTIVE_FOR_THIS_RELEASE') {
+    if ($ExclusivePublishingWindowConfirmed) {
         $phase22BWindowCheck = Get-Phase22BWindowCheck `
             -Window $phase22BWindowEvidence `
             -PublishingWindow ([string]$phase22BUiRelease.exclusivePublishingWindow)
@@ -705,6 +721,11 @@ if (-not [string]::IsNullOrWhiteSpace($CandidateConsolePhase22BReleaseManifestPa
     )
     $sourceAheadRelease = $phase22BUiRelease
     $phase22UiRelease = $phase22BUiRelease
+    if ($InspectPhase22BIdentity -or $ResumePhase22BPublishOnly) {
+        foreach ($resource in $phase22BUiRelease.resources) {
+            $expectedCandidateConsoleHashes[[string]$resource.name] = [string]$resource.sha256
+        }
+    }
 }
 if (-not $candidatePaginationRelease -and -not [string]::IsNullOrWhiteSpace($PreviousEnvironmentHtmlPath)) {
     throw 'Previous HTML evidence is accepted only for the Candidate pagination release.'
@@ -806,6 +827,29 @@ if ($EnvironmentName -cne $target.EnvironmentName -or
     ($PublishOnly -and (-not $Apply -or -not $RefreshExisting -or -not $ReleaseNeutralProfile -or
         $Continue -or $CreateNewResources -or $RefreshResourceNames.Count -ne 5)) -or
     ($CreateNewResources -and ($Continue -or $RefreshResourceNames.Count -ne 2)) -or
+    ($InspectPhase22BIdentity -and
+        (-not $RefreshExisting -or $Apply -or $Continue -or $ReleaseNeutralProfile -or
+         $DevelopmentSourceAhead -or $PublishOnly -or $ReconcilePublishOnly -or
+         $ResumePhase22BPublishOnly -or
+         $CreateNewResources -or $ExclusivePublishingWindowConfirmed -or
+         $RefreshResourceNames.Count -ne 3 -or
+         $null -eq $phase22BUiRelease -or
+         -not [string]::IsNullOrWhiteSpace($BaselineSnapshotPath) -or
+         [string]::IsNullOrWhiteSpace($RecoveryBackupManifestPath) -or
+         -not [string]::IsNullOrWhiteSpace($EnvironmentConfigurationPath) -or
+         -not [string]::IsNullOrWhiteSpace($EnvironmentHtmlPath))) -or
+    (-not $ResumePhase22BPublishOnly -and
+        -not [string]::IsNullOrWhiteSpace($RecoveryBackupManifestPath)) -or
+    ($ResumePhase22BPublishOnly -and
+        (-not $Apply -or -not $RefreshExisting -or $Continue -or $ReleaseNeutralProfile -or
+         $DevelopmentSourceAhead -or $PublishOnly -or $ReconcilePublishOnly -or
+         $InspectPhase22BIdentity -or $CreateNewResources -or
+         -not $ExclusivePublishingWindowConfirmed -or
+         $RefreshResourceNames.Count -ne 3 -or
+         $null -eq $phase22BUiRelease -or
+         -not [string]::IsNullOrWhiteSpace($BaselineSnapshotPath) -or
+         -not [string]::IsNullOrWhiteSpace($EnvironmentConfigurationPath) -or
+         -not [string]::IsNullOrWhiteSpace($EnvironmentHtmlPath))) -or
     -not [IO.Path]::IsPathFullyQualified($EvidencePath) -or
     $relativeEvidencePath -eq '.' -or
     (-not [IO.Path]::IsPathRooted($relativeEvidencePath) -and $relativeEvidencePath -notmatch '^\.\.(\\|$)') -or
@@ -828,6 +872,16 @@ if ($RefreshResourceNames.Count -gt 0) {
     if ($resources.Count -ne $RefreshResourceNames.Count) {
         throw 'Exact refresh resource selection did not resolve every requested resource.'
     }
+}
+if ($InspectPhase22BIdentity -and
+    [string]::Join('|', @($RefreshResourceNames | Sort-Object -CaseSensitive)) -cne
+        [string]::Join('|', @($phase22BUiRelease.resources | ForEach-Object name | Sort-Object -CaseSensitive))) {
+    throw 'Phase 2.2B identity inspection requires exactly the three approved Candidate Console resources.'
+}
+if ($ResumePhase22BPublishOnly -and
+    [string]::Join('|', @($RefreshResourceNames | Sort-Object -CaseSensitive)) -cne
+        [string]::Join('|', @($phase22BUiRelease.resources | ForEach-Object name | Sort-Object -CaseSensitive))) {
+    throw 'Phase 2.2B publish-only recovery requires exactly the three approved Candidate Console resources.'
 }
 if ($PublishOnly) {
     $selectedResourceNames = @($resources | ForEach-Object Name | Sort-Object)
@@ -1325,7 +1379,9 @@ function New-CandidateConsolePublishParameterXml {
 function Get-ExactWebResourceState {
     param(
         [Parameter(Mandatory)][pscustomobject]$Resource,
-        [Parameter(Mandatory)][string]$ResourceId
+        [Parameter(Mandatory)][string]$ResourceId,
+        [switch]$AllowDistinctDraftUniqueId,
+        [switch]$AllowPublishedUniqueIdChange
     )
     $current = Get-CurrentWebResource -ResourceId $ResourceId
     $published = Get-DataverseJson -Path (
@@ -1336,10 +1392,8 @@ function Get-ExactWebResourceState {
         throw 'Published Candidate Console web resource evidence is missing.'
     }
     foreach ($row in @($current.Row, $published)) {
-        if ([string]$row.webresourceid -ine $ResourceId -or
-            [string]$row.name -cne $Resource.Name -or
-            [string]$row.displayname -cne $Resource.DisplayName -or
-            [int]$row.webresourcetype -ne $Resource.Type) {
+        if (-not (Test-Phase22BStableResourceIdentity -Row $row `
+                -Resource $Resource -ResourceId $ResourceId)) {
             throw 'Candidate Console web resource identity changed during publish-only reconciliation.'
         }
     }
@@ -1347,7 +1401,7 @@ function Get-ExactWebResourceState {
     $publishedUniqueId = [Guid]::Empty
     if (-not [Guid]::TryParse([string]$current.Row.webresourceidunique, [ref]$currentUniqueId) -or
         -not [Guid]::TryParse([string]$published.webresourceidunique, [ref]$publishedUniqueId) -or
-        $currentUniqueId -ne $publishedUniqueId) {
+        ($currentUniqueId -ne $publishedUniqueId -and -not $AllowDistinctDraftUniqueId)) {
         throw "Published and current Candidate Console web resource unique identities differ: $($Resource.Name); current=$($current.Row.webresourceidunique); published=$($published.webresourceidunique)."
     }
     try {
@@ -1380,7 +1434,8 @@ function Get-ExactWebResourceState {
         $expectedIdentity = $target.WebResourceIdentities[$Resource.Name]
         if ($null -eq $expectedIdentity -or
             $ResourceId -ine [string]$expectedIdentity.WebResourceId -or
-            [string]$published.webresourceidunique -ine [string]$expectedIdentity.WebResourceIdUnique) {
+            (-not $AllowPublishedUniqueIdChange -and
+                [string]$published.webresourceidunique -ine [string]$expectedIdentity.WebResourceIdUnique)) {
             throw 'CANDIDATE_CONSOLE_PHASE_2_2B_RESOURCE_IDENTITY_MISMATCH'
         }
     }
@@ -1389,6 +1444,8 @@ function Get-ExactWebResourceState {
         DisplayName = $Resource.DisplayName
         Type = $Resource.Type
         WebResourceId = $ResourceId
+        CurrentWebResourceIdUnique = [string]$current.Row.webresourceidunique
+        PublishedWebResourceIdUnique = [string]$published.webresourceidunique
         WebResourceIdUnique = [string]$published.webresourceidunique
         CurrentReadPath = $current.ReadPath
         CurrentSha256 = $currentSha256
@@ -1400,12 +1457,170 @@ function Get-ExactWebResourceState {
         PublishedComponentState = $published.componentstate
         CurrentVersionNumber = [string]$current.Row.versionnumber
         PublishedVersionNumber = [string]$published.versionnumber
+        CurrentETag = if ($null -ne $current.Row.PSObject.Properties['@odata.etag']) {
+            [string]$current.Row.'@odata.etag'
+        } else { '' }
+        PublishedETag = if ($null -ne $published.PSObject.Properties['@odata.etag']) {
+            [string]$published.'@odata.etag'
+        } else { '' }
+        ServedETag = if ($null -ne $servedHeaders) {
+            [string]$servedHeaders.ETag
+        } else { '' }
         CurrentModifiedOn = $current.Row.modifiedon
         PublishedModifiedOn = $published.modifiedon
         CurrentContentBase64 = [Convert]::ToBase64String($currentBytes)
         PublishedContentBase64 = [Convert]::ToBase64String($publishedBytes)
         PublishedMatchesCurrent = [Convert]::ToBase64String($currentBytes) -ceq
             [Convert]::ToBase64String($publishedBytes)
+    }
+}
+
+function Test-Phase22BPublishableDraft {
+    param(
+        [Parameter(Mandatory)][pscustomobject]$State,
+        [Parameter(Mandatory)][string]$ExpectedCurrentSha256,
+        [Parameter(Mandatory)][string]$ExpectedPublishedSha256
+    )
+    $currentVersion = [long]0
+    $publishedVersion = [long]0
+    $versionsValid = [long]::TryParse([string]$State.CurrentVersionNumber, [ref]$currentVersion) -and
+        [long]::TryParse([string]$State.PublishedVersionNumber, [ref]$publishedVersion)
+    $failures = [System.Collections.Generic.List[string]]::new()
+    if ($State.CurrentSha256 -cne $ExpectedCurrentSha256) {
+        [void]$failures.Add('CURRENT_SOURCE_HASH_MISMATCH')
+    }
+    if ($State.PublishedSha256 -cne $ExpectedPublishedSha256 -or
+        $State.EffectiveSha256 -cne $ExpectedPublishedSha256) {
+        [void]$failures.Add('PUBLISHED_OR_SERVED_BASELINE_HASH_MISMATCH')
+    }
+    if ([int]$State.CurrentComponentState -ne 1 -or
+        [int]$State.PublishedComponentState -ne 0) {
+        [void]$failures.Add('DRAFT_OR_PUBLISHED_COMPONENT_STATE_MISMATCH')
+    }
+    if (-not $versionsValid -or $currentVersion -ne ($publishedVersion + 1)) {
+        [void]$failures.Add('DRAFT_VERSION_IS_NOT_SINGLE_UNPUBLISHED_SUCCESSOR')
+    }
+    if ([string]::IsNullOrWhiteSpace($State.CurrentETag) -or
+        [string]::IsNullOrWhiteSpace($State.PublishedETag) -or
+        $State.CurrentETag -cne ('W/"' + $State.CurrentVersionNumber + '"') -or
+        $State.PublishedETag -cne ('W/"' + $State.PublishedVersionNumber + '"')) {
+        [void]$failures.Add('WEBRESOURCE_ETAG_MISSING_OR_VERSION_MISMATCH')
+    }
+    [pscustomobject]@{
+        IsPublishable = $failures.Count -eq 0
+        Failures = @($failures)
+    }
+}
+
+function Test-Phase22BStableResourceIdentity {
+    param(
+        [Parameter(Mandatory)][pscustomobject]$Row,
+        [Parameter(Mandatory)][pscustomobject]$Resource,
+        [Parameter(Mandatory)][string]$ResourceId
+    )
+    [string]$Row.webresourceid -ieq $ResourceId -and
+        [string]$Row.name -ceq $Resource.Name -and
+        [string]$Row.displayname -ceq $Resource.DisplayName -and
+        [int]$Row.webresourcetype -eq $Resource.Type
+}
+
+function Test-Phase22BRecoveryBackup {
+    param(
+        [Parameter(Mandatory)][string]$ManifestPath,
+        [Parameter(Mandatory)][string]$ExpectedEnvironment,
+        [Parameter(Mandatory)][string]$ExpectedApp,
+        [Parameter(Mandatory)][string]$ExpectedSolution,
+        [Parameter(Mandatory)][string]$ExpectedManifestSha256,
+        [Parameter(Mandatory)][hashtable]$ResourceIdentities,
+        [Parameter(Mandatory)][hashtable]$ReleaseResources,
+        [Parameter(Mandatory)][string[]]$ResourceNames,
+        [Parameter(Mandatory)][string]$RepositoryRoot
+    )
+    if (-not [IO.Path]::IsPathFullyQualified($ManifestPath) -or
+        -not (Test-Path -LiteralPath $ManifestPath -PathType Leaf)) {
+        throw 'PHASE_2_2B_RECOVERY_BACKUP_MANIFEST_MISSING'
+    }
+    $fullManifestPath = [IO.Path]::GetFullPath($ManifestPath)
+    $fullRepositoryRoot = [IO.Path]::GetFullPath($RepositoryRoot).TrimEnd('\') + '\'
+    if ($fullManifestPath.StartsWith($fullRepositoryRoot, [StringComparison]::OrdinalIgnoreCase) -or
+        ([IO.File]::GetAttributes($fullManifestPath) -band [IO.FileAttributes]::ReadOnly) -eq 0) {
+        throw 'PHASE_2_2B_RECOVERY_BACKUP_MANIFEST_LOCATION_OR_ATTRIBUTE_INVALID'
+    }
+    $manifestBytes = [IO.File]::ReadAllBytes($fullManifestPath)
+    $manifestHash = [Convert]::ToHexString(
+        [Security.Cryptography.SHA256]::HashData($manifestBytes)
+    ).ToLowerInvariant()
+    if ($ExpectedManifestSha256 -notmatch '^[0-9a-f]{64}$' -or
+        $manifestHash -cne $ExpectedManifestSha256) {
+        throw 'PHASE_2_2B_RECOVERY_BACKUP_MANIFEST_HASH_MISMATCH'
+    }
+    $backup = [Text.Encoding]::UTF8.GetString($manifestBytes) | ConvertFrom-Json
+    $expectedResourceNames = @($ResourceNames)
+    $expectedNames = @($expectedResourceNames | Sort-Object -CaseSensitive)
+    $backupNames = @($backup.Resources | ForEach-Object { [string]$_.Name } | Sort-Object -CaseSensitive)
+    $expectedIds = @(
+        $expectedResourceNames |
+            ForEach-Object { [string]$ResourceIdentities[$_].WebResourceId }
+    )
+    $expectedPublishXml = New-CandidateConsolePublishParameterXml -WebResourceIds $expectedIds
+    if ($backup.SchemaVersion -ne 1 -or
+        $backup.CapturePurpose -cne 'Read-only Phase 2.2B LIVE pre-release rollback capture' -or
+        $backup.EnvironmentName -cne $ExpectedEnvironment -or
+        $backup.AppUniqueName -cne $ExpectedApp -or
+        $backup.SolutionUniqueName -cne $ExpectedSolution -or
+        $backup.NoProductionWrites -ne $true -or
+        $backup.ResourceCount -ne 3 -or
+        @($backup.Resources).Count -ne 3 -or
+        [string]::Join('|', $backupNames) -cne [string]::Join('|', $expectedNames) -or
+        [string]$backup.ScopedPublishXmlDryRun -cne $expectedPublishXml -or
+        $backup.CapturePathIsCreateNew -ne $true -or
+        $backup.ResourceFilesMarkedReadOnly -ne $true -or
+        @($backup.RestoreProcedure | Where-Object { $_ -match 'separate owner approval' }).Count -ne 1 -or
+        @($backup.RestoreProcedure | Where-Object { $_ -match 'does not prove a LIVE restore' }).Count -ne 1) {
+        throw 'PHASE_2_2B_RECOVERY_BACKUP_MANIFEST_MISMATCH'
+    }
+    $backupDirectory = Split-Path -Parent $fullManifestPath
+    foreach ($resourceName in $expectedResourceNames) {
+        $row = @($backup.Resources | Where-Object Name -CEQ $resourceName)
+        $identity = $ResourceIdentities[$resourceName]
+        $release = $ReleaseResources[$resourceName]
+        $expectedFileName = $resourceName.Split('/')[-1]
+        if ($row.Count -ne 1 -or $null -eq $identity -or $null -eq $release -or
+            [string]$row[0].File -cne $expectedFileName -or
+            [string]$row[0].WebResourceId -ine [string]$identity.WebResourceId -or
+            [string]$row[0].WebResourceIdUnique -ine [string]$identity.WebResourceIdUnique -or
+            [string]$row[0].PublishedSha256 -cne [string]$release.previousSha256 -or
+            [string]$row[0].CurrentSha256 -cne [string]$release.previousSha256 -or
+            [string]$row[0].ServedSha256 -cne [string]$release.previousSha256 -or
+            [string]$row[0].BackupSha256 -cne [string]$release.previousSha256 -or
+            [int]$row[0].CurrentComponentState -ne 0 -or
+            [int]$row[0].PublishedComponentState -ne 0 -or
+            [int]$row[0].DraftCount -ne 0) {
+            throw "PHASE_2_2B_RECOVERY_BACKUP_RESOURCE_MAPPING_MISMATCH:$resourceName"
+        }
+        $backupPath = Join-Path $backupDirectory $expectedFileName
+        if (-not (Test-Path -LiteralPath $backupPath -PathType Leaf) -or
+            ([IO.File]::GetAttributes($backupPath) -band [IO.FileAttributes]::ReadOnly) -eq 0) {
+            throw "PHASE_2_2B_RECOVERY_BACKUP_RESOURCE_MISSING_OR_WRITABLE:$resourceName"
+        }
+        $backupContent = [IO.File]::ReadAllBytes($backupPath)
+        $backupContentHash = [Convert]::ToHexString(
+            [Security.Cryptography.SHA256]::HashData($backupContent)
+        ).ToLowerInvariant()
+        if ($backupContentHash -cne [string]$release.previousSha256 -or
+            $backupContentHash -cne [string]$row[0].BackupSha256 -or
+            $backupContent.LongLength -ne [long]$row[0].Bytes) {
+            throw "PHASE_2_2B_RECOVERY_BACKUP_BYTES_MISMATCH:$resourceName"
+        }
+    }
+    [pscustomobject]@{
+        ManifestPath = $fullManifestPath
+        ManifestSha256 = $manifestHash
+        ResourceCount = 3
+        ResourceNames = $expectedResourceNames
+        ScopeVerified = $true
+        BackupBytesVerified = $true
+        LiveRollbackTested = $false
     }
 }
 
@@ -1745,6 +1960,182 @@ try {
         "name eq '$($_.Name)'"
     }))
     $existing = Get-DataverseJson -Path "$($target.WebResourceEntitySet)?%24select=webresourceid,name&%24filter=$([Uri]::EscapeDataString($nameFilter))"
+    if ($InspectPhase22BIdentity) {
+        $runtimeRows = Get-DataverseJson -Path (
+            "$($target.WebResourceEntitySet)?%24select=webresourceid,name&" +
+            "%24filter=startswith(name,'$candidateConsolePrefix')"
+        )
+        $runtimeNames = @(
+            $runtimeRows.value |
+                Where-Object { [string]$_.name -like "$candidateConsolePrefix*" } |
+                ForEach-Object { [string]$_.name } |
+                Sort-Object -CaseSensitive
+        )
+        $availabilityResourceName = 'os_/bso/candidate-console-availability.js'
+        $expectedNames = @(
+            @($canonicalCandidateConsoleNames) + $availabilityResourceName |
+                Sort-Object -CaseSensitive
+        )
+        $inspectionErrors = [System.Collections.Generic.List[string]]::new()
+        $inspectionResources = [System.Collections.Generic.List[object]]::new()
+        $currentUniqueIds = [System.Collections.Generic.HashSet[string]]::new(
+            [StringComparer]::OrdinalIgnoreCase
+        )
+        if ([string]::Join('|', $runtimeNames) -cne [string]::Join('|', $expectedNames)) {
+            $inspectionErrors.Add('CANDIDATE_CONSOLE_RESOURCE_INVENTORY_DRIFT')
+        }
+        $availabilityRelease = Get-Content -LiteralPath (
+            Join-Path $repositoryRoot 'docs\CANDIDATE_CORE_NORMAL_CREATE_1.0.9_RELEASE_MANIFEST.json'
+        ) -Raw | ConvertFrom-Json
+        $availabilityExpectedHash = [string]$availabilityRelease.readOnlyTargetReconciliation.
+            liveConsole.resourceSha256.'candidate-console-availability.js'
+        if ($availabilityExpectedHash -notmatch '^[0-9a-f]{64}$') {
+            $inspectionErrors.Add('AUXILIARY_RESOURCE_BASELINE_PIN_INVALID')
+        }
+        $availabilityRow = @($runtimeRows.value | Where-Object name -CEQ $availabilityResourceName)
+        $availabilityResource = $null
+        if ($availabilityRow.Count -eq 1) {
+            $availabilityResource = [pscustomobject]@{
+                Name = $availabilityResourceName
+                DisplayName = 'Candidate Management Availability Script'
+                Type = 3
+                Path = Join-Path $repositoryRoot `
+                    'solutions\CandidateConsole\WebResources\os_\bso\candidate-console-availability.js'
+            }
+        } else {
+            $inspectionErrors.Add('AUXILIARY_RESOURCE_IDENTITY_MISSING_OR_AMBIGUOUS')
+        }
+        $inspectionResourceSet = @($allResources)
+        if ($null -ne $availabilityResource) {
+            $inspectionResourceSet += $availabilityResource
+        }
+        foreach ($resource in $inspectionResourceSet) {
+            $matches = @($runtimeRows.value | Where-Object name -CEQ $resource.Name)
+            if ($matches.Count -ne 1) {
+                $inspectionErrors.Add("RESOURCE_IDENTITY_MISSING_OR_AMBIGUOUS:$($resource.Name)")
+                continue
+            }
+            $resourceId = [string]$matches[0].webresourceid
+            try {
+                $state = Get-ExactWebResourceState -Resource $resource `
+                    -ResourceId $resourceId `
+                    -AllowDistinctDraftUniqueId:($resource.Name -in $resources.Name)
+                $membership = Get-DataverseJson -Path (
+                    "solutioncomponents?%24select=objectid,componenttype&" +
+                    "%24filter=_solutionid_value eq $($solutionRows.value[0].solutionid) and objectid eq $resourceId"
+                )
+                $membershipCount = @($membership.value | Where-Object {
+                    [int]$_.componenttype -eq $target.WebResourceObjectTypeCode -and
+                    [string]$_.objectid -ieq $resourceId
+                }).Count
+                $isSelected = $resource.Name -in $resources.Name
+                $isCanonicalConsoleResource = $resource.Name -in $canonicalCandidateConsoleNames
+                $pin = if ($isSelected) {
+                    @($phase22BUiRelease.resources | Where-Object name -CEQ $resource.Name)
+                } else { @() }
+                if ($isSelected -and $pin.Count -ne 1) {
+                    $inspectionErrors.Add("RELEASE_PIN_MISSING_OR_AMBIGUOUS:$($resource.Name)")
+                    continue
+                }
+                $expectedCurrentHash = if ($isSelected) {
+                    [string]$pin[0].sha256
+                } else {
+                    if ($resource.Name -ceq $availabilityResourceName) {
+                        $availabilityExpectedHash
+                    } else {
+                        [string]$acceptedPublicationHashes[$resource.Name]
+                    }
+                }
+                $expectedPublishedHash = if ($isSelected) {
+                    [string]$pin[0].previousSha256
+                } else {
+                    if ($resource.Name -ceq $availabilityResourceName) {
+                        $availabilityExpectedHash
+                    } else {
+                        [string]$acceptedPublicationHashes[$resource.Name]
+                    }
+                }
+                $currentUniqueIsUnique = $currentUniqueIds.Add(
+                    [string]$state.CurrentWebResourceIdUnique
+                )
+                $identityValid = [string]$state.WebResourceId -ieq $resourceId -and
+                    [string]$state.Name -ceq $resource.Name -and
+                    [string]$state.CurrentWebResourceIdUnique -match
+                        '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$' -and
+                    $currentUniqueIsUnique
+                $hashesMatch = [string]$state.CurrentSha256 -ceq $expectedCurrentHash -and
+                    [string]$state.PublishedSha256 -ceq $expectedPublishedHash -and
+                    [string]$state.EffectiveSha256 -ceq $expectedPublishedHash
+                if (-not $identityValid) {
+                    $inspectionErrors.Add("CURRENT_IDENTITY_CONFLICT:$($resource.Name)")
+                }
+                if (($isSelected -or $isCanonicalConsoleResource) -and $membershipCount -ne 1) {
+                    $inspectionErrors.Add("SOLUTION_MEMBERSHIP_MISMATCH:$($resource.Name)")
+                }
+                if (-not $hashesMatch) {
+                    $inspectionErrors.Add("LAYER_HASH_MISMATCH:$($resource.Name)")
+                }
+                $inspectionResources.Add([ordered]@{
+                    Name = $resource.Name
+                    InApprovedThreeResourceReleaseScope = $isSelected
+                    WebResourceId = $state.WebResourceId
+                    CurrentWebResourceIdUnique = $state.CurrentWebResourceIdUnique
+                    PublishedWebResourceIdUnique = $state.PublishedWebResourceIdUnique
+                    DistinctDraftUniqueId = [string]$state.CurrentWebResourceIdUnique -ine
+                        [string]$state.PublishedWebResourceIdUnique
+                    StableNameAndIdVerified = $identityValid
+                    SolutionComponentMembershipCount = $membershipCount
+                    CurrentComponentState = $state.CurrentComponentState
+                    PublishedComponentState = $state.PublishedComponentState
+                    CurrentVersionNumber = $state.CurrentVersionNumber
+                    PublishedVersionNumber = $state.PublishedVersionNumber
+                    CurrentModifiedOn = $state.CurrentModifiedOn
+                    PublishedModifiedOn = $state.PublishedModifiedOn
+                    CurrentETag = $state.CurrentETag
+                    PublishedETag = $state.PublishedETag
+                    ServedETag = $state.ServedETag
+                    CurrentSha256 = $state.CurrentSha256
+                    PublishedSha256 = $state.PublishedSha256
+                    ServedSha256 = $state.EffectiveSha256
+                    ExpectedCurrentSha256 = $expectedCurrentHash
+                    ExpectedPublishedAndServedSha256 = $expectedPublishedHash
+                    HashesVerified = $hashesMatch
+                })
+            } catch {
+                $inspectionErrors.Add("RESOURCE_READ_FAILED:$($resource.Name):$($_.Exception.GetType().Name)")
+            }
+        }
+        $identityInspection = [ordered]@{
+            Result = if ($inspectionErrors.Count -eq 0) {
+                'CANDIDATE_CONSOLE_PHASE_2_2B_IDENTITY_INSPECTION_RECONCILED'
+            } else {
+                'CANDIDATE_CONSOLE_PHASE_2_2B_IDENTITY_INSPECTION_BLOCKED'
+            }
+            CapturedAtUtc = [DateTime]::UtcNow.ToString('o')
+            EnvironmentName = $target.EnvironmentName
+            OrganizationUrl = $target.OrganizationUrl
+            AppUniqueName = $target.AppUniqueName
+            SolutionUniqueName = $target.SolutionUniqueName
+            SolutionId = [string]$solutionRows.value[0].solutionid
+            RuntimeResourceNames = $runtimeNames
+            ExactRuntimeResourceInventory = [string]::Join('|', $runtimeNames) -ceq
+                [string]::Join('|', $expectedNames)
+            Resources = @($inspectionResources)
+            Errors = @($inspectionErrors | Select-Object -Unique)
+            RequestCounts = $script:Counts
+            Writes = 0
+        }
+        if (-not (Test-Path -LiteralPath (Split-Path -Parent $EvidencePath) -PathType Container)) {
+            throw 'Identity inspection evidence parent directory must already exist.'
+        }
+        [IO.File]::WriteAllText(
+            $EvidencePath,
+            (ConvertTo-Json -InputObject $identityInspection -Depth 10),
+            [Text.UTF8Encoding]::new($false)
+        )
+        $identityInspection | ConvertTo-Json -Depth 10
+        return
+    }
     if ($DevelopmentSourceAhead) {
         foreach ($unchangedName in $developmentSourceAheadUnchangedNames) {
             $unchangedResource = @($allResources | Where-Object Name -CEQ $unchangedName)
@@ -2243,6 +2634,383 @@ try {
             WebResourceId = $null
         })
         Save-Journal
+
+        if ($ResumePhase22BPublishOnly) {
+            if ($script:Counts.PATCH -ne 0 -or $script:Counts.POST -ne 0 -or
+                $phase22BUiRelease.status -cne 'READY_FOR_DEPLOYMENT' -or
+                -not $ExclusivePublishingWindowConfirmed) {
+                Stop-PublishOnlyPreflight 'PHASE_2_2B_PUBLISH_ONLY_GATE_FAILED'
+            }
+            $recoveryBackup = Test-Phase22BRecoveryBackup `
+                -ManifestPath $RecoveryBackupManifestPath `
+                -ExpectedEnvironment $target.EnvironmentName `
+                -ExpectedApp $target.AppUniqueName `
+                -ExpectedSolution $target.SolutionUniqueName `
+                -ExpectedManifestSha256 ([string]$phase22BUiRelease.rollback.backupManifestSha256) `
+                -ResourceIdentities $target.WebResourceIdentities `
+                -ReleaseResources $phase22BResourceMap `
+                -ResourceNames @($phase22BUiRelease.resources | ForEach-Object name) `
+                -RepositoryRoot $repositoryRoot
+            $script:Journal.RecoveryBackup = $recoveryBackup
+            $publishResourceIds = [System.Collections.Generic.List[string]]::new()
+            $prePublishStates = [ordered]@{}
+            foreach ($resource in $resources) {
+                $entry = @($script:Journal.Dispatches | Where-Object Name -CEQ $resource.Name)
+                $matches = @($existing.value | Where-Object name -CEQ $resource.Name)
+                $identity = $target.WebResourceIdentities[$resource.Name]
+                if ($entry.Count -ne 1 -or $matches.Count -ne 1 -or
+                    $null -eq $identity -or
+                    [string]$matches[0].webresourceid -ine [string]$identity.WebResourceId) {
+                    Stop-PublishOnlyPreflight 'PHASE_2_2B_PUBLISH_ONLY_RESOURCE_IDENTITY_MISMATCH'
+                }
+                $resourceId = [string]$matches[0].webresourceid
+                $membership = Get-DataverseJson -Path (
+                    "solutioncomponents?%24select=objectid,componenttype&" +
+                    "%24filter=_solutionid_value eq $($solutionRows.value[0].solutionid) and objectid eq $resourceId"
+                )
+                if (@($membership.value | Where-Object {
+                    [int]$_.componenttype -eq $target.WebResourceObjectTypeCode -and
+                    [string]$_.objectid -ieq $resourceId
+                }).Count -ne 1) {
+                    Stop-PublishOnlyPreflight 'PHASE_2_2B_PUBLISH_ONLY_SOLUTION_MEMBERSHIP_MISMATCH'
+                }
+                $state = Get-ExactWebResourceState -Resource $resource `
+                    -ResourceId $resourceId -AllowDistinctDraftUniqueId
+                $expectedCurrentHash = [string]$expectedCandidateConsoleHashes[$resource.Name]
+                $expectedPublishedHash = [string]$phase22BResourceMap[$resource.Name].previousSha256
+                $draftCheck = Test-Phase22BPublishableDraft -State $state `
+                    -ExpectedCurrentSha256 $expectedCurrentHash `
+                    -ExpectedPublishedSha256 $expectedPublishedHash
+                if (-not $draftCheck.IsPublishable) {
+                    Stop-PublishOnlyPreflight (
+                        'PHASE_2_2B_PUBLISH_ONLY_DRAFT_GATE_FAILED:' + $resource.Name + ':' +
+                        [string]::Join(',', $draftCheck.Failures)
+                    )
+                }
+                $entry[0].State = 'PREPUBLISH_DRAFT_GET_RECONCILED'
+                $entry[0].WebResourceId = $resourceId
+                $publishResourceIds.Add($resourceId)
+                $prePublishStates[$resource.Name] = [ordered]@{
+                    WebResourceId = $state.WebResourceId
+                    CurrentWebResourceIdUnique = $state.CurrentWebResourceIdUnique
+                    PublishedWebResourceIdUnique = $state.PublishedWebResourceIdUnique
+                    CurrentVersionNumber = $state.CurrentVersionNumber
+                    PublishedVersionNumber = $state.PublishedVersionNumber
+                    CurrentETag = $state.CurrentETag
+                    PublishedETag = $state.PublishedETag
+                    CurrentSha256 = $state.CurrentSha256
+                    PublishedSha256 = $state.PublishedSha256
+                    ServedSha256 = $state.EffectiveSha256
+                }
+            }
+            if ($resources.Count -ne 3 -or
+                @($publishResourceIds | Select-Object -Unique).Count -ne 3 -or
+                [string]::Join('|', @($publishResourceIds)) -cne
+                    [string]::Join('|', @(
+                        $resources |
+                            ForEach-Object {
+                                [string]$target.WebResourceIdentities[$_.Name].WebResourceId
+                            }
+                    ))) {
+                Stop-PublishOnlyPreflight 'PHASE_2_2B_PUBLISH_ONLY_SCOPE_MISMATCH'
+            }
+
+            $availabilityName = 'os_/bso/candidate-console-availability.js'
+            $runtimeRows = Get-DataverseJson -Path (
+                "$($target.WebResourceEntitySet)?%24select=webresourceid,name&" +
+                "%24filter=startswith(name,'$candidateConsolePrefix')"
+            )
+            $runtimeNames = @(
+                $runtimeRows.value |
+                    Where-Object { [string]$_.name -like "$candidateConsolePrefix*" } |
+                    ForEach-Object { [string]$_.name } |
+                    Sort-Object -CaseSensitive
+            )
+            $expectedRuntimeNames = @(
+                @($canonicalCandidateConsoleNames) + $availabilityName |
+                    Sort-Object -CaseSensitive
+            )
+            if ([string]::Join('|', $runtimeNames) -cne
+                [string]::Join('|', $expectedRuntimeNames)) {
+                Stop-PublishOnlyPreflight 'PHASE_2_2B_PUBLISH_ONLY_RESOURCE_INVENTORY_DRIFT'
+            }
+            $availabilityManifest = Get-Content -LiteralPath (
+                Join-Path $repositoryRoot 'docs\CANDIDATE_CORE_NORMAL_CREATE_1.0.9_RELEASE_MANIFEST.json'
+            ) -Raw | ConvertFrom-Json
+            $availabilityExpectedHash = [string]$availabilityManifest.
+                readOnlyTargetReconciliation.liveConsole.resourceSha256[$availabilityName.Split('/')[-1]]
+            if ($availabilityExpectedHash -notmatch '^[0-9a-f]{64}$') {
+                Stop-PublishOnlyPreflight 'PHASE_2_2B_PUBLISH_ONLY_AUXILIARY_PIN_INVALID'
+            }
+            $unchangedResources = @(
+                $allResources | Where-Object { $_.Name -notin $resources.Name }
+            )
+            $availabilityRow = @($runtimeRows.value | Where-Object name -CEQ $availabilityName)
+            if ($availabilityRow.Count -ne 1) {
+                Stop-PublishOnlyPreflight 'PHASE_2_2B_PUBLISH_ONLY_AUXILIARY_RESOURCE_MISSING'
+            }
+            $unchangedResources += [pscustomobject]@{
+                Name = $availabilityName
+                DisplayName = 'Candidate Management Availability Script'
+                Type = 3
+                Path = Join-Path $repositoryRoot `
+                    'solutions\CandidateConsole\WebResources\os_\bso\candidate-console-availability.js'
+            }
+            foreach ($unchangedResource in $unchangedResources) {
+                $runtimeMatch = @($runtimeRows.value | Where-Object name -CEQ $unchangedResource.Name)
+                if ($runtimeMatch.Count -ne 1) {
+                    Stop-PublishOnlyPreflight (
+                        'PHASE_2_2B_PUBLISH_ONLY_UNCHANGED_RESOURCE_IDENTITY_MISMATCH:' +
+                        $unchangedResource.Name
+                    )
+                }
+                $unchangedId = [string]$runtimeMatch[0].webresourceid
+                $unchangedState = Get-ExactWebResourceState -Resource $unchangedResource `
+                    -ResourceId $unchangedId
+                $expectedUnchangedHash = if ($unchangedResource.Name -ceq $availabilityName) {
+                    $availabilityExpectedHash
+                } else {
+                    [string]$acceptedPublicationHashes[$unchangedResource.Name]
+                }
+                if ($unchangedState.CurrentSha256 -cne $expectedUnchangedHash -or
+                    $unchangedState.PublishedSha256 -cne $expectedUnchangedHash -or
+                    $unchangedState.EffectiveSha256 -cne $expectedUnchangedHash -or
+                    [string]$unchangedState.CurrentWebResourceIdUnique -cne
+                        [string]$unchangedState.PublishedWebResourceIdUnique -or
+                    [int]$unchangedState.CurrentComponentState -ne 0 -or
+                    [int]$unchangedState.PublishedComponentState -ne 0 -or
+                    $unchangedState.CurrentVersionNumber -cne $unchangedState.PublishedVersionNumber) {
+                    Stop-PublishOnlyPreflight (
+                        'PHASE_2_2B_PUBLISH_ONLY_UNCHANGED_RESOURCE_DRIFT:' +
+                        $unchangedResource.Name
+                    )
+                }
+                $unchangedMembership = Get-DataverseJson -Path (
+                    "solutioncomponents?%24select=objectid,componenttype&" +
+                    "%24filter=_solutionid_value eq $($solutionRows.value[0].solutionid) and objectid eq $unchangedId"
+                )
+                if (@($unchangedMembership.value | Where-Object {
+                    [int]$_.componenttype -eq $target.WebResourceObjectTypeCode -and
+                    [string]$_.objectid -ieq $unchangedId
+                }).Count -ne 1) {
+                    Stop-PublishOnlyPreflight (
+                        'PHASE_2_2B_PUBLISH_ONLY_UNCHANGED_RESOURCE_MEMBERSHIP_MISMATCH:' +
+                        $unchangedResource.Name
+                    )
+                }
+            }
+
+            $membershipHashBefore = Get-SolutionMembershipFingerprint -Components $memberships.value
+            $siteMapHashBefore = [Convert]::ToHexString(
+                [Security.Cryptography.SHA256]::HashData(
+                    [Text.UTF8Encoding]::new($false).GetBytes([string]$siteMap.sitemapxml)
+                )
+            ).ToLowerInvariant()
+            $script:Journal.PrePublishHashes = [ordered]@{}
+            foreach ($resource in $resources) {
+                $expectedHash = [string]$expectedCandidateConsoleHashes[$resource.Name]
+                $script:Journal.PrePublishHashes[$resource.Name] = $expectedHash
+            }
+            $script:Journal.ResourceIds = @($publishResourceIds)
+            $script:Journal.ResourcesRequiringPublication = @($resources | ForEach-Object Name)
+            $script:Journal.CurrentStateBeforePublish = $prePublishStates
+            $script:Journal.SolutionMembershipFingerprintBefore = $membershipHashBefore
+            $script:Journal.SiteMapSha256Before = $siteMapHashBefore
+            $script:Journal.PublishXmlScope = 'Exactly the three approved Phase 2.2B Candidate Console WebResources'
+            $script:Journal.PatchCountBeforePublish = $script:Counts.PATCH
+            Save-Journal
+
+            foreach ($resource in $resources) {
+                $state = Get-ExactWebResourceState -Resource $resource `
+                    -ResourceId ([string]$prePublishStates[$resource.Name].WebResourceId) `
+                    -AllowDistinctDraftUniqueId
+                $previous = $prePublishStates[$resource.Name]
+                if ($state.CurrentSha256 -cne [string]$previous.CurrentSha256 -or
+                    $state.PublishedSha256 -cne [string]$previous.PublishedSha256 -or
+                    $state.EffectiveSha256 -cne [string]$previous.ServedSha256 -or
+                    $state.CurrentETag -cne [string]$previous.CurrentETag -or
+                    $state.PublishedETag -cne [string]$previous.PublishedETag -or
+                    $state.CurrentWebResourceIdUnique -cne
+                        [string]$previous.CurrentWebResourceIdUnique -or
+                    $state.PublishedWebResourceIdUnique -cne
+                        [string]$previous.PublishedWebResourceIdUnique) {
+                    Stop-PublishOnlyPreflight (
+                        'PHASE_2_2B_PUBLISH_ONLY_CONCURRENT_CHANGE:' + $resource.Name
+                    )
+                }
+            }
+            $finalWindowCheck = Get-Phase22BWindowCheck `
+                -Window $phase22BWindowEvidence `
+                -PublishingWindow ([string]$phase22BUiRelease.exclusivePublishingWindow)
+            $script:Journal.ExclusiveWindowChecks = @(
+                [ordered]@{
+                    Stage = 'IMMEDIATE_PRE_PUBLISH'
+                    CheckedAtUtc = $finalWindowCheck.CheckedAtUtc
+                    CoordinationObservedAtUtc = $finalWindowCheck.CoordinationObservedAtUtc
+                }
+            )
+            $parameterXml = New-CandidateConsolePublishParameterXml `
+                -WebResourceIds @($publishResourceIds)
+            $expectedParameterXml = "<importexportxml><webresources>$(
+                ($publishResourceIds | ForEach-Object { "<webresource>$_</webresource>" }) -join ''
+            )</webresources></importexportxml>"
+            if ($parameterXml -cne $expectedParameterXml -or
+                $script:Counts.PATCH -ne 0 -or $script:Counts.POST -ne 0) {
+                Stop-PublishOnlyPreflight 'PHASE_2_2B_PUBLISH_ONLY_PAYLOAD_OR_WRITE_COUNT_MISMATCH'
+            }
+            $publishEntry = @($script:Journal.Dispatches | Where-Object Name -CEQ $publishLabel)[0]
+            $publishEntry.State = 'DISPATCH_RESERVED'
+            $script:Journal.ParameterXml = $parameterXml
+            $script:Journal.PublishXml = 'DISPATCH_RESERVED'
+            Save-Journal
+
+            $publishStatus = $null
+            try {
+                $publish = Invoke-DataverseRequest -Method POST -Path 'PublishXml' `
+                    -Body ([ordered]@{ ParameterXml = $parameterXml })
+                $publishStatus = [int]$publish.StatusCode
+                $publishEntry.HttpStatus = $publishStatus
+                $script:Journal.PublishXml = "RESPONSE_RECEIVED:$publishStatus"
+                Save-Journal
+            } catch {
+                $publishEntry.State = 'OUTCOME_AMBIGUOUS'
+                $script:Journal.PublishXml = 'OUTCOME_AMBIGUOUS'
+                Save-Journal
+            }
+
+            $postPublishState = [ordered]@{}
+            $reconciled = $true
+            foreach ($resource in $resources) {
+                try {
+                    $state = Get-ExactWebResourceState -Resource $resource `
+                        -ResourceId ([string]$prePublishStates[$resource.Name].WebResourceId) `
+                        -AllowDistinctDraftUniqueId -AllowPublishedUniqueIdChange
+                    $expectedHash = [string]$expectedCandidateConsoleHashes[$resource.Name]
+                    $publishedStateIsValid = $state.CurrentSha256 -ceq $expectedHash -and
+                        $state.PublishedSha256 -ceq $expectedHash -and
+                        $state.EffectiveSha256 -ceq $expectedHash -and
+                        [int]$state.CurrentComponentState -eq 0 -and
+                        [int]$state.PublishedComponentState -eq 0 -and
+                        $state.CurrentVersionNumber -ceq $state.PublishedVersionNumber
+                    if (-not $publishedStateIsValid) { $reconciled = $false }
+                    $postPublishState[$resource.Name] = [ordered]@{
+                        WebResourceId = $state.WebResourceId
+                        CurrentWebResourceIdUnique = $state.CurrentWebResourceIdUnique
+                        PublishedWebResourceIdUnique = $state.PublishedWebResourceIdUnique
+                        CurrentVersionNumber = $state.CurrentVersionNumber
+                        PublishedVersionNumber = $state.PublishedVersionNumber
+                        CurrentETag = $state.CurrentETag
+                        PublishedETag = $state.PublishedETag
+                        CurrentSha256 = $state.CurrentSha256
+                        PublishedSha256 = $state.PublishedSha256
+                        ServedSha256 = $state.EffectiveSha256
+                        PublishedStateVerified = $publishedStateIsValid
+                    }
+                } catch {
+                    $reconciled = $false
+                    $postPublishState[$resource.Name] = [ordered]@{
+                        Readback = 'GET_FAILED'
+                        ErrorType = $_.Exception.GetType().Name
+                    }
+                }
+            }
+            $runtimeAfter = Get-DataverseJson -Path (
+                "$($target.WebResourceEntitySet)?%24select=webresourceid,name&" +
+                "%24filter=startswith(name,'$candidateConsolePrefix')"
+            )
+            $runtimeAfterNames = @(
+                $runtimeAfter.value |
+                    Where-Object { [string]$_.name -like "$candidateConsolePrefix*" } |
+                    ForEach-Object { [string]$_.name } |
+                    Sort-Object -CaseSensitive
+            )
+            foreach ($unchangedResource in $unchangedResources) {
+                try {
+                    $runtimeMatch = @(
+                        $runtimeAfter.value |
+                            Where-Object name -CEQ $unchangedResource.Name
+                    )
+                    if ($runtimeMatch.Count -ne 1) {
+                        $reconciled = $false
+                        continue
+                    }
+                    $unchangedState = Get-ExactWebResourceState -Resource $unchangedResource `
+                        -ResourceId ([string]$runtimeMatch[0].webresourceid)
+                    $expectedUnchangedHash = if ($unchangedResource.Name -ceq $availabilityName) {
+                        $availabilityExpectedHash
+                    } else {
+                        [string]$acceptedPublicationHashes[$unchangedResource.Name]
+                    }
+                    if ($unchangedState.CurrentSha256 -cne $expectedUnchangedHash -or
+                        $unchangedState.PublishedSha256 -cne $expectedUnchangedHash -or
+                        $unchangedState.EffectiveSha256 -cne $expectedUnchangedHash -or
+                        [string]$unchangedState.CurrentWebResourceIdUnique -cne
+                            [string]$unchangedState.PublishedWebResourceIdUnique -or
+                        [int]$unchangedState.CurrentComponentState -ne 0 -or
+                        [int]$unchangedState.PublishedComponentState -ne 0 -or
+                        $unchangedState.CurrentVersionNumber -cne
+                            $unchangedState.PublishedVersionNumber) {
+                        $reconciled = $false
+                    }
+                } catch {
+                    $reconciled = $false
+                }
+            }
+            $membershipAfter = Get-DataverseJson -Path (
+                "solutioncomponents?%24select=objectid,componenttype&" +
+                "%24filter=_solutionid_value eq $($solutionRows.value[0].solutionid)"
+            )
+            $membershipHashAfter = Get-SolutionMembershipFingerprint -Components $membershipAfter.value
+            $siteMapAfter = Get-DataverseJson -Path (
+                "sitemaps($($target.SiteMapId))?%24select=sitemapid,sitemapnameunique,isappaware,componentstate,sitemapxml"
+            )
+            $siteMapHashAfter = [Convert]::ToHexString(
+                [Security.Cryptography.SHA256]::HashData(
+                    [Text.UTF8Encoding]::new($false).GetBytes([string]$siteMapAfter.sitemapxml)
+                )
+            ).ToLowerInvariant()
+            if ([string]::Join('|', $runtimeAfterNames) -cne
+                    [string]::Join('|', $expectedRuntimeNames) -or
+                $membershipHashAfter -cne $membershipHashBefore -or
+                $siteMapHashAfter -cne $siteMapHashBefore -or
+                $script:Counts.PATCH -ne 0 -or $script:Counts.POST -ne 1) {
+                $reconciled = $false
+            }
+            if (-not $reconciled) {
+                $script:Journal.Result = 'PHASE_2_2B_PUBLISH_ONLY_OUTCOME_UNRECONCILED'
+                $script:Journal.PublishXml = 'RECONCILIATION_FAILED'
+                $script:Journal.PostPublishState = $postPublishState
+                $script:Journal.RequestCounts = $script:Counts
+                Save-Journal
+                throw 'PHASE_2_2B_PUBLISH_ONLY_OUTCOME_UNRECONCILED'
+            }
+            $script:Journal.Result = 'PHASE_2_2B_PUBLISH_ONLY_RECONCILED'
+            $script:Journal.PostPublishState = $postPublishState
+            $script:Journal.SolutionMembershipFingerprintAfter = $membershipHashAfter
+            $script:Journal.PublishXml = if ($null -eq $publishStatus) {
+                'AMBIGUOUS_RESPONSE_GET_RECONCILED'
+            } else {
+                "GET_RECONCILED:$publishStatus"
+            }
+            $publishEntry.State = 'GET_RECONCILED'
+            $script:Journal.RequestCounts = $script:Counts
+            Save-Journal
+            [ordered]@{
+                Result = [string]$script:Journal.Result
+                Environment = $target.EnvironmentName
+                AppUniqueName = $target.AppUniqueName
+                SolutionUniqueName = $target.SolutionUniqueName
+                ResourceIds = @($publishResourceIds)
+                ResourcePatchCount = $script:Counts.PATCH
+                PublishXmlCount = $script:Counts.POST
+                PublishXmlResponse = $publishStatus
+                PublishXmlScope = $script:Journal.PublishXmlScope
+                PostPublishState = $postPublishState
+                AutomaticRetries = 0
+                EvidencePath = $EvidencePath
+            } | ConvertTo-Json -Depth 10
+            return
+        }
 
         if ($PublishOnly) {
             if ($script:Counts.PATCH -ne 0 -or $script:Counts.POST -ne 0) {

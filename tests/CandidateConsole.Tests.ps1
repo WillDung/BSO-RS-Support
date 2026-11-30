@@ -377,13 +377,39 @@ $publishXmlHelperAst = $deploymentAst.Find({
     $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
         $node.Name -eq 'New-CandidateConsolePublishParameterXml'
 }, $true)
+$phase22BDraftHelperAst = $deploymentAst.Find({
+    param($node)
+    $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+        $node.Name -eq 'Test-Phase22BPublishableDraft'
+}, $true)
+$phase22BWindowHelperAst = $deploymentAst.Find({
+    param($node)
+    $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+        $node.Name -eq 'Get-Phase22BWindowCheck'
+}, $true)
+$phase22BIdentityHelperAst = $deploymentAst.Find({
+    param($node)
+    $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+        $node.Name -eq 'Test-Phase22BStableResourceIdentity'
+}, $true)
+$phase22BBackupHelperAst = $deploymentAst.Find({
+    param($node)
+    $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+        $node.Name -eq 'Test-Phase22BRecoveryBackup'
+}, $true)
 if ($null -eq $layerHelperAst -or $null -eq $definitionHelperAst -or
-    $null -eq $publishXmlHelperAst) {
+    $null -eq $publishXmlHelperAst -or $null -eq $phase22BDraftHelperAst -or
+    $null -eq $phase22BWindowHelperAst -or $null -eq $phase22BIdentityHelperAst -or
+    $null -eq $phase22BBackupHelperAst) {
     throw 'Candidate Console publication helpers are missing.'
 }
 . ([scriptblock]::Create($layerHelperAst.Extent.Text))
 . ([scriptblock]::Create($definitionHelperAst.Extent.Text))
 . ([scriptblock]::Create($publishXmlHelperAst.Extent.Text))
+. ([scriptblock]::Create($phase22BDraftHelperAst.Extent.Text))
+. ([scriptblock]::Create($phase22BWindowHelperAst.Extent.Text))
+. ([scriptblock]::Create($phase22BIdentityHelperAst.Extent.Text))
+. ([scriptblock]::Create($phase22BBackupHelperAst.Extent.Text))
 $approvedHash = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
 $otherHash = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
 $matchingLayers = Test-WebResourceLayerEquivalence `
@@ -423,6 +449,261 @@ Assert-Test ($currentPublishedOnly.IsReconciled -and
     $deployment.Contains('CurrentComponentState = $current.Row.componentstate') -and
     -not $layerHelperAst.Extent.Text.Contains('componentstate')) `
     'Do not treat RetrieveUnpublished existence or componentstate alone as a publication failure'
+$publishableDraftState = [pscustomobject]@{
+    CurrentSha256 = $approvedHash
+    PublishedSha256 = $otherHash
+    EffectiveSha256 = $otherHash
+    CurrentComponentState = 1
+    PublishedComponentState = 0
+    CurrentVersionNumber = '15826422'
+    PublishedVersionNumber = '15826421'
+    CurrentETag = 'W/"15826422"'
+    PublishedETag = 'W/"15826421"'
+}
+$validDraftCheck = Test-Phase22BPublishableDraft -State $publishableDraftState `
+    -ExpectedCurrentSha256 $approvedHash -ExpectedPublishedSha256 $otherHash
+$badDraftCheck = Test-Phase22BPublishableDraft -State $publishableDraftState `
+    -ExpectedCurrentSha256 $otherHash -ExpectedPublishedSha256 $approvedHash
+Assert-Test ($validDraftCheck.IsPublishable -and
+    -not $badDraftCheck.IsPublishable -and
+    $badDraftCheck.Failures -contains 'CURRENT_SOURCE_HASH_MISMATCH' -and
+    $badDraftCheck.Failures -contains 'PUBLISHED_OR_SERVED_BASELINE_HASH_MISMATCH' -and
+    $phase22BDraftHelperAst.Extent.Text.Contains('CurrentETag') -and
+    $phase22BDraftHelperAst.Extent.Text.Contains('DRAFT_VERSION_IS_NOT_SINGLE_UNPUBLISHED_SUCCESSOR')) `
+    'Allow only the pinned unpublished successor draft with matching ETags and unchanged served baseline'
+$expectedStableResource = [pscustomobject]@{
+    Name = 'os_/bso/candidate-console.html'
+    DisplayName = 'Candidate Management Console'
+    Type = 1
+}
+$validStableRow = [pscustomobject]@{
+    webresourceid = 'd83e5079-ced1-f111-a05a-7c1e52376817'
+    name = $expectedStableResource.Name
+    displayname = $expectedStableResource.DisplayName
+    webresourcetype = $expectedStableResource.Type
+}
+$wrongStableIdRow = $validStableRow.PSObject.Copy()
+$wrongStableIdRow.webresourceid = 'aaaaaaaa-ced1-f111-a05a-7c1e52376817'
+$wrongStableNameRow = $validStableRow.PSObject.Copy()
+$wrongStableNameRow.name = 'os_/bso/other-resource.html'
+$wrongStableTypeRow = $validStableRow.PSObject.Copy()
+$wrongStableTypeRow.webresourcetype = 3
+Assert-Test ((Test-Phase22BStableResourceIdentity -Row $validStableRow `
+        -Resource $expectedStableResource -ResourceId $validStableRow.webresourceid) -and
+    -not (Test-Phase22BStableResourceIdentity -Row $wrongStableIdRow `
+        -Resource $expectedStableResource -ResourceId $validStableRow.webresourceid) -and
+    -not (Test-Phase22BStableResourceIdentity -Row $wrongStableNameRow `
+        -Resource $expectedStableResource -ResourceId $validStableRow.webresourceid) -and
+    -not (Test-Phase22BStableResourceIdentity -Row $wrongStableTypeRow `
+        -Resource $expectedStableResource -ResourceId $validStableRow.webresourceid) -and
+    $deployment.Contains('Test-Phase22BStableResourceIdentity -Row $row')) `
+    'Keep stable WebResource ID, exact name, display name, and type mandatory when allowing layer IDs to differ'
+$backupTestDirectory = Join-Path $env:TEMP "bso-rs-phase22b-backup-test-$PID"
+if (Test-Path -LiteralPath $backupTestDirectory) {
+    throw 'Phase 2.2B backup test directory unexpectedly exists.'
+}
+[void][IO.Directory]::CreateDirectory($backupTestDirectory)
+try {
+    $backupTestIds = [ordered]@{
+        'os_/bso/candidate-console.html' = 'd83e5079-ced1-f111-a05a-7c1e52376817'
+        'os_/bso/candidate-console.css' = 'dbf3efa7-ced1-f111-a05a-002248a1ba20'
+        'os_/bso/candidate-console.js' = '564803aa-ced1-f111-a05c-70a8a581cbfa'
+    }
+    $backupTestUniqueIds = [ordered]@{
+        'os_/bso/candidate-console.html' = '3647598d-c53f-4e98-88d1-2f2bfbfb14cf'
+        'os_/bso/candidate-console.css' = 'dd5427b1-ffec-4429-9242-41eccabd5431'
+        'os_/bso/candidate-console.js' = 'fc5d887b-f80c-4d1e-99bb-559e2b213b70'
+    }
+    $backupTestPreviousHashes = [ordered]@{
+        'os_/bso/candidate-console.html' = '674a070297198672eaad5e36d6e304fe81459f7a635cff923529fd852124d658'
+        'os_/bso/candidate-console.css' = '9878bdb7fa25c172b80557534827a68edbd28c169f9f75ea543abef6d3ece629'
+        'os_/bso/candidate-console.js' = '10dbff924e529cfa526f2e8992c88a21c41f279231849a4e2f8a5716d2d9fb7f'
+    }
+    $backupTestIdsByName = @{}
+    $backupTestReleaseByName = @{}
+    foreach ($resourceName in $backupTestIds.Keys) {
+        $backupTestIdsByName[$resourceName] = @{
+            WebResourceId = $backupTestIds[$resourceName]
+            WebResourceIdUnique = $backupTestUniqueIds[$resourceName]
+        }
+        $backupTestReleaseByName[$resourceName] = @{
+            previousSha256 = $backupTestPreviousHashes[$resourceName]
+        }
+    }
+    $backupTestRows = [System.Collections.Generic.List[object]]::new()
+    $backupTestResourceNames = @(
+        'os_/bso/candidate-console.html',
+        'os_/bso/candidate-console.css',
+        'os_/bso/candidate-console.js'
+    )
+    foreach ($resourceName in $backupTestResourceNames) {
+        $fileName = $resourceName.Split('/')[-1]
+        $content = [Text.Encoding]::UTF8.GetBytes("synthetic backup for $fileName")
+        $contentPath = Join-Path $backupTestDirectory $fileName
+        [IO.File]::WriteAllBytes($contentPath, $content)
+        $contentHash = [Convert]::ToHexString(
+            [Security.Cryptography.SHA256]::HashData($content)
+        ).ToLowerInvariant()
+        $backupTestPreviousHashes[$resourceName] = $contentHash
+        $backupTestReleaseByName[$resourceName].previousSha256 = $contentHash
+        $backupTestRows.Add([ordered]@{
+            Name = $resourceName
+            File = $fileName
+            WebResourceId = $backupTestIds[$resourceName]
+            WebResourceIdUnique = $backupTestUniqueIds[$resourceName]
+            PublishedVersionNumber = '15826421'
+            CurrentSha256 = $contentHash
+            PublishedSha256 = $contentHash
+            ServedSha256 = $contentHash
+            BackupSha256 = $contentHash
+            Bytes = $content.LongLength
+            CurrentComponentState = 0
+            PublishedComponentState = 0
+            DraftCount = 0
+        })
+    }
+    $backupTestPublishXml = New-CandidateConsolePublishParameterXml -WebResourceIds @(
+        $backupTestIds['os_/bso/candidate-console.html'],
+        $backupTestIds['os_/bso/candidate-console.css'],
+        $backupTestIds['os_/bso/candidate-console.js']
+    )
+    $backupTestManifest = [ordered]@{
+        SchemaVersion = 1
+        CapturePurpose = 'Read-only Phase 2.2B LIVE pre-release rollback capture'
+        EnvironmentName = 'VN LMV IT'
+        SolutionUniqueName = 'os_sr_bso_rs_support'
+        AppUniqueName = 'srapp'
+        NoProductionWrites = $true
+        ResourceCount = 3
+        Resources = @($backupTestRows)
+        ScopedPublishXmlDryRun = $backupTestPublishXml
+        RestoreProcedure = @(
+            'Requires separate owner approval and fresh read of each resource by original ID and individual ETag.',
+            'This capture/dry-run does not prove a LIVE restore; no rollback write was performed.'
+        )
+        CapturePathIsCreateNew = $true
+        ResourceFilesMarkedReadOnly = $true
+    }
+    foreach ($resourceName in $backupTestResourceNames) {
+        $row = @($backupTestRows | Where-Object Name -CEQ $resourceName)[0]
+        $contentPath = Join-Path $backupTestDirectory $row.File
+        $fileAttributes = [IO.File]::GetAttributes($contentPath)
+        [IO.File]::SetAttributes(
+            $contentPath,
+            $fileAttributes -bor [IO.FileAttributes]::ReadOnly
+        )
+    }
+    $backupTestManifestPath = Join-Path $backupTestDirectory 'backup-manifest.json'
+    [IO.File]::WriteAllText(
+        $backupTestManifestPath,
+        (ConvertTo-Json -InputObject $backupTestManifest -Depth 8),
+        [Text.UTF8Encoding]::new($false)
+    )
+    $manifestAttributes = [IO.File]::GetAttributes($backupTestManifestPath)
+    [IO.File]::SetAttributes(
+        $backupTestManifestPath,
+        $manifestAttributes -bor [IO.FileAttributes]::ReadOnly
+    )
+    $backupTestManifestHash = (Get-FileHash -LiteralPath $backupTestManifestPath -Algorithm SHA256).
+        Hash.ToLowerInvariant()
+    $backupTestResult = Test-Phase22BRecoveryBackup `
+        -ManifestPath $backupTestManifestPath `
+        -ExpectedEnvironment 'VN LMV IT' `
+        -ExpectedApp 'srapp' `
+        -ExpectedSolution 'os_sr_bso_rs_support' `
+        -ExpectedManifestSha256 $backupTestManifestHash `
+        -ResourceIdentities $backupTestIdsByName `
+        -ReleaseResources $backupTestReleaseByName `
+        -ResourceNames $backupTestResourceNames `
+        -RepositoryRoot $root
+    $backupManifestHashMismatchRejected = $false
+    try {
+        $null = Test-Phase22BRecoveryBackup `
+            -ManifestPath $backupTestManifestPath `
+            -ExpectedEnvironment 'VN LMV IT' `
+            -ExpectedApp 'srapp' `
+            -ExpectedSolution 'os_sr_bso_rs_support' `
+            -ExpectedManifestSha256 ('0' * 64) `
+            -ResourceIdentities $backupTestIdsByName `
+            -ReleaseResources $backupTestReleaseByName `
+            -ResourceNames $backupTestResourceNames `
+            -RepositoryRoot $root
+    } catch {
+        $backupManifestHashMismatchRejected = $_.Exception.Message -ceq
+            'PHASE_2_2B_RECOVERY_BACKUP_MANIFEST_HASH_MISMATCH'
+    }
+    $backupBytesCorruptionRejected = $false
+    $corruptPath = Join-Path $backupTestDirectory 'candidate-console.html'
+    [IO.File]::SetAttributes($corruptPath, [IO.FileAttributes]::Normal)
+    [IO.File]::WriteAllText($corruptPath, 'unexpected synthetic bytes')
+    [IO.File]::SetAttributes($corruptPath, [IO.FileAttributes]::ReadOnly)
+    try {
+        $null = Test-Phase22BRecoveryBackup `
+            -ManifestPath $backupTestManifestPath `
+            -ExpectedEnvironment 'VN LMV IT' `
+            -ExpectedApp 'srapp' `
+            -ExpectedSolution 'os_sr_bso_rs_support' `
+            -ExpectedManifestSha256 $backupTestManifestHash `
+            -ResourceIdentities $backupTestIdsByName `
+            -ReleaseResources $backupTestReleaseByName `
+            -ResourceNames $backupTestResourceNames `
+            -RepositoryRoot $root
+    } catch {
+        $backupBytesCorruptionRejected = $_.Exception.Message -like
+            'PHASE_2_2B_RECOVERY_BACKUP_BYTES_MISMATCH:*'
+    }
+    Assert-Test ($backupTestResult.BackupBytesVerified -and
+        $backupTestResult.ResourceCount -eq 3 -and
+        $backupManifestHashMismatchRejected -and $backupBytesCorruptionRejected) `
+        'Verify exact three-resource backup mapping, IDs, published baseline, bytes, and fail closed on corruption'
+} finally {
+    foreach ($file in Get-ChildItem -LiteralPath $backupTestDirectory -File) {
+        [IO.File]::SetAttributes($file.FullName, [IO.FileAttributes]::Normal)
+    }
+    Remove-Item -LiteralPath $backupTestDirectory -Recurse -Force
+}
+$windowNow = [DateTimeOffset]::UtcNow
+$windowObserved = $windowNow.AddMinutes(-1)
+$windowEvidence = [pscustomobject]@{
+    timeZone = 'Asia/Ho_Chi_Minh'
+    exclusivePublisherCoordination = 'CONFIRMED_BY_OWNER_FOR_THIS_DEPLOYMENT'
+    coordinationEvidence = 'OWNER_CONFIRMATION_IN_DEPLOYMENT_REQUEST'
+    coordinationReceiptTimestampLocal = $windowObserved.
+        ToOffset([TimeSpan]::FromHours(7)).ToString("yyyy-MM-dd'T'HH:mm:ss.fffzzz")
+    coordinationObservedAtUtc = $windowObserved.
+        ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'")
+    start = $windowNow.AddHours(-1).ToOffset([TimeSpan]::FromHours(7)).ToString('o')
+    end = $windowNow.AddHours(1).ToOffset([TimeSpan]::FromHours(7)).ToString('o')
+}
+$freshWindowAccepted = $false
+try {
+    $null = Get-Phase22BWindowCheck -Window $windowEvidence `
+        -PublishingWindow 'CONFIRMED_ACTIVE_FOR_THIS_RELEASE'
+    $freshWindowAccepted = $true
+} catch { }
+$staleWindowEvidence = [pscustomobject]@{
+    timeZone = $windowEvidence.timeZone
+    exclusivePublisherCoordination = $windowEvidence.exclusivePublisherCoordination
+    coordinationEvidence = $windowEvidence.coordinationEvidence
+    coordinationReceiptTimestampLocal = ($staleObserved = $windowNow.AddMinutes(-16)).
+        ToOffset([TimeSpan]::FromHours(7)).ToString("yyyy-MM-dd'T'HH:mm:ss.fffzzz")
+    coordinationObservedAtUtc = $staleObserved.
+        ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'")
+    start = $windowEvidence.start
+    end = $windowEvidence.end
+}
+$staleWindowRejected = $false
+try {
+    $null = Get-Phase22BWindowCheck -Window $staleWindowEvidence `
+        -PublishingWindow 'CONFIRMED_ACTIVE_FOR_THIS_RELEASE'
+} catch {
+    $staleWindowRejected = $_.Exception.Message -ceq
+        'CANDIDATE_CONSOLE_PHASE_2_2B_COORDINATION_ATTESTATION_STALE'
+}
+Assert-Test ($freshWindowAccepted -and $staleWindowRejected -and
+    $phase22BWindowHelperAst.Extent.Text.Contains('coordinationReceiptTimestampLocal') -and
+    $phase22BWindowHelperAst.Extent.Text.Contains('FromMinutes(15)')) `
+    'Require recent, timestamp-consistent publisher coordination immediately before publication'
 $publishWebResourceId = '11111111-1111-1111-1111-111111111111'
 $secondPublishWebResourceId = '55555555-5555-5555-5555-555555555555'
 $publishWebResourceIdUnique = '22222222-2222-2222-2222-222222222222'
@@ -453,14 +734,37 @@ Assert-Test ($parameterXml -ceq $expectedParameterXml -and
     'Build and journal WebResource-only PublishXml with exactly the selected resource IDs'
 $publishCalls = [regex]::Matches($deployment, "Invoke-DataverseRequest -Method POST -Path 'PublishXml'")
 $publishedReadbacks = [regex]::Matches($deployment, 'Assert-PublishedWebResourceReadback')
-Assert-Test ($publishCalls.Count -eq 3 -and
+Assert-Test ($publishCalls.Count -eq 4 -and
     $publishedReadbacks.Count -eq 3 -and
     $publishedReadbacks[1].Index -gt $publishCalls[0].Index -and
     $publishedReadbacks[2].Index -gt $publishCalls[1].Index -and
     $deployment.Contains('PUBLISHED_GET_RECONCILED') -and
     $deployment.Contains('PUBLISH_ACCEPTED_RECONCILIATION_FAILED')) `
     'Require exact published-resource GET reconciliation after each scoped PublishXml'
-$publishOnlyWork = $deployment.IndexOf('$publishResourceIds =')
+$phase22BResumeStart = $deployment.IndexOf('        if ($ResumePhase22BPublishOnly) {')
+$phase22BResumeEnd = $deployment.IndexOf('        if ($PublishOnly) {', $phase22BResumeStart)
+$phase22BResumeBlock = if ($phase22BResumeStart -ge 0 -and
+    $phase22BResumeEnd -gt $phase22BResumeStart) {
+    $deployment.Substring($phase22BResumeStart, $phase22BResumeEnd - $phase22BResumeStart)
+} else { '' }
+Assert-Test ($phase22BResumeBlock -and
+    -not $phase22BResumeBlock.Contains('-Method PATCH') -and
+    [regex]::Matches(
+        $phase22BResumeBlock,
+        "Invoke-DataverseRequest -Method POST -Path 'PublishXml'"
+    ).Count -eq 1 -and
+    $phase22BResumeBlock.Contains('$phase22BUiRelease.status -cne ''READY_FOR_DEPLOYMENT''') -and
+    $phase22BResumeBlock.Contains('$target.WebResourceIdentities[$_.Name].WebResourceId') -and
+    $phase22BResumeBlock.Contains('$script:Counts.PATCH -ne 0') -and
+    $phase22BResumeBlock.Contains('$script:Counts.POST -ne 1') -and
+    $phase22BResumeBlock.Contains('-AllowPublishedUniqueIdChange') -and
+    $phase22BResumeBlock.Contains('-ExpectedManifestSha256 ([string]$phase22BUiRelease.rollback.backupManifestSha256)') -and
+    $phase22BResumeBlock.Contains('$script:Journal.RecoveryBackup = $recoveryBackup') -and
+    $phase22BResumeBlock.Contains('PHASE_2_2B_PUBLISH_ONLY_OUTCOME_UNRECONCILED') -and
+    $deployment.Contains('($currentUniqueId -ne $publishedUniqueId -and -not $AllowDistinctDraftUniqueId)') -and
+    $deployment.Contains('(-not $AllowPublishedUniqueIdChange')) `
+    'Constrain publish-only recovery to the exact three IDs, no PATCH, one scoped POST, and strict stable identity'
+$publishOnlyWork = $deployment.IndexOf('$publishResourceIds =', $phase22BResumeEnd)
 $publishOnlyStart = $deployment.LastIndexOf('        if ($PublishOnly) {', $publishOnlyWork)
 $publishOnlyNextRefresh = $deployment.IndexOf(
     "        foreach (`$resource in `$resources) {`r`n            `$entry = @(`$script:Journal.Dispatches | Where-Object Name -CEQ `$resource.Name)[0]`r`n            `$matches = @(`$existing.value | Where-Object name -CEQ `$resource.Name)",
@@ -719,6 +1023,12 @@ Assert-Test ($phase22BManifest.scope -ceq 'PHASE_2_2B_INTERVIEW_TYPE_SEGMENTED_U
     $phase22BManifest.latestDeploymentAttempt.resourcePatchCount -eq 3 -and
     $phase22BManifest.latestDeploymentAttempt.publishXml -ceq 'NOT_DISPATCHED' -and
     $phase22BManifest.latestDeploymentAttempt.rollbackExecuted -eq $false -and
+    $phase22BManifest.latestReadOnlyIdentityAudit.classification -ceq
+        'EXPECTED_DRAFT_PUBLISHED_LAYER_ID_DISTINCTION' -and
+    $phase22BManifest.latestReadOnlyIdentityAudit.publishXmlCount -eq 0 -and
+    $phase22BManifest.publishOnlyRecoveryPreparation.latestCoordinationStatus -ceq
+        'FRESH_CONFIRMATION_REQUIRED' -and
+    $phase22BManifest.publishOnlyRecoveryPreparation.readyForDeployment -eq $false -and
     @($phase22BManifest.resources).Count -eq 3 -and
     [string]::Join('|', $phase22BResourceNames) -ceq
         'os_/bso/candidate-console.css|os_/bso/candidate-console.html|os_/bso/candidate-console.js' -and
@@ -788,6 +1098,32 @@ Assert-Test ($deployment.Contains('[string]$CandidateConsolePhase22BReleaseManif
 Assert-Test ($deployment.Contains('$phase22BResourceMap.ContainsKey($Resource.Name)') -and
     $deployment.Contains('$expectedIdentity = $target.WebResourceIdentities[$Resource.Name]')) `
     'Apply Phase 2.2B identity pins only to the three pinned release resources'
+$identityStateStart = $deployment.IndexOf('function Get-ExactWebResourceState {')
+$identityStateEnd = $deployment.IndexOf('function Get-SolutionMembershipFingerprint', $identityStateStart)
+$identityStateBlock = if ($identityStateStart -ge 0 -and $identityStateEnd -gt $identityStateStart) {
+    $deployment.Substring($identityStateStart, $identityStateEnd - $identityStateStart)
+} else { '' }
+$identityAuditStart = $deployment.IndexOf('    if ($InspectPhase22BIdentity) {')
+$identityAuditEnd = $deployment.IndexOf('    if ($DevelopmentSourceAhead) {', $identityAuditStart)
+$identityAuditBlock = if ($identityAuditStart -ge 0 -and $identityAuditEnd -gt $identityAuditStart) {
+    $deployment.Substring($identityAuditStart, $identityAuditEnd - $identityAuditStart)
+} else { '' }
+Assert-Test ($identityStateBlock.Contains('[switch]$AllowDistinctDraftUniqueId') -and
+    $identityStateBlock.Contains('($currentUniqueId -ne $publishedUniqueId -and -not $AllowDistinctDraftUniqueId)') -and
+    $identityStateBlock.Contains('CurrentWebResourceIdUnique = [string]$current.Row.webresourceidunique') -and
+    $identityStateBlock.Contains('PublishedWebResourceIdUnique = [string]$published.webresourceidunique') -and
+    $identityAuditBlock.Contains('-AllowDistinctDraftUniqueId:($resource.Name -in $resources.Name)') -and
+    $identityAuditBlock.Contains('CANDIDATE_CONSOLE_RESOURCE_INVENTORY_DRIFT') -and
+    $identityAuditBlock.Contains('SOLUTION_MEMBERSHIP_MISMATCH') -and
+    $identityAuditBlock.Contains('LAYER_HASH_MISMATCH') -and
+    $identityAuditBlock.Contains('candidate-console-availability.js') -and
+    $identityAuditBlock.Contains('InApprovedThreeResourceReleaseScope = $isSelected') -and
+    $identityAuditBlock.Contains('RequestCounts = $script:Counts') -and
+    $identityAuditBlock.Contains('Writes = 0') -and
+    $deployment.Contains('[switch]$InspectPhase22BIdentity') -and
+    $deployment.Contains('if ($InspectPhase22BIdentity -and') -and
+    $deployment.Contains('CANDIDATE_CONSOLE_PHASE_2_2B_IDENTITY_INSPECTION_RECONCILED')) `
+    'Inspect draft/published IDs read-only while keeping distinct-ID allowance isolated to that mode'
 $deploymentPath = Join-Path $root 'scripts\Deploy-BsoRsCandidateConsole.ps1'
 $windowGateEvidencePath = Join-Path $env:TEMP "bso-rs-phase22b-window-gate-$PID.json"
 $windowGateParameters = @{

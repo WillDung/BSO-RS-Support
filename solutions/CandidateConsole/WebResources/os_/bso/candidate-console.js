@@ -2091,10 +2091,10 @@
   function scheduleRound1Availability() {
     if (isManualRound1Scheduling()) return;
     const inputState = round1AvailabilityInputState();
+    const unavailableMessage = "Chưa thể kiểm tra lịch trống. Kết nối Outlook Free/Busy chưa được kích hoạt. Các khung giờ chưa được xác minh nên chưa thể chọn lịch tự động.";
     if (!round1Availability.providerOperational) {
-      const inputNote = inputState.complete ? "" : `${inputState.message} `;
       setRound1AvailabilityState(ROUND1_AVAILABILITY_STATE.providerUnavailable,
-        `${inputNote}Authenticated availability provider is unavailable. No availability request was sent; slots remain Unknown and disabled.`);
+        unavailableMessage);
       return;
     }
     if (!inputState.complete) {
@@ -2104,7 +2104,7 @@
     }
     if (inputState.interviewType === "online") {
       setRound1AvailabilityState(ROUND1_AVAILABILITY_STATE.providerUnavailable,
-        "Online TA-only availability is unavailable until an approved Online data-model and provider contract is operational. No provider request was sent.");
+        unavailableMessage);
       return;
     }
     const generation = round1Availability.generation;

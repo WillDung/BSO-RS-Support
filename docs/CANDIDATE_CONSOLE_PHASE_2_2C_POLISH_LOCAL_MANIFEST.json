@@ -1,0 +1,41 @@
+{
+  "manifestVersion": 1,
+  "scope": "PHASE_2_2C_UI_POLISH_LOCAL_ONLY",
+  "status": "LOCAL_ONLY_NOT_DEPLOYED",
+  "ancestorManifest": "CANDIDATE_CONSOLE_PHASE_2_2C_RELEASE_MANIFEST.json",
+  "deployment": {
+    "eligible": false,
+    "helperCompatibility": "UNSUPPORTED_NEW_ANCESTOR",
+    "requiredGates": [
+      "Tested corrective-release helper and exact three-resource allowlist",
+      "Fresh target identity and current/draft/published/served reconciliation",
+      "Fresh verified Phase 2.2C recovery backup and ETags",
+      "Valid owner authorization and fresh exclusive publisher coordination",
+      "Immediate concurrency preflight and independent post-publish verification"
+    ]
+  },
+  "resources": [
+    {
+      "name": "os_/bso/candidate-console.html",
+      "webResourceId": "d83e5079-ced1-f111-a05a-7c1e52376817",
+      "previousSha256": "22085837a06e14b0c57d9d79b28d95c6da4cd737c9977b48d81e326c3463f1fa",
+      "sha256": "18916a06106b62b55669a90bb531ba3bec90e543f77ee02f160e2fd1554fabcc",
+      "cacheReferences": {
+        "stylesheet": "candidate-console.css?v=5a70ee6e3a21",
+        "javascript": "candidate-console.js?v=e48fcb905870"
+      }
+    },
+    {
+      "name": "os_/bso/candidate-console.css",
+      "webResourceId": "dbf3efa7-ced1-f111-a05a-002248a1ba20",
+      "previousSha256": "856c19cbaa7b4e841e37190843249f827bab30c27d37f6f7302a76c2e8581b54",
+      "sha256": "5a70ee6e3a218a351a6e546e446f303f8bf95a2b4662c2e5b457bda3f192eacd"
+    },
+    {
+      "name": "os_/bso/candidate-console.js",
+      "webResourceId": "564803aa-ced1-f111-a05c-70a8a581cbfa",
+      "previousSha256": "efc9af3ae083924fc5289b0ada02e8133e5d23f0fbe662123932c4b68c5e2f0d",
+      "sha256": "e48fcb905870c5fd84b56d49b2c21a092a56d81c85569599d97a1e44a408b6c9"
+    }
+  ]
+}

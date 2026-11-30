@@ -17,10 +17,13 @@ const phase22CLocalManifest = JSON.parse(fs.readFileSync(path.join(__dirname, ".
   "CANDIDATE_CONSOLE_PHASE_2_2C_LOCAL_MANIFEST.json"), "utf8"));
 const phase22CReleaseManifest = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "docs",
   "CANDIDATE_CONSOLE_PHASE_2_2C_RELEASE_MANIFEST.json"), "utf8"));
+const polishManifest = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "docs",
+  "CANDIDATE_CONSOLE_PHASE_2_2C_POLISH_LOCAL_MANIFEST.json"), "utf8"));
 const baselineManifest = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "docs",
   "CANDIDATE_CONSOLE_PHASE_2_2A_RELEASE_MANIFEST.json"), "utf8"));
 const resourceDirectory = path.join(__dirname, "..", "solutions", "CandidateConsole",
   "WebResources", "os_", "bso");
+const unavailableMessage = "Chưa thể kiểm tra lịch trống. Kết nối Outlook Free/Busy chưa được kích hoạt. Các khung giờ chưa được xác minh nên chưa thể chọn lịch tự động.";
 
 function extract(startText, endText = "\n  }") {
   const start = source.indexOf(startText);
@@ -247,10 +250,10 @@ test("Phase 2.2C source and published manifest preserve Phase 2.2B evidence", ()
   ]);
   const phase22BResources = new Map(releaseManifest.resources.map((resource) =>
     [resource.name, resource.sha256]));
+  const phase22CResources = new Map(phase22CReleaseManifest.resources.map((resource) =>
+    [resource.name, resource.sha256]));
   for (const resource of phase22CLocalManifest.resources) {
-    const file = path.join(resourceDirectory, path.basename(resource.name));
-    const sha256 = crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
-    assert.equal(resource.sha256, sha256, resource.name);
+    assert.equal(resource.sha256, phase22CResources.get(resource.name), resource.name);
     assert.equal(resource.previousSha256, phase22BResources.get(resource.name), resource.name);
   }
   assert.equal(phase22CLocalManifest.resources[0].cacheReferences.javascript,
@@ -282,6 +285,27 @@ test("Phase 2.2C source and published manifest preserve Phase 2.2B evidence", ()
     assert.equal(resource.sha256, phase22CLocalManifest.resources[index].sha256, resource.name);
     assert.equal(resource.webResourceId, phase22CLocalManifest.baseline.resources[index].webResourceId,
       resource.name);
+  }
+});
+
+test("local corrective manifest pins current bytes and published Phase 2.2C ancestry", () => {
+  assert.equal(polishManifest.status, "LOCAL_ONLY_NOT_DEPLOYED");
+  assert.equal(polishManifest.deployment.eligible, false);
+  assert.equal(polishManifest.deployment.helperCompatibility, "UNSUPPORTED_NEW_ANCESTOR");
+  assert.equal(polishManifest.ancestorManifest, "CANDIDATE_CONSOLE_PHASE_2_2C_RELEASE_MANIFEST.json");
+  assert.deepEqual(polishManifest.resources.map(({ name }) => name), phase22CReleaseManifest.resources.map(({ name }) => name));
+  for (const [index, resource] of polishManifest.resources.entries()) {
+    const ancestor = phase22CReleaseManifest.resources[index];
+    assert.equal(resource.webResourceId, ancestor.webResourceId);
+    assert.equal(resource.previousSha256, ancestor.sha256);
+    assert.equal(resource.sha256, crypto.createHash("sha256")
+      .update(fs.readFileSync(path.join(resourceDirectory, path.basename(resource.name)))).digest("hex"));
+  }
+  for (const [index, key] of [[1, "stylesheet"], [2, "javascript"]]) {
+    const resource = polishManifest.resources[index];
+    const reference = `${path.basename(resource.name)}?v=${resource.sha256.slice(0, 12)}`;
+    assert.equal(polishManifest.resources[0].cacheReferences[key], reference);
+    assert.ok(html.includes(reference));
   }
 });
 
@@ -412,7 +436,7 @@ test("Online hides and clears Room, remains non-bookable, and Offline requires R
   const before = ui.reads.filter(([action]) => action === "GetRound1Availability").length;
   await ui.context.checkRound1Availability();
   assert.equal(ui.reads.filter(([action]) => action === "GetRound1Availability").length, before);
-  assert.match(ui.element("scheduling-availability-status").textContent, /Online TA-only availability is unavailable/);
+  assert.equal(ui.element("scheduling-availability-status").textContent, unavailableMessage);
   setInterviewType(ui, "offline");
   ui.context.round1InterviewTypeChanged();
   assert.equal(ui.element("scheduling-location-field").hidden, false);
@@ -456,8 +480,7 @@ test("disabled provider reports ProviderUnavailable even before inputs are compl
   ui.element("scheduling-ta").value = "";
   ui.context.round1SelectionChanged();
   assert.equal(ui.context.round1Availability.state, "ProviderUnavailable");
-  assert.match(ui.element("scheduling-availability-status").textContent, /Waiting for inputs/);
-  assert.match(ui.element("scheduling-availability-status").textContent, /No availability request was sent/);
+  assert.equal(ui.element("scheduling-availability-status").textContent, unavailableMessage);
   assert.equal(ui.timerRecords.some(({ delay }) => delay === 300), false);
   assert.equal(ui.reads.filter(([action]) => action === "GetRound1Availability").length, 0);
   assert.ok(ui.element("scheduling-slot-grid").children.every((button) => button.disabled));
@@ -521,7 +544,7 @@ test("ProviderUnavailable never invokes the provider for complete Offline inputs
   assert.equal(ui.context.round1AvailabilityInputState().complete, true);
   ui.context.round1SelectionChanged();
   assert.equal(ui.context.round1Availability.state, "ProviderUnavailable");
-  assert.match(ui.element("scheduling-availability-status").textContent, /No availability request was sent/);
+  assert.equal(ui.element("scheduling-availability-status").textContent, unavailableMessage);
   assert.equal(ui.timerRecords.some(({ delay }) => delay === 300), false);
   assert.equal(ui.reads.filter(([action]) => action === "GetRound1Availability").length, 0);
   assert.ok(ui.element("scheduling-slot-grid").children.every((button) => button.disabled));

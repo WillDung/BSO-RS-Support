@@ -1046,9 +1046,9 @@ Assert-Test ($phase22CLocalManifest.scope -ceq 'PHASE_2_2C_AUTOMATIC_SLOT_DISCOV
     $phase22CLocalManifest.deployment.eligible -eq $false -and
     $phase22CLocalManifest.availability.providerOperationalInVerifiedBaseline -eq $false -and
     $phase22CLocalManifest.availability.onlineTaOnlySupported -eq $false -and
-    $phase22CLocalResourceMap['os_/bso/candidate-console.html'].sha256 -ceq $currentHtmlHash -and
-    $phase22CLocalResourceMap['os_/bso/candidate-console.css'].sha256 -ceq $currentStyleHash -and
-    $phase22CLocalResourceMap['os_/bso/candidate-console.js'].sha256 -ceq $currentScriptHash -and
+    $phase22CLocalResourceMap['os_/bso/candidate-console.html'].sha256 -ceq $phase22CReleaseResourceMap['os_/bso/candidate-console.html'].sha256 -and
+    $phase22CLocalResourceMap['os_/bso/candidate-console.css'].sha256 -ceq $phase22CReleaseResourceMap['os_/bso/candidate-console.css'].sha256 -and
+    $phase22CLocalResourceMap['os_/bso/candidate-console.js'].sha256 -ceq $phase22CReleaseResourceMap['os_/bso/candidate-console.js'].sha256 -and
     $phase22CLocalResourceMap['os_/bso/candidate-console.html'].previousSha256 -ceq
         $phase22BResourceMap['os_/bso/candidate-console.html'].sha256 -and
     $phase22CLocalResourceMap['os_/bso/candidate-console.css'].previousSha256 -ceq
@@ -1084,14 +1084,31 @@ Assert-Test ($phase22CReleaseManifest.scope -ceq 'PHASE_2_2C_AUTOMATIC_SLOT_DISC
     $phase22CReleaseManifest.deployment.writesPerformed -eq $true -and
     $phase22CReleaseManifest.publication.result -ceq 'PUBLISHED_AND_INDEPENDENTLY_VERIFIED' -and
     $phase22CReleaseManifest.publication.ownerBrowserAcceptance -ceq 'PENDING' -and
-    $phase22CReleaseResourceMap['os_/bso/candidate-console.html'].sha256 -ceq $currentHtmlHash -and
-    $phase22CReleaseResourceMap['os_/bso/candidate-console.css'].sha256 -ceq $currentStyleHash -and
-    $phase22CReleaseResourceMap['os_/bso/candidate-console.js'].sha256 -ceq $currentScriptHash -and
+    $phase22CReleaseResourceMap['os_/bso/candidate-console.html'].sha256 -ceq $phase22CLocalResourceMap['os_/bso/candidate-console.html'].sha256 -and
+    $phase22CReleaseResourceMap['os_/bso/candidate-console.css'].sha256 -ceq $phase22CLocalResourceMap['os_/bso/candidate-console.css'].sha256 -and
+    $phase22CReleaseResourceMap['os_/bso/candidate-console.js'].sha256 -ceq $phase22CLocalResourceMap['os_/bso/candidate-console.js'].sha256 -and
     $phase22CReleaseResourceMap['os_/bso/candidate-console.html'].cacheReferences.javascript -ceq
-        "candidate-console.js?v=$($currentScriptHash.Substring(0, 12))" -and
+        "candidate-console.js?v=$($phase22CReleaseResourceMap['os_/bso/candidate-console.js'].sha256.Substring(0, 12))" -and
     $phase22CReleaseResourceMap['os_/bso/candidate-console.html'].cacheReferences.stylesheet -ceq
-        "candidate-console.css?v=$($currentStyleHash.Substring(0, 12))") `
+        "candidate-console.css?v=$($phase22CReleaseResourceMap['os_/bso/candidate-console.css'].sha256.Substring(0, 12))") `
     'Pin the published Phase 2.2C release and its independent verification evidence'
+$polishManifest = Get-Content -LiteralPath (Join-Path $root 'docs\CANDIDATE_CONSOLE_PHASE_2_2C_POLISH_LOCAL_MANIFEST.json') -Raw | ConvertFrom-Json
+$polishMap = @{}
+foreach ($resource in $polishManifest.resources) { $polishMap[[string]$resource.name] = $resource }
+Assert-Test ($polishManifest.status -ceq 'LOCAL_ONLY_NOT_DEPLOYED' -and
+    $polishManifest.deployment.eligible -eq $false -and
+    $polishManifest.deployment.helperCompatibility -ceq 'UNSUPPORTED_NEW_ANCESTOR' -and
+    @($polishManifest.resources).Count -eq 3 -and
+    @($polishManifest.resources | Where-Object {
+        $_.previousSha256 -cne $phase22CReleaseResourceMap[[string]$_.name].sha256 -or
+        $_.webResourceId -cne $phase22CReleaseResourceMap[[string]$_.name].webResourceId
+    }).Count -eq 0 -and
+    $polishMap['os_/bso/candidate-console.html'].sha256 -ceq $currentHtmlHash -and
+    $polishMap['os_/bso/candidate-console.css'].sha256 -ceq $currentStyleHash -and
+    $polishMap['os_/bso/candidate-console.js'].sha256 -ceq $currentScriptHash -and
+    $polishMap['os_/bso/candidate-console.html'].cacheReferences.javascript -ceq "candidate-console.js?v=$($currentScriptHash.Substring(0, 12))" -and
+    $polishMap['os_/bso/candidate-console.html'].cacheReferences.stylesheet -ceq "candidate-console.css?v=$($currentStyleHash.Substring(0, 12))") `
+    'Pin local polish separately to Phase 2.2C and keep deployment blocked'
 Assert-Test ($deployment.Contains('[string]$CandidateConsoleReleaseManifestPath') -and
     $deployment.Contains('[string]$CandidateConsolePhase22CReleaseManifestPath') -and
     $deployment.Contains('Get-CandidateConsolePhase22CReleasePlan') -and

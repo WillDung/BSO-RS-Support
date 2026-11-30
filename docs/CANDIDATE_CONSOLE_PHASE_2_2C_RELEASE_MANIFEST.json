@@ -73,22 +73,30 @@
   ],
   "calendarAuthorizationWindow": {
     "start": "2026-11-30T13:00:00+07:00",
-    "end": "2027-11-30T13:00:00+07:00",
+    "end": "2026-12-31T23:59:59+07:00",
     "timeZone": "Asia/Ho_Chi_Minh",
-    "source": "PHASE_2_2B_STANDING_AUTHORIZATION",
-    "exclusiveCoordinationProven": false
+    "source": "OWNER_UI_ONLY_AUTHORIZATION_THROUGH_2026_12_31",
+    "exclusiveCoordinationProven": true
   },
-  "publisherCoordinationAttestation": null,
+  "publisherCoordinationAttestation": {
+    "status": "CONFIRMED_BY_OWNER_FOR_THIS_DEPLOYMENT",
+    "source": "OWNER_CONFIRMATION_IN_DEPLOYMENT_REQUEST",
+    "receivedAtLocal": "2026-11-30T20:07:17.8222159+07:00",
+    "receivedAtUtc": "2026-11-30T13:07:17.8222159Z",
+    "ownerMessageTimestampLocal": "2026-11-30T20:07:06.401+07:00"
+  },
   "preflight": {
-    "environmentIdentity": "NOT_VERIFIED_IN_CURRENT_EXECUTION",
-    "liveCurrentDraftPublishedServedHashes": "NOT_READ",
-    "unexpectedDraftsOrDrift": "NOT_RECONCILED",
-    "freshThreeResourceBackup": "NOT_VERIFIED",
+    "environmentIdentity": "VERIFIED_PINNED_PAC_AND_DATAVERSE",
+    "liveCurrentDraftPublishedServedHashes": "PHASE_2_2B_ANCESTOR_MATCH",
+    "unexpectedDraftsOrDrift": "NONE_OBSERVED",
+    "freshThreeResourceBackup": "CAPTURED_AND_INDEPENDENTLY_VERIFIED",
     "rollbackToPhase_2_2B": "NOT_REHEARSED; REQUIRES FRESH BACKUP AND ETAGS",
-    "publisherCoordination": "NOT_ATTESTED_IN_CURRENT_EXECUTION",
+    "publisherCoordination": "HISTORICAL_ATTESTATION_NEW_CONFIRMATION_REQUIRED",
     "lastKnownCoordinationAtLocal": "2026-11-30T14:46:55.618+07:00",
     "coordinationFreshnessLimitMinutes": 15,
-    "deployerCompatibility": "SUPPORTED_PHASE_2_2C_MANIFEST"
+    "deployerCompatibility": "SUPPORTED_PHASE_2_2C_MANIFEST",
+    "snapshotReference": "phase-2.2c-final-preflight-20261130T130744239Z.json",
+    "snapshotSha256": "dec5d73e14b9dfd81fc2f3ade60c1c59d52a8aea87eb8295f81b221b96673602"
   },
   "validation": {
     "schedulingNodeTests": "PASS_37_OF_37",
@@ -159,15 +167,12 @@
     "publishXmlDispatched": 0,
     "writesPerformed": 0,
     "blockers": [
-      "FRESH_CURRENT_PUBLISHER_COORDINATION_ATTESTATION_REQUIRED",
-      "ENVIRONMENT_CONFIRMATION_NOT_RECEIVED",
-      "FRESH_LIVE_BASELINE_AND_DRAFT_STATE_NOT_RECONCILED",
-      "FRESH_PHASE_2_2C_ROLLBACK_BACKUP_NOT_VERIFIED"
+      "FRESH_PUBLISHER_COORDINATION_AND_IMMEDIATE_PREFLIGHT_REQUIRED"
     ]
   },
   "rollback": {
-    "backupCapturedReadOnly": false,
-    "backupManifestSha256": null,
+    "backupCapturedReadOnly": true,
+    "backupManifestSha256": "ddecdbd01d8fa66d23e78fc7203e8430f159d3b72dc29d02ef91fa0084911a1f",
     "liveRollbackTested": false,
     "requiresSeparateApprovalAndFreshEtags": true
   },

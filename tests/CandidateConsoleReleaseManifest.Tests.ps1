@@ -78,6 +78,12 @@ function Get-TestPlan {
 }
 
 try {
+    $blockedFixture = $originalManifestText | ConvertFrom-Json
+    $blockedFixture.status = 'BLOCKED_PREDEPLOY_GATES_NOT_VERIFIED'
+    $blockedFixture.publisherCoordinationAttestation = $null
+    $blockedFixture.rollback.backupCapturedReadOnly = $false
+    $blockedFixture.rollback.backupManifestSha256 = ''
+    [IO.File]::WriteAllText($testManifestPath, (ConvertTo-Json $blockedFixture -Depth 20))
     $validPlan = Get-TestPlan
     Assert-Test ($validPlan.ReleaseVersion -ceq '2.2C' -and
         $validPlan.Manifest.status -ceq 'PREPARED_BLOCKED' -and
@@ -196,6 +202,11 @@ try {
         $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
         $node.Name -eq 'Get-Phase22BWindowCheck'
     }, $true)
+    $evidenceAst = $deploymentAst.Find({
+        param($node)
+        $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+        $node.Name -eq 'Get-Phase22BWindowEvidence'
+    }, $true)
     $requestAst = $deploymentAst.Find({
         param($node)
         $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
@@ -226,7 +237,7 @@ try {
         $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
         $node.Name -eq 'Test-Phase22BPublishableDraft'
     }, $true)
-    if ($null -eq $windowAst -or $null -eq $requestAst -or
+    if ($null -eq $windowAst -or $null -eq $evidenceAst -or $null -eq $requestAst -or
         $null -eq $backupAst -or $null -eq $publishXmlAst -or $null -eq $sourceBaselineAst -or
         $null -eq $reconciliationAst -or $null -eq $publishableDraftAst) {
         throw 'Deployment helper gates are missing.'
@@ -306,6 +317,7 @@ try {
         'Load versioned release helpers before Phase 2.2B/2.2C validation and scoped publication'
 
     . ([scriptblock]::Create($windowAst.Extent.Text))
+    . ([scriptblock]::Create($evidenceAst.Extent.Text))
     . ([scriptblock]::Create($backupAst.Extent.Text))
     . ([scriptblock]::Create($publishXmlAst.Extent.Text))
     $windowNow = [DateTimeOffset]::UtcNow
@@ -326,6 +338,95 @@ try {
             -PublishingWindow 'CONFIRMED_ACTIVE_FOR_THIS_RELEASE'
     } 'CANDIDATE_CONSOLE_PHASE_2_2B_COORDINATION_ATTESTATION_STALE') `
         'Reject a coordination attestation older than the 15-minute freshness limit'
+
+    $oldCulture = [Globalization.CultureInfo]::CurrentCulture
+    try {
+        foreach ($cultureName in @('en-US', 'vi-VN')) {
+            [Globalization.CultureInfo]::CurrentCulture = [Globalization.CultureInfo]::GetCultureInfo($cultureName)
+            $now = [DateTimeOffset]::UtcNow
+            $observed = $now.AddMinutes(-1)
+            $localText = $observed.ToOffset([TimeSpan]::FromHours(7)).ToString('o', [Globalization.CultureInfo]::InvariantCulture)
+            $utcText = $observed.ToString("yyyy-MM-dd'T'HH:mm:ss.fffffff'Z'", [Globalization.CultureInfo]::InvariantCulture)
+            $fixture = $originalManifestText | ConvertFrom-Json
+            $fixture.calendarAuthorizationWindow.start = $now.AddHours(-1).ToOffset([TimeSpan]::FromHours(7)).ToString('o')
+            $fixture.calendarAuthorizationWindow.end = $now.AddHours(1).ToOffset([TimeSpan]::FromHours(7)).ToString('o')
+            $fixture.publisherCoordinationAttestation = [pscustomobject]@{
+                status = 'CONFIRMED_BY_OWNER_FOR_THIS_DEPLOYMENT'
+                source = 'OWNER_CONFIRMATION_IN_DEPLOYMENT_REQUEST'
+                receivedAtLocal = $localText
+                receivedAtUtc = $utcText
+            }
+            $fixtureJson = ConvertTo-Json $fixture -Depth 20
+            [IO.File]::WriteAllText($testManifestPath, $fixtureJson)
+            $plan = Get-TestPlan
+            $planJson = ConvertTo-Json $plan.Manifest -Depth 20
+            $evidence = Get-Phase22BWindowEvidence -ManifestJson $planJson
+            Assert-Test ($evidence.coordinationReceiptTimestampLocal -ceq $localText -and
+                $evidence.coordinationObservedAtUtc -ceq $utcText -and
+                $evidence.start -ceq $fixture.calendarAuthorizationWindow.start -and
+                $evidence.end -ceq $fixture.calendarAuthorizationWindow.end -and
+                $evidence.coordinationEvidence -ceq $fixture.publisherCoordinationAttestation.source -and
+                $null -ne (Get-Phase22BWindowCheck -Window $evidence `
+                    -PublishingWindow $plan.Manifest.exclusivePublishingWindow)) `
+                "Preserve offsets and accept fresh attestation through manifest/plan JSON under $cultureName"
+
+            $expired = $now.AddMinutes(-16)
+            $fixture.publisherCoordinationAttestation.receivedAtLocal = $expired.ToOffset([TimeSpan]::FromHours(7)).ToString('o')
+            $fixture.publisherCoordinationAttestation.receivedAtUtc = $expired.ToString("yyyy-MM-dd'T'HH:mm:ss.fffffff'Z'")
+            [IO.File]::WriteAllText($testManifestPath, (ConvertTo-Json $fixture -Depth 20))
+            $expiredPlan = Get-TestPlan
+            $expiredEvidence = Get-Phase22BWindowEvidence -ManifestJson (ConvertTo-Json $expiredPlan.Manifest -Depth 20)
+            Assert-Test (Assert-Throws {
+                Get-Phase22BWindowCheck -Window $expiredEvidence -PublishingWindow $expiredPlan.Manifest.exclusivePublishingWindow
+            } 'CANDIDATE_CONSOLE_PHASE_2_2B_COORDINATION_ATTESTATION_STALE') `
+                "Reject expired attestation through manifest/plan JSON under $cultureName"
+            $fixture.publisherCoordinationAttestation.receivedAtLocal = $localText
+            $fixture.publisherCoordinationAttestation.receivedAtUtc = $utcText
+
+            $invalidEvidence = $evidence.PSObject.Copy()
+            $invalidEvidence.coordinationReceiptTimestampLocal = 'not-a-timestamp'
+            Assert-Test (Assert-Throws {
+                Get-Phase22BWindowCheck -Window $invalidEvidence -PublishingWindow $plan.Manifest.exclusivePublishingWindow
+            } 'CANDIDATE_CONSOLE_PHASE_2_2B_WINDOW_EVIDENCE_INVALID') "Reject malformed timestamp under $cultureName"
+            $invalidEvidence.coordinationReceiptTimestampLocal = $localText -replace '\+07:00$', ''
+            Assert-Test (Assert-Throws {
+                Get-Phase22BWindowCheck -Window $invalidEvidence -PublishingWindow $plan.Manifest.exclusivePublishingWindow
+            } 'CANDIDATE_CONSOLE_PHASE_2_2B_WINDOW_EVIDENCE_INVALID') "Reject offset-less timestamp under $cultureName"
+            $invalidEvidence.coordinationReceiptTimestampLocal = '11/30/2026 20:07:17 +07:00'
+            Assert-Test (Assert-Throws {
+                Get-Phase22BWindowCheck -Window $invalidEvidence -PublishingWindow $plan.Manifest.exclusivePublishingWindow
+            } 'CANDIDATE_CONSOLE_PHASE_2_2B_WINDOW_EVIDENCE_INVALID') "Reject non-ISO timestamp under $cultureName"
+            $future = $now.AddMinutes(2)
+            $invalidEvidence.coordinationReceiptTimestampLocal = $future.ToOffset([TimeSpan]::FromHours(7)).ToString('o')
+            $invalidEvidence.coordinationObservedAtUtc = $future.ToString("yyyy-MM-dd'T'HH:mm:ss.fffffff'Z'")
+            Assert-Test (Assert-Throws {
+                Get-Phase22BWindowCheck -Window $invalidEvidence -PublishingWindow $plan.Manifest.exclusivePublishingWindow
+            } 'CANDIDATE_CONSOLE_PHASE_2_2B_EXCLUSIVE_WINDOW_INACTIVE') "Reject future attestation under $cultureName"
+            $invalidEvidence.coordinationReceiptTimestampLocal = $localText
+            Assert-Test (Assert-Throws {
+                Get-Phase22BWindowCheck -Window $invalidEvidence -PublishingWindow $plan.Manifest.exclusivePublishingWindow
+            } 'CANDIDATE_CONSOLE_PHASE_2_2B_WINDOW_EVIDENCE_INVALID') "Reject mismatched attestation instants under $cultureName"
+
+            $duplicateJson = $fixtureJson.Replace('"receivedAtUtc":', '"receivedAtUtc": "duplicate", "receivedAtUtc":')
+            [IO.File]::WriteAllText($testManifestPath, $duplicateJson)
+            Assert-Test (Assert-Throws { Get-TestPlan } `
+                'CANDIDATE_CONSOLE_PHASE_2_2C_COORDINATION_FIELDS_INVALID') `
+                "Reject duplicate coordination field under $cultureName"
+            $duplicateCalendar = $fixtureJson.Replace('"calendarAuthorizationWindow":', '"calendarAuthorizationWindow": {}, "calendarAuthorizationWindow":')
+            [IO.File]::WriteAllText($testManifestPath, $duplicateCalendar)
+            Assert-Test (Assert-Throws { Get-TestPlan } `
+                'CANDIDATE_CONSOLE_PHASE_2_2C_COORDINATION_FIELDS_INVALID') `
+                "Reject duplicate coordination window under $cultureName"
+            $fixture.publisherCoordinationAttestation.PSObject.Properties.Remove('source')
+            [IO.File]::WriteAllText($testManifestPath, (ConvertTo-Json $fixture -Depth 20))
+            Assert-Test (Assert-Throws { Get-TestPlan } `
+                'CANDIDATE_CONSOLE_PHASE_2_2C_COORDINATION_FIELDS_INVALID') `
+                "Reject missing coordination field under $cultureName"
+        }
+    } finally {
+        [Globalization.CultureInfo]::CurrentCulture = $oldCulture
+        [IO.File]::WriteAllText($testManifestPath, $originalManifestText)
+    }
 
     $script:AccessToken = 'synthetic-test-token'
     $script:ApiRoot = 'https://org14938ec2.crm4.dynamics.com/api/data/v9.2/'

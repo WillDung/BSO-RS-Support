@@ -239,13 +239,33 @@ $sourceAheadRelease = $null
 $phase22BWindowCheck = $null
 $phase22BWindowEvidence = $null
 
+function Get-Phase22BWindowEvidence {
+    param([Parameter(Mandatory)][string]$ManifestJson)
+
+    $document = [System.Text.Json.JsonDocument]::Parse($ManifestJson)
+    try {
+        $window = $document.RootElement.GetProperty('exclusivePublishingWindowDetails')
+        [pscustomobject]@{
+            start = $window.GetProperty('start').GetString()
+            end = $window.GetProperty('end').GetString()
+            timeZone = $window.GetProperty('timeZone').GetString()
+            exclusivePublisherCoordination = $window.GetProperty('exclusivePublisherCoordination').GetString()
+            coordinationEvidence = $window.GetProperty('coordinationEvidence').GetString()
+            coordinationReceiptTimestampLocal = $window.GetProperty('coordinationReceiptTimestampLocal').GetString()
+            coordinationObservedAtUtc = $window.GetProperty('coordinationObservedAtUtc').GetString()
+        }
+    } finally {
+        $document.Dispose()
+    }
+}
+
 function Get-Phase22BWindowCheck {
     param(
         [Parameter(Mandatory)][pscustomobject]$Window,
         [Parameter(Mandatory)][string]$PublishingWindow
     )
 
-    $explicitOffsetPattern = '(?:Z|[+-](?:0\d|1\d|2[0-3]):[0-5]\d)$'
+    $isoTimestampPattern = '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,7})?(?:Z|[+-]\d{2}:\d{2})$'
     $start = [DateTimeOffset]::MinValue
     $end = [DateTimeOffset]::MinValue
     $observedAt = [DateTimeOffset]::MinValue
@@ -257,10 +277,11 @@ function Get-Phase22BWindowCheck {
         $Window.exclusivePublisherCoordination -cne
             'CONFIRMED_BY_OWNER_FOR_THIS_DEPLOYMENT' -or
         $Window.coordinationEvidence -cne 'OWNER_CONFIRMATION_IN_DEPLOYMENT_REQUEST' -or
-        [string]$Window.start -notmatch $explicitOffsetPattern -or
-        [string]$Window.end -notmatch $explicitOffsetPattern -or
-        [string]$Window.coordinationReceiptTimestampLocal -notmatch $explicitOffsetPattern -or
-        [string]$Window.coordinationObservedAtUtc -notmatch 'Z$' -or
+        [string]$Window.start -cnotmatch $isoTimestampPattern -or
+        [string]$Window.end -cnotmatch $isoTimestampPattern -or
+        [string]$Window.coordinationReceiptTimestampLocal -cnotmatch $isoTimestampPattern -or
+        [string]$Window.coordinationObservedAtUtc -cnotmatch $isoTimestampPattern -or
+        [string]$Window.coordinationObservedAtUtc -cnotmatch 'Z$' -or
         -not [DateTimeOffset]::TryParse(
             [string]$Window.start, $culture, $styles, [ref]$start
         ) -or
@@ -623,31 +644,7 @@ if (-not [string]::IsNullOrWhiteSpace($CandidateConsolePhase22BReleaseManifestPa
         $phase22BManifestRaw = Get-Content -LiteralPath $selectedManifestPath -Raw
         $phase22BUiRelease = $phase22BManifestRaw | ConvertFrom-Json
     }
-    $phase22BWindowDocument = [System.Text.Json.JsonDocument]::Parse($phase22BManifestRaw)
-    try {
-        $windowElement = $phase22BWindowDocument.RootElement.GetProperty(
-            'exclusivePublishingWindowDetails'
-        )
-        $phase22BWindowEvidence = [pscustomobject]@{
-            start = $windowElement.GetProperty('start').GetString()
-            end = $windowElement.GetProperty('end').GetString()
-            timeZone = $windowElement.GetProperty('timeZone').GetString()
-            exclusivePublisherCoordination = $windowElement.GetProperty(
-                'exclusivePublisherCoordination'
-            ).GetString()
-            coordinationEvidence = $windowElement.GetProperty(
-                'coordinationEvidence'
-            ).GetString()
-            coordinationReceiptTimestampLocal = $windowElement.GetProperty(
-                'coordinationReceiptTimestampLocal'
-            ).GetString()
-            coordinationObservedAtUtc = $windowElement.GetProperty(
-                'coordinationObservedAtUtc'
-            ).GetString()
-        }
-    } finally {
-        $phase22BWindowDocument.Dispose()
-    }
+    $phase22BWindowEvidence = Get-Phase22BWindowEvidence -ManifestJson $phase22BManifestRaw
     $phase22ABaselinePath = Join-Path $repositoryRoot (
         'docs\' + [string]$phase22BUiRelease.baseline.manifest
     )

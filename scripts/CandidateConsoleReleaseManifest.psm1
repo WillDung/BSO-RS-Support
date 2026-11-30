@@ -6,6 +6,35 @@ $script:CandidateConsoleReleaseNames = @(
     'os_/bso/candidate-console.js'
 )
 
+function Get-CandidateConsoleJsonProperty {
+    param(
+        [Parameter(Mandatory)][System.Text.Json.JsonElement]$Object,
+        [Parameter(Mandatory)][string]$Name
+    )
+
+    if ($Object.ValueKind -ne [System.Text.Json.JsonValueKind]::Object) {
+        throw 'CANDIDATE_CONSOLE_PHASE_2_2C_COORDINATION_FIELDS_INVALID'
+    }
+    $matches = @($Object.EnumerateObject() | Where-Object { $_.Name -ieq $Name })
+    if ($matches.Count -ne 1 -or $matches[0].Name -cne $Name) {
+        throw 'CANDIDATE_CONSOLE_PHASE_2_2C_COORDINATION_FIELDS_INVALID'
+    }
+    return $matches[0].Value
+}
+
+function Get-CandidateConsoleJsonString {
+    param(
+        [Parameter(Mandatory)][System.Text.Json.JsonElement]$Object,
+        [Parameter(Mandatory)][string]$Name
+    )
+
+    $value = Get-CandidateConsoleJsonProperty -Object $Object -Name $Name
+    if ($value.ValueKind -ne [System.Text.Json.JsonValueKind]::String) {
+        throw 'CANDIDATE_CONSOLE_PHASE_2_2C_COORDINATION_FIELDS_INVALID'
+    }
+    return $value.GetString()
+}
+
 function Get-CandidateConsolePhase22CReleasePlan {
     [CmdletBinding()]
     param(
@@ -21,7 +50,32 @@ function Get-CandidateConsolePhase22CReleasePlan {
         throw 'CANDIDATE_CONSOLE_RELEASE_MANIFEST_FORMAT_UNSUPPORTED'
     }
 
-    $manifest = Get-Content -LiteralPath $ManifestPath -Raw | ConvertFrom-Json
+    $manifestText = Get-Content -LiteralPath $ManifestPath -Raw
+    $document = [System.Text.Json.JsonDocument]::Parse($manifestText)
+    try {
+        $calendarElement = Get-CandidateConsoleJsonProperty -Object $document.RootElement `
+            -Name 'calendarAuthorizationWindow'
+        $calendar = [pscustomobject]@{
+            start = Get-CandidateConsoleJsonString -Object $calendarElement -Name 'start'
+            end = Get-CandidateConsoleJsonString -Object $calendarElement -Name 'end'
+            timeZone = Get-CandidateConsoleJsonString -Object $calendarElement -Name 'timeZone'
+        }
+        $attestationElement = Get-CandidateConsoleJsonProperty -Object $document.RootElement `
+            -Name 'publisherCoordinationAttestation'
+        $attestation = if ($attestationElement.ValueKind -eq [System.Text.Json.JsonValueKind]::Null) {
+            $null
+        } else {
+            [pscustomobject]@{
+                status = Get-CandidateConsoleJsonString -Object $attestationElement -Name 'status'
+                source = Get-CandidateConsoleJsonString -Object $attestationElement -Name 'source'
+                receivedAtLocal = Get-CandidateConsoleJsonString -Object $attestationElement -Name 'receivedAtLocal'
+                receivedAtUtc = Get-CandidateConsoleJsonString -Object $attestationElement -Name 'receivedAtUtc'
+            }
+        }
+    } finally {
+        $document.Dispose()
+    }
+    $manifest = $manifestText | ConvertFrom-Json
     if ($manifest.sourceManifest -cne 'CANDIDATE_CONSOLE_PHASE_2_2C_LOCAL_MANIFEST.json' -or
         $manifest.ancestor.manifest -cne 'CANDIDATE_CONSOLE_PHASE_2_2B_RELEASE_MANIFEST.json') {
         throw 'CANDIDATE_CONSOLE_PHASE_2_2C_RELEASE_MANIFEST_INVALID'
@@ -212,10 +266,8 @@ function Get-CandidateConsolePhase22CReleasePlan {
         throw 'CANDIDATE_CONSOLE_PHASE_2_2C_SCOPE_INVALID'
     }
 
-    $attestation = $manifest.publisherCoordinationAttestation
     $coordinationConfirmed = $null -ne $attestation -and
         $attestation.status -ceq 'CONFIRMED_BY_OWNER_FOR_THIS_DEPLOYMENT'
-    $calendar = $manifest.calendarAuthorizationWindow
     $normalizedContract = [pscustomobject]@{
         control = 'Required native radio group inside fieldset/legend, styled as a segmented control'
         options = @('Online', 'Offline')

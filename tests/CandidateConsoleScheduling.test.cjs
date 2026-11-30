@@ -269,7 +269,7 @@ test("Phase 2.2C local-only manifest pins the changed source without altering Ph
   assert.equal(phase22CReleaseManifest.preflight.deployerCompatibility,
     "SUPPORTED_PHASE_2_2C_MANIFEST");
   assert.equal(phase22CReleaseManifest.preflight.publisherCoordination,
-    "NOT_ATTESTED_IN_CURRENT_EXECUTION");
+    "HISTORICAL_ATTESTATION_NEW_CONFIRMATION_REQUIRED");
   assert.equal(phase22CReleaseManifest.deployment.readyForDeployment, false);
   assert.equal(phase22CReleaseManifest.deployment.patchesDispatched, 0);
   assert.equal(phase22CReleaseManifest.deployment.publishXmlDispatched, 0);

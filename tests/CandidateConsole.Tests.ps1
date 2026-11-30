@@ -1070,12 +1070,13 @@ Assert-Test ($phase22CReleaseManifest.scope -ceq 'PHASE_2_2C_AUTOMATIC_SLOT_DISC
     $phase22CReleaseManifest.preflight.deployerCompatibility -ceq
         'SUPPORTED_PHASE_2_2C_MANIFEST' -and
     $phase22CReleaseManifest.preflight.publisherCoordination -ceq
-        'NOT_ATTESTED_IN_CURRENT_EXECUTION' -and
+        'HISTORICAL_ATTESTATION_NEW_CONFIRMATION_REQUIRED' -and
     $phase22CReleaseManifest.ancestor.resources[0].publishedVersion -ceq '15894657' -and
     $phase22CReleaseManifest.ancestor.resources[1].publishedVersion -ceq '15894647' -and
     $phase22CReleaseManifest.ancestor.resources[2].publishedVersion -ceq '15894652' -and
-    $phase22CReleaseManifest.rollback.backupCapturedReadOnly -eq $false -and
-    $null -eq $phase22CReleaseManifest.rollback.backupManifestSha256 -and
+    $phase22CReleaseManifest.rollback.backupCapturedReadOnly -eq $true -and
+    $phase22CReleaseManifest.rollback.backupManifestSha256 -ceq
+        'ddecdbd01d8fa66d23e78fc7203e8430f159d3b72dc29d02ef91fa0084911a1f' -and
     $phase22CReleaseManifest.deployment.readyForDeployment -eq $false -and
     $phase22CReleaseManifest.deployment.eligible -eq $false -and
     $phase22CReleaseManifest.deployment.patchesDispatched -eq 0 -and

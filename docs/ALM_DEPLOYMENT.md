@@ -1,5 +1,11 @@
 # ALM and Deployment
 
+## Phase 2.2B segmented UI release preparation (2026-11-30)
+
+The [separate release manifest](CANDIDATE_CONSOLE_PHASE_2_2B_RELEASE_MANIFEST.json) pins the local segmented-control HTML/JS/CSS and the immutable Phase 2.2A previous hashes. Fresh authenticated readback confirms current, published, and served LIVE bytes still match the Phase 2.2A release; no drafts were found. A new external backup was captured and hash-verified, and a three-ID WebResource-only `PublishXml`/restore payload passed dry-run validation. No LIVE write, publication, or rollback occurred.
+
+**Decision: BLOCKED.** A new exclusive publishing window and separate owner deployment approval for Phase 2.2B are not confirmed. The existing deployment helper recognizes the Phase 2.2A source-ahead manifest but not the new 2.2B manifest, so do not pass the 2.2B source through the 2.2A path or deploy until a separately reviewed, fail-closed deployment path is available. The [Current State release-preparation record](CURRENT_STATE.md#phase-22b-segmented-ui-release-preparation-2026-11-30) contains the live baseline hashes, backup evidence, validation results, and remaining gates.
+
 ## Phase 2.2A controlled Candidate Console UI release (2026-11-25)
 
 **Deployment succeeded; owner browser acceptance remains pending.** During the owner-confirmed exclusive window, exactly the three existing Candidate Console HTML, CSS, and JavaScript WebResources were conditionally updated and published. Each PATCH and the one WebResource-only `PublishXml` returned HTTP 204; independent PAC and authenticated readbacks verified current, published, and served bytes against the [Phase 2.2A manifest](CANDIDATE_CONSOLE_PHASE_2_2A_RELEASE_MANIFEST.json). No Publish All, Site Map, Flow, Custom Page, schema, role, or business-record change occurred. Availability, booking confirmation, and Online schedule writes remain disabled.

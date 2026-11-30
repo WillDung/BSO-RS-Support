@@ -668,6 +668,13 @@ foreach ($resource in $phase22AManifest.resources) {
     $phase22AResourceMap[[string]$resource.name] = $resource
 }
 $phase22AResourceNames = @($phase22AResourceMap.Keys | Sort-Object -CaseSensitive)
+$phase22BManifestPath = Join-Path $root 'docs\CANDIDATE_CONSOLE_PHASE_2_2B_RELEASE_MANIFEST.json'
+$phase22BManifest = Get-Content -LiteralPath $phase22BManifestPath -Raw | ConvertFrom-Json
+$phase22BResourceMap = @{}
+foreach ($resource in $phase22BManifest.resources) {
+    $phase22BResourceMap[[string]$resource.name] = $resource
+}
+$phase22BResourceNames = @($phase22BResourceMap.Keys | Sort-Object -CaseSensitive)
 $currentHtmlHash = (Get-FileHash -LiteralPath $htmlPath -Algorithm SHA256).Hash.ToLowerInvariant()
 $currentStyleHash = (Get-FileHash -LiteralPath $stylePath -Algorithm SHA256).Hash.ToLowerInvariant()
 Assert-Test ($phase22AManifest.scope -ceq 'PHASE_2_2A_UNIFIED_ROUND1_UI' -and
@@ -678,9 +685,6 @@ Assert-Test ($phase22AManifest.scope -ceq 'PHASE_2_2A_UNIFIED_ROUND1_UI' -and
     @($phase22AManifest.resources).Count -eq 3 -and
     [string]::Join('|', $phase22AResourceNames) -ceq
         'os_/bso/candidate-console.css|os_/bso/candidate-console.html|os_/bso/candidate-console.js' -and
-    $phase22AResourceMap['os_/bso/candidate-console.html'].sha256 -ceq $currentHtmlHash -and
-    $phase22AResourceMap['os_/bso/candidate-console.css'].sha256 -ceq $currentStyleHash -and
-    $phase22AResourceMap['os_/bso/candidate-console.js'].sha256 -ceq $currentScriptHash -and
     $phase22AManifest.deployment.resourceCount -eq 3 -and
     $phase22AManifest.deployment.publishAllXml -eq 0 -and
     $phase22AManifest.deployment.candidateOrScheduleWrites -eq 0 -and
@@ -690,7 +694,36 @@ Assert-Test ($phase22AManifest.scope -ceq 'PHASE_2_2A_UNIFIED_ROUND1_UI' -and
     $phase22AManifest.normalScheduling.availabilityRequestsEnabled -eq $false -and
     $phase22AManifest.normalScheduling.confirmBookingEnabled -eq $false -and
     $phase22AManifest.normalScheduling.onlineScheduleWritesEnabled -eq $false) `
-    'Pin the exact three-resource Phase 2.2A release and its no-provider/no-booking contract'
+    'Preserve the immutable three-resource Phase 2.2A release and its no-provider/no-booking contract'
+Assert-Test ($phase22BManifest.scope -ceq 'PHASE_2_2B_INTERVIEW_TYPE_SEGMENTED_UI' -and
+    $phase22BManifest.status -ceq 'PREPARED_BLOCKED' -and
+    $phase22BManifest.environmentName -ceq 'VN LMV IT' -and
+    $phase22BManifest.appUniqueName -ceq 'srapp' -and
+    $phase22BManifest.solutionUniqueName -ceq 'os_sr_bso_rs_support' -and
+    $phase22BManifest.ownerDeploymentApproval -ceq 'PENDING_SEPARATE_PHASE_2_2B_APPROVAL' -and
+    $phase22BManifest.exclusivePublishingWindow -ceq 'NOT_CONFIRMED_FOR_THIS_RELEASE' -and
+    @($phase22BManifest.resources).Count -eq 3 -and
+    [string]::Join('|', $phase22BResourceNames) -ceq
+        'os_/bso/candidate-console.css|os_/bso/candidate-console.html|os_/bso/candidate-console.js' -and
+    $phase22BResourceMap['os_/bso/candidate-console.html'].sha256 -ceq $currentHtmlHash -and
+    $phase22BResourceMap['os_/bso/candidate-console.css'].sha256 -ceq $currentStyleHash -and
+    $phase22BResourceMap['os_/bso/candidate-console.js'].sha256 -ceq $currentScriptHash -and
+    $phase22BResourceMap['os_/bso/candidate-console.html'].previousSha256 -ceq
+        $phase22AResourceMap['os_/bso/candidate-console.html'].sha256 -and
+    $phase22BResourceMap['os_/bso/candidate-console.css'].previousSha256 -ceq
+        $phase22AResourceMap['os_/bso/candidate-console.css'].sha256 -and
+    $phase22BResourceMap['os_/bso/candidate-console.js'].previousSha256 -ceq
+        $phase22AResourceMap['os_/bso/candidate-console.js'].sha256 -and
+    $phase22BResourceMap['os_/bso/candidate-console.html'].cacheReferences.javascript -ceq
+        "candidate-console.js?v=$($currentScriptHash.Substring(0, 12))" -and
+    $phase22BResourceMap['os_/bso/candidate-console.html'].cacheReferences.stylesheet -ceq
+        "candidate-console.css?v=$($currentStyleHash.Substring(0, 12))" -and
+    $phase22BManifest.uiContract.availabilityProviderCallsEnabled -eq $false -and
+    $phase22BManifest.uiContract.confirmBookingEnabled -eq $false -and
+    $phase22BManifest.uiContract.onlineScheduleWritesEnabled -eq $false -and
+    $phase22BManifest.uiContract.manualSchedulingPreserved -eq $true -and
+    $phase22BManifest.rollback.liveRollbackTested -eq $false) `
+    'Pin the separate Phase 2.2B source, cache references, immutable 2.2A ancestry, and blocked-release gates'
 Assert-Test ($deployment.Contains('[string]$CandidateConsolePhase22AReleaseManifestPath') -and
     $deployment.Contains('CANDIDATE_CONSOLE_PHASE_2_2A_RELEASE_PREFLIGHT_READY') -and
     $deployment.Contains('CANDIDATE_CONSOLE_PHASE_2_2A_RELEASE_PUBLISHED') -and

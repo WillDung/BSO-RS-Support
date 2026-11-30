@@ -1,4 +1,5 @@
 const assert = require("node:assert/strict");
+const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
@@ -10,6 +11,12 @@ const html = fs.readFileSync(path.join(__dirname, "..", "solutions", "CandidateC
   "WebResources", "os_", "bso", "candidate-console.html"), "utf8");
 const css = fs.readFileSync(path.join(__dirname, "..", "solutions", "CandidateConsole",
   "WebResources", "os_", "bso", "candidate-console.css"), "utf8");
+const releaseManifest = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "docs",
+  "CANDIDATE_CONSOLE_PHASE_2_2B_RELEASE_MANIFEST.json"), "utf8"));
+const baselineManifest = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "docs",
+  "CANDIDATE_CONSOLE_PHASE_2_2A_RELEASE_MANIFEST.json"), "utf8"));
+const resourceDirectory = path.join(__dirname, "..", "solutions", "CandidateConsole",
+  "WebResources", "os_", "bso");
 
 function extract(startText, endText = "\n  }") {
   const start = source.indexOf(startText);
@@ -143,6 +150,31 @@ test("Interview Type uses a required native radio group with visible selected an
   assert.match(css, /\.segmented-option input:checked\s*\+\s*span/);
   assert.match(css, /\.segmented-option input:focus-visible\s*\+\s*span/);
   assert.match(source, /for \(const id of \["scheduling-interview-type-online", "scheduling-interview-type-offline"\]\)\s*\{\s*\$\(id\)\.addEventListener\("change", round1InterviewTypeChanged\)/);
+});
+
+test("Phase 2.2B release manifest pins local sources and preserves the immutable 2.2A baseline", () => {
+  assert.equal(releaseManifest.scope, "PHASE_2_2B_INTERVIEW_TYPE_SEGMENTED_UI");
+  assert.equal(releaseManifest.status, "PREPARED_BLOCKED");
+  assert.equal(releaseManifest.ownerDeploymentApproval, "PENDING_SEPARATE_PHASE_2_2B_APPROVAL");
+  assert.equal(releaseManifest.exclusivePublishingWindow, "NOT_CONFIRMED_FOR_THIS_RELEASE");
+  assert.equal(releaseManifest.baseline.manifest, "CANDIDATE_CONSOLE_PHASE_2_2A_RELEASE_MANIFEST.json");
+  assert.equal(releaseManifest.baseline.resources.length, 3);
+  assert.deepEqual(releaseManifest.resources.map(({ name }) => name), [
+    "os_/bso/candidate-console.html",
+    "os_/bso/candidate-console.css",
+    "os_/bso/candidate-console.js"
+  ]);
+  const baselineHashes = new Map(baselineManifest.resources.map(({ name, sha256 }) => [name, sha256]));
+  for (const resource of releaseManifest.resources) {
+    const file = path.join(resourceDirectory, path.basename(resource.name));
+    const sha256 = crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+    assert.equal(resource.sha256, sha256, resource.name);
+    assert.equal(resource.previousSha256, baselineHashes.get(resource.name), resource.name);
+  }
+  assert.equal(releaseManifest.resources[0].cacheReferences.javascript,
+    `candidate-console.js?v=${releaseManifest.resources[2].sha256.slice(0, 12)}`);
+  assert.equal(releaseManifest.resources[0].cacheReferences.stylesheet,
+    `candidate-console.css?v=${releaseManifest.resources[1].sha256.slice(0, 12)}`);
 });
 
 test("NORMAL scheduling defaults assigned TA and disables manual times and unverified slots", () => {

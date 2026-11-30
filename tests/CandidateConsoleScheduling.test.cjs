@@ -156,7 +156,17 @@ test("Phase 2.2B release manifest pins local sources and preserves the immutable
   assert.equal(releaseManifest.scope, "PHASE_2_2B_INTERVIEW_TYPE_SEGMENTED_UI");
   assert.equal(releaseManifest.status, "PREPARED_BLOCKED");
   assert.equal(releaseManifest.ownerDeploymentApproval, "APPROVED_IN_DEPLOYMENT_REQUEST");
-  assert.equal(releaseManifest.exclusivePublishingWindow, "NOT_CONFIRMED_FOR_THIS_RELEASE");
+  assert.equal(releaseManifest.exclusivePublishingWindow, "CONFIRMED_ACTIVE_FOR_THIS_RELEASE");
+  assert.equal(releaseManifest.exclusivePublishingWindowDetails.start, "2026-11-30T13:00:00+07:00");
+  assert.equal(releaseManifest.exclusivePublishingWindowDetails.end, "2027-11-30T13:00:00+07:00");
+  assert.equal(releaseManifest.exclusivePublishingWindowDetails.timeZone, "Asia/Ho_Chi_Minh");
+  assert.equal(releaseManifest.exclusivePublishingWindowDetails.exclusivePublisherCoordination,
+    "CONFIRMED_BY_OWNER_FOR_THIS_DEPLOYMENT");
+  assert.equal(releaseManifest.latestReadOnlyPreflight.result,
+    "CANDIDATE_CONSOLE_PHASE_2_2B_RELEASE_PREFLIGHT_READY");
+  assert.equal(releaseManifest.latestReadOnlyPreflight.exclusivePublisherCoordinationReconfirmedImmediatelyBeforeWrite,
+    false);
+  assert.deepEqual(releaseManifest.latestReadOnlyPreflight.productionWrites, { patch: 0, publishXml: 0 });
   assert.equal(releaseManifest.deploymentHelperCompatibility, "SUPPORTED_PHASE_2_2B_MANIFEST");
   assert.equal(releaseManifest.baseline.manifest, "CANDIDATE_CONSOLE_PHASE_2_2A_RELEASE_MANIFEST.json");
   assert.equal(releaseManifest.baseline.resources.length, 3);

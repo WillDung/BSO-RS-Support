@@ -701,8 +701,20 @@ Assert-Test ($phase22BManifest.scope -ceq 'PHASE_2_2B_INTERVIEW_TYPE_SEGMENTED_U
     $phase22BManifest.appUniqueName -ceq 'srapp' -and
     $phase22BManifest.solutionUniqueName -ceq 'os_sr_bso_rs_support' -and
     $phase22BManifest.ownerDeploymentApproval -ceq 'APPROVED_IN_DEPLOYMENT_REQUEST' -and
-    $phase22BManifest.exclusivePublishingWindow -ceq 'NOT_CONFIRMED_FOR_THIS_RELEASE' -and
+    $phase22BManifest.exclusivePublishingWindow -ceq 'CONFIRMED_ACTIVE_FOR_THIS_RELEASE' -and
+    $phase22BManifest.exclusivePublishingWindowDetails.start -ceq '2026-11-30T13:00:00+07:00' -and
+    $phase22BManifest.exclusivePublishingWindowDetails.end -ceq '2027-11-30T13:00:00+07:00' -and
+    $phase22BManifest.exclusivePublishingWindowDetails.timeZone -ceq 'Asia/Ho_Chi_Minh' -and
+    $phase22BManifest.exclusivePublishingWindowDetails.exclusivePublisherCoordination -ceq
+        'CONFIRMED_BY_OWNER_FOR_THIS_DEPLOYMENT' -and
+    ([DateTimeOffset]$phase22BManifest.exclusivePublishingWindowDetails.coordinationObservedAtUtc).
+        ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss.fffZ') -ceq '2026-11-30T06:30:56.298Z' -and
     $phase22BManifest.deploymentHelperCompatibility -ceq 'SUPPORTED_PHASE_2_2B_MANIFEST' -and
+    $phase22BManifest.latestReadOnlyPreflight.result -ceq
+        'CANDIDATE_CONSOLE_PHASE_2_2B_RELEASE_PREFLIGHT_READY' -and
+    $phase22BManifest.latestReadOnlyPreflight.exclusivePublisherCoordinationReconfirmedImmediatelyBeforeWrite -eq $false -and
+    $phase22BManifest.latestReadOnlyPreflight.productionWrites.patch -eq 0 -and
+    $phase22BManifest.latestReadOnlyPreflight.productionWrites.publishXml -eq 0 -and
     @($phase22BManifest.resources).Count -eq 3 -and
     [string]::Join('|', $phase22BResourceNames) -ceq
         'os_/bso/candidate-console.css|os_/bso/candidate-console.html|os_/bso/candidate-console.js' -and
@@ -750,6 +762,13 @@ Assert-Test ($deployment.Contains('[string]$CandidateConsolePhase22BReleaseManif
     $deployment.Contains('CANDIDATE_CONSOLE_PHASE_2_2B_RELEASE_PREFLIGHT_READY') -and
     $deployment.Contains('CANDIDATE_CONSOLE_PHASE_2_2B_RELEASE_PUBLISHED') -and
     $deployment.Contains('CANDIDATE_CONSOLE_PHASE_2_2B_EXCLUSIVE_WINDOW_REQUIRED') -and
+    $deployment.Contains('function Get-Phase22BWindowCheck') -and
+    $deployment.Contains('$start.ToUniversalTime() -gt $checkedAt') -and
+    $deployment.Contains('$checkedAt -ge $end.ToUniversalTime()') -and
+    $deployment.Contains("'Asia/Ho_Chi_Minh'") -and
+    $deployment.Contains("'CONFIRMED_BY_OWNER_FOR_THIS_DEPLOYMENT'") -and
+    $deployment.Contains("'IMMEDIATE_PRE_PATCH'") -and
+    $deployment.Contains("'IMMEDIATE_PRE_PUBLISHXML'") -and
     $deployment.Contains('CANDIDATE_CONSOLE_PHASE_2_2B_RELEASE_NOT_READY') -and
     $deployment.Contains('CANDIDATE_CONSOLE_PHASE_2_2B_PREWRITE_BASELINE_DRIFT') -and
     $deployment.Contains('CANDIDATE_CONSOLE_PHASE_2_2B_PREPUBLISH_DRIFT') -and
@@ -762,6 +781,9 @@ Assert-Test ($deployment.Contains('[string]$CandidateConsolePhase22BReleaseManif
     $deployment.Contains("Invoke-DataverseRequest -Method POST -Path 'PublishXml'") -and
     -not $deployment.Contains("-Path 'PublishAllXml'")) `
     'Support Phase 2.2B using exact resource pins, cache hashes, fresh layered reads, conditional PATCH and scoped PublishXml'
+Assert-Test ($deployment.Contains('$phase22BResourceMap.ContainsKey($Resource.Name)') -and
+    $deployment.Contains('$expectedIdentity = $target.WebResourceIdentities[$Resource.Name]')) `
+    'Apply Phase 2.2B identity pins only to the three pinned release resources'
 $deploymentPath = Join-Path $root 'scripts\Deploy-BsoRsCandidateConsole.ps1'
 $windowGateEvidencePath = Join-Path $env:TEMP "bso-rs-phase22b-window-gate-$PID.json"
 $windowGateParameters = @{

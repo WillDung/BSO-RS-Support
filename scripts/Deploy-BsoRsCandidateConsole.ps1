@@ -209,6 +209,61 @@ $phase22AUiRelease = $null
 $phase22BUiRelease = $null
 $phase22UiRelease = $null
 $sourceAheadRelease = $null
+$phase22BWindowCheck = $null
+$phase22BWindowEvidence = $null
+
+function Get-Phase22BWindowCheck {
+    param(
+        [Parameter(Mandatory)][pscustomobject]$Window,
+        [Parameter(Mandatory)][string]$PublishingWindow
+    )
+
+    $explicitOffsetPattern = '(?:Z|[+-](?:0\d|1\d|2[0-3]):[0-5]\d)$'
+    $start = [DateTimeOffset]::MinValue
+    $end = [DateTimeOffset]::MinValue
+    $observedAt = [DateTimeOffset]::MinValue
+    $styles = [Globalization.DateTimeStyles]::RoundtripKind
+    $culture = [Globalization.CultureInfo]::InvariantCulture
+    if ($PublishingWindow -cne 'CONFIRMED_ACTIVE_FOR_THIS_RELEASE' -or
+        $Window.timeZone -cne 'Asia/Ho_Chi_Minh' -or
+        $Window.exclusivePublisherCoordination -cne
+            'CONFIRMED_BY_OWNER_FOR_THIS_DEPLOYMENT' -or
+        $Window.coordinationEvidence -cne 'OWNER_CONFIRMATION_IN_DEPLOYMENT_REQUEST' -or
+        [string]$Window.start -notmatch $explicitOffsetPattern -or
+        [string]$Window.end -notmatch $explicitOffsetPattern -or
+        [string]$Window.coordinationObservedAtUtc -notmatch 'Z$' -or
+        -not [DateTimeOffset]::TryParse(
+            [string]$Window.start, $culture, $styles, [ref]$start
+        ) -or
+        -not [DateTimeOffset]::TryParse(
+            [string]$Window.end, $culture, $styles, [ref]$end
+        ) -or
+        -not [DateTimeOffset]::TryParse(
+            [string]$Window.coordinationObservedAtUtc, $culture, $styles, [ref]$observedAt
+        ) -or
+        $start.Offset -ne [TimeSpan]::FromHours(7) -or
+        $end.Offset -ne [TimeSpan]::FromHours(7)) {
+        throw 'CANDIDATE_CONSOLE_PHASE_2_2B_WINDOW_EVIDENCE_INVALID'
+    }
+
+    $checkedAt = [DateTimeOffset]::UtcNow
+    if ($start.ToUniversalTime() -gt $checkedAt -or
+        $checkedAt -ge $end.ToUniversalTime() -or
+        $observedAt -gt $checkedAt -or
+        $observedAt -ge $end.ToUniversalTime()) {
+        throw 'CANDIDATE_CONSOLE_PHASE_2_2B_EXCLUSIVE_WINDOW_INACTIVE'
+    }
+
+    [pscustomobject]@{
+        CheckedAtUtc = $checkedAt.ToString('o')
+        Start = $start
+        End = $end
+        StartUtc = $start.ToUniversalTime().ToString('o')
+        EndUtc = $end.ToUniversalTime().ToString('o')
+        CoordinationObservedAtUtc = $observedAt.ToUniversalTime().ToString('o')
+    }
+}
+
 if (-not [string]::IsNullOrWhiteSpace($NormalReferenceSelectorsReleaseManifestPath)) {
     if (-not [string]::IsNullOrWhiteSpace($NormalModeReleaseManifestPath) -or
         -not [string]::IsNullOrWhiteSpace($CandidateConsolePhase22AReleaseManifestPath) -or
@@ -492,8 +547,30 @@ if (-not [string]::IsNullOrWhiteSpace($CandidateConsolePhase22BReleaseManifestPa
         -not [string]::IsNullOrWhiteSpace($CandidatePaginationReleaseManifestPath)) {
         throw 'CANDIDATE_CONSOLE_RELEASE_MANIFEST_AMBIGUOUS'
     }
-    $phase22BUiRelease = Get-Content -LiteralPath $CandidateConsolePhase22BReleaseManifestPath -Raw |
-        ConvertFrom-Json
+    $phase22BManifestRaw = Get-Content -LiteralPath $CandidateConsolePhase22BReleaseManifestPath -Raw
+    $phase22BUiRelease = $phase22BManifestRaw | ConvertFrom-Json
+    $phase22BWindowDocument = [System.Text.Json.JsonDocument]::Parse($phase22BManifestRaw)
+    try {
+        $windowElement = $phase22BWindowDocument.RootElement.GetProperty(
+            'exclusivePublishingWindowDetails'
+        )
+        $phase22BWindowEvidence = [pscustomobject]@{
+            start = $windowElement.GetProperty('start').GetString()
+            end = $windowElement.GetProperty('end').GetString()
+            timeZone = $windowElement.GetProperty('timeZone').GetString()
+            exclusivePublisherCoordination = $windowElement.GetProperty(
+                'exclusivePublisherCoordination'
+            ).GetString()
+            coordinationEvidence = $windowElement.GetProperty(
+                'coordinationEvidence'
+            ).GetString()
+            coordinationObservedAtUtc = $windowElement.GetProperty(
+                'coordinationObservedAtUtc'
+            ).GetString()
+        }
+    } finally {
+        $phase22BWindowDocument.Dispose()
+    }
     $phase22ABaselinePath = Join-Path $repositoryRoot 'docs\CANDIDATE_CONSOLE_PHASE_2_2A_RELEASE_MANIFEST.json'
     $phase22ABaseline = Get-Content -LiteralPath $phase22ABaselinePath -Raw | ConvertFrom-Json
     $phase22BResourceMap = @{}
@@ -596,6 +673,12 @@ if (-not [string]::IsNullOrWhiteSpace($CandidateConsolePhase22BReleaseManifestPa
         $htmlPin.cacheReferences.stylesheet -cne
             "candidate-console.css?v=$($cssPin.sha256.Substring(0, 12))") {
         throw 'CANDIDATE_CONSOLE_PHASE_2_2B_CACHE_PIN_INVALID'
+    }
+    if ($phase22BUiRelease.exclusivePublishingWindow -ceq
+        'CONFIRMED_ACTIVE_FOR_THIS_RELEASE') {
+        $phase22BWindowCheck = Get-Phase22BWindowCheck `
+            -Window $phase22BWindowEvidence `
+            -PublishingWindow ([string]$phase22BUiRelease.exclusivePublishingWindow)
     }
     if ($Apply -and
         (-not $ExclusivePublishingWindowConfirmed -or
@@ -1292,7 +1375,8 @@ function Get-ExactWebResourceState {
             LastModified = $served.LastModified
         }
     }
-    if ($null -ne $phase22BUiRelease) {
+    if ($null -ne $phase22BUiRelease -and
+        $phase22BResourceMap.ContainsKey($Resource.Name)) {
         $expectedIdentity = $target.WebResourceIdentities[$Resource.Name]
         if ($null -eq $expectedIdentity -or
             $ResourceId -ine [string]$expectedIdentity.WebResourceId -or
@@ -2090,6 +2174,7 @@ try {
                 Phase22AUiRelease = $null -ne $phase22AUiRelease
                 Phase22BUiRelease = $null -ne $phase22BUiRelease
                 ExclusivePublishingWindowConfirmed = [bool]$ExclusivePublishingWindowConfirmed
+                ExclusiveWindowCheck = $phase22BWindowCheck
                 Writes = 0
                 AutomaticRetries = 0
             } | ConvertTo-Json -Depth 8
@@ -2127,6 +2212,8 @@ try {
             Phase22AUiRelease = $null -ne $phase22AUiRelease
             Phase22BUiRelease = $null -ne $phase22BUiRelease
             ExclusivePublishingWindowConfirmed = [bool]$ExclusivePublishingWindowConfirmed
+            ExclusiveWindowCheck = $phase22BWindowCheck
+            ExclusiveWindowChecks = [System.Collections.Generic.List[object]]::new()
             NormalModeRelease = [bool]$normalModeRelease
             Dispatches = [System.Collections.Generic.List[object]]::new()
             ResourceIds = @()
@@ -2490,6 +2577,20 @@ try {
                     throw 'CANDIDATE_CONSOLE_SOURCE_BASELINE_CONCURRENT_CHANGE'
                 }
             }
+            if ($null -ne $phase22BUiRelease) {
+                $patchWindowCheck = Get-Phase22BWindowCheck `
+                    -Window $phase22BWindowEvidence `
+                    -PublishingWindow ([string]$phase22BUiRelease.exclusivePublishingWindow)
+                $script:Journal.ExclusiveWindowChecks.Add([ordered]@{
+                    Stage = 'IMMEDIATE_PRE_PATCH'
+                    ResourceName = $resource.Name
+                    CheckedAtUtc = $patchWindowCheck.CheckedAtUtc
+                    StartUtc = $patchWindowCheck.StartUtc
+                    EndUtc = $patchWindowCheck.EndUtc
+                    CoordinationObservedAtUtc = $patchWindowCheck.CoordinationObservedAtUtc
+                })
+                Save-Journal
+            }
             $entry.WebResourceId = $resourceId
             if ([string]$readback.content -ceq $expectedContent) {
                 $entry.State = 'GET_RECONCILED_UNCHANGED'
@@ -2555,6 +2656,19 @@ try {
                     }
                 }
             }
+        }
+        if ($null -ne $phase22BUiRelease) {
+            $publishWindowCheck = Get-Phase22BWindowCheck `
+                -Window $phase22BWindowEvidence `
+                -PublishingWindow ([string]$phase22BUiRelease.exclusivePublishingWindow)
+            $script:Journal.ExclusiveWindowChecks.Add([ordered]@{
+                Stage = 'IMMEDIATE_PRE_PUBLISHXML'
+                CheckedAtUtc = $publishWindowCheck.CheckedAtUtc
+                StartUtc = $publishWindowCheck.StartUtc
+                EndUtc = $publishWindowCheck.EndUtc
+                CoordinationObservedAtUtc = $publishWindowCheck.CoordinationObservedAtUtc
+            })
+            Save-Journal
         }
         $parameterXml = New-CandidateConsolePublishParameterXml `
             -WebResourceIds $script:Journal.ResourceIds

@@ -1097,7 +1097,7 @@ $polishMap = @{}
 foreach ($resource in $polishManifest.resources) { $polishMap[[string]$resource.name] = $resource }
 Assert-Test ($polishManifest.status -ceq 'LOCAL_ONLY_NOT_DEPLOYED' -and
     $polishManifest.deployment.eligible -eq $false -and
-    $polishManifest.deployment.helperCompatibility -ceq 'UNSUPPORTED_NEW_ANCESTOR' -and
+    $polishManifest.deployment.helperCompatibility -ceq 'SUPPORTED_PHASE_2_2C_POLISH_MANIFEST' -and
     @($polishManifest.resources).Count -eq 3 -and
     @($polishManifest.resources | Where-Object {
         $_.previousSha256 -cne $phase22CReleaseResourceMap[[string]$_.name].sha256 -or

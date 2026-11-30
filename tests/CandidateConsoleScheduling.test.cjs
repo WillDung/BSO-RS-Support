@@ -291,7 +291,7 @@ test("Phase 2.2C source and published manifest preserve Phase 2.2B evidence", ()
 test("local corrective manifest pins current bytes and published Phase 2.2C ancestry", () => {
   assert.equal(polishManifest.status, "LOCAL_ONLY_NOT_DEPLOYED");
   assert.equal(polishManifest.deployment.eligible, false);
-  assert.equal(polishManifest.deployment.helperCompatibility, "UNSUPPORTED_NEW_ANCESTOR");
+  assert.equal(polishManifest.deployment.helperCompatibility, "SUPPORTED_PHASE_2_2C_POLISH_MANIFEST");
   assert.equal(polishManifest.ancestorManifest, "CANDIDATE_CONSOLE_PHASE_2_2C_RELEASE_MANIFEST.json");
   assert.deepEqual(polishManifest.resources.map(({ name }) => name), phase22CReleaseManifest.resources.map(({ name }) => name));
   for (const [index, resource] of polishManifest.resources.entries()) {

@@ -359,6 +359,175 @@ function Get-CandidateConsolePhase22CReleasePlan {
     }
 }
 
+function Get-CandidateConsolePolishReleasePlan {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$ManifestPath,
+        [Parameter(Mandatory)][string]$RepositoryRoot,
+        [Parameter(Mandatory)][hashtable]$ResourceIdentities,
+        [Parameter(Mandatory)][hashtable]$SourcePaths
+    )
+    $expectedPath = Join-Path $RepositoryRoot 'docs\CANDIDATE_CONSOLE_PHASE_2_2C_POLISH_RELEASE_MANIFEST.json'
+    if ([IO.Path]::GetFullPath($ManifestPath) -cne [IO.Path]::GetFullPath($expectedPath)) {
+        throw 'CANDIDATE_CONSOLE_RELEASE_MANIFEST_FORMAT_UNSUPPORTED'
+    }
+    $text = Get-Content -LiteralPath $ManifestPath -Raw
+    $document = [System.Text.Json.JsonDocument]::Parse($text)
+    try {
+        $calendarElement = Get-CandidateConsoleJsonProperty -Object $document.RootElement -Name 'calendarAuthorizationWindow'
+        $calendar = [pscustomobject]@{
+            start = Get-CandidateConsoleJsonString -Object $calendarElement -Name 'start'
+            end = Get-CandidateConsoleJsonString -Object $calendarElement -Name 'end'
+            timeZone = Get-CandidateConsoleJsonString -Object $calendarElement -Name 'timeZone'
+        }
+        $attestationElement = Get-CandidateConsoleJsonProperty -Object $document.RootElement -Name 'publisherCoordinationAttestation'
+        $attestation = if ($attestationElement.ValueKind -eq [System.Text.Json.JsonValueKind]::Null) {
+            $null
+        } else {
+            [pscustomobject]@{
+                status = Get-CandidateConsoleJsonString -Object $attestationElement -Name 'status'
+                source = Get-CandidateConsoleJsonString -Object $attestationElement -Name 'source'
+                receivedAtLocal = Get-CandidateConsoleJsonString -Object $attestationElement -Name 'receivedAtLocal'
+                receivedAtUtc = Get-CandidateConsoleJsonString -Object $attestationElement -Name 'receivedAtUtc'
+            }
+        }
+    } finally { $document.Dispose() }
+    $manifest = $text | ConvertFrom-Json
+    if ($calendar.start -cne '2026-11-30T13:00:00+07:00' -or
+        $calendar.end -cne '2026-12-31T23:59:59+07:00' -or
+        $calendar.timeZone -cne 'Asia/Ho_Chi_Minh' -or
+        $manifest.manifestVersion -ne 1 -or $manifest.scope -cne 'PHASE_2_2C_UI_POLISH_ONLY' -or
+        $manifest.status -cnotin @('BLOCKED_PREDEPLOY_GATES_NOT_VERIFIED', 'READY_FOR_DEPLOYMENT', 'PUBLISHED') -or
+        $manifest.environmentName -cne 'VN LMV IT' -or $manifest.appUniqueName -cne 'srapp' -or
+        $manifest.solutionUniqueName -cne 'os_sr_bso_rs_support' -or
+        $manifest.ownerDeploymentApproval -cne 'APPROVED_IN_DEPLOYMENT_REQUEST' -or
+        $manifest.sourceManifest -cne 'CANDIDATE_CONSOLE_PHASE_2_2C_POLISH_LOCAL_MANIFEST.json' -or
+        $manifest.ancestorManifest -cne 'CANDIDATE_CONSOLE_PHASE_2_2C_RELEASE_MANIFEST.json' -or
+        $manifest.deployment.eligible -ne $false -or
+        $manifest.deployment.writesPerformed -ne ($manifest.status -ceq 'PUBLISHED') -or
+        $manifest.deployment.resourceCount -ne 3 -or
+        [string]::Join('|', @($manifest.deployment.allowedResources | Sort-Object -CaseSensitive)) -cne
+            [string]::Join('|', $script:CandidateConsoleReleaseNames) -or
+        $manifest.deployment.publishAllXml -ne 0 -or $manifest.deployment.siteMapChanges -ne 0 -or
+        $manifest.deployment.automaticRetries -ne 0 -or $manifest.deployment.candidateOrScheduleWrites -ne 0 -or
+        $manifest.deployment.providerCalls -ne 0 -or $manifest.deployment.invitations -ne 0 -or
+        $manifest.rollback.liveRollbackTested -ne $false -or
+        $manifest.rollback.requiresSeparateApprovalAndFreshEtags -ne $true -or
+        (($manifest.status -in @('READY_FOR_DEPLOYMENT', 'PUBLISHED')) -and
+            ($manifest.rollback.backupCapturedReadOnly -ne $true -or
+             $manifest.rollback.backupManifestSha256 -cnotmatch '^[0-9a-f]{64}$'))) {
+        throw 'CANDIDATE_CONSOLE_POLISH_RELEASE_MANIFEST_INVALID'
+    }
+    $source = Get-Content -LiteralPath (Join-Path $RepositoryRoot "docs\$($manifest.sourceManifest)") -Raw | ConvertFrom-Json
+    $ancestor = Get-Content -LiteralPath (Join-Path $RepositoryRoot "docs\$($manifest.ancestorManifest)") -Raw | ConvertFrom-Json
+    if ($source.scope -cne 'PHASE_2_2C_UI_POLISH_LOCAL_ONLY' -or
+        $source.status -cne 'LOCAL_ONLY_NOT_DEPLOYED' -or $source.deployment.eligible -ne $false -or
+        $source.deployment.helperCompatibility -cne 'SUPPORTED_PHASE_2_2C_POLISH_MANIFEST' -or
+        $source.ancestorManifest -cne $manifest.ancestorManifest -or
+        $ancestor.scope -cne 'PHASE_2_2C_AUTOMATIC_SLOT_DISCOVERY_UI_ONLY' -or
+        $ancestor.status -cne 'PUBLISHED' -or
+        $ancestor.publication.result -cne 'PUBLISHED_AND_INDEPENDENTLY_VERIFIED' -or
+        $ancestor.publication.exactThreeResourceScope -ne $true -or
+        $ancestor.publication.cacheReferencesVerified -ne $true -or
+        @($source.resources).Count -ne 3 -or @($ancestor.resources).Count -ne 3 -or
+        @($ancestor.publication.resources).Count -ne 3) {
+        throw 'CANDIDATE_CONSOLE_POLISH_ANCESTOR_INVALID'
+    }
+    $versions = @{
+        'os_/bso/candidate-console.html' = '15896489'
+        'os_/bso/candidate-console.css' = '15896479'
+        'os_/bso/candidate-console.js' = '15896484'
+    }
+    $ancestorHashes = @{
+        'os_/bso/candidate-console.html' = '22085837a06e14b0c57d9d79b28d95c6da4cd737c9977b48d81e326c3463f1fa'
+        'os_/bso/candidate-console.css' = '856c19cbaa7b4e841e37190843249f827bab30c27d37f6f7302a76c2e8581b54'
+        'os_/bso/candidate-console.js' = 'efc9af3ae083924fc5289b0ada02e8133e5d23f0fbe662123932c4b68c5e2f0d'
+    }
+    $resources = [System.Collections.Generic.List[object]]::new()
+    $baseline = [System.Collections.Generic.List[object]]::new()
+    foreach ($name in $script:CandidateConsoleReleaseNames) {
+        $pin = @($source.resources | Where-Object name -CEQ $name)
+        $prior = @($ancestor.resources | Where-Object name -CEQ $name)
+        $published = @($ancestor.publication.resources | Where-Object name -CEQ $name)
+        $identity = $ResourceIdentities[$name]
+        if ($pin.Count -ne 1 -or $prior.Count -ne 1 -or $published.Count -ne 1 -or $null -eq $identity -or
+            [string]$pin[0].webResourceId -ine [string]$identity.WebResourceId -or
+            [string]$prior[0].webResourceId -ine [string]$identity.WebResourceId -or
+            $pin[0].previousSha256 -cne $prior[0].sha256 -or $prior[0].sha256 -cne $ancestorHashes[$name] -or
+            $published[0].sha256 -cne $prior[0].sha256 -or
+            [string]$published[0].version -cne $versions[$name] -or
+            $pin[0].sha256 -cnotmatch '^[0-9a-f]{64}$' -or $pin[0].previousSha256 -cnotmatch '^[0-9a-f]{64}$' -or
+            -not (Test-Path -LiteralPath $SourcePaths[$name] -PathType Leaf) -or
+            (Get-FileHash -LiteralPath $SourcePaths[$name] -Algorithm SHA256).Hash.ToLowerInvariant() -cne $pin[0].sha256) {
+            throw "CANDIDATE_CONSOLE_POLISH_RELEASE_PIN_INVALID:$name"
+        }
+        $resources.Add([pscustomobject]@{
+            name = $name; sha256 = [string]$pin[0].sha256; previousSha256 = [string]$pin[0].previousSha256
+            cacheToken = if ($name -ne 'os_/bso/candidate-console.html') { $pin[0].sha256.Substring(0, 12) } else { '' }
+            cacheReferences = if ($name -eq 'os_/bso/candidate-console.html') { $pin[0].cacheReferences } else { $null }
+        })
+        $baseline.Add([pscustomobject]@{
+            name = $name; sha256 = [string]$prior[0].sha256; currentSha256 = [string]$prior[0].sha256
+            publishedSha256 = [string]$prior[0].sha256; servedSha256 = [string]$prior[0].sha256
+            draftCount = 0; webResourceId = [string]$identity.WebResourceId; publishedVersion = $versions[$name]
+        })
+    }
+    $html = @($resources | Where-Object name -CEQ 'os_/bso/candidate-console.html')[0]
+    $css = @($resources | Where-Object name -CEQ 'os_/bso/candidate-console.css')[0]
+    $js = @($resources | Where-Object name -CEQ 'os_/bso/candidate-console.js')[0]
+    $htmlText = Get-Content -LiteralPath $SourcePaths['os_/bso/candidate-console.html'] -Raw
+    if ($html.cacheReferences.stylesheet -cne "candidate-console.css?v=$($css.cacheToken)" -or
+        $html.cacheReferences.javascript -cne "candidate-console.js?v=$($js.cacheToken)" -or
+        -not $htmlText.Contains($html.cacheReferences.stylesheet) -or
+        -not $htmlText.Contains($html.cacheReferences.javascript)) {
+        throw 'CANDIDATE_CONSOLE_POLISH_CACHE_PIN_INVALID'
+    }
+    $contract = $ancestor.uiContract
+    if ($contract.onlineOfflineSegmentedControl -ne $true -or $contract.offlineMeetingRoomRequired -ne $true -or
+        $contract.onlineMeetingRoomHiddenAndCleared -ne $true -or $contract.assignedTaRequired -ne $true -or
+        $contract.inputChangesClearSlotsAndInvalidateEvidence -ne $true -or $contract.staleResponsesIgnored -ne $true -or
+        $contract.unknownSlotsDisabled -ne $true -or $contract.confirmBookingEnabled -ne $false -or
+        $contract.onlineScheduleWritesEnabled -ne $false -or $contract.manualSchedulingPreserved -ne $true -or
+        $contract.candidateDashboardListDetailsAndHistoryPreserved -ne $true -or
+        $ancestor.availability.providerOperationalInVerifiedBaseline -ne $false -or
+        $ancestor.availability.automaticRequestsRequireOperationalBackend -ne $true -or
+        $ancestor.availability.trustedResultHandoffChanged -ne $false -or
+        $ancestor.availability.legacyBridgeFallback -ne $false -or $ancestor.availability.productionMockData -ne $false) {
+        throw 'CANDIDATE_CONSOLE_POLISH_CONTRACT_INVALID'
+    }
+    $confirmed = $null -ne $attestation -and $attestation.status -ceq 'CONFIRMED_BY_OWNER_FOR_THIS_DEPLOYMENT'
+    $normalized = [pscustomobject]@{
+        manifestVersion = 1; releaseVersion = '2.2C'; scope = $manifest.scope
+        status = if ($manifest.status -ceq 'BLOCKED_PREDEPLOY_GATES_NOT_VERIFIED') { 'PREPARED_BLOCKED' } else { $manifest.status }
+        environmentName = $manifest.environmentName; appUniqueName = $manifest.appUniqueName
+        solutionUniqueName = $manifest.solutionUniqueName; ownerDeploymentApproval = $manifest.ownerDeploymentApproval
+        deploymentHelperCompatibility = 'SUPPORTED_PHASE_2_2C_POLISH_MANIFEST'
+        exclusivePublishingWindow = if ($confirmed) { 'CONFIRMED_ACTIVE_FOR_THIS_RELEASE' } else { 'NOT_CONFIRMED_FOR_THIS_RELEASE' }
+        exclusivePublishingWindowDetails = [pscustomobject]@{
+            start = $calendar.start; end = $calendar.end; timeZone = $calendar.timeZone
+            exclusivePublisherCoordination = if ($confirmed) { $attestation.status } else { '' }
+            coordinationEvidence = if ($confirmed) { $attestation.source } else { '' }
+            coordinationReceiptTimestampLocal = if ($confirmed) { $attestation.receivedAtLocal } else { '' }
+            coordinationObservedAtUtc = if ($confirmed) { $attestation.receivedAtUtc } else { '' }
+        }
+        resources = @($resources)
+        baseline = [pscustomobject]@{
+            release = 'PHASE_2_2C'; manifest = $manifest.ancestorManifest; resources = @($baseline)
+            allCurrentPublishedServedMatch = $true; allDraftCountsZero = $true
+        }
+        uiContract = [pscustomobject]@{
+            control = 'Required native radio group inside fieldset/legend, styled as a segmented control'
+            options = @('Online', 'Offline'); keyboardOperable = $true; selectedAndFocusVisibleStyles = $true
+            onlineHidesAndClearsRoom = $true; offlineShowsAndRequiresRoom = $true; candidateDateAndTaContextPreserved = $true
+            modeChangeInvalidatesAvailabilityEvidenceAndSelectedSlots = $true; confirmBookingEnabled = $false
+            onlineScheduleWritesEnabled = $false; availabilityProviderCallsEnabled = $false
+            manualSchedulingPreserved = $true; candidateDashboardListDetailsAndHistoryPreserved = $true
+        }
+        deployment = $manifest.deployment; rollback = $manifest.rollback
+    }
+    [pscustomobject]@{ ReleaseVersion = '2.2C'; Manifest = $normalized; SourceManifest = $source; AncestorManifest = $ancestor }
+}
+
 function Test-CandidateConsoleReleaseState {
     [CmdletBinding()]
     param(
@@ -607,6 +776,7 @@ function New-CandidateConsoleRecoveryBackupPackage {
 
 Export-ModuleMember -Function @(
     'Get-CandidateConsolePhase22CReleasePlan',
+    'Get-CandidateConsolePolishReleasePlan',
     'Test-CandidateConsoleReleaseState',
     'New-CandidateConsoleReleasePublishXml',
     'New-CandidateConsoleRecoveryBackupPackage'

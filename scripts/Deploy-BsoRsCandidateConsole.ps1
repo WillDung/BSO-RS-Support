@@ -125,9 +125,13 @@ if (-not [string]::IsNullOrWhiteSpace($CandidateConsoleReleaseManifestPath)) {
         'docs\CANDIDATE_CONSOLE_PHASE_2_2B_RELEASE_MANIFEST.json'))
     $approvedPhase22CPath = [IO.Path]::GetFullPath((Join-Path $repositoryRoot `
         'docs\CANDIDATE_CONSOLE_PHASE_2_2C_RELEASE_MANIFEST.json'))
+    $approvedPolishPath = [IO.Path]::GetFullPath((Join-Path $repositoryRoot `
+        'docs\CANDIDATE_CONSOLE_PHASE_2_2C_POLISH_RELEASE_MANIFEST.json'))
     if ($genericManifestPath -ceq $approvedPhase22BPath) {
         $CandidateConsolePhase22BReleaseManifestPath = $genericManifestPath
     } elseif ($genericManifestPath -ceq $approvedPhase22CPath) {
+        $CandidateConsolePhase22CReleaseManifestPath = $genericManifestPath
+    } elseif ($genericManifestPath -ceq $approvedPolishPath) {
         $CandidateConsolePhase22CReleaseManifestPath = $genericManifestPath
     } else {
         throw 'CANDIDATE_CONSOLE_RELEASE_MANIFEST_FORMAT_UNSUPPORTED'
@@ -232,6 +236,7 @@ $candidatePaginationRelease = $null
 $phase22AUiRelease = $null
 $phase22BUiRelease = $null
 $phase22CReleasePlan = $null
+$isPolishRelease = $false
 $phase22CReleasePath = Join-Path $repositoryRoot 'docs\CANDIDATE_CONSOLE_PHASE_2_2C_RELEASE_MANIFEST.json'
 $candidateConsoleReleaseVersion = '2.2B'
 $phase22UiRelease = $null
@@ -602,7 +607,12 @@ if (-not [string]::IsNullOrWhiteSpace($CandidateConsolePhase22BReleaseManifestPa
         $CandidateConsolePhase22CReleaseManifestPath
     )
     $candidateConsoleReleaseVersion = if ($isPhase22CRelease) { '2.2C' } else { '2.2B' }
-    $expectedManifestPath = if ($isPhase22CRelease) {
+    $isPolishRelease = $isPhase22CRelease -and
+        [IO.Path]::GetFullPath($CandidateConsolePhase22CReleaseManifestPath) -ceq
+            [IO.Path]::GetFullPath((Join-Path $repositoryRoot 'docs\CANDIDATE_CONSOLE_PHASE_2_2C_POLISH_RELEASE_MANIFEST.json'))
+    $expectedManifestPath = if ($isPolishRelease) {
+        Join-Path $repositoryRoot 'docs\CANDIDATE_CONSOLE_PHASE_2_2C_POLISH_RELEASE_MANIFEST.json'
+    } elseif ($isPhase22CRelease) {
         Join-Path $repositoryRoot 'docs\CANDIDATE_CONSOLE_PHASE_2_2C_RELEASE_MANIFEST.json'
     } else {
         Join-Path $repositoryRoot 'docs\CANDIDATE_CONSOLE_PHASE_2_2B_RELEASE_MANIFEST.json'
@@ -631,13 +641,16 @@ if (-not [string]::IsNullOrWhiteSpace($CandidateConsolePhase22BReleaseManifestPa
             'os_/bso/candidate-console.js' = Join-Path $repositoryRoot `
                 'solutions\CandidateConsole\WebResources\os_\bso\candidate-console.js'
         }
-        $phase22CReleasePlan = Get-CandidateConsolePhase22CReleasePlan `
-            -ManifestPath $selectedManifestPath `
-            -RepositoryRoot $repositoryRoot `
-            -ResourceIdentities $target.WebResourceIdentities `
-            -SourcePaths $phase22CSourcePaths `
-            -Phase22BManifestPath (Join-Path $repositoryRoot `
-                'docs\CANDIDATE_CONSOLE_PHASE_2_2B_RELEASE_MANIFEST.json')
+        $phase22CReleasePlan = if ($isPolishRelease) {
+            Get-CandidateConsolePolishReleasePlan -ManifestPath $selectedManifestPath `
+                -RepositoryRoot $repositoryRoot -ResourceIdentities $target.WebResourceIdentities `
+                -SourcePaths $phase22CSourcePaths
+        } else {
+            Get-CandidateConsolePhase22CReleasePlan -ManifestPath $selectedManifestPath `
+                -RepositoryRoot $repositoryRoot -ResourceIdentities $target.WebResourceIdentities `
+                -SourcePaths $phase22CSourcePaths -Phase22BManifestPath (Join-Path $repositoryRoot `
+                    'docs\CANDIDATE_CONSOLE_PHASE_2_2B_RELEASE_MANIFEST.json')
+        }
         $phase22BUiRelease = $phase22CReleasePlan.Manifest
         $phase22BManifestRaw = ConvertTo-Json -InputObject $phase22BUiRelease -Depth 20
     } else {
@@ -663,18 +676,24 @@ if (-not [string]::IsNullOrWhiteSpace($CandidateConsolePhase22BReleaseManifestPa
     }
     $actualNames = @($phase22BResourceMap.Keys | Sort-Object -CaseSensitive)
     $baselineNames = @($phase22BBaselineMap.Keys | Sort-Object -CaseSensitive)
-    $expectedReleaseScope = if ($isPhase22CRelease) {
+    $expectedReleaseScope = if ($isPolishRelease) {
+        'PHASE_2_2C_UI_POLISH_ONLY'
+    } elseif ($isPhase22CRelease) {
         'PHASE_2_2C_AUTOMATIC_SLOT_DISCOVERY_UI_ONLY'
     } else {
         'PHASE_2_2B_INTERVIEW_TYPE_SEGMENTED_UI'
     }
-    $expectedCompatibility = if ($isPhase22CRelease) {
+    $expectedCompatibility = if ($isPolishRelease) {
+        'SUPPORTED_PHASE_2_2C_POLISH_MANIFEST'
+    } elseif ($isPhase22CRelease) {
         'SUPPORTED_PHASE_2_2C_MANIFEST'
     } else {
         'SUPPORTED_PHASE_2_2B_MANIFEST'
     }
-    $expectedBaselineRelease = if ($isPhase22CRelease) { 'PHASE_2_2B' } else { 'PHASE_2_2A' }
-    $expectedBaselineManifest = if ($isPhase22CRelease) {
+    $expectedBaselineRelease = if ($isPolishRelease) { 'PHASE_2_2C' } elseif ($isPhase22CRelease) { 'PHASE_2_2B' } else { 'PHASE_2_2A' }
+    $expectedBaselineManifest = if ($isPolishRelease) {
+        'CANDIDATE_CONSOLE_PHASE_2_2C_RELEASE_MANIFEST.json'
+    } elseif ($isPhase22CRelease) {
         'CANDIDATE_CONSOLE_PHASE_2_2B_RELEASE_MANIFEST.json'
     } else {
         'CANDIDATE_CONSOLE_PHASE_2_2A_RELEASE_MANIFEST.json'
@@ -1642,13 +1661,15 @@ function Test-Phase22CReconciliationState {
         [Parameter(Mandatory)][string]$SourceSha256,
         [Parameter(Mandatory)][string]$BaselineSha256,
         [Parameter(Mandatory)][string]$BaselineVersion,
-        [switch]$PublishOnly
+        [switch]$PublishOnly,
+        [switch]$AllowMatchingDrafts
     )
-    if ($PublishOnly) {
-        return [string]$State.PublishedVersionNumber -ceq $BaselineVersion -and
+    if ($PublishOnly -or $AllowMatchingDrafts) {
+        $matchingDraft = [string]$State.PublishedVersionNumber -ceq $BaselineVersion -and
             (Test-Phase22BPublishableDraft -State $State `
             -ExpectedCurrentSha256 $SourceSha256 `
             -ExpectedPublishedSha256 $BaselineSha256).IsPublishable
+        if ($PublishOnly -or $matchingDraft) { return $matchingDraft }
     }
     Test-Phase22CSourceBaseline -State $State -ExpectedSha256 $BaselineSha256 `
         -ExpectedVersion $BaselineVersion
@@ -2458,7 +2479,7 @@ try {
                 }
                 $state = Get-ExactWebResourceState -Resource $resource `
                     -ResourceId $resourceId `
-                    -AllowDistinctDraftUniqueId:($candidateConsoleReleaseVersion -eq '2.2B' -or $ResumePhase22BPublishOnly) `
+                    -AllowDistinctDraftUniqueId:($candidateConsoleReleaseVersion -eq '2.2B' -or $ResumePhase22BPublishOnly -or ($isPolishRelease -and $Apply)) `
                     -AllowPublishedUniqueIdChange:($null -ne $phase22BUiRelease)
                 $phase22BDraftCheck = $null
                 if ($null -ne $phase22BUiRelease -and $candidateConsoleReleaseVersion -ne '2.2C') {
@@ -2472,7 +2493,8 @@ try {
                             -SourceSha256 ([string]$pin[0].sha256) `
                             -BaselineSha256 ([string]$pin[0].previousSha256) `
                             -BaselineVersion ([string]$phase22BBaselineMap[$resource.Name].publishedVersion) `
-                            -PublishOnly:$ResumePhase22BPublishOnly)) -or
+                            -PublishOnly:$ResumePhase22BPublishOnly `
+                            -AllowMatchingDrafts:($isPolishRelease -and $Apply -and -not $ResumePhase22BPublishOnly))) -or
                     ($null -ne $phase22BUiRelease -and
                         $candidateConsoleReleaseVersion -ne '2.2C' -and
                         -not $phase22BDraftCheck.IsPublishable) -or
@@ -2727,7 +2749,9 @@ try {
                 $snapshot = [ordered]@{
                     SchemaVersion = 1
                     CapturePurpose = if ($null -ne $phase22BUiRelease) {
-                        if ($candidateConsoleReleaseVersion -eq '2.2C') {
+                        if ($isPolishRelease) {
+                            'Read-only Phase 2.2C polish LIVE rollback capture to Phase 2.2C published baseline'
+                        } elseif ($candidateConsoleReleaseVersion -eq '2.2C') {
                             'Read-only Phase 2.2C LIVE rollback capture to Phase 2.2B published baseline'
                         } else {
                             'Read-only LIVE Phase 2.2B Candidate Console WebResource rollback capture'
@@ -2768,7 +2792,7 @@ try {
                     $capturedRecoveryBackup = New-CandidateConsoleRecoveryBackupPackage `
                         -Snapshot ([pscustomobject]$snapshot) `
                         -OutputDirectoryPath $RecoveryBackupOutputDirectoryPath `
-                        -ExpectedCapturePurpose 'Read-only Phase 2.2C LIVE rollback capture to Phase 2.2B published baseline' `
+                        -ExpectedCapturePurpose $snapshot.CapturePurpose `
                         -ExpectedEnvironment $target.EnvironmentName `
                         -ExpectedApp $target.AppUniqueName `
                         -ExpectedSolution $target.SolutionUniqueName `
@@ -2904,7 +2928,9 @@ try {
                 -ExpectedApp $target.AppUniqueName `
                 -ExpectedSolution $target.SolutionUniqueName `
                 -ExpectedManifestSha256 ([string]$phase22BUiRelease.rollback.backupManifestSha256) `
-                -ExpectedCapturePurpose $(if ($candidateConsoleReleaseVersion -eq '2.2C') {
+                -ExpectedCapturePurpose $(if ($isPolishRelease) {
+                    'Read-only Phase 2.2C polish LIVE rollback capture to Phase 2.2C published baseline'
+                } elseif ($candidateConsoleReleaseVersion -eq '2.2C') {
                     'Read-only Phase 2.2C LIVE rollback capture to Phase 2.2B published baseline'
                 } else {
                     'Read-only Phase 2.2B LIVE pre-release rollback capture'
@@ -3607,7 +3633,11 @@ try {
                 -ExpectedApp $target.AppUniqueName `
                 -ExpectedSolution $target.SolutionUniqueName `
                 -ExpectedManifestSha256 ([string]$phase22BUiRelease.rollback.backupManifestSha256) `
-                -ExpectedCapturePurpose 'Read-only Phase 2.2C LIVE rollback capture to Phase 2.2B published baseline' `
+                -ExpectedCapturePurpose $(if ($isPolishRelease) {
+                    'Read-only Phase 2.2C polish LIVE rollback capture to Phase 2.2C published baseline'
+                } else {
+                    'Read-only Phase 2.2C LIVE rollback capture to Phase 2.2B published baseline'
+                }) `
                 -ResourceIdentities $target.WebResourceIdentities `
                 -ReleaseResources $phase22BResourceMap `
                 -ResourceNames @($phase22BUiRelease.resources | ForEach-Object name) `
@@ -3643,13 +3673,24 @@ try {
                 $baselinePin = $phase22BBaselineMap[$resource.Name]
                 $preWriteState = Get-ExactWebResourceState `
                     -Resource $resource -ResourceId $resourceId `
-                    -AllowDistinctDraftUniqueId:($candidateConsoleReleaseVersion -eq '2.2B') `
+                    -AllowDistinctDraftUniqueId:($candidateConsoleReleaseVersion -eq '2.2B' -or $isPolishRelease) `
                     -AllowPublishedUniqueIdChange:($candidateConsoleReleaseVersion -eq '2.2C')
+                $polishStateValid = $false
+                if ($isPolishRelease) {
+                    $polishPin = @($phase22BUiRelease.resources | Where-Object name -CEQ $resource.Name)[0]
+                    $polishStateValid = (Test-Phase22CReconciliationState -State $preWriteState `
+                        -SourceSha256 ([string]$polishPin.sha256) `
+                        -BaselineSha256 ([string]$polishPin.previousSha256) `
+                        -BaselineVersion ([string]$baselinePin.publishedVersion) -AllowMatchingDrafts) -and
+                        $etag -ceq [string]$preWriteState.PublishedETag
+                }
                 if ($resourceId -ine [string]$identity.WebResourceId -or
                     [string]$readback.webresourceid -ine $resourceId -or
                     ($candidateConsoleReleaseVersion -eq '2.2B' -and
                         [string]$readback.webresourceidunique -ine
                             [string]$identity.WebResourceIdUnique) -or
+                    ($isPolishRelease -and -not $polishStateValid) -or
+                    (-not $isPolishRelease -and (
                     $preWriteState.CurrentSha256 -cne [string]$baselinePin.currentSha256 -or
                     $preWriteState.PublishedSha256 -cne [string]$baselinePin.publishedSha256 -or
                     $preWriteState.EffectiveSha256 -cne [string]$baselinePin.servedSha256 -or
@@ -3657,7 +3698,7 @@ try {
                     [int]$preWriteState.CurrentComponentState -ne 0 -or
                     [int]$preWriteState.PublishedComponentState -ne 0 -or
                     $preWriteState.CurrentVersionNumber -cne [string]$baselinePin.publishedVersion -or
-                    $preWriteState.PublishedVersionNumber -cne [string]$baselinePin.publishedVersion) {
+                    $preWriteState.PublishedVersionNumber -cne [string]$baselinePin.publishedVersion))) {
                     throw 'CANDIDATE_CONSOLE_PHASE_2_2B_PREWRITE_BASELINE_DRIFT'
                 }
             }
@@ -3670,7 +3711,9 @@ try {
                     [Convert]::FromBase64String([string]$readback.content))).ToLowerInvariant()
                 $sourceHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData(
                     [Convert]::FromBase64String($expectedContent))).ToLowerInvariant()
-                if ($currentHash -cne $pin[0].previousSha256 -or $sourceHash -cne $pin[0].sha256) {
+                if (($isPolishRelease -and $currentHash -cne $preWriteState.CurrentSha256) -or
+                    (-not $isPolishRelease -and $currentHash -cne $pin[0].previousSha256) -or
+                    $sourceHash -cne $pin[0].sha256) {
                     throw 'CANDIDATE_CONSOLE_SOURCE_BASELINE_CONCURRENT_CHANGE'
                 }
             }

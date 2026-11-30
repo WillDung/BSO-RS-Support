@@ -5,9 +5,9 @@
   "ancestorManifest": "CANDIDATE_CONSOLE_PHASE_2_2C_RELEASE_MANIFEST.json",
   "deployment": {
     "eligible": false,
-    "helperCompatibility": "UNSUPPORTED_NEW_ANCESTOR",
+    "helperCompatibility": "SUPPORTED_PHASE_2_2C_POLISH_MANIFEST",
     "requiredGates": [
-      "Tested corrective-release helper and exact three-resource allowlist",
+      "Focused corrective-release tests and exact three-resource allowlist",
       "Fresh target identity and current/draft/published/served reconciliation",
       "Fresh verified Phase 2.2C recovery backup and ETags",
       "Valid owner authorization and fresh exclusive publisher coordination",

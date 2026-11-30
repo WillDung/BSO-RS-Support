@@ -1033,6 +1033,12 @@ foreach ($resource in $phase22CLocalManifest.resources) {
 $currentHtmlHash = (Get-FileHash -LiteralPath $htmlPath -Algorithm SHA256).Hash.ToLowerInvariant()
 $currentStyleHash = (Get-FileHash -LiteralPath $stylePath -Algorithm SHA256).Hash.ToLowerInvariant()
 $currentScriptHash = (Get-FileHash -LiteralPath $scriptPath -Algorithm SHA256).Hash.ToLowerInvariant()
+$phase22CReleaseManifestPath = Join-Path $root 'docs\CANDIDATE_CONSOLE_PHASE_2_2C_RELEASE_MANIFEST.json'
+$phase22CReleaseManifest = Get-Content -LiteralPath $phase22CReleaseManifestPath -Raw | ConvertFrom-Json
+$phase22CReleaseResourceMap = @{}
+foreach ($resource in $phase22CReleaseManifest.resources) {
+    $phase22CReleaseResourceMap[[string]$resource.name] = $resource
+}
 Assert-Test ($phase22CLocalManifest.scope -ceq 'PHASE_2_2C_AUTOMATIC_SLOT_DISCOVERY_UX' -and
     $phase22CLocalManifest.status -ceq 'LOCAL_ONLY_NOT_DEPLOYED' -and
     $phase22CLocalManifest.baseline.manifest -ceq 'CANDIDATE_CONSOLE_PHASE_2_2B_RELEASE_MANIFEST.json' -and
@@ -1056,6 +1062,25 @@ Assert-Test ($phase22CLocalManifest.scope -ceq 'PHASE_2_2C_AUTOMATIC_SLOT_DISCOV
     $html.Contains("candidate-console.js?v=$($currentScriptHash.Substring(0, 12))") -and
     $html.Contains("candidate-console.css?v=$($currentStyleHash.Substring(0, 12))")) `
     'Pin the separate local-only Phase 2.2C source, preserve Phase 2.2B ancestry, and validate cache tokens'
+Assert-Test ($phase22CReleaseManifest.scope -ceq 'PHASE_2_2C_AUTOMATIC_SLOT_DISCOVERY_UI_ONLY' -and
+    $phase22CReleaseManifest.status -ceq 'BLOCKED_PREDEPLOY_GATES_NOT_VERIFIED' -and
+    $phase22CReleaseManifest.sourceManifest -ceq 'CANDIDATE_CONSOLE_PHASE_2_2C_LOCAL_MANIFEST.json' -and
+    $phase22CReleaseManifest.ancestor.manifest -ceq 'CANDIDATE_CONSOLE_PHASE_2_2B_RELEASE_MANIFEST.json' -and
+    $phase22CReleaseManifest.preflight.deployerCompatibility -ceq
+        'NOT_SUPPORTED_BY_CURRENT_PHASE_2_2B_ONLY_HELPER' -and
+    $phase22CReleaseManifest.preflight.publisherCoordination -ceq
+        'NOT_ATTESTED_IN_CURRENT_EXECUTION' -and
+    $phase22CReleaseManifest.deployment.readyForDeployment -eq $false -and
+    $phase22CReleaseManifest.deployment.patchesDispatched -eq 0 -and
+    $phase22CReleaseManifest.deployment.publishXmlDispatched -eq 0 -and
+    $phase22CReleaseResourceMap['os_/bso/candidate-console.html'].sha256 -ceq $currentHtmlHash -and
+    $phase22CReleaseResourceMap['os_/bso/candidate-console.css'].sha256 -ceq $currentStyleHash -and
+    $phase22CReleaseResourceMap['os_/bso/candidate-console.js'].sha256 -ceq $currentScriptHash -and
+    $phase22CReleaseResourceMap['os_/bso/candidate-console.html'].cacheReferences.javascript -ceq
+        "candidate-console.js?v=$($currentScriptHash.Substring(0, 12))" -and
+    $phase22CReleaseResourceMap['os_/bso/candidate-console.html'].cacheReferences.stylesheet -ceq
+        "candidate-console.css?v=$($currentStyleHash.Substring(0, 12))") `
+    'Pin the separate blocked Phase 2.2C release candidate without claiming it is compatible or ready to deploy'
 Assert-Test ($phase22AManifest.scope -ceq 'PHASE_2_2A_UNIFIED_ROUND1_UI' -and
     $phase22AManifest.environmentName -ceq 'VN LMV IT' -and
     $phase22AManifest.appUniqueName -ceq 'srapp' -and

@@ -15,6 +15,8 @@ const releaseManifest = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "d
   "CANDIDATE_CONSOLE_PHASE_2_2B_RELEASE_MANIFEST.json"), "utf8"));
 const phase22CLocalManifest = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "docs",
   "CANDIDATE_CONSOLE_PHASE_2_2C_LOCAL_MANIFEST.json"), "utf8"));
+const phase22CReleaseManifest = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "docs",
+  "CANDIDATE_CONSOLE_PHASE_2_2C_RELEASE_MANIFEST.json"), "utf8"));
 const baselineManifest = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "docs",
   "CANDIDATE_CONSOLE_PHASE_2_2A_RELEASE_MANIFEST.json"), "utf8"));
 const resourceDirectory = path.join(__dirname, "..", "solutions", "CandidateConsole",
@@ -259,6 +261,25 @@ test("Phase 2.2C local-only manifest pins the changed source without altering Ph
   assert.equal(phase22CLocalManifest.uiContract.confirmBookingEnabled, false);
   assert.equal(phase22CLocalManifest.uiContract.onlineScheduleWritesEnabled, false);
   assert.equal(phase22CLocalManifest.uiContract.manualSchedulingPreserved, true);
+  assert.equal(phase22CReleaseManifest.scope, "PHASE_2_2C_AUTOMATIC_SLOT_DISCOVERY_UI_ONLY");
+  assert.equal(phase22CReleaseManifest.status, "BLOCKED_PREDEPLOY_GATES_NOT_VERIFIED");
+  assert.equal(phase22CReleaseManifest.sourceManifest, "CANDIDATE_CONSOLE_PHASE_2_2C_LOCAL_MANIFEST.json");
+  assert.equal(phase22CReleaseManifest.ancestor.manifest,
+    "CANDIDATE_CONSOLE_PHASE_2_2B_RELEASE_MANIFEST.json");
+  assert.equal(phase22CReleaseManifest.preflight.deployerCompatibility,
+    "NOT_SUPPORTED_BY_CURRENT_PHASE_2_2B_ONLY_HELPER");
+  assert.equal(phase22CReleaseManifest.preflight.publisherCoordination,
+    "NOT_ATTESTED_IN_CURRENT_EXECUTION");
+  assert.equal(phase22CReleaseManifest.deployment.readyForDeployment, false);
+  assert.equal(phase22CReleaseManifest.deployment.patchesDispatched, 0);
+  assert.equal(phase22CReleaseManifest.deployment.publishXmlDispatched, 0);
+  assert.deepEqual(phase22CReleaseManifest.resources.map(({ name }) => name),
+    phase22CLocalManifest.resources.map(({ name }) => name));
+  for (const [index, resource] of phase22CReleaseManifest.resources.entries()) {
+    assert.equal(resource.sha256, phase22CLocalManifest.resources[index].sha256, resource.name);
+    assert.equal(resource.webResourceId, phase22CLocalManifest.baseline.resources[index].webResourceId,
+      resource.name);
+  }
 });
 
 test("NORMAL scheduling defaults assigned TA and disables manual times and unverified slots", () => {

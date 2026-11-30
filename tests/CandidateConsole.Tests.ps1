@@ -708,13 +708,17 @@ Assert-Test ($phase22BManifest.scope -ceq 'PHASE_2_2B_INTERVIEW_TYPE_SEGMENTED_U
     $phase22BManifest.exclusivePublishingWindowDetails.exclusivePublisherCoordination -ceq
         'CONFIRMED_BY_OWNER_FOR_THIS_DEPLOYMENT' -and
     ([DateTimeOffset]$phase22BManifest.exclusivePublishingWindowDetails.coordinationObservedAtUtc).
-        ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss.fffZ') -ceq '2026-11-30T06:30:56.298Z' -and
+        ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss.fffZ') -ceq '2026-11-30T06:44:20.285Z' -and
     $phase22BManifest.deploymentHelperCompatibility -ceq 'SUPPORTED_PHASE_2_2B_MANIFEST' -and
     $phase22BManifest.latestReadOnlyPreflight.result -ceq
         'CANDIDATE_CONSOLE_PHASE_2_2B_RELEASE_PREFLIGHT_READY' -and
-    $phase22BManifest.latestReadOnlyPreflight.exclusivePublisherCoordinationReconfirmedImmediatelyBeforeWrite -eq $false -and
+    $phase22BManifest.latestReadOnlyPreflight.exclusivePublisherCoordinationReconfirmedImmediatelyBeforeWrite -eq $true -and
     $phase22BManifest.latestReadOnlyPreflight.productionWrites.patch -eq 0 -and
     $phase22BManifest.latestReadOnlyPreflight.productionWrites.publishXml -eq 0 -and
+    $phase22BManifest.latestDeploymentAttempt.result -ceq 'PARTIAL_PATCHES_ACKNOWLEDGED_PUBLISH_NOT_DISPATCHED' -and
+    $phase22BManifest.latestDeploymentAttempt.resourcePatchCount -eq 3 -and
+    $phase22BManifest.latestDeploymentAttempt.publishXml -ceq 'NOT_DISPATCHED' -and
+    $phase22BManifest.latestDeploymentAttempt.rollbackExecuted -eq $false -and
     @($phase22BManifest.resources).Count -eq 3 -and
     [string]::Join('|', $phase22BResourceNames) -ceq
         'os_/bso/candidate-console.css|os_/bso/candidate-console.html|os_/bso/candidate-console.js' -and

@@ -1348,7 +1348,7 @@ function Get-ExactWebResourceState {
     if (-not [Guid]::TryParse([string]$current.Row.webresourceidunique, [ref]$currentUniqueId) -or
         -not [Guid]::TryParse([string]$published.webresourceidunique, [ref]$publishedUniqueId) -or
         $currentUniqueId -ne $publishedUniqueId) {
-        throw 'Published and current Candidate Console web resource unique identities differ.'
+        throw "Published and current Candidate Console web resource unique identities differ: $($Resource.Name); current=$($current.Row.webresourceidunique); published=$($published.webresourceidunique)."
     }
     try {
         $currentBytes = [Convert]::FromBase64String([string]$current.Row.content)

@@ -165,8 +165,13 @@ test("Phase 2.2B release manifest pins local sources and preserves the immutable
   assert.equal(releaseManifest.latestReadOnlyPreflight.result,
     "CANDIDATE_CONSOLE_PHASE_2_2B_RELEASE_PREFLIGHT_READY");
   assert.equal(releaseManifest.latestReadOnlyPreflight.exclusivePublisherCoordinationReconfirmedImmediatelyBeforeWrite,
-    false);
+    true);
   assert.deepEqual(releaseManifest.latestReadOnlyPreflight.productionWrites, { patch: 0, publishXml: 0 });
+  assert.equal(releaseManifest.latestDeploymentAttempt.result,
+    "PARTIAL_PATCHES_ACKNOWLEDGED_PUBLISH_NOT_DISPATCHED");
+  assert.equal(releaseManifest.latestDeploymentAttempt.resourcePatchCount, 3);
+  assert.equal(releaseManifest.latestDeploymentAttempt.publishXml, "NOT_DISPATCHED");
+  assert.equal(releaseManifest.latestDeploymentAttempt.rollbackExecuted, false);
   assert.equal(releaseManifest.deploymentHelperCompatibility, "SUPPORTED_PHASE_2_2B_MANIFEST");
   assert.equal(releaseManifest.baseline.manifest, "CANDIDATE_CONSOLE_PHASE_2_2A_RELEASE_MANIFEST.json");
   assert.equal(releaseManifest.baseline.resources.length, 3);

@@ -13,7 +13,9 @@
     "timeZone": "Asia/Ho_Chi_Minh",
     "exclusivePublisherCoordination": "CONFIRMED_BY_OWNER_FOR_THIS_DEPLOYMENT",
     "coordinationEvidence": "OWNER_CONFIRMATION_IN_DEPLOYMENT_REQUEST",
-    "coordinationObservedAtUtc": "2026-11-30T06:30:56.298Z"
+    "coordinationReceiptTimestampLocal": "2026-11-30T13:44:20.285+07:00",
+    "coordinationObservedAtUtc": "2026-11-30T06:44:20.285Z",
+    "previousCoordinationObservedAtUtc": "2026-11-30T06:30:56.298Z"
   },
   "deploymentHelperCompatibility": "SUPPORTED_PHASE_2_2B_MANIFEST",
   "baseline": {
@@ -61,7 +63,7 @@
   },
   "latestReadOnlyPreflight": {
     "result": "CANDIDATE_CONSOLE_PHASE_2_2B_RELEASE_PREFLIGHT_READY",
-    "checkedAtUtc": "2026-11-30T06:39:14.4779606Z",
+    "checkedAtUtc": "2026-11-30T06:45:16.2396186Z",
     "environmentName": "VN LMV IT",
     "appUniqueName": "srapp",
     "solutionUniqueName": "os_sr_bso_rs_support",
@@ -95,14 +97,31 @@
         "publishedVersion": "15826416"
       }
     ],
-    "snapshotReference": "phase-2.2b-live-predeploy-20261130T063913Z.json",
-    "snapshotSha256": "739fa8f9cac53d6ed419b32b2e4b4a061b98593c213955ae7528fd20bdac7a36",
+    "snapshotReference": "phase-2.2b-final-predeploy-20261130T064515Z.json",
+    "snapshotSha256": "2dd16c15bc33cc7f0c27bb7f02d6221a101037181e2161a2a17d8bdf5952d8cc",
     "exclusiveWindowIntervalActiveAtCheck": true,
-    "exclusivePublisherCoordinationReconfirmedImmediatelyBeforeWrite": false,
+    "exclusivePublisherCoordinationReconfirmedImmediatelyBeforeWrite": true,
     "productionWrites": {
       "patch": 0,
       "publishXml": 0
     }
+  },
+  "latestDeploymentAttempt": {
+    "startedAtUtc": "2026-11-30T06:47:20.1218209Z",
+    "result": "PARTIAL_PATCHES_ACKNOWLEDGED_PUBLISH_NOT_DISPATCHED",
+    "resourcePatchCount": 3,
+    "resourcePatchStatuses": [204, 204, 204],
+    "resourceReadbacks": "GET_RECONCILED",
+    "publishXml": "NOT_DISPATCHED",
+    "failingResource": "os_/bso/candidate-console.html",
+    "webResourceIdMatchesPinnedIdentity": true,
+    "currentDraftWebResourceIdUnique": "41ea448b-cfa1-44c9-af1a-319409b45972",
+    "publishedWebResourceIdUnique": "3647598d-c53f-4e98-88d1-2f2bfbfb14cf",
+    "failure": "PREPUBLISH_GATE_CURRENT_DRAFT_UNIQUE_ID_DIFFERS_FROM_PUBLISHED_UNIQUE_ID",
+    "postPatchPublishedServedReadback": "NOT_OBTAINED_AFTER_GATE_FAILURE",
+    "evidenceReference": "phase-2.2b-deploy-20261130T064720Z.json",
+    "evidenceSha256": "f8fd58bd2b910ed3f25031f01244341470f3b93c98c4b345b96ff3cbcf4e29b4",
+    "rollbackExecuted": false
   },
   "resources": [
     {

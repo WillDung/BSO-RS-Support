@@ -154,7 +154,7 @@ test("Interview Type uses a required native radio group with visible selected an
 
 test("Phase 2.2B release manifest pins local sources and preserves the immutable 2.2A baseline", () => {
   assert.equal(releaseManifest.scope, "PHASE_2_2B_INTERVIEW_TYPE_SEGMENTED_UI");
-  assert.equal(releaseManifest.status, "PREPARED_BLOCKED");
+  assert.ok(["READY_FOR_DEPLOYMENT", "PUBLISHED"].includes(releaseManifest.status));
   assert.equal(releaseManifest.ownerDeploymentApproval, "APPROVED_IN_DEPLOYMENT_REQUEST");
   assert.equal(releaseManifest.exclusivePublishingWindow, "CONFIRMED_ACTIVE_FOR_THIS_RELEASE");
   assert.equal(releaseManifest.exclusivePublishingWindowDetails.start, "2026-11-30T13:00:00+07:00");
@@ -164,7 +164,7 @@ test("Phase 2.2B release manifest pins local sources and preserves the immutable
     "CONFIRMED_BY_OWNER_FOR_THIS_DEPLOYMENT");
   assert.equal(releaseManifest.latestReadOnlyPreflight.result,
     "CANDIDATE_CONSOLE_PHASE_2_2B_RELEASE_PREFLIGHT_READY");
-  assert.equal(releaseManifest.latestReadOnlyPreflight.exclusivePublisherCoordinationReconfirmedImmediatelyBeforeWrite,
+  assert.equal(releaseManifest.latestReadOnlyPreflight.coordinationAttestationFreshAtPreflight,
     true);
   assert.deepEqual(releaseManifest.latestReadOnlyPreflight.productionWrites, { patch: 0, publishXml: 0 });
   assert.equal(releaseManifest.latestDeploymentAttempt.result,

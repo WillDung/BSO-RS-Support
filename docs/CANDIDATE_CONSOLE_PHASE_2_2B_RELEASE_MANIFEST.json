@@ -1,7 +1,7 @@
 {
   "manifestVersion": 1,
   "scope": "PHASE_2_2B_INTERVIEW_TYPE_SEGMENTED_UI",
-  "status": "PREPARED_BLOCKED",
+  "status": "PUBLISHED",
   "environmentName": "VN LMV IT",
   "appUniqueName": "srapp",
   "solutionUniqueName": "os_sr_bso_rs_support",
@@ -13,9 +13,10 @@
     "timeZone": "Asia/Ho_Chi_Minh",
     "exclusivePublisherCoordination": "CONFIRMED_BY_OWNER_FOR_THIS_DEPLOYMENT",
     "coordinationEvidence": "OWNER_CONFIRMATION_IN_DEPLOYMENT_REQUEST",
-    "coordinationReceiptTimestampLocal": "2026-11-30T13:44:20.285+07:00",
-    "coordinationObservedAtUtc": "2026-11-30T06:44:20.285Z",
-    "previousCoordinationObservedAtUtc": "2026-11-30T06:30:56.298Z"
+    "coordinationReceiptTimestampLocal": "2026-11-30T14:46:55.618+07:00",
+    "coordinationObservedAtUtc": "2026-11-30T07:46:55.618Z",
+    "previousCoordinationObservedAtUtc": "2026-11-30T06:44:20.285Z",
+    "latestAttestationSource": "OWNER_CONFIRMATION_IN_CURRENT_DEPLOYMENT_REQUEST"
   },
   "deploymentHelperCompatibility": "SUPPORTED_PHASE_2_2B_MANIFEST",
   "baseline": {
@@ -63,44 +64,67 @@
   },
   "latestReadOnlyPreflight": {
     "result": "CANDIDATE_CONSOLE_PHASE_2_2B_RELEASE_PREFLIGHT_READY",
-    "checkedAtUtc": "2026-11-30T06:45:16.2396186Z",
+    "checkedAtUtc": "2026-11-30T07:54:59.5653454Z",
     "environmentName": "VN LMV IT",
     "appUniqueName": "srapp",
     "solutionUniqueName": "os_sr_bso_rs_support",
     "baselineRelease": "PHASE_2_2A",
+    "evidenceReference": "phase-2.2b-publish-preflight-20261130T145459158.json",
+    "evidenceSha256": "f5564362e1985f8c98442bebebd3aa47a9663b6920b6a5c0e889ec857bda49d7",
+    "exactThreeResourceScope": true,
+    "sixResourceInventoryReconciledByIdentityAudit": true,
     "resources": [
       {
         "name": "os_/bso/candidate-console.html",
         "webResourceId": "d83e5079-ced1-f111-a05a-7c1e52376817",
-        "webResourceIdUnique": "3647598d-c53f-4e98-88d1-2f2bfbfb14cf",
-        "currentSha256": "674a070297198672eaad5e36d6e304fe81459f7a635cff923529fd852124d658",
+        "draftWebResourceIdUnique": "41ea448b-cfa1-44c9-af1a-319409b45972",
+        "publishedWebResourceIdUnique": "3647598d-c53f-4e98-88d1-2f2bfbfb14cf",
+        "currentSha256": "1a35008a974c42e68ac80afedcb53f33dfc3fbf33a641ebea94a384921af1432",
         "publishedSha256": "674a070297198672eaad5e36d6e304fe81459f7a635cff923529fd852124d658",
         "servedSha256": "674a070297198672eaad5e36d6e304fe81459f7a635cff923529fd852124d658",
-        "publishedVersion": "15826421"
+        "currentVersion": "15892756",
+        "publishedVersion": "15892755",
+        "currentComponentState": 1,
+        "publishedComponentState": 0,
+        "currentETag": "W/\"15892756\"",
+        "publishedETag": "W/\"15892755\""
       },
       {
         "name": "os_/bso/candidate-console.css",
         "webResourceId": "dbf3efa7-ced1-f111-a05a-002248a1ba20",
-        "webResourceIdUnique": "dd5427b1-ffec-4429-9242-41eccabd5431",
-        "currentSha256": "9878bdb7fa25c172b80557534827a68edbd28c169f9f75ea543abef6d3ece629",
+        "draftWebResourceIdUnique": "ddb84281-25e8-4da2-99aa-05074ae7cacc",
+        "publishedWebResourceIdUnique": "dd5427b1-ffec-4429-9242-41eccabd5431",
+        "currentSha256": "b222deb57a2eab7d461b8baf2901091fc278a5921de54f198f2e5e0cc009abb3",
         "publishedSha256": "9878bdb7fa25c172b80557534827a68edbd28c169f9f75ea543abef6d3ece629",
         "servedSha256": "9878bdb7fa25c172b80557534827a68edbd28c169f9f75ea543abef6d3ece629",
-        "publishedVersion": "15826411"
+        "currentVersion": "15892762",
+        "publishedVersion": "15892761",
+        "currentComponentState": 1,
+        "publishedComponentState": 0,
+        "currentETag": "W/\"15892762\"",
+        "publishedETag": "W/\"15892761\""
       },
       {
         "name": "os_/bso/candidate-console.js",
         "webResourceId": "564803aa-ced1-f111-a05c-70a8a581cbfa",
-        "webResourceIdUnique": "fc5d887b-f80c-4d1e-99bb-559e2b213b70",
-        "currentSha256": "10dbff924e529cfa526f2e8992c88a21c41f279231849a4e2f8a5716d2d9fb7f",
+        "draftWebResourceIdUnique": "04d06a67-0234-4fe0-9872-07d84d1293cf",
+        "publishedWebResourceIdUnique": "fc5d887b-f80c-4d1e-99bb-559e2b213b70",
+        "currentSha256": "998badeab4e53c0e12bae99a221cf277d9022dc56325190bca33a51303e56709",
         "publishedSha256": "10dbff924e529cfa526f2e8992c88a21c41f279231849a4e2f8a5716d2d9fb7f",
         "servedSha256": "10dbff924e529cfa526f2e8992c88a21c41f279231849a4e2f8a5716d2d9fb7f",
-        "publishedVersion": "15826416"
+        "currentVersion": "15892769",
+        "publishedVersion": "15892768",
+        "currentComponentState": 1,
+        "publishedComponentState": 0,
+        "currentETag": "W/\"15892769\"",
+        "publishedETag": "W/\"15892768\""
       }
     ],
     "snapshotReference": "phase-2.2b-final-predeploy-20261130T064515Z.json",
     "snapshotSha256": "2dd16c15bc33cc7f0c27bb7f02d6221a101037181e2161a2a17d8bdf5952d8cc",
+    "snapshotCapturedInThisPreflight": false,
     "exclusiveWindowIntervalActiveAtCheck": true,
-    "exclusivePublisherCoordinationReconfirmedImmediatelyBeforeWrite": true,
+    "coordinationAttestationFreshAtPreflight": true,
     "productionWrites": {
       "patch": 0,
       "publishXml": 0
@@ -125,9 +149,9 @@
   },
   "latestReadOnlyIdentityAudit": {
     "result": "CANDIDATE_CONSOLE_PHASE_2_2B_IDENTITY_INSPECTION_RECONCILED",
-    "capturedAtUtc": "2026-11-30T07:15:23.0669257Z",
-    "evidenceReference": "phase-2.2b-identity-audit-20261130T1415+07.json",
-    "evidenceSha256": "c72237c777168251b00567ed3f95baa8c4400de456f5bbb6dfa7b3a7a436f128",
+    "capturedAtUtc": "2026-11-30T07:49:50.7311726Z",
+    "evidenceReference": "phase-2.2b-identity-audit-20261130T144916040.json",
+    "evidenceSha256": "b17c9c2c75c14b8ce6069913fce2eeccb839f8056e8355ef5c926604f7b4f61a",
     "exactSixResourceInventory": true,
     "allThreeStableIdsNamesTypesAndMembershipsMatch": true,
     "allThreeDraftHashesMatchPhase22B": true,
@@ -143,6 +167,55 @@
     "writes": 0,
     "classification": "EXPECTED_DRAFT_PUBLISHED_LAYER_ID_DISTINCTION"
   },
+  "latestPublishOnlyDeployment": {
+    "result": "PHASE_2_2B_PUBLISH_ONLY_RECONCILED",
+    "publishedAtLocal": "2026-11-30T15:01:28.499419+07:00",
+    "coordinationAttestationObservedAtLocal": "2026-11-30T14:46:55.618+07:00",
+    "attestationAgeMinutesAtPublish": 14.55,
+    "exactThreeResourceScope": true,
+    "publishXmlHttpStatus": 204,
+    "publishXmlCount": 1,
+    "resourcePatchCount": 0,
+    "automaticRetries": 0,
+    "operationJournalReference": "phase-2.2b-publish-only-20261130T150033953.json",
+    "operationJournalSha256": "9ac571218cb1542b24783cb0837d340772e26110ce0d9c0f00a7ee9991dc31a2",
+    "postPublishAuditReference": "phase-2.2b-postpublish-identity-audit-20261130T150607816.json",
+    "postPublishAuditSha256": "128d24fee6ae10c22345a126b0a2425943fcce344b63754f6c4da5f23ebbb80c",
+    "postPublishAuditCapturedAtUtc": "2026-11-30T08:06:41.8348001Z",
+    "sixResourceInventoryReconciled": true,
+    "allThreePublishedAndServedHashesMatchSource": true,
+    "allThreePublishedStatesVerified": true,
+    "noUnexpectedDrafts": true,
+    "auditWrites": 0,
+    "resources": [
+      {
+        "name": "os_/bso/candidate-console.html",
+        "webResourceId": "d83e5079-ced1-f111-a05a-7c1e52376817",
+        "version": "15894657",
+        "currentSha256": "1a35008a974c42e68ac80afedcb53f33dfc3fbf33a641ebea94a384921af1432",
+        "publishedSha256": "1a35008a974c42e68ac80afedcb53f33dfc3fbf33a641ebea94a384921af1432",
+        "servedSha256": "1a35008a974c42e68ac80afedcb53f33dfc3fbf33a641ebea94a384921af1432",
+        "javascriptCacheReference": "candidate-console.js?v=998badeab4e5",
+        "stylesheetCacheReference": "candidate-console.css?v=b222deb57a2e"
+      },
+      {
+        "name": "os_/bso/candidate-console.css",
+        "webResourceId": "dbf3efa7-ced1-f111-a05a-002248a1ba20",
+        "version": "15894647",
+        "currentSha256": "b222deb57a2eab7d461b8baf2901091fc278a5921de54f198f2e5e0cc009abb3",
+        "publishedSha256": "b222deb57a2eab7d461b8baf2901091fc278a5921de54f198f2e5e0cc009abb3",
+        "servedSha256": "b222deb57a2eab7d461b8baf2901091fc278a5921de54f198f2e5e0cc009abb3"
+      },
+      {
+        "name": "os_/bso/candidate-console.js",
+        "webResourceId": "564803aa-ced1-f111-a05c-70a8a581cbfa",
+        "version": "15894652",
+        "currentSha256": "998badeab4e53c0e12bae99a221cf277d9022dc56325190bca33a51303e56709",
+        "publishedSha256": "998badeab4e53c0e12bae99a221cf277d9022dc56325190bca33a51303e56709",
+        "servedSha256": "998badeab4e53c0e12bae99a221cf277d9022dc56325190bca33a51303e56709"
+      }
+    ]
+  },
   "publishOnlyRecoveryPreparation": {
     "helperImplemented": true,
     "noPatchPath": true,
@@ -154,10 +227,17 @@
     "backupManifestSha256": "5616cdb7626706c8155a6c0d79cfe746094e9c8215ce2efd4de43b9a0f6c9b1e",
     "liveRollbackTested": false,
     "coordinationFreshnessLimitMinutes": 15,
-    "latestCoordinationStatus": "FRESH_CONFIRMATION_REQUIRED",
+    "backupVerifiedAtUtc": "2026-11-30T07:56:22.3573398Z",
+    "latestReadOnlyPreflightCheckedAtUtc": "2026-11-30T07:54:59.5653454Z",
+    "preflightEvidenceReference": "phase-2.2b-publish-preflight-20261130T145459158.json",
+    "preflightEvidenceSha256": "f5564362e1985f8c98442bebebd3aa47a9663b6920b6a5c0e889ec857bda49d7",
+    "attestationAgeMinutesAtPreflight": 8.07,
+    "latestCoordinationStatus": "PUBLISHED_VERIFIED",
     "readyForDeployment": false,
-    "publishXmlDispatched": false,
-    "deploymentStatus": "BLOCKED_FRESH_OWNER_COORDINATION_AND_IMMEDIATE_PREFLIGHT_REQUIRED"
+    "publishXmlDispatched": true,
+    "publishXmlHttpStatus": 204,
+    "resourcePatchCountDuringContinuation": 0,
+    "deploymentStatus": "PUBLISHED_VERIFIED"
   },
   "resources": [
     {

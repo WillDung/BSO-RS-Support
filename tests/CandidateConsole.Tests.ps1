@@ -760,6 +760,8 @@ Assert-Test ($phase22BResumeBlock -and
     $phase22BResumeBlock.Contains('-AllowPublishedUniqueIdChange') -and
     $phase22BResumeBlock.Contains('-ExpectedManifestSha256 ([string]$phase22BUiRelease.rollback.backupManifestSha256)') -and
     $phase22BResumeBlock.Contains('$script:Journal.RecoveryBackup = $recoveryBackup') -and
+    $phase22BResumeBlock.Contains('resourceSha256.PSObject.') -and
+    $phase22BResumeBlock.Contains('Properties[$availabilityName.Split(') -and
     $phase22BResumeBlock.Contains('PHASE_2_2B_PUBLISH_ONLY_OUTCOME_UNRECONCILED') -and
     $deployment.Contains('($currentUniqueId -ne $publishedUniqueId -and -not $AllowDistinctDraftUniqueId)') -and
     $deployment.Contains('(-not $AllowPublishedUniqueIdChange')) `
@@ -973,7 +975,19 @@ foreach ($resource in $phase22AManifest.resources) {
 }
 $phase22AResourceNames = @($phase22AResourceMap.Keys | Sort-Object -CaseSensitive)
 $phase22BManifestPath = Join-Path $root 'docs\CANDIDATE_CONSOLE_PHASE_2_2B_RELEASE_MANIFEST.json'
-$phase22BManifest = Get-Content -LiteralPath $phase22BManifestPath -Raw | ConvertFrom-Json
+$phase22BManifestRaw = Get-Content -LiteralPath $phase22BManifestPath -Raw
+$phase22BManifest = $phase22BManifestRaw | ConvertFrom-Json
+$phase22BManifestJson = [System.Text.Json.JsonDocument]::Parse($phase22BManifestRaw)
+$phase22BWindowJson = $phase22BManifestJson.RootElement.GetProperty(
+    'exclusivePublishingWindowDetails'
+)
+$phase22BCoordinationReceiptLocal = $phase22BWindowJson.
+    GetProperty('coordinationReceiptTimestampLocal').GetString()
+$phase22BCoordinationObservedUtc = $phase22BWindowJson.
+    GetProperty('coordinationObservedAtUtc').GetString()
+$phase22BPreviousCoordinationUtc = $phase22BWindowJson.
+    GetProperty('previousCoordinationObservedAtUtc').GetString()
+$phase22BManifestJson.Dispose()
 $phase22BResourceMap = @{}
 foreach ($resource in $phase22BManifest.resources) {
     $phase22BResourceMap[[string]$resource.name] = $resource
@@ -1000,7 +1014,7 @@ Assert-Test ($phase22AManifest.scope -ceq 'PHASE_2_2A_UNIFIED_ROUND1_UI' -and
     $phase22AManifest.normalScheduling.onlineScheduleWritesEnabled -eq $false) `
     'Preserve the immutable three-resource Phase 2.2A release and its no-provider/no-booking contract'
 Assert-Test ($phase22BManifest.scope -ceq 'PHASE_2_2B_INTERVIEW_TYPE_SEGMENTED_UI' -and
-    $phase22BManifest.status -ceq 'PREPARED_BLOCKED' -and
+    $phase22BManifest.status -cin @('READY_FOR_DEPLOYMENT', 'PUBLISHED') -and
     $phase22BManifest.environmentName -ceq 'VN LMV IT' -and
     $phase22BManifest.appUniqueName -ceq 'srapp' -and
     $phase22BManifest.solutionUniqueName -ceq 'os_sr_bso_rs_support' -and
@@ -1011,12 +1025,15 @@ Assert-Test ($phase22BManifest.scope -ceq 'PHASE_2_2B_INTERVIEW_TYPE_SEGMENTED_U
     $phase22BManifest.exclusivePublishingWindowDetails.timeZone -ceq 'Asia/Ho_Chi_Minh' -and
     $phase22BManifest.exclusivePublishingWindowDetails.exclusivePublisherCoordination -ceq
         'CONFIRMED_BY_OWNER_FOR_THIS_DEPLOYMENT' -and
-    ([DateTimeOffset]$phase22BManifest.exclusivePublishingWindowDetails.coordinationObservedAtUtc).
-        ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss.fffZ') -ceq '2026-11-30T06:44:20.285Z' -and
+    $phase22BCoordinationReceiptLocal -ceq
+        '2026-11-30T14:46:55.618+07:00' -and
+    $phase22BCoordinationObservedUtc -ceq '2026-11-30T07:46:55.618Z' -and
+    $phase22BPreviousCoordinationUtc -ceq
+        '2026-11-30T06:44:20.285Z' -and
     $phase22BManifest.deploymentHelperCompatibility -ceq 'SUPPORTED_PHASE_2_2B_MANIFEST' -and
     $phase22BManifest.latestReadOnlyPreflight.result -ceq
         'CANDIDATE_CONSOLE_PHASE_2_2B_RELEASE_PREFLIGHT_READY' -and
-    $phase22BManifest.latestReadOnlyPreflight.exclusivePublisherCoordinationReconfirmedImmediatelyBeforeWrite -eq $true -and
+    $phase22BManifest.latestReadOnlyPreflight.coordinationAttestationFreshAtPreflight -eq $true -and
     $phase22BManifest.latestReadOnlyPreflight.productionWrites.patch -eq 0 -and
     $phase22BManifest.latestReadOnlyPreflight.productionWrites.publishXml -eq 0 -and
     $phase22BManifest.latestDeploymentAttempt.result -ceq 'PARTIAL_PATCHES_ACKNOWLEDGED_PUBLISH_NOT_DISPATCHED' -and
@@ -1026,9 +1043,24 @@ Assert-Test ($phase22BManifest.scope -ceq 'PHASE_2_2B_INTERVIEW_TYPE_SEGMENTED_U
     $phase22BManifest.latestReadOnlyIdentityAudit.classification -ceq
         'EXPECTED_DRAFT_PUBLISHED_LAYER_ID_DISTINCTION' -and
     $phase22BManifest.latestReadOnlyIdentityAudit.publishXmlCount -eq 0 -and
-    $phase22BManifest.publishOnlyRecoveryPreparation.latestCoordinationStatus -ceq
-        'FRESH_CONFIRMATION_REQUIRED' -and
-    $phase22BManifest.publishOnlyRecoveryPreparation.readyForDeployment -eq $false -and
+    (($phase22BManifest.status -ceq 'READY_FOR_DEPLOYMENT' -and
+        $phase22BManifest.publishOnlyRecoveryPreparation.latestCoordinationStatus -ceq
+            'READY_FOR_DEPLOYMENT' -and
+        $phase22BManifest.publishOnlyRecoveryPreparation.readyForDeployment -eq $true -and
+        $phase22BManifest.publishOnlyRecoveryPreparation.publishXmlDispatched -eq $false) -or
+     ($phase22BManifest.status -ceq 'PUBLISHED' -and
+        $phase22BManifest.publishOnlyRecoveryPreparation.latestCoordinationStatus -ceq
+            'PUBLISHED_VERIFIED' -and
+        $phase22BManifest.publishOnlyRecoveryPreparation.readyForDeployment -eq $false -and
+        $phase22BManifest.publishOnlyRecoveryPreparation.publishXmlDispatched -eq $true -and
+        $phase22BManifest.latestPublishOnlyDeployment.result -ceq
+            'PHASE_2_2B_PUBLISH_ONLY_RECONCILED' -and
+        $phase22BManifest.latestPublishOnlyDeployment.publishXmlHttpStatus -eq 204 -and
+        $phase22BManifest.latestPublishOnlyDeployment.publishXmlCount -eq 1 -and
+        $phase22BManifest.latestPublishOnlyDeployment.resourcePatchCount -eq 0 -and
+        $phase22BManifest.latestPublishOnlyDeployment.sixResourceInventoryReconciled -eq $true -and
+        $phase22BManifest.latestPublishOnlyDeployment.allThreePublishedAndServedHashesMatchSource -eq $true -and
+        $phase22BManifest.latestPublishOnlyDeployment.auditWrites -eq 0)) -and
     @($phase22BManifest.resources).Count -eq 3 -and
     [string]::Join('|', $phase22BResourceNames) -ceq
         'os_/bso/candidate-console.css|os_/bso/candidate-console.html|os_/bso/candidate-console.js' -and
@@ -1056,7 +1088,7 @@ Assert-Test ($phase22BManifest.scope -ceq 'PHASE_2_2B_INTERVIEW_TYPE_SEGMENTED_U
     $phase22BManifest.uiContract.onlineScheduleWritesEnabled -eq $false -and
     $phase22BManifest.uiContract.manualSchedulingPreserved -eq $true -and
     $phase22BManifest.rollback.liveRollbackTested -eq $false) `
-    'Pin the separate Phase 2.2B source, cache references, immutable 2.2A ancestry, and blocked-release gates'
+    'Pin the separate Phase 2.2B source, cache references, immutable 2.2A ancestry, and published release evidence'
 Assert-Test ($deployment.Contains('[string]$CandidateConsolePhase22AReleaseManifestPath') -and
     $deployment.Contains('CANDIDATE_CONSOLE_PHASE_2_2A_RELEASE_PREFLIGHT_READY') -and
     $deployment.Contains('CANDIDATE_CONSOLE_PHASE_2_2A_RELEASE_PUBLISHED') -and
@@ -1096,7 +1128,12 @@ Assert-Test ($deployment.Contains('[string]$CandidateConsolePhase22BReleaseManif
     -not $deployment.Contains("-Path 'PublishAllXml'")) `
     'Support Phase 2.2B using exact resource pins, cache hashes, fresh layered reads, conditional PATCH and scoped PublishXml'
 Assert-Test ($deployment.Contains('$phase22BResourceMap.ContainsKey($Resource.Name)') -and
-    $deployment.Contains('$expectedIdentity = $target.WebResourceIdentities[$Resource.Name]')) `
+    $deployment.Contains('$expectedIdentity = $target.WebResourceIdentities[$Resource.Name]') -and
+    $deployment.Contains('-AllowDistinctDraftUniqueId:($null -ne $phase22BUiRelease)') -and
+    $deployment.Contains('Test-Phase22BPublishableDraft `') -and
+    $deployment.Contains('-not $phase22BDraftCheck.IsPublishable') -and
+    $deployment.Contains('-not $state.PublishedMatchesCurrent') -and
+    $deployment.Contains('$currentVersion -ne ($publishedVersion + 1)')) `
     'Apply Phase 2.2B identity pins only to the three pinned release resources'
 $identityStateStart = $deployment.IndexOf('function Get-ExactWebResourceState {')
 $identityStateEnd = $deployment.IndexOf('function Get-SolutionMembershipFingerprint', $identityStateStart)
@@ -1113,9 +1150,13 @@ Assert-Test ($identityStateBlock.Contains('[switch]$AllowDistinctDraftUniqueId')
     $identityStateBlock.Contains('CurrentWebResourceIdUnique = [string]$current.Row.webresourceidunique') -and
     $identityStateBlock.Contains('PublishedWebResourceIdUnique = [string]$published.webresourceidunique') -and
     $identityAuditBlock.Contains('-AllowDistinctDraftUniqueId:($resource.Name -in $resources.Name)') -and
+    $identityAuditBlock.Contains('-AllowPublishedUniqueIdChange:($resource.Name -in $resources.Name)') -and
     $identityAuditBlock.Contains('CANDIDATE_CONSOLE_RESOURCE_INVENTORY_DRIFT') -and
     $identityAuditBlock.Contains('SOLUTION_MEMBERSHIP_MISMATCH') -and
     $identityAuditBlock.Contains('LAYER_HASH_MISMATCH') -and
+    $identityAuditBlock.Contains('LAYER_STATE_MISMATCH') -and
+    $identityAuditBlock.Contains('PHASE_2_2B_PUBLISHED_VERIFIED') -and
+    $identityAuditBlock.Contains('MIXED_RELEASE_LAYER_STATE') -and
     $identityAuditBlock.Contains('candidate-console-availability.js') -and
     $identityAuditBlock.Contains('InApprovedThreeResourceReleaseScope = $isSelected') -and
     $identityAuditBlock.Contains('RequestCounts = $script:Counts') -and

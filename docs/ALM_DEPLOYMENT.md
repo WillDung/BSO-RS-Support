@@ -1,12 +1,20 @@
 # ALM and Deployment
 
-## Phase 2.2B segmented UI release preparation (2026-11-30)
+## Phase 2.2B segmented UI release (2026-11-30)
 
-The owner approved the Phase 2.2B UI-only deployment and reconfirmed publisher coordination at `2026-11-30T13:44:20.285+07:00`. Fresh exact-three-resource read-only preflight at `2026-11-30T06:45:16.2396186Z` confirmed VN LMV IT, `srapp`, `os_sr_bso_rs_support`, pinned IDs/unique IDs, and Phase 2.2A current/published/served hashes. Its external snapshot SHA-256 is `2dd16c15bc33cc7f0c27bb7f02d6221a101037181e2161a2a17d8bdf5952d8cc`. The deployer scope bug that applied 2.2B identity pins to unchanged environment/policy resources was fixed. During the authorized apply, three conditional PATCHes returned HTTP 204 and current-draft readbacks matched source. The operation journal SHA-256 is `f8fd58bd2b910ed3f25031f01244341470f3b93c98c4b345b96ff3cbcf4e29b4`.
+**Status: PUBLISHED AND INDEPENDENTLY VERIFIED; owner browser acceptance remains pending.** Following the three previously acknowledged conditional PATCHes (HTTP 204 each), the owner provided fresh publisher-coordination attestation at `2026-11-30T14:46:55.618+07:00`. Immediate pre-publish validation at `15:01:28.499419+07:00` confirmed it was within the 15-minute limit and the approved calendar interval was active. One exact-three-ID scoped `PublishXml` returned HTTP 204. The publish-only continuation issued `PATCH=0`, one PublishXml dispatch, and zero retries; journal SHA-256 is `9ac571218cb1542b24783cb0837d340772e26110ce0d9c0f00a7ee9991dc31a2`.
 
-**Decision: PARTIAL; PUBLICATION BLOCKED.** The read-only audit at `2026-11-30T07:15:23.0669257Z` confirmed that draft/published `webresourceidunique` values differ across the three resources, while stable IDs, names, types, Solution memberships, and expected component states match. Current draft hashes match Phase 2.2B; published and served hashes remain Phase 2.2A. Evidence SHA-256: `c72237c777168251b00567ed3f95baa8c4400de456f5bbb6dfa7b3a7a436f128`. A narrow publish-only continuation and regression coverage are implemented; the helper verifies the retained backup bytes and IDs, makes no PATCH, and preserves strict stable identity checks. **It has not been run against LIVE.** The earlier three PATCHes remain the only acknowledged writes; no `PublishXml` or rollback was issued.
+Independent read-only verification at `2026-11-30T08:06:41.8348001Z` reconciled the six-resource inventory and confirmed that current, published, and served content match the Phase 2.2B source pins for all three approved resources:
 
-The prior owner coordination attestation at `2026-11-30T13:44:20.285+07:00` is stale for this continuation; the helper rejects coordination older than 15 minutes. Manifest status remains `PREPARED_BLOCKED`. The next action is a fresh owner confirmation of active publisher coordination, followed by immediate read-only preflight and backup verification. Only then may the manifest become ready and the one exact-three-ID scoped publish be considered. Phase 2.2B is not claimed published or browser-accepted. See the [Current State record](CURRENT_STATE.md#phase-22b-segmented-ui-release-preparation-2026-11-30).
+| WebResource | WebResource ID | Version | SHA-256 (current = published = served) |
+|---|---|---:|---|
+| `candidate-console.html` | `d83e5079-ced1-f111-a05a-7c1e52376817` | `15894657` | `1a35008a974c42e68ac80afedcb53f33dfc3fbf33a641ebea94a384921af1432` |
+| `candidate-console.css` | `dbf3efa7-ced1-f111-a05a-002248a1ba20` | `15894647` | `b222deb57a2eab7d461b8baf2901091fc278a5921de54f198f2e5e0cc009abb3` |
+| `candidate-console.js` | `564803aa-ced1-f111-a05c-70a8a581cbfa` | `15894652` | `998badeab4e53c0e12bae99a221cf277d9022dc56325190bca33a51303e56709` |
+
+The read-only post-publish audit is `phase-2.2b-postpublish-identity-audit-20261130T150607816.json`, SHA-256 `128d24fee6ae10c22345a126b0a2425943fcce344b63754f6c4da5f23ebbb80c`; it recorded `PATCH=0`, `POST=0`, `Writes=0`, no errors, published state for each release resource, and no unexpected drafts. HTML cache references match the release: JS `998badeab4e5`, CSS `b222deb57a2e`. The six-resource inventory check is not interactive browser acceptance: the owner should still verify the refreshed Candidate Console and existing actions in `srapp`. Availability, Confirm Booking, Online schedule writes, provider calls, and invitations remain disabled.
+
+The external backup is integrity-checked; its live restore remains untested and requires separate authorization and fresh ETags. The immutable Phase 2.2A manifest was preserved. See the [Current State record](CURRENT_STATE.md#phase-22b-segmented-ui-release-2026-11-30) and [Phase 2.2B release manifest](CANDIDATE_CONSOLE_PHASE_2_2B_RELEASE_MANIFEST.json).
 
 ## Phase 2.2A controlled Candidate Console UI release (2026-11-25)
 

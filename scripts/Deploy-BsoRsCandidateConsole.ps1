@@ -606,7 +606,9 @@ if (-not [string]::IsNullOrWhiteSpace($CandidateConsolePhase22BReleaseManifestPa
     $baselineNames = @($phase22BBaselineMap.Keys | Sort-Object -CaseSensitive)
     if ($phase22BUiRelease.manifestVersion -ne 1 -or
         $phase22BUiRelease.scope -cne 'PHASE_2_2B_INTERVIEW_TYPE_SEGMENTED_UI' -or
-        $phase22BUiRelease.status -cnotin @('PREPARED_BLOCKED', 'READY_FOR_DEPLOYMENT') -or
+        $phase22BUiRelease.status -cnotin @(
+            'PREPARED_BLOCKED', 'READY_FOR_DEPLOYMENT', 'PUBLISHED'
+        ) -or
         $phase22BUiRelease.environmentName -cne $target.EnvironmentName -or
         $phase22BUiRelease.appUniqueName -cne $target.AppUniqueName -or
         $phase22BUiRelease.solutionUniqueName -cne $target.SolutionUniqueName -or
@@ -835,7 +837,6 @@ if ($EnvironmentName -cne $target.EnvironmentName -or
          $RefreshResourceNames.Count -ne 3 -or
          $null -eq $phase22BUiRelease -or
          -not [string]::IsNullOrWhiteSpace($BaselineSnapshotPath) -or
-         [string]::IsNullOrWhiteSpace($RecoveryBackupManifestPath) -or
          -not [string]::IsNullOrWhiteSpace($EnvironmentConfigurationPath) -or
          -not [string]::IsNullOrWhiteSpace($EnvironmentHtmlPath))) -or
     (-not $ResumePhase22BPublishOnly -and
@@ -848,6 +849,7 @@ if ($EnvironmentName -cne $target.EnvironmentName -or
          $RefreshResourceNames.Count -ne 3 -or
          $null -eq $phase22BUiRelease -or
          -not [string]::IsNullOrWhiteSpace($BaselineSnapshotPath) -or
+         [string]::IsNullOrWhiteSpace($RecoveryBackupManifestPath) -or
          -not [string]::IsNullOrWhiteSpace($EnvironmentConfigurationPath) -or
          -not [string]::IsNullOrWhiteSpace($EnvironmentHtmlPath))) -or
     -not [IO.Path]::IsPathFullyQualified($EvidencePath) -or
@@ -2019,7 +2021,8 @@ try {
             try {
                 $state = Get-ExactWebResourceState -Resource $resource `
                     -ResourceId $resourceId `
-                    -AllowDistinctDraftUniqueId:($resource.Name -in $resources.Name)
+                    -AllowDistinctDraftUniqueId:($resource.Name -in $resources.Name) `
+                    -AllowPublishedUniqueIdChange:($resource.Name -in $resources.Name)
                 $membership = Get-DataverseJson -Path (
                     "solutioncomponents?%24select=objectid,componenttype&" +
                     "%24filter=_solutionid_value eq $($solutionRows.value[0].solutionid) and objectid eq $resourceId"
@@ -2046,7 +2049,33 @@ try {
                         [string]$acceptedPublicationHashes[$resource.Name]
                     }
                 }
-                $expectedPublishedHash = if ($isSelected) {
+                $currentVersion = [long]0
+                $publishedVersion = [long]0
+                $versionsValid = [long]::TryParse(
+                    [string]$state.CurrentVersionNumber,
+                    [ref]$currentVersion
+                ) -and [long]::TryParse(
+                    [string]$state.PublishedVersionNumber,
+                    [ref]$publishedVersion
+                )
+                $etagsValid = $state.CurrentETag -ceq ('W/"' + $state.CurrentVersionNumber + '"') -and
+                    $state.PublishedETag -ceq ('W/"' + $state.PublishedVersionNumber + '"')
+                $publishedLayerValid = $versionsValid -and $etagsValid -and
+                    [int]$state.CurrentComponentState -eq 0 -and
+                    [int]$state.PublishedComponentState -eq 0 -and
+                    $currentVersion -eq $publishedVersion -and
+                    [string]$state.CurrentWebResourceIdUnique -ceq
+                        [string]$state.PublishedWebResourceIdUnique
+                $draftLayerValid = $isSelected -and $versionsValid -and $etagsValid -and
+                    [int]$state.CurrentComponentState -eq 1 -and
+                    [int]$state.PublishedComponentState -eq 0 -and
+                    $currentVersion -eq ($publishedVersion + 1) -and
+                    [string]$state.CurrentWebResourceIdUnique -cne
+                        [string]$state.PublishedWebResourceIdUnique
+                $layerStateValid = $publishedLayerValid -or $draftLayerValid
+                $expectedPublishedHash = if ($isSelected -and $publishedLayerValid) {
+                    [string]$pin[0].sha256
+                } elseif ($isSelected) {
                     [string]$pin[0].previousSha256
                 } else {
                     if ($resource.Name -ceq $availabilityResourceName) {
@@ -2075,6 +2104,9 @@ try {
                 if (-not $hashesMatch) {
                     $inspectionErrors.Add("LAYER_HASH_MISMATCH:$($resource.Name)")
                 }
+                if (-not $layerStateValid) {
+                    $inspectionErrors.Add("LAYER_STATE_MISMATCH:$($resource.Name)")
+                }
                 $inspectionResources.Add([ordered]@{
                     Name = $resource.Name
                     InApprovedThreeResourceReleaseScope = $isSelected
@@ -2087,6 +2119,10 @@ try {
                     SolutionComponentMembershipCount = $membershipCount
                     CurrentComponentState = $state.CurrentComponentState
                     PublishedComponentState = $state.PublishedComponentState
+                    LayerState = if ($publishedLayerValid) { 'PUBLISHED' }
+                        elseif ($draftLayerValid) { 'EXPECTED_DRAFT' }
+                        else { 'INVALID' }
+                    LayerStateVerified = $layerStateValid
                     CurrentVersionNumber = $state.CurrentVersionNumber
                     PublishedVersionNumber = $state.PublishedVersionNumber
                     CurrentModifiedOn = $state.CurrentModifiedOn
@@ -2105,6 +2141,16 @@ try {
                 $inspectionErrors.Add("RESOURCE_READ_FAILED:$($resource.Name):$($_.Exception.GetType().Name)")
             }
         }
+        $selectedLayerStates = @(
+            $inspectionResources |
+                Where-Object InApprovedThreeResourceReleaseScope |
+                ForEach-Object { [string]$_.LayerState } |
+                Select-Object -Unique
+        )
+        if ($selectedLayerStates.Count -ne 1 -or
+            @($inspectionResources | Where-Object InApprovedThreeResourceReleaseScope).Count -ne 3) {
+            $inspectionErrors.Add('MIXED_RELEASE_LAYER_STATE')
+        }
         $identityInspection = [ordered]@{
             Result = if ($inspectionErrors.Count -eq 0) {
                 'CANDIDATE_CONSOLE_PHASE_2_2B_IDENTITY_INSPECTION_RECONCILED'
@@ -2112,6 +2158,14 @@ try {
                 'CANDIDATE_CONSOLE_PHASE_2_2B_IDENTITY_INSPECTION_BLOCKED'
             }
             CapturedAtUtc = [DateTime]::UtcNow.ToString('o')
+            Classification = if ($inspectionErrors.Count -eq 0 -and
+                $selectedLayerStates[0] -ceq 'PUBLISHED') {
+                'PHASE_2_2B_PUBLISHED_VERIFIED'
+            } elseif ($inspectionErrors.Count -eq 0) {
+                'EXPECTED_DRAFT_PUBLISHED_LAYER_ID_DISTINCTION'
+            } else {
+                'IDENTITY_INSPECTION_BLOCKED'
+            }
             EnvironmentName = $target.EnvironmentName
             OrganizationUrl = $target.OrganizationUrl
             AppUniqueName = $target.AppUniqueName
@@ -2243,17 +2297,24 @@ try {
                 if ($pin.Count -ne 1) {
                     throw 'CANDIDATE_CONSOLE_SOURCE_BASELINE_UNRECONCILED'
                 }
-                $state = Get-ExactWebResourceState -Resource $resource -ResourceId $resourceId
-                if (-not $state.PublishedMatchesCurrent -or
-                    $state.CurrentSha256 -cne $pin[0].previousSha256 -or
-                    $state.PublishedSha256 -cne $pin[0].previousSha256 -or
-                    [int]$state.CurrentComponentState -ne 0 -or
-                    [int]$state.PublishedComponentState -ne 0 -or
-                    ($null -ne $phase22BUiRelease -and
-                        ($state.CurrentVersionNumber -cne
-                            [string]$phase22BBaselineMap[$resource.Name].publishedVersion -or
-                         $state.PublishedVersionNumber -cne
-                            [string]$phase22BBaselineMap[$resource.Name].publishedVersion)) -or
+                $state = Get-ExactWebResourceState -Resource $resource `
+                    -ResourceId $resourceId `
+                    -AllowDistinctDraftUniqueId:($null -ne $phase22BUiRelease)
+                $phase22BDraftCheck = $null
+                if ($null -ne $phase22BUiRelease) {
+                    $phase22BDraftCheck = Test-Phase22BPublishableDraft `
+                        -State $state `
+                        -ExpectedCurrentSha256 ([string]$pin[0].sha256) `
+                        -ExpectedPublishedSha256 ([string]$pin[0].previousSha256)
+                }
+                if (($null -ne $phase22BUiRelease -and
+                        -not $phase22BDraftCheck.IsPublishable) -or
+                    ($null -eq $phase22BUiRelease -and
+                        (-not $state.PublishedMatchesCurrent -or
+                         $state.CurrentSha256 -cne $pin[0].previousSha256 -or
+                         $state.PublishedSha256 -cne $pin[0].previousSha256 -or
+                         [int]$state.CurrentComponentState -ne 0 -or
+                         [int]$state.PublishedComponentState -ne 0)) -or
                     ($null -ne $phase22UiRelease -and
                         $state.EffectiveSha256 -cne $pin[0].previousSha256)) {
                     throw "CANDIDATE_CONSOLE_SOURCE_BASELINE_UNRECONCILED:$($resource.Name):CURRENT=$($state.CurrentSha256):PUBLISHED_MATCHES_CURRENT=$($state.PublishedMatchesCurrent):EXPECTED_PREVIOUS=$($pin[0].previousSha256)"
@@ -2262,6 +2323,10 @@ try {
             }
             $publishedHash = $null
             $publishedMatchesCurrent = $null
+            if ($null -ne $state) {
+                $publishedHash = $state.PublishedSha256
+                $publishedMatchesCurrent = $state.PublishedMatchesCurrent
+            }
             if (-not [string]::IsNullOrWhiteSpace($BaselineSnapshotPath) -and
                 $null -eq $phase22UiRelease) {
                 $published = Get-DataverseJson -Path (
@@ -2738,7 +2803,8 @@ try {
                 Join-Path $repositoryRoot 'docs\CANDIDATE_CORE_NORMAL_CREATE_1.0.9_RELEASE_MANIFEST.json'
             ) -Raw | ConvertFrom-Json
             $availabilityExpectedHash = [string]$availabilityManifest.
-                readOnlyTargetReconciliation.liveConsole.resourceSha256[$availabilityName.Split('/')[-1]]
+                readOnlyTargetReconciliation.liveConsole.resourceSha256.PSObject.
+                Properties[$availabilityName.Split('/')[-1]].Value
             if ($availabilityExpectedHash -notmatch '^[0-9a-f]{64}$') {
                 Stop-PublishOnlyPreflight 'PHASE_2_2B_PUBLISH_ONLY_AUXILIARY_PIN_INVALID'
             }

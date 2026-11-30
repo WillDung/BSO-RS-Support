@@ -267,7 +267,7 @@ test("Phase 2.2C local-only manifest pins the changed source without altering Ph
   assert.equal(phase22CReleaseManifest.ancestor.manifest,
     "CANDIDATE_CONSOLE_PHASE_2_2B_RELEASE_MANIFEST.json");
   assert.equal(phase22CReleaseManifest.preflight.deployerCompatibility,
-    "NOT_SUPPORTED_BY_CURRENT_PHASE_2_2B_ONLY_HELPER");
+    "SUPPORTED_PHASE_2_2C_MANIFEST");
   assert.equal(phase22CReleaseManifest.preflight.publisherCoordination,
     "NOT_ATTESTED_IN_CURRENT_EXECUTION");
   assert.equal(phase22CReleaseManifest.deployment.readyForDeployment, false);

@@ -1066,11 +1066,18 @@ Assert-Test ($phase22CReleaseManifest.scope -ceq 'PHASE_2_2C_AUTOMATIC_SLOT_DISC
     $phase22CReleaseManifest.status -ceq 'BLOCKED_PREDEPLOY_GATES_NOT_VERIFIED' -and
     $phase22CReleaseManifest.sourceManifest -ceq 'CANDIDATE_CONSOLE_PHASE_2_2C_LOCAL_MANIFEST.json' -and
     $phase22CReleaseManifest.ancestor.manifest -ceq 'CANDIDATE_CONSOLE_PHASE_2_2B_RELEASE_MANIFEST.json' -and
+    $phase22CReleaseManifest.deploymentHelperCompatibility -ceq 'SUPPORTED_PHASE_2_2C_MANIFEST' -and
     $phase22CReleaseManifest.preflight.deployerCompatibility -ceq
-        'NOT_SUPPORTED_BY_CURRENT_PHASE_2_2B_ONLY_HELPER' -and
+        'SUPPORTED_PHASE_2_2C_MANIFEST' -and
     $phase22CReleaseManifest.preflight.publisherCoordination -ceq
         'NOT_ATTESTED_IN_CURRENT_EXECUTION' -and
+    $phase22CReleaseManifest.ancestor.resources[0].publishedVersion -ceq '15894657' -and
+    $phase22CReleaseManifest.ancestor.resources[1].publishedVersion -ceq '15894647' -and
+    $phase22CReleaseManifest.ancestor.resources[2].publishedVersion -ceq '15894652' -and
+    $phase22CReleaseManifest.rollback.backupCapturedReadOnly -eq $false -and
+    $null -eq $phase22CReleaseManifest.rollback.backupManifestSha256 -and
     $phase22CReleaseManifest.deployment.readyForDeployment -eq $false -and
+    $phase22CReleaseManifest.deployment.eligible -eq $false -and
     $phase22CReleaseManifest.deployment.patchesDispatched -eq 0 -and
     $phase22CReleaseManifest.deployment.publishXmlDispatched -eq 0 -and
     $phase22CReleaseResourceMap['os_/bso/candidate-console.html'].sha256 -ceq $currentHtmlHash -and
@@ -1080,7 +1087,16 @@ Assert-Test ($phase22CReleaseManifest.scope -ceq 'PHASE_2_2C_AUTOMATIC_SLOT_DISC
         "candidate-console.js?v=$($currentScriptHash.Substring(0, 12))" -and
     $phase22CReleaseResourceMap['os_/bso/candidate-console.html'].cacheReferences.stylesheet -ceq
         "candidate-console.css?v=$($currentStyleHash.Substring(0, 12))") `
-    'Pin the separate blocked Phase 2.2C release candidate without claiming it is compatible or ready to deploy'
+    'Pin the supported Phase 2.2C release profile while keeping live gates and deployment blocked'
+Assert-Test ($deployment.Contains('[string]$CandidateConsoleReleaseManifestPath') -and
+    $deployment.Contains('[string]$CandidateConsolePhase22CReleaseManifestPath') -and
+    $deployment.Contains('Get-CandidateConsolePhase22CReleasePlan') -and
+    $deployment.Contains('Test-CandidateConsoleReleaseState') -and
+    $deployment.Contains('New-CandidateConsoleReleasePublishXml') -and
+    $deployment.Contains('SUPPORTED_PHASE_2_2C_MANIFEST') -and
+    $deployment.Contains('-AllowPublishedUniqueIdChange') -and
+    -not $deployment.Contains("-Path 'PublishAllXml'")) `
+    'Accept only the versioned 2.2B/2.2C release profiles and preserve exact-ID, state, and layer-safe identity gates'
 Assert-Test ($phase22AManifest.scope -ceq 'PHASE_2_2A_UNIFIED_ROUND1_UI' -and
     $phase22AManifest.environmentName -ceq 'VN LMV IT' -and
     $phase22AManifest.appUniqueName -ceq 'srapp' -and

@@ -2,6 +2,8 @@
   "manifestVersion": 1,
   "scope": "PHASE_2_2C_AUTOMATIC_SLOT_DISCOVERY_UI_ONLY",
   "status": "BLOCKED_PREDEPLOY_GATES_NOT_VERIFIED",
+  "ownerDeploymentApproval": "APPROVED_IN_DEPLOYMENT_REQUEST",
+  "deploymentHelperCompatibility": "SUPPORTED_PHASE_2_2C_MANIFEST",
   "preparedAtLocal": "2026-11-30T15:56:49.6453574+07:00",
   "environmentName": "VN LMV IT",
   "appUniqueName": "srapp",
@@ -14,17 +16,32 @@
       {
         "name": "os_/bso/candidate-console.html",
         "webResourceId": "d83e5079-ced1-f111-a05a-7c1e52376817",
-        "sha256": "1a35008a974c42e68ac80afedcb53f33dfc3fbf33a641ebea94a384921af1432"
+        "sha256": "1a35008a974c42e68ac80afedcb53f33dfc3fbf33a641ebea94a384921af1432",
+        "currentSha256": "1a35008a974c42e68ac80afedcb53f33dfc3fbf33a641ebea94a384921af1432",
+        "publishedSha256": "1a35008a974c42e68ac80afedcb53f33dfc3fbf33a641ebea94a384921af1432",
+        "servedSha256": "1a35008a974c42e68ac80afedcb53f33dfc3fbf33a641ebea94a384921af1432",
+        "publishedVersion": "15894657",
+        "draftCount": 0
       },
       {
         "name": "os_/bso/candidate-console.css",
         "webResourceId": "dbf3efa7-ced1-f111-a05a-002248a1ba20",
-        "sha256": "b222deb57a2eab7d461b8baf2901091fc278a5921de54f198f2e5e0cc009abb3"
+        "sha256": "b222deb57a2eab7d461b8baf2901091fc278a5921de54f198f2e5e0cc009abb3",
+        "currentSha256": "b222deb57a2eab7d461b8baf2901091fc278a5921de54f198f2e5e0cc009abb3",
+        "publishedSha256": "b222deb57a2eab7d461b8baf2901091fc278a5921de54f198f2e5e0cc009abb3",
+        "servedSha256": "b222deb57a2eab7d461b8baf2901091fc278a5921de54f198f2e5e0cc009abb3",
+        "publishedVersion": "15894647",
+        "draftCount": 0
       },
       {
         "name": "os_/bso/candidate-console.js",
         "webResourceId": "564803aa-ced1-f111-a05c-70a8a581cbfa",
-        "sha256": "998badeab4e53c0e12bae99a221cf277d9022dc56325190bca33a51303e56709"
+        "sha256": "998badeab4e53c0e12bae99a221cf277d9022dc56325190bca33a51303e56709",
+        "currentSha256": "998badeab4e53c0e12bae99a221cf277d9022dc56325190bca33a51303e56709",
+        "publishedSha256": "998badeab4e53c0e12bae99a221cf277d9022dc56325190bca33a51303e56709",
+        "servedSha256": "998badeab4e53c0e12bae99a221cf277d9022dc56325190bca33a51303e56709",
+        "publishedVersion": "15894652",
+        "draftCount": 0
       }
     ]
   },
@@ -61,6 +78,7 @@
     "source": "PHASE_2_2B_STANDING_AUTHORIZATION",
     "exclusiveCoordinationProven": false
   },
+  "publisherCoordinationAttestation": null,
   "preflight": {
     "environmentIdentity": "NOT_VERIFIED_IN_CURRENT_EXECUTION",
     "liveCurrentDraftPublishedServedHashes": "NOT_READ",
@@ -70,16 +88,38 @@
     "publisherCoordination": "NOT_ATTESTED_IN_CURRENT_EXECUTION",
     "lastKnownCoordinationAtLocal": "2026-11-30T14:46:55.618+07:00",
     "coordinationFreshnessLimitMinutes": 15,
-    "deployerCompatibility": "NOT_SUPPORTED_BY_CURRENT_PHASE_2_2B_ONLY_HELPER"
+    "deployerCompatibility": "SUPPORTED_PHASE_2_2C_MANIFEST"
   },
   "validation": {
     "schedulingNodeTests": "PASS_37_OF_37",
-    "candidateConsolePowerShellStaticChecks": "PASS_105",
+    "candidateConsolePowerShellStaticChecks": "PASS_107",
+    "versionedDeployerOfflineTests": "PASS_20_OF_20",
     "javascriptSyntax": "PASS",
     "gitDiffCheck": "PASS",
     "releaseSourceIntegrity": "KNOWN_BASELINE_FAILURE_P0_REFERENCE_ADMIN_ROLE_ROOT"
   },
   "uiContract": {
+    "schedulingMethodAppearsFirst": true,
+    "candidateContextReadOnly": true,
+    "onlineOfflineSegmentedControl": true,
+    "singleInterviewDateControl": true,
+    "offlineMeetingRoomRequired": true,
+    "onlineMeetingRoomHiddenAndCleared": true,
+    "assignedTaRequired": true,
+    "availabilityAutomaticallyDebounced": true,
+    "availabilityStates": [
+      "Idle",
+      "WaitingForInputs",
+      "Pending",
+      "Available",
+      "Busy",
+      "Unknown",
+      "Failed",
+      "ProviderUnavailable"
+    ],
+    "inputChangesClearSlotsAndInvalidateEvidence": true,
+    "staleResponsesIgnored": true,
+    "unknownSlotsDisabled": true,
     "availabilityProviderOperationalInVerifiedBaseline": false,
     "onlineTaOnlyAvailabilitySupported": false,
     "availabilityRequestsRequireCompleteAuthorizedInputs": true,
@@ -88,10 +128,33 @@
     "unknownOrStaleSlotsSelectable": false,
     "confirmBookingEnabled": false,
     "onlineScheduleWritesEnabled": false,
-    "manualSchedulingPreserved": true
+    "manualSchedulingPreserved": true,
+    "candidateDashboardListDetailsAndHistoryPreserved": true
+  },
+  "availability": {
+    "providerOperationalInVerifiedBaseline": false,
+    "onlineTaOnlySupported": false,
+    "automaticRequestsRequireCompleteAuthorizedInputs": true,
+    "automaticRequestsRequireOperationalBackend": true,
+    "trustedResultHandoffChanged": false,
+    "legacyBridgeFallback": false,
+    "productionMockData": false
   },
   "deployment": {
     "readyForDeployment": false,
+    "eligible": false,
+    "resourceCount": 3,
+    "allowedResources": [
+      "os_/bso/candidate-console.html",
+      "os_/bso/candidate-console.css",
+      "os_/bso/candidate-console.js"
+    ],
+    "publishAllXml": 0,
+    "siteMapChanges": 0,
+    "automaticRetries": 0,
+    "candidateOrScheduleWrites": 0,
+    "providerCalls": 0,
+    "invitations": 0,
     "patchesDispatched": 0,
     "publishXmlDispatched": 0,
     "writesPerformed": 0,
@@ -99,9 +162,14 @@
       "FRESH_CURRENT_PUBLISHER_COORDINATION_ATTESTATION_REQUIRED",
       "ENVIRONMENT_CONFIRMATION_NOT_RECEIVED",
       "FRESH_LIVE_BASELINE_AND_DRAFT_STATE_NOT_RECONCILED",
-      "FRESH_PHASE_2_2C_ROLLBACK_BACKUP_NOT_VERIFIED",
-      "DEPLOYER_DOES_NOT_SUPPORT_PHASE_2_2C_MANIFEST"
+      "FRESH_PHASE_2_2C_ROLLBACK_BACKUP_NOT_VERIFIED"
     ]
+  },
+  "rollback": {
+    "backupCapturedReadOnly": false,
+    "backupManifestSha256": null,
+    "liveRollbackTested": false,
+    "requiresSeparateApprovalAndFreshEtags": true
   },
   "restrictions": {
     "customPageChanges": 0,

@@ -1,12 +1,66 @@
 # ALM and Deployment
 
-## Phase 2.2C UI release preparation (2026-11-30)
+## Phase 2.2C manifest-driven deployer preparation
 
-**Status: BLOCKED BEFORE LIVE PREFLIGHT; no deployment attempted.** The immutable [Phase 2.2C release manifest](CANDIDATE_CONSOLE_PHASE_2_2C_RELEASE_MANIFEST.json) pins the three local resources to the Phase 2.2B published ancestor and records the exact current hashes/cache tokens. At preparation time `2026-11-30T15:56:49.6453574+07:00`, the approved calendar window was still open, but the prior coordination receipt (`14:46:55.618+07:00`) was older than the existing 15-minute freshness policy. No current-execution publisher attestation or explicit environment confirmation was received. Therefore no PAC/Dataverse live reads, backup capture, PATCH, or `PublishXml` was attempted.
+**Status: DEPLOYER COMPATIBILITY READY; LIVE RELEASE BLOCKED; no LIVE operation attempted in this preparation.** The separate [Phase 2.2C release manifest](CANDIDATE_CONSOLE_PHASE_2_2C_RELEASE_MANIFEST.json) pins the local HTML/JavaScript/CSS, exact three stable WebResource IDs, source hashes and cache tokens to the independently verified Phase 2.2B published ancestor. The [Candidate Console deployer](../scripts/Deploy-BsoRsCandidateConsole.ps1) accepts only the allowlisted Phase 2.2B and 2.2C manifests; it validates the 2.2C source, ancestor, UI contract, release scope and exact resource identities, and retains conditional ETag writes, the no-PATCH publish-only continuation, and exact-ID `PublishXml`. Phase 2.2A and 2.2B release history is unchanged.
 
-The current [Candidate Console deployer](../scripts/Deploy-BsoRsCandidateConsole.ps1) supports the Phase 2.2B release manifest only and does not accept the Phase 2.2C manifest. Fresh VN LMV IT/app/solution identity, current/draft/published/served hashes, draft count, exclusive coordination, a rollback backup from the actual Phase 2.2B bytes, and exact-ID recovery mapping remain unverified for this release. The existing pre-Phase-2.2B backup cannot be treated as a Phase 2.2B rollback snapshot. The release manifest is `BLOCKED_PREDEPLOY_GATES_NOT_VERIFIED`; no production write was authorized by inference from the calendar window.
+The 2.2C manifest remains `BLOCKED_PREDEPLOY_GATES_NOT_VERIFIED`. This task made no PAC/Dataverse reads or writes and did not capture a live backup. Fresh VN LMV IT, `srapp`, Solution, current/draft/published/served state, solution membership, versions/ETags, external rollback bytes, and exclusive publisher coordination must all be established at execution time. Historical Phase 2.2B reads and backup evidence are not current Phase 2.2C preflight or rollback evidence. Do not mark the manifest ready based only on the calendar authorization.
 
-Local validation reran: scheduling Node **37/37 passed**, Candidate Console PowerShell static checks **106 passed**, JavaScript syntax and `git diff --check` passed. `BsoRsReleaseSource.Tests.ps1` remains blocked by its known `P0 adds only the exported Reference Admin role root` assertion; this release changed no Solution/P0/security-role files. Availability, Confirm Booking, Online schedule writes, provider requests, business writes, and invitations remain disabled. Before a continuation, the owner must provide fresh target confirmation and current exclusive-publisher-coordination attestation; then the deployment helper must be made Phase 2.2C-compatible and retested before fresh read-only preflight and backup.
+Offline validation passed: `CandidateConsoleReleaseManifest.Tests.ps1` **20 scenarios**, `CandidateConsole.Tests.ps1` **107 checks**, scheduling Node **37/37**, JavaScript and PowerShell syntax checks, and `git diff --check`. `BsoRsReleaseSource.Tests.ps1` still fails its existing `P0 adds only the exported Reference Admin role root` assertion; this Phase 2.2C change does not touch Solution, security-role or P0 files. The focused test suite uses synthetic snapshots only.
+
+### Required owner-controlled LIVE continuation
+
+1. Reconfirm the intended VN LMV IT target and active connection identity; independently verify the app `srapp`, Solution `os_sr_bso_rs_support`, and the three pinned WebResource IDs. Supply the verified environment/org IDs to the helper through the required parameters; do not copy them into tracked documentation.
+2. Obtain a fresh owner/admin attestation that exclusive coordination is active across interactive makers, automated deployment jobs, solution imports and other publishers. Record the actual receipt time and source in the Phase 2.2C manifest. The attestation must be under 15 minutes old when the helper checks it; do not reuse the historical Phase 2.2B receipt.
+3. Before any write, run the helper in read-only source-ahead mode with a new external snapshot, backup directory and evidence path. Replace only the bracketed paths/identity values below with verified values:
+
+   ```powershell
+   pwsh -NoLogo -NoProfile -File .\scripts\Deploy-BsoRsCandidateConsole.ps1 `
+     -DevelopmentSourceAhead -RefreshExisting `
+     -CandidateConsolePhase22CReleaseManifestPath .\docs\CANDIDATE_CONSOLE_PHASE_2_2C_RELEASE_MANIFEST.json `
+     -ExclusivePublishingWindowConfirmed `
+     -BaselineSnapshotPath '<new-external-snapshot.json>' `
+     -RecoveryBackupOutputDirectoryPath '<new-external-backup-directory>' `
+     -EnvironmentName 'VN LMV IT' `
+     -OrganizationUrl '<owner-confirmed-organization-url>' `
+     -ExpectedEnvironmentId '<freshly-verified-environment-id>' `
+     -ExpectedOrganizationId '<freshly-verified-organization-id>' `
+     -EvidencePath '<new-external-preflight-evidence.json>'
+   ```
+
+4. Verify the fresh snapshot shows exactly the three stable IDs, expected names/types and solution membership; no unexpected drafts; current, published and served hashes equal the Phase 2.2B pins; and versions, ETags, content bytes and layer identities reconcile. Verify the generated external recovery package's three original-ID byte mappings and manifest SHA-256. Stop on any drift, missing evidence, unexpected draft or mismatch; never replace an unexpected draft.
+5. Only after all gates pass, record the fresh preflight and backup-manifest hash, complete the attestation/window fields, and set the Phase 2.2C manifest to `READY_FOR_DEPLOYMENT`. Keep the Phase 2.2A/2.2B manifests untouched. The release helper rechecks these gates immediately before dispatch.
+6. If the exact Phase 2.2C drafts already exist, run the publish-only continuation. It must report zero PATCHes and performs one exact-three-ID scoped `PublishXml`. Do not repeat PATCH.
+
+   ```powershell
+   pwsh -NoLogo -NoProfile -File .\scripts\Deploy-BsoRsCandidateConsole.ps1 `
+     -Apply -RefreshExisting -DevelopmentSourceAhead -ResumePhase22BPublishOnly `
+     -CandidateConsolePhase22CReleaseManifestPath .\docs\CANDIDATE_CONSOLE_PHASE_2_2C_RELEASE_MANIFEST.json `
+     -ExclusivePublishingWindowConfirmed `
+     -RecoveryBackupManifestPath '<external-backup-directory>\backup-manifest.json' `
+     -EnvironmentName 'VN LMV IT' `
+     -OrganizationUrl '<owner-confirmed-organization-url>' `
+     -ExpectedEnvironmentId '<freshly-verified-environment-id>' `
+     -ExpectedOrganizationId '<freshly-verified-organization-id>' `
+     -EvidencePath '<new-external-publish-only-journal.json>'
+   ```
+
+7. If no Phase 2.2C drafts exist and fresh state exactly matches the Phase 2.2B ancestor, use the normal Apply path. It conditionally PATCHes only the three allowlisted WebResources and publishes only their exact IDs. Never use Publish All.
+
+   ```powershell
+   pwsh -NoLogo -NoProfile -File .\scripts\Deploy-BsoRsCandidateConsole.ps1 `
+     -Apply -RefreshExisting -DevelopmentSourceAhead `
+     -CandidateConsolePhase22CReleaseManifestPath .\docs\CANDIDATE_CONSOLE_PHASE_2_2C_RELEASE_MANIFEST.json `
+     -ExclusivePublishingWindowConfirmed `
+     -RecoveryBackupManifestPath '<external-backup-directory>\backup-manifest.json' `
+     -EnvironmentName 'VN LMV IT' `
+     -OrganizationUrl '<owner-confirmed-organization-url>' `
+     -ExpectedEnvironmentId '<freshly-verified-environment-id>' `
+     -ExpectedOrganizationId '<freshly-verified-organization-id>' `
+     -EvidencePath '<new-external-deployment-journal.json>'
+   ```
+
+8. Independently read back current, published and served bytes and verify all three match the Phase 2.2C manifest, component states and cache references. Confirm no unrelated resource changed. Stop on ambiguous outcomes; no automatic retry or rollback is allowed. The owner then performs fresh-browser acceptance in the existing `srapp` Candidate Console. Availability and Confirm Booking remain disabled.
 
 ## Phase 2.2B segmented UI release (2026-11-30)
 

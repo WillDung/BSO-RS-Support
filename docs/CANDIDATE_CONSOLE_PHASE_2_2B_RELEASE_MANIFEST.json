@@ -5,30 +5,49 @@
   "environmentName": "VN LMV IT",
   "appUniqueName": "srapp",
   "solutionUniqueName": "os_sr_bso_rs_support",
-  "ownerDeploymentApproval": "PENDING_SEPARATE_PHASE_2_2B_APPROVAL",
+  "ownerDeploymentApproval": "APPROVED_IN_DEPLOYMENT_REQUEST",
   "exclusivePublishingWindow": "NOT_CONFIRMED_FOR_THIS_RELEASE",
+  "deploymentHelperCompatibility": "UNSUPPORTED_PHASE_2_2B_MANIFEST",
   "baseline": {
     "release": "PHASE_2_2A",
     "manifest": "CANDIDATE_CONSOLE_PHASE_2_2A_RELEASE_MANIFEST.json",
-    "verifiedAtUtc": "2026-11-30T05:54:45.9407233Z",
+    "verifiedAtUtc": "2026-11-30T06:10:51.3707764Z",
     "resourceCount": 3,
     "allCurrentPublishedServedMatch": true,
     "allDraftCountsZero": true,
     "resources": [
       {
         "name": "os_/bso/candidate-console.html",
+        "webResourceId": "d83e5079-ced1-f111-a05a-7c1e52376817",
+        "webResourceIdUnique": "3647598d-c53f-4e98-88d1-2f2bfbfb14cf",
         "publishedVersion": "15826421",
-        "sha256": "674a070297198672eaad5e36d6e304fe81459f7a635cff923529fd852124d658"
+        "sha256": "674a070297198672eaad5e36d6e304fe81459f7a635cff923529fd852124d658",
+        "currentSha256": "674a070297198672eaad5e36d6e304fe81459f7a635cff923529fd852124d658",
+        "publishedSha256": "674a070297198672eaad5e36d6e304fe81459f7a635cff923529fd852124d658",
+        "servedSha256": "674a070297198672eaad5e36d6e304fe81459f7a635cff923529fd852124d658",
+        "draftCount": 0
       },
       {
         "name": "os_/bso/candidate-console.css",
+        "webResourceId": "dbf3efa7-ced1-f111-a05a-002248a1ba20",
+        "webResourceIdUnique": "dd5427b1-ffec-4429-9242-41eccabd5431",
         "publishedVersion": "15826411",
-        "sha256": "9878bdb7fa25c172b80557534827a68edbd28c169f9f75ea543abef6d3ece629"
+        "sha256": "9878bdb7fa25c172b80557534827a68edbd28c169f9f75ea543abef6d3ece629",
+        "currentSha256": "9878bdb7fa25c172b80557534827a68edbd28c169f9f75ea543abef6d3ece629",
+        "publishedSha256": "9878bdb7fa25c172b80557534827a68edbd28c169f9f75ea543abef6d3ece629",
+        "servedSha256": "9878bdb7fa25c172b80557534827a68edbd28c169f9f75ea543abef6d3ece629",
+        "draftCount": 0
       },
       {
         "name": "os_/bso/candidate-console.js",
+        "webResourceId": "564803aa-ced1-f111-a05c-70a8a581cbfa",
+        "webResourceIdUnique": "fc5d887b-f80c-4d1e-99bb-559e2b213b70",
         "publishedVersion": "15826416",
-        "sha256": "10dbff924e529cfa526f2e8992c88a21c41f279231849a4e2f8a5716d2d9fb7f"
+        "sha256": "10dbff924e529cfa526f2e8992c88a21c41f279231849a4e2f8a5716d2d9fb7f",
+        "currentSha256": "10dbff924e529cfa526f2e8992c88a21c41f279231849a4e2f8a5716d2d9fb7f",
+        "publishedSha256": "10dbff924e529cfa526f2e8992c88a21c41f279231849a4e2f8a5716d2d9fb7f",
+        "servedSha256": "10dbff924e529cfa526f2e8992c88a21c41f279231849a4e2f8a5716d2d9fb7f",
+        "draftCount": 0
       }
     ]
   },
@@ -89,7 +108,7 @@
       "os_/bso/candidate-console.js",
       "os_/bso/candidate-console.css"
     ],
-    "allowedWrites": "After separate approval only: conditional content PATCHes for these three existing WebResources, followed by one scoped PublishXml containing only their IDs.",
+    "allowedWrites": "Only after owner approval and every remaining release gate: conditional content PATCHes for these three existing WebResources, followed by one scoped PublishXml containing only their IDs.",
     "publishAllXml": 0,
     "siteMapChanges": 0,
     "automaticRetries": 0,

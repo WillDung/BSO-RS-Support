@@ -700,8 +700,9 @@ Assert-Test ($phase22BManifest.scope -ceq 'PHASE_2_2B_INTERVIEW_TYPE_SEGMENTED_U
     $phase22BManifest.environmentName -ceq 'VN LMV IT' -and
     $phase22BManifest.appUniqueName -ceq 'srapp' -and
     $phase22BManifest.solutionUniqueName -ceq 'os_sr_bso_rs_support' -and
-    $phase22BManifest.ownerDeploymentApproval -ceq 'PENDING_SEPARATE_PHASE_2_2B_APPROVAL' -and
+    $phase22BManifest.ownerDeploymentApproval -ceq 'APPROVED_IN_DEPLOYMENT_REQUEST' -and
     $phase22BManifest.exclusivePublishingWindow -ceq 'NOT_CONFIRMED_FOR_THIS_RELEASE' -and
+    $phase22BManifest.deploymentHelperCompatibility -ceq 'UNSUPPORTED_PHASE_2_2B_MANIFEST' -and
     @($phase22BManifest.resources).Count -eq 3 -and
     [string]::Join('|', $phase22BResourceNames) -ceq
         'os_/bso/candidate-console.css|os_/bso/candidate-console.html|os_/bso/candidate-console.js' -and
@@ -710,6 +711,12 @@ Assert-Test ($phase22BManifest.scope -ceq 'PHASE_2_2B_INTERVIEW_TYPE_SEGMENTED_U
     $phase22BResourceMap['os_/bso/candidate-console.js'].sha256 -ceq $currentScriptHash -and
     $phase22BResourceMap['os_/bso/candidate-console.html'].previousSha256 -ceq
         $phase22AResourceMap['os_/bso/candidate-console.html'].sha256 -and
+    $phase22BManifest.baseline.resources[0].webResourceId -ceq
+        'd83e5079-ced1-f111-a05a-7c1e52376817' -and
+    $phase22BManifest.baseline.resources[1].webResourceId -ceq
+        'dbf3efa7-ced1-f111-a05a-002248a1ba20' -and
+    $phase22BManifest.baseline.resources[2].webResourceId -ceq
+        '564803aa-ced1-f111-a05c-70a8a581cbfa' -and
     $phase22BResourceMap['os_/bso/candidate-console.css'].previousSha256 -ceq
         $phase22AResourceMap['os_/bso/candidate-console.css'].sha256 -and
     $phase22BResourceMap['os_/bso/candidate-console.js'].previousSha256 -ceq

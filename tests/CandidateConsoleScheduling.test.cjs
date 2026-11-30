@@ -155,16 +155,31 @@ test("Interview Type uses a required native radio group with visible selected an
 test("Phase 2.2B release manifest pins local sources and preserves the immutable 2.2A baseline", () => {
   assert.equal(releaseManifest.scope, "PHASE_2_2B_INTERVIEW_TYPE_SEGMENTED_UI");
   assert.equal(releaseManifest.status, "PREPARED_BLOCKED");
-  assert.equal(releaseManifest.ownerDeploymentApproval, "PENDING_SEPARATE_PHASE_2_2B_APPROVAL");
+  assert.equal(releaseManifest.ownerDeploymentApproval, "APPROVED_IN_DEPLOYMENT_REQUEST");
   assert.equal(releaseManifest.exclusivePublishingWindow, "NOT_CONFIRMED_FOR_THIS_RELEASE");
+  assert.equal(releaseManifest.deploymentHelperCompatibility, "UNSUPPORTED_PHASE_2_2B_MANIFEST");
   assert.equal(releaseManifest.baseline.manifest, "CANDIDATE_CONSOLE_PHASE_2_2A_RELEASE_MANIFEST.json");
   assert.equal(releaseManifest.baseline.resources.length, 3);
+  assert.equal(releaseManifest.baseline.allCurrentPublishedServedMatch, true);
+  assert.equal(releaseManifest.baseline.allDraftCountsZero, true);
   assert.deepEqual(releaseManifest.resources.map(({ name }) => name), [
     "os_/bso/candidate-console.html",
     "os_/bso/candidate-console.css",
     "os_/bso/candidate-console.js"
   ]);
   const baselineHashes = new Map(baselineManifest.resources.map(({ name, sha256 }) => [name, sha256]));
+  const expectedResourceIds = new Map([
+    ["os_/bso/candidate-console.html", "d83e5079-ced1-f111-a05a-7c1e52376817"],
+    ["os_/bso/candidate-console.css", "dbf3efa7-ced1-f111-a05a-002248a1ba20"],
+    ["os_/bso/candidate-console.js", "564803aa-ced1-f111-a05c-70a8a581cbfa"]
+  ]);
+  for (const resource of releaseManifest.baseline.resources) {
+    assert.equal(resource.webResourceId, expectedResourceIds.get(resource.name), resource.name);
+    assert.equal(resource.currentSha256, resource.sha256, resource.name);
+    assert.equal(resource.publishedSha256, resource.sha256, resource.name);
+    assert.equal(resource.servedSha256, resource.sha256, resource.name);
+    assert.equal(resource.draftCount, 0, resource.name);
+  }
   for (const resource of releaseManifest.resources) {
     const file = path.join(resourceDirectory, path.basename(resource.name));
     const sha256 = crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");

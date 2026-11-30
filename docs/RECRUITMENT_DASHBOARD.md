@@ -2,7 +2,7 @@
 
 ## Phase 2.2B segmented UI release gate (2026-11-30)
 
-The local Online/Offline radio segmented control is separately pinned in the [Phase 2.2B release manifest](CANDIDATE_CONSOLE_PHASE_2_2B_RELEASE_MANIFEST.json). Fresh read-only LIVE reconciliation confirms the three published Console resources still match the immutable Phase 2.2A baseline; a separate verified backup and scoped rollback-payload dry run were captured. **Deployment remains blocked:** there is no fresh exclusive publishing-window confirmation or separate Phase 2.2B deployment approval, and the current Candidate Console deployment helper does not accept the new Phase 2.2B manifest. No LIVE modification occurred. See [Current State](CURRENT_STATE.md#phase-22b-segmented-ui-release-preparation-2026-11-30) for hashes, test results, backup evidence, and exact blockers.
+The owner approved deployment of the local Online/Offline radio segmented control in the [Phase 2.2B release manifest](CANDIDATE_CONSOLE_PHASE_2_2B_RELEASE_MANIFEST.json). Fresh authenticated current/published/served reads confirm the three LIVE Console resources still match the immutable Phase 2.2A baseline; the external backup and original-ID mapping also match. **Deployment remains blocked:** this request does not confirm an ACTIVE exclusive publishing window, and the current Candidate Console deployer does not accept the new Phase 2.2B manifest. No LIVE modification occurred. See [Current State](CURRENT_STATE.md#phase-22b-segmented-ui-release-preparation-2026-11-30) for hashes, test results, backup evidence, and exact blockers.
 
 ## Phase 2.2B local Candidate Console change (2026-11-25)
 

@@ -1,0 +1,99 @@
+{
+  "manifestVersion": 1,
+  "scope": "PHASE_2_2C_AUTOMATIC_SLOT_DISCOVERY_UX",
+  "status": "LOCAL_ONLY_NOT_DEPLOYED",
+  "baseline": {
+    "release": "PHASE_2_2B_PUBLISHED",
+    "manifest": "CANDIDATE_CONSOLE_PHASE_2_2B_RELEASE_MANIFEST.json",
+    "releaseStatus": "PUBLISHED",
+    "resources": [
+      {
+        "name": "os_/bso/candidate-console.html",
+        "webResourceId": "d83e5079-ced1-f111-a05a-7c1e52376817",
+        "sha256": "1a35008a974c42e68ac80afedcb53f33dfc3fbf33a641ebea94a384921af1432"
+      },
+      {
+        "name": "os_/bso/candidate-console.css",
+        "webResourceId": "dbf3efa7-ced1-f111-a05a-002248a1ba20",
+        "sha256": "b222deb57a2eab7d461b8baf2901091fc278a5921de54f198f2e5e0cc009abb3"
+      },
+      {
+        "name": "os_/bso/candidate-console.js",
+        "webResourceId": "564803aa-ced1-f111-a05c-70a8a581cbfa",
+        "sha256": "998badeab4e53c0e12bae99a221cf277d9022dc56325190bca33a51303e56709"
+      }
+    ]
+  },
+  "resources": [
+    {
+      "name": "os_/bso/candidate-console.html",
+      "sha256": "22085837a06e14b0c57d9d79b28d95c6da4cd737c9977b48d81e326c3463f1fa",
+      "previousSha256": "1a35008a974c42e68ac80afedcb53f33dfc3fbf33a641ebea94a384921af1432",
+      "cacheReferences": {
+        "javascript": "candidate-console.js?v=efc9af3ae083",
+        "stylesheet": "candidate-console.css?v=856c19cbaa7b"
+      }
+    },
+    {
+      "name": "os_/bso/candidate-console.css",
+      "sha256": "856c19cbaa7b4e841e37190843249f827bab30c27d37f6f7302a76c2e8581b54",
+      "previousSha256": "b222deb57a2eab7d461b8baf2901091fc278a5921de54f198f2e5e0cc009abb3",
+      "cacheToken": "856c19cbaa7b"
+    },
+    {
+      "name": "os_/bso/candidate-console.js",
+      "sha256": "efc9af3ae083924fc5289b0ada02e8133e5d23f0fbe662123932c4b68c5e2f0d",
+      "previousSha256": "998badeab4e53c0e12bae99a221cf277d9022dc56325190bca33a51303e56709",
+      "cacheToken": "efc9af3ae083"
+    }
+  ],
+  "availability": {
+    "providerOperationalInVerifiedBaseline": false,
+    "onlineTaOnlySupported": false,
+    "automaticRequestsRequireCompleteAuthorizedInputs": true,
+    "automaticRequestsRequireOperationalBackend": true,
+    "trustedResultHandoffChanged": false,
+    "legacyBridgeFallback": false,
+    "productionMockData": false
+  },
+  "uiContract": {
+    "schedulingMethodAppearsFirst": true,
+    "candidateContextReadOnly": true,
+    "onlineOfflineSegmentedControl": true,
+    "singleInterviewDateControl": true,
+    "offlineMeetingRoomRequired": true,
+    "onlineMeetingRoomHiddenAndCleared": true,
+    "assignedTaRequired": true,
+    "availabilityAutomaticallyDebounced": true,
+    "availabilityStates": [
+      "Idle",
+      "WaitingForInputs",
+      "Pending",
+      "Available",
+      "Busy",
+      "Unknown",
+      "Failed",
+      "ProviderUnavailable"
+    ],
+    "inputChangesClearSlotsAndInvalidateEvidence": true,
+    "staleResponsesIgnored": true,
+    "unknownSlotsDisabled": true,
+    "confirmBookingEnabled": false,
+    "onlineScheduleWritesEnabled": false,
+    "manualSchedulingPreserved": true,
+    "candidateDashboardListDetailsAndHistoryPreserved": true
+  },
+  "deployment": {
+    "eligible": false,
+    "writesPerformed": false,
+    "reason": "Local-only UI implementation; the verified backend remains fail-closed and Phase 2.2C deployment was not authorized or performed."
+  },
+  "unchangedComponents": [
+    "Candidate Core and Custom APIs",
+    "Round 1 Availability Custom Page",
+    "Power Automate Flows and Outlook connections",
+    "Dataverse schema and business records",
+    "Entra identities and security roles",
+    "Model-driven app navigation"
+  ]
+}

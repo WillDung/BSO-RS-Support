@@ -149,11 +149,13 @@
   let referenceMode = "NORMAL";
   let referenceGeneration = 0;
   const ROUND1_AVAILABILITY_STATE = Object.freeze({
-    idle: "Idle", pending: "Pending", available: "Available", busy: "Busy", unknown: "Unknown", failed: "Failed"
+    idle: "Idle", waitingForInputs: "WaitingForInputs", pending: "Pending", available: "Available",
+    busy: "Busy", unknown: "Unknown", failed: "Failed", providerUnavailable: "ProviderUnavailable"
   });
+  const ROUND1_AVAILABILITY_DEBOUNCE_MS = 300;
   const round1Availability = {
     generation: 0, capabilityGeneration: 0, providerOperational: false, manualSchedulingOperational: false,
-    checking: false, evidence: null, expiryTimer: null, correlationId: null,
+    checking: false, evidence: null, expiryTimer: null, debounceTimer: null, correlationId: null,
     state: ROUND1_AVAILABILITY_STATE.idle
   };
   const referenceRequests = new WeakMap();
@@ -1603,8 +1605,11 @@
       const slot = hasCurrentEvidence && Array.isArray(evidence.slots)
         ? evidence.slots.find((item) => item.startUtc === interval.startUtc && item.endUtc === interval.endUtc)
         : null;
-      const slotState = state === ROUND1_AVAILABILITY_STATE.pending || state === ROUND1_AVAILABILITY_STATE.failed ||
-        state === ROUND1_AVAILABILITY_STATE.busy
+      const slotState = [
+        ROUND1_AVAILABILITY_STATE.waitingForInputs, ROUND1_AVAILABILITY_STATE.pending,
+        ROUND1_AVAILABILITY_STATE.failed, ROUND1_AVAILABILITY_STATE.busy,
+        ROUND1_AVAILABILITY_STATE.providerUnavailable
+      ].includes(state)
         ? state
         : slot ? ROUND1_AVAILABILITY_STATE.available : ROUND1_AVAILABILITY_STATE.unknown;
       const button = document.createElement("button");
@@ -1718,7 +1723,7 @@
     $("scheduling-availability").hidden = manual;
     $("scheduling-slot-field").hidden = manual;
     $("scheduling-slot").required = !manual;
-    updateRound1AvailabilityControls();
+    round1SelectionChanged();
   }
 
   function invalidateRound1Availability(resetCapabilities = false, preserveManualTimes = false) {
@@ -1734,6 +1739,8 @@
     }
     window.clearTimeout(round1Availability.expiryTimer);
     round1Availability.expiryTimer = null;
+    window.clearTimeout(round1Availability.debounceTimer);
+    round1Availability.debounceTimer = null;
     if (!preserveManualTimes) {
       for (const id of ["scheduling-time", "scheduling-end-time"]) $(id).value = "";
     }
@@ -1813,9 +1820,6 @@
     $("scheduling-location").required = selectedRound1InterviewType() === "offline";
     for (const id of ["scheduling-time", "scheduling-end-time"]) $(id).disabled = busy || !manual;
     $("scheduling-manual-option").disabled = !round1Availability.manualSchedulingOperational;
-    $("scheduling-check-availability").disabled = busy || !workspaceReady || !referencesReady ||
-      manual || selectedRound1InterviewType() !== "offline" ||
-      !round1Availability.providerOperational || round1Availability.checking || !valid;
     $("scheduling-slot").disabled = busy || manual || round1Availability.checking ||
       !round1Availability.evidence || round1Availability.evidence.slots.length === 0;
     $("scheduling-booking-confirm").disabled = true;
@@ -1873,15 +1877,7 @@
           typeof data.manualSchedulingOperational !== "boolean") throw new Error("AVAILABILITY_RESPONSE_INVALID");
       round1Availability.providerOperational = data.providerOperational;
       round1Availability.manualSchedulingOperational = data.manualSchedulingOperational;
-      const onlineSelected = selectedRound1InterviewType() === "online";
-      setRound1AvailabilityState(ROUND1_AVAILABILITY_STATE.idle, onlineSelected
-        ? "Online scheduling is disabled until the data-model and authorized booking contracts are approved."
-        : data.providerOperational
-          ? "Select Offline, an Interview Date, a Meeting Room and an authorized Interviewer / TA, then verify availability."
-          : "Authenticated Outlook transport is unavailable. Automatic availability and saving remain disabled. " +
-            (data.manualSchedulingOperational ? "Choose Manual Scheduling to record an explicit schedule without checking availability."
-              : "Manual scheduling is not enabled."));
-      updateRound1AvailabilityControls();
+      round1SelectionChanged();
     } catch (error) {
       if (generation !== round1Availability.capabilityGeneration) return;
       logSafeFailure("ROUND1_CAPABILITY_READ_FAILED", error);
@@ -1941,6 +1937,15 @@
         throw new Error(`AVAILABILITY_PROVIDER_FAILED:${code}`);
       }
       if (data.state === "Expired") throw new Error("AVAILABILITY_EVIDENCE_STALE");
+      if (data.state === "Busy" || data.state === "Unknown") {
+        if (data.queryId !== correlationId || data.correlationId !== correlationId ||
+            ["candidateId", "actorId", "roomId", "taId", "date"]
+              .some((key) => data[key] !== selection[key]) ||
+            !Array.isArray(data.slots) || data.slots.length !== 0) {
+          throw new Error("AVAILABILITY_RESPONSE_INVALID");
+        }
+        return data;
+      }
       if (data.state !== "Pending") throw new Error("AVAILABILITY_RESPONSE_INVALID");
       setRound1AvailabilityState(ROUND1_AVAILABILITY_STATE.pending, "Checking availability...");
       await new Promise((resolve) => window.setTimeout(resolve, AVAILABILITY_POLL_INTERVAL_MS));
@@ -1951,6 +1956,12 @@
   async function checkRound1Availability() {
     if (busy || round1Availability.checking || !round1Availability.providerOperational ||
         !requiresTrustedScheduleAvailability() || selectedRound1InterviewType() !== "offline") return;
+    const inputState = round1AvailabilityInputState();
+    if (!inputState.complete || isManualRound1Scheduling()) {
+      setRound1AvailabilityState(ROUND1_AVAILABILITY_STATE.waitingForInputs, inputState.message);
+      updateRound1AvailabilityControls();
+      return null;
+    }
     let selection;
     try { selection = round1Selection(); }
     catch (error) {
@@ -1969,6 +1980,16 @@
       const data = await pollRound1Availability(selection, correlationId, generation);
       if (!data) return null;
       if (generation !== round1Availability.generation) return;
+      if (data.state === "Busy") {
+        setRound1AvailabilityState(ROUND1_AVAILABILITY_STATE.busy,
+          "The provider reported the requested interval as Busy. No slots are selectable.");
+        return null;
+      }
+      if (data.state === "Unknown") {
+        setRound1AvailabilityState(ROUND1_AVAILABILITY_STATE.unknown,
+          "Availability is Unknown. No slots are selectable without complete verified evidence.");
+        return null;
+      }
       round1Availability.evidence = data;
       setRound1AvailabilityState(data.slots.length
         ? ROUND1_AVAILABILITY_STATE.available : ROUND1_AVAILABILITY_STATE.unknown, data.slots.length
@@ -2003,13 +2024,100 @@
   function round1SelectionChanged() {
     if (!requiresTrustedScheduleAvailability()) return;
     invalidateRound1Availability(false, isManualRound1Scheduling());
-    const interviewType = selectedRound1InterviewType();
-    $("scheduling-availability-status").textContent = interviewType === "online"
-      ? "Online scheduling is disabled until the data-model and authorized booking contracts are approved."
-      : round1Availability.providerOperational
-        ? "Selection changed. Verify availability for the current Room, Interview Date and TA."
-        : "Authenticated Outlook transport is unavailable. Automatic availability and saving remain disabled; Manual Scheduling does not check availability.";
+    if (!isManualRound1Scheduling()) scheduleRound1Availability();
     updateRound1AvailabilityControls();
+  }
+
+  function hasAuthorizedRound1Reference(selectId) {
+    const select = $(selectId);
+    let value;
+    try { value = normalizeGuid(select.value).toLowerCase(); }
+    catch (error) {
+      if (error.message !== "DEV_DIRECT_WRITE_INVALID_RECORD_REFERENCE") throw error;
+      return false;
+    }
+    return Array.from(select.options || []).some((option) =>
+      typeof option.value === "string" && option.value.toLowerCase() === value && !option.disabled);
+  }
+
+  function round1AvailabilityInputState() {
+    const messages = [];
+    const interviewType = selectedRound1InterviewType();
+    if (selectedCandidate) {
+      try { normalizeGuid(selectedCandidate[TABLES.candidate.id]); }
+      catch (error) {
+        if (error.message !== "DEV_DIRECT_WRITE_INVALID_RECORD_REFERENCE") throw error;
+        messages.push("The selected Candidate context is invalid.");
+      }
+    }
+    if (!selectedCandidate || !isCandidateCoreEnabled() || !isCandidateAllowedByDataMode(selectedCandidate) ||
+        selectedCandidate[TABLES.candidate.status] !== STATUS.waitingManualScheduling ||
+        scheduleMode === "reschedule" || selectedSchedule ||
+        scheduleRetryBlockedCandidateId === (selectedCandidate && selectedCandidate[TABLES.candidate.id])) {
+      messages.push("A valid Candidate in Waiting Manual Scheduling is required.");
+    }
+    if (!workspaceReady) messages.push("The Candidate workspace is not ready.");
+    if (!referencesReady) messages.push("Authorized Room and Interviewer references are not ready.");
+    if (busy) messages.push("Wait for the current operation to finish.");
+    if (isManualRound1Scheduling()) messages.push("Manual Scheduling does not request availability.");
+    if (interviewType !== "online" && interviewType !== "offline") {
+      messages.push("Select Online or Offline.");
+    }
+
+    const date = $("scheduling-date").value;
+    const localToday = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
+    const dateValue = new Date(`${date}T12:00:00+07:00`);
+    const validDate = /^\d{4}-\d{2}-\d{2}$/.test(date) && Number.isFinite(dateValue.getTime()) &&
+      dateValue.toISOString().slice(0, 10) === date && date >= localToday &&
+      ![0, 6].includes(dateValue.getUTCDay()) && round1GridIntervals(date).length > 0;
+    if (!validDate) messages.push("Select a valid future weekday Interview Date.");
+    if (!hasAuthorizedRound1Reference("scheduling-ta")) {
+      messages.push("Select an authorized active Interviewer / TA.");
+    }
+    if (interviewType === "offline" && !hasAuthorizedRound1Reference("scheduling-location")) {
+      messages.push("Select an authorized active Meeting Room.");
+    }
+
+    return {
+      complete: messages.length === 0,
+      interviewType,
+      date,
+      message: messages.length
+        ? `Waiting for inputs: ${[...new Set(messages)].join(" ")}`
+        : "Inputs are complete."
+    };
+  }
+
+  function scheduleRound1Availability() {
+    if (isManualRound1Scheduling()) return;
+    const inputState = round1AvailabilityInputState();
+    if (!round1Availability.providerOperational) {
+      const inputNote = inputState.complete ? "" : `${inputState.message} `;
+      setRound1AvailabilityState(ROUND1_AVAILABILITY_STATE.providerUnavailable,
+        `${inputNote}Authenticated availability provider is unavailable. No availability request was sent; slots remain Unknown and disabled.`);
+      return;
+    }
+    if (!inputState.complete) {
+      setRound1AvailabilityState(ROUND1_AVAILABILITY_STATE.waitingForInputs,
+        inputState.message);
+      return;
+    }
+    if (inputState.interviewType === "online") {
+      setRound1AvailabilityState(ROUND1_AVAILABILITY_STATE.providerUnavailable,
+        "Online TA-only availability is unavailable until an approved Online data-model and provider contract is operational. No provider request was sent.");
+      return;
+    }
+    const generation = round1Availability.generation;
+    setRound1AvailabilityState(ROUND1_AVAILABILITY_STATE.idle,
+      "Inputs are complete. Availability will be checked automatically.");
+    round1Availability.debounceTimer = window.setTimeout(() => {
+      round1Availability.debounceTimer = null;
+      if (generation !== round1Availability.generation || busy ||
+          !round1Availability.providerOperational || isManualRound1Scheduling()) return;
+      const current = round1AvailabilityInputState();
+      if (!current.complete || current.interviewType !== "offline") return;
+      return checkRound1Availability();
+    }, ROUND1_AVAILABILITY_DEBOUNCE_MS);
   }
 
   function selectRound1Slot() {
@@ -2042,9 +2150,8 @@
     $("scheduling-slot").required = required;
     $("scheduling-slot").disabled = true;
     $("save-schedule").textContent = "Save Schedule";
-    $("scheduling-check-availability").disabled = true;
     setRound1AvailabilityState(ROUND1_AVAILABILITY_STATE.idle,
-      "Select Offline, an Interview Date, a Meeting Room and an authorized Interviewer / TA. Availability is not verified.");
+      "Waiting for inputs. Select an interview type, date and authorized Interviewer / TA.");
     $("scheduling-booking-confirm").disabled = true;
     $("scheduling-dev-note").hidden = false;
     $("scheduling-dev-note").textContent = required
@@ -3970,12 +4077,11 @@
     $("edit-candidate-form").addEventListener("submit", updateCandidateThroughCore);
     $("call-form").addEventListener("submit", recordCall);
     $("scheduling-form").addEventListener("submit", createSchedule);
-    $("scheduling-check-availability").addEventListener("click", checkRound1Availability);
     for (const id of ["scheduling-interview-type-online", "scheduling-interview-type-offline"]) {
       $(id).addEventListener("change", round1InterviewTypeChanged);
     }
     for (const id of ["scheduling-location", "scheduling-date", "scheduling-ta"]) {
-      $(id).addEventListener("input", updateRound1AvailabilityControls);
+      $(id).addEventListener("input", round1SelectionChanged);
       $(id).addEventListener("change", round1SelectionChanged);
     }
     $("scheduling-slot").addEventListener("change", selectRound1Slot);

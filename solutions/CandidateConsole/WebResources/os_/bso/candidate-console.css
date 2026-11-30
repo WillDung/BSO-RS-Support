@@ -103,6 +103,8 @@ tr.candidate-row.selected { background: #e8f3fb; box-shadow: inset 3px 0 #155e9a
 .round1-slot[data-state="available"] { border-color: #276749; background: #eaf6ed; color: #164b2b; }
 .round1-slot[data-state="busy"] { border-color: #b42318; background: #fff0ef; color: #842018; }
 .round1-slot[data-state="pending"] { border-color: #aeb8c2; background: #f0f3f6; color: #39434e; }
+.round1-slot[data-state="providerunavailable"],
+.round1-slot[data-state="waitingforinputs"] { border-color: #aeb8c2; background: #f6f7f8; color: #5b6570; }
 .round1-slot:disabled { cursor: not-allowed; opacity: .75; }
 .round1-slot:focus-visible { outline: 3px solid #155e9a; outline-offset: 2px; }
 

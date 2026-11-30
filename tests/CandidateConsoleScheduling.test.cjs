@@ -13,6 +13,8 @@ const css = fs.readFileSync(path.join(__dirname, "..", "solutions", "CandidateCo
   "WebResources", "os_", "bso", "candidate-console.css"), "utf8");
 const releaseManifest = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "docs",
   "CANDIDATE_CONSOLE_PHASE_2_2B_RELEASE_MANIFEST.json"), "utf8"));
+const phase22CLocalManifest = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "docs",
+  "CANDIDATE_CONSOLE_PHASE_2_2C_LOCAL_MANIFEST.json"), "utf8"));
 const baselineManifest = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "docs",
   "CANDIDATE_CONSOLE_PHASE_2_2A_RELEASE_MANIFEST.json"), "utf8"));
 const resourceDirectory = path.join(__dirname, "..", "solutions", "CandidateConsole",
@@ -27,11 +29,12 @@ function extract(startText, endText = "\n  }") {
 
 function harness(singleUserDev = false) {
   const elements = new Map(), notices = [], requests = [], reads = [], dialogs = [], errors = [], timers = [];
+  const timerRecords = [], clearedTimers = new Set();
   const candidateId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
   const taId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
   function element(id) {
     if (!elements.has(id)) elements.set(id, {
-      id, value: "", checked: false, children: [], hidden: false, disabled: false,
+      id, value: "", checked: false, children: [], options: [], hidden: false, disabled: false,
       dataset: {}, replaceChildren(...children) { this.children = children; },
       appendChild(child) { this.children.push(child); },
       listeners: new Map(),
@@ -56,11 +59,15 @@ function harness(singleUserDev = false) {
     selectedSchedule: null, proposedSchedule: null, scheduleRows: [],
     scheduleMode: "new", scheduleRetryBlockedCandidateId: null,
     round1Availability: { generation: 0, capabilityGeneration: 0, providerOperational: false,
-      manualSchedulingOperational: false, checking: false, evidence: null, correlationId: null, state: "Idle" },
-    window: { clearTimeout() {}, setTimeout(fn, delay) {
+      manualSchedulingOperational: false, checking: false, evidence: null, expiryTimer: null,
+      debounceTimer: null, correlationId: null, state: "Idle" },
+    window: { clearTimeout(id) { clearedTimers.add(id); }, setTimeout(fn, delay) {
       if (delay === 2000) queueMicrotask(fn);
-      else timers.push(fn);
-      return timers.length + 1;
+      else {
+        timers.push(fn);
+        timerRecords.push({ id: timerRecords.length + 1, fn, delay, fired: false });
+      }
+      return timerRecords.length;
     } },
     AVAILABILITY_POLL_INTERVAL_MS: 2000,
     AVAILABILITY_POLL_ATTEMPTS: 60,
@@ -101,6 +108,7 @@ function harness(singleUserDev = false) {
     extract("  const TABLES = {", "\n  };"),
     'TABLES.candidate.id = "os_sr_candid";',
     extract("  const ROUND1_AVAILABILITY_STATE = Object.freeze({", "\n  });"),
+    extract("  const ROUND1_AVAILABILITY_DEBOUNCE_MS = 300;", "\n"),
     extract("  function addOption("),
     extract("  function setLookupPlaceholder("),
     extract("  function normalizeGuid("),
@@ -112,6 +120,7 @@ function harness(singleUserDev = false) {
       "isManualRound1Scheduling", "manualRound1Selection", "round1SchedulingMethodChanged",
       "invalidateRound1Availability", "round1Selection", "selectedVerifiedRound1Slot",
       "updateRound1AvailabilityControls", "validateRound1Availability", "round1SelectionChanged",
+      "hasAuthorizedRound1Reference", "round1AvailabilityInputState", "scheduleRound1Availability",
       "selectRound1Slot", "round1InterviewTypeChanged"].map((name) => extract(`  function ${name}(`)),
     ...["readRound1Availability", "loadRound1SchedulingCapabilities", "pollRound1Availability",
       "checkRound1Availability",
@@ -122,18 +131,29 @@ function harness(singleUserDev = false) {
     extract("  async function createScheduleThroughCore("),
     extract("  async function createSchedule(")
   ].join("\n"), context);
-  return { context, element, notices, requests, reads, dialogs, errors, timers, taId };
+  function fireTimer(delay) {
+    const timer = [...timerRecords].reverse().find((item) =>
+      item.delay === delay && !item.fired && !clearedTimers.has(item.id));
+    assert.ok(timer, `No active timer for ${delay}ms`);
+    timer.fired = true;
+    return timer.fn();
+  }
+  return { context, element, notices, requests, reads, dialogs, errors, timers, timerRecords,
+    clearedTimers, fireTimer, taId };
 }
 
 test("scheduling controls follow the unified order with one date and disabled booking confirmation", () => {
   const positions = [
-    'id="scheduling-interview-type"', 'id="scheduling-date"', 'id="scheduling-location-field"',
-    'id="scheduling-ta"', 'id="scheduling-availability-status"', 'id="scheduling-slot-grid"',
-    'id="scheduling-booking-confirm"'
+    'id="scheduling-method-field"', 'id="scheduling-candidate"', 'id="scheduling-interview-type"',
+    'id="scheduling-date"', 'id="scheduling-location-field"', 'id="scheduling-ta"',
+    'id="scheduling-availability-status"', 'id="scheduling-slot-grid"', 'id="scheduling-booking-confirm"'
   ].map((id) => html.indexOf(id));
   assert.ok(positions.every((position) => position >= 0));
   assert.deepEqual(positions, [...positions].sort((a, b) => a - b));
   assert.equal((html.match(/type="date"/g) || []).length, 1);
+  assert.match(html, /id="scheduling-candidate" readonly/);
+  assert.match(html, /<select id="scheduling-ta" required>/);
+  assert.doesNotMatch(html, /id="scheduling-check-availability"|Verify availability/i);
   assert.match(html, /id="scheduling-booking-confirm"[^>]*disabled/);
 });
 
@@ -152,7 +172,7 @@ test("Interview Type uses a required native radio group with visible selected an
   assert.match(source, /for \(const id of \["scheduling-interview-type-online", "scheduling-interview-type-offline"\]\)\s*\{\s*\$\(id\)\.addEventListener\("change", round1InterviewTypeChanged\)/);
 });
 
-test("Phase 2.2B release manifest pins local sources and preserves the immutable 2.2A baseline", () => {
+test("Phase 2.2B published release record preserves its immutable 2.2A ancestry", () => {
   assert.equal(releaseManifest.scope, "PHASE_2_2B_INTERVIEW_TYPE_SEGMENTED_UI");
   assert.ok(["READY_FOR_DEPLOYMENT", "PUBLISHED"].includes(releaseManifest.status));
   assert.equal(releaseManifest.ownerDeploymentApproval, "APPROVED_IN_DEPLOYMENT_REQUEST");
@@ -195,16 +215,50 @@ test("Phase 2.2B release manifest pins local sources and preserves the immutable
     assert.equal(resource.servedSha256, resource.sha256, resource.name);
     assert.equal(resource.draftCount, 0, resource.name);
   }
+  const phase22BHashes = new Map([
+    ["os_/bso/candidate-console.html", "1a35008a974c42e68ac80afedcb53f33dfc3fbf33a641ebea94a384921af1432"],
+    ["os_/bso/candidate-console.css", "b222deb57a2eab7d461b8baf2901091fc278a5921de54f198f2e5e0cc009abb3"],
+    ["os_/bso/candidate-console.js", "998badeab4e53c0e12bae99a221cf277d9022dc56325190bca33a51303e56709"]
+  ]);
   for (const resource of releaseManifest.resources) {
-    const file = path.join(resourceDirectory, path.basename(resource.name));
-    const sha256 = crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
-    assert.equal(resource.sha256, sha256, resource.name);
+    assert.equal(resource.sha256, phase22BHashes.get(resource.name), resource.name);
     assert.equal(resource.previousSha256, baselineHashes.get(resource.name), resource.name);
   }
   assert.equal(releaseManifest.resources[0].cacheReferences.javascript,
     `candidate-console.js?v=${releaseManifest.resources[2].sha256.slice(0, 12)}`);
   assert.equal(releaseManifest.resources[0].cacheReferences.stylesheet,
     `candidate-console.css?v=${releaseManifest.resources[1].sha256.slice(0, 12)}`);
+});
+
+test("Phase 2.2C local-only manifest pins the changed source without altering Phase 2.2B evidence", () => {
+  assert.equal(phase22CLocalManifest.scope, "PHASE_2_2C_AUTOMATIC_SLOT_DISCOVERY_UX");
+  assert.equal(phase22CLocalManifest.status, "LOCAL_ONLY_NOT_DEPLOYED");
+  assert.equal(phase22CLocalManifest.baseline.manifest, "CANDIDATE_CONSOLE_PHASE_2_2B_RELEASE_MANIFEST.json");
+  assert.equal(phase22CLocalManifest.baseline.releaseStatus, "PUBLISHED");
+  assert.equal(phase22CLocalManifest.deployment.eligible, false);
+  assert.equal(phase22CLocalManifest.availability.providerOperationalInVerifiedBaseline, false);
+  assert.equal(phase22CLocalManifest.availability.onlineTaOnlySupported, false);
+  assert.deepEqual(phase22CLocalManifest.resources.map(({ name }) => name), [
+    "os_/bso/candidate-console.html",
+    "os_/bso/candidate-console.css",
+    "os_/bso/candidate-console.js"
+  ]);
+  const phase22BResources = new Map(releaseManifest.resources.map((resource) =>
+    [resource.name, resource.sha256]));
+  for (const resource of phase22CLocalManifest.resources) {
+    const file = path.join(resourceDirectory, path.basename(resource.name));
+    const sha256 = crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+    assert.equal(resource.sha256, sha256, resource.name);
+    assert.equal(resource.previousSha256, phase22BResources.get(resource.name), resource.name);
+  }
+  assert.equal(phase22CLocalManifest.resources[0].cacheReferences.javascript,
+    `candidate-console.js?v=${phase22CLocalManifest.resources[2].sha256.slice(0, 12)}`);
+  assert.equal(phase22CLocalManifest.resources[0].cacheReferences.stylesheet,
+    `candidate-console.css?v=${phase22CLocalManifest.resources[1].sha256.slice(0, 12)}`);
+  assert.equal(phase22CLocalManifest.uiContract.availabilityAutomaticallyDebounced, true);
+  assert.equal(phase22CLocalManifest.uiContract.confirmBookingEnabled, false);
+  assert.equal(phase22CLocalManifest.uiContract.onlineScheduleWritesEnabled, false);
+  assert.equal(phase22CLocalManifest.uiContract.manualSchedulingPreserved, true);
 });
 
 test("NORMAL scheduling defaults assigned TA and disables manual times and unverified slots", () => {
@@ -218,7 +272,6 @@ test("NORMAL scheduling defaults assigned TA and disables manual times and unver
   assert.equal(ui.element("scheduling-slot-field").hidden, false);
   assert.equal(ui.element("scheduling-slot").disabled, true);
   assert.equal(ui.element("scheduling-slot-grid").children.length, 0);
-  assert.equal(ui.element("scheduling-check-availability").disabled, true);
   assert.equal(ui.element("scheduling-booking-confirm").disabled, true);
   for (const id of ["scheduling-time", "scheduling-end-time"]) {
     assert.equal(ui.element(id).disabled, true);
@@ -239,6 +292,10 @@ function readySelection(ui) {
   ui.element("scheduling-date").value = date.toISOString().slice(0, 10);
   ui.element("scheduling-location").value = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
   ui.element("scheduling-ta").value = ui.taId;
+  ui.element("scheduling-location").options.push({
+    value: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee", disabled: false
+  });
+  ui.element("scheduling-ta").options.push({ value: ui.taId, disabled: false });
   ui.context.round1Availability.providerOperational = true;
   return ui.context.round1Selection();
 }
@@ -290,7 +347,6 @@ test("loading, no-slots, provider-error and late-response states fail closed", a
 
   const pending = ui.context.checkRound1Availability();
   assert.equal(ui.element("scheduling-slot").disabled, true);
-  assert.equal(ui.element("scheduling-check-availability").disabled, true);
   assert.match(ui.element("scheduling-availability-status").textContent, /Checking availability/);
   assert.equal(ui.context.round1Availability.state, "Pending");
   assert.ok(ui.element("scheduling-slot-grid").children.every((button) => button.dataset.state === "pending"));
@@ -327,12 +383,12 @@ test("Online hides and clears Room, remains non-bookable, and Offline requires R
   assert.equal(ui.element("scheduling-location").value, "");
   assert.equal(ui.element("scheduling-date").value, date);
   assert.equal(ui.element("scheduling-ta").value, ta);
-  assert.equal(ui.element("scheduling-check-availability").disabled, true);
+  assert.equal(ui.context.round1Availability.state, "ProviderUnavailable");
   assert.equal(ui.element("scheduling-booking-confirm").disabled, true);
   const before = ui.reads.filter(([action]) => action === "GetRound1Availability").length;
   await ui.context.checkRound1Availability();
   assert.equal(ui.reads.filter(([action]) => action === "GetRound1Availability").length, before);
-  assert.match(ui.element("scheduling-availability-status").textContent, /Online scheduling is disabled/);
+  assert.match(ui.element("scheduling-availability-status").textContent, /Online TA-only availability is unavailable/);
   setInterviewType(ui, "offline");
   ui.context.round1InterviewTypeChanged();
   assert.equal(ui.element("scheduling-location-field").hidden, false);
@@ -340,7 +396,7 @@ test("Online hides and clears Room, remains non-bookable, and Offline requires R
   assert.equal(ui.element("scheduling-location").value, "");
   assert.equal(ui.element("scheduling-date").value, date);
   assert.equal(ui.element("scheduling-ta").value, ta);
-  assert.equal(ui.element("scheduling-check-availability").disabled, true);
+  assert.equal(ui.context.round1Availability.state, "WaitingForInputs");
 });
 
 test("Online submission is rejected before either scheduling write path", async () => {
@@ -353,6 +409,99 @@ test("Online submission is rejected before either scheduling write path", async 
   assert.equal(ui.reads.filter(([action]) => action === "GetRound1Availability").length, 0);
   assert.equal(ui.notices.length, 2);
   assert.ok(ui.notices.every(([message]) => /Online scheduling is disabled/.test(message)));
+});
+
+test("incomplete availability inputs wait and never schedule a provider request", () => {
+  for (const missing of ["scheduling-location", "scheduling-ta"]) {
+    const ui = harness();
+    readySelection(ui);
+    ui.context.round1Availability.providerOperational = true;
+    ui.element(missing).value = "";
+    ui.context.round1SelectionChanged();
+    assert.equal(ui.context.round1Availability.state, "WaitingForInputs", missing);
+    assert.equal(ui.timerRecords.some(({ delay }) => delay === 300), false, missing);
+    assert.equal(ui.reads.filter(([action]) => action === "GetRound1Availability").length, 0, missing);
+    assert.ok(ui.element("scheduling-slot-grid").children.every((button) => button.disabled), missing);
+  }
+});
+
+test("disabled provider reports ProviderUnavailable even before inputs are complete", () => {
+  const ui = harness();
+  readySelection(ui);
+  ui.context.round1Availability.providerOperational = false;
+  ui.element("scheduling-ta").value = "";
+  ui.context.round1SelectionChanged();
+  assert.equal(ui.context.round1Availability.state, "ProviderUnavailable");
+  assert.match(ui.element("scheduling-availability-status").textContent, /Waiting for inputs/);
+  assert.match(ui.element("scheduling-availability-status").textContent, /No availability request was sent/);
+  assert.equal(ui.timerRecords.some(({ delay }) => delay === 300), false);
+  assert.equal(ui.reads.filter(([action]) => action === "GetRound1Availability").length, 0);
+  assert.ok(ui.element("scheduling-slot-grid").children.every((button) => button.disabled));
+});
+
+test("complete Online inputs meet UI prerequisites but remain ProviderUnavailable", () => {
+  const ui = harness();
+  readySelection(ui);
+  setInterviewType(ui, "online");
+  ui.context.round1InterviewTypeChanged();
+  const inputs = ui.context.round1AvailabilityInputState();
+  assert.equal(inputs.complete, true);
+  assert.equal(inputs.interviewType, "online");
+  assert.equal(ui.context.round1Availability.state, "ProviderUnavailable");
+  assert.equal(ui.timerRecords.some(({ delay }) => delay === 300), false);
+  assert.equal(ui.reads.filter(([action]) => action === "GetRound1Availability").length, 0);
+});
+
+test("complete Offline inputs debounce an automatic request with a fresh correlation", async () => {
+  const ui = harness();
+  let selection = readySelection(ui);
+  ui.context.reply = (_, _inputs, correlationId) => envelope(selection, correlationId);
+  assert.equal(ui.context.round1AvailabilityInputState().complete, true);
+  ui.context.round1SelectionChanged();
+  const firstTimer = ui.timerRecords.at(-1);
+  const generation = ui.context.round1Availability.generation;
+  const nextDate = new Date(`${selection.date}T12:00:00+07:00`);
+  nextDate.setUTCDate(nextDate.getUTCDate() + 1);
+  if ([0, 6].includes(nextDate.getUTCDay())) nextDate.setUTCDate(nextDate.getUTCDate() + 1);
+  ui.element("scheduling-date").value = nextDate.toISOString().slice(0, 10);
+  selection = ui.context.round1Selection();
+  ui.context.round1SelectionChanged();
+  assert.ok(ui.context.round1Availability.generation > generation);
+  assert.ok(ui.clearedTimers.has(firstTimer.id));
+  assert.equal(ui.reads.filter(([action]) => action === "GetRound1Availability").length, 0);
+  await firstTimer.fn();
+  assert.equal(ui.reads.filter(([action]) => action === "GetRound1Availability").length, 0);
+  await ui.fireTimer(300);
+  const requests = ui.reads.filter(([action]) => action === "GetRound1Availability");
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0][1].StartAt, selection.startUtc);
+  assert.equal(ui.context.round1Availability.state, "Available");
+  assert.equal(ui.context.round1Availability.correlationId, requests[0][2]);
+  const firstCorrelation = requests[0][2];
+  const laterDate = new Date(`${selection.date}T12:00:00+07:00`);
+  laterDate.setUTCDate(laterDate.getUTCDate() + 1);
+  if ([0, 6].includes(laterDate.getUTCDay())) laterDate.setUTCDate(laterDate.getUTCDate() + 1);
+  ui.element("scheduling-date").value = laterDate.toISOString().slice(0, 10);
+  selection = ui.context.round1Selection();
+  ui.context.round1SelectionChanged();
+  await ui.fireTimer(300);
+  const refreshedRequests = ui.reads.filter(([action]) => action === "GetRound1Availability");
+  assert.equal(refreshedRequests.length, 2);
+  assert.notEqual(refreshedRequests[1][2], firstCorrelation);
+});
+
+test("ProviderUnavailable never invokes the provider for complete Offline inputs", () => {
+  const ui = harness();
+  readySelection(ui);
+  ui.context.round1Availability.providerOperational = false;
+  assert.equal(ui.context.round1AvailabilityInputState().complete, true);
+  ui.context.round1SelectionChanged();
+  assert.equal(ui.context.round1Availability.state, "ProviderUnavailable");
+  assert.match(ui.element("scheduling-availability-status").textContent, /No availability request was sent/);
+  assert.equal(ui.timerRecords.some(({ delay }) => delay === 300), false);
+  assert.equal(ui.reads.filter(([action]) => action === "GetRound1Availability").length, 0);
+  assert.ok(ui.element("scheduling-slot-grid").children.every((button) => button.disabled));
+  assert.equal(ui.element("scheduling-booking-confirm").disabled, true);
 });
 
 test("grid builds exactly sixteen Ho Chi Minh 30-minute weekday intervals", () => {
@@ -383,6 +532,21 @@ test("only complete provider-verified Room and TA intersections are selectable; 
   assert.ok(buttons.filter((button) => button.dataset.state === "unknown").every((button) => button.disabled));
   assert.equal(ui.context.round1Availability.state, "Available");
   assert.equal(ui.element("scheduling-booking-confirm").disabled, true);
+});
+
+test("Busy and Unknown provider results never expose selectable slots", async () => {
+  for (const state of ["Busy", "Unknown"]) {
+    const ui = harness();
+    const selection = readySelection(ui);
+    ui.context.reply = (_, _inputs, correlationId) => ({
+      schemaVersion: 1, state, queryId: correlationId, correlationId, ...selection, slots: []
+    });
+    await ui.context.checkRound1Availability();
+    assert.equal(ui.context.round1Availability.state, state);
+    assert.equal(ui.context.round1Availability.evidence, null);
+    assert.ok(ui.element("scheduling-slot-grid").children.every((button) =>
+      button.dataset.state.toLowerCase() === state.toLowerCase() && button.disabled));
+  }
 });
 
 test("type, date, Room and TA changes invalidate evidence and clear selected slots", async () => {
@@ -479,7 +643,8 @@ test("Room/Date/TA changes do not discard an in-flight capability response for t
   await pending;
   readySelection(ui);
   ui.context.updateRound1AvailabilityControls();
-  assert.equal(ui.element("scheduling-check-availability").disabled, false);
+  ui.context.round1SelectionChanged();
+  assert.equal(ui.timerRecords.some(({ delay }) => delay === 300), true);
 });
 
 test("strict envelope rejects stale, mismatched, overlapping and partial slots", () => {
@@ -620,7 +785,7 @@ test("manual fallback requires verified capability, explicit method and future S
   assert.equal(ui.element("scheduling-slot-field").hidden, true);
   assert.equal(ui.element("scheduling-time").required, true);
   assert.equal(ui.element("save-schedule").disabled, false);
-  assert.equal(ui.element("scheduling-check-availability").disabled, true);
+  assert.equal(ui.context.round1Availability.debounceTimer, null);
   assert.equal(ui.context.round1Availability.evidence, null);
   assert.equal(ui.context.manualRound1Selection().startUtc,
     `${ui.element("scheduling-date").value}T02:00:00.000Z`);

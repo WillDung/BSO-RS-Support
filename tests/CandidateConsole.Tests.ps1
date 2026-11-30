@@ -195,6 +195,37 @@ Assert-Test ($html.Contains('id="scheduling-candidate"') -and
     $html.Contains('id="scheduling-end-time"') -and
     $html.Contains('id="scheduling-location"') -and
     $html.Contains('id="scheduling-notes"')) 'Provide the compact Round 1 scheduling draft fields'
+$schedulingOrder = @(
+    $html.IndexOf('id="scheduling-method-field"'),
+    $html.IndexOf('id="scheduling-candidate"'),
+    $html.IndexOf('id="scheduling-interview-type"'),
+    $html.IndexOf('id="scheduling-date"'),
+    $html.IndexOf('id="scheduling-location-field"'),
+    $html.IndexOf('id="scheduling-ta"'),
+    $html.IndexOf('id="scheduling-availability-status"'),
+    $html.IndexOf('id="scheduling-slot-grid"'),
+    $html.IndexOf('id="scheduling-booking-confirm"')
+)
+$sortedSchedulingOrder = @($schedulingOrder | Sort-Object)
+Assert-Test (($schedulingOrder | Where-Object { $_ -lt 0 }).Count -eq 0 -and
+    [string]::Join('|', $schedulingOrder) -ceq [string]::Join('|', $sortedSchedulingOrder) -and
+    ([regex]::Matches($html, 'type="date"')).Count -eq 1 -and
+    $html.Contains('id="scheduling-candidate" readonly') -and
+    $html.Contains('<select id="scheduling-ta" required>') -and
+    -not $html.Contains('id="scheduling-check-availability"') -and
+    -not $html.Contains('Verify availability') -and
+    $html -match 'id="scheduling-booking-confirm"[^>]*disabled') `
+    'Keep Schedule Round 1 in the requested order, read-only Candidate context, one date, required TA, and no Verify action'
+Assert-Test ($script.Contains('waitingForInputs: "WaitingForInputs"') -and
+    $script.Contains('providerUnavailable: "ProviderUnavailable"') -and
+    $script.Contains('ROUND1_AVAILABILITY_DEBOUNCE_MS = 300') -and
+    $script.Contains('function scheduleRound1Availability()') -and
+    $script.Contains('if (!round1Availability.providerOperational)') -and
+    $script.Contains('if (!current.complete || current.interviewType !== "offline") return;') -and
+    $script.Contains('if (generation !== round1Availability.generation) return;') -and
+    $script.Contains('!round1Availability.providerOperational || round1Availability.checking || !evidence') -and
+    $script.Contains('function round1AvailabilityInputState()')) `
+    'Debounce only complete authorized inputs, require operational backend, reject stale evidence, and keep the provider gate fail-closed'
 Assert-Test ($html.Contains('id="schedule-history-rows"') -and
     $html.Contains('<th>Date/Time</th>') -and
     $script.Contains('function renderSchedulingDetails') -and
@@ -993,8 +1024,38 @@ foreach ($resource in $phase22BManifest.resources) {
     $phase22BResourceMap[[string]$resource.name] = $resource
 }
 $phase22BResourceNames = @($phase22BResourceMap.Keys | Sort-Object -CaseSensitive)
+$phase22CLocalManifestPath = Join-Path $root 'docs\CANDIDATE_CONSOLE_PHASE_2_2C_LOCAL_MANIFEST.json'
+$phase22CLocalManifest = Get-Content -LiteralPath $phase22CLocalManifestPath -Raw | ConvertFrom-Json
+$phase22CLocalResourceMap = @{}
+foreach ($resource in $phase22CLocalManifest.resources) {
+    $phase22CLocalResourceMap[[string]$resource.name] = $resource
+}
 $currentHtmlHash = (Get-FileHash -LiteralPath $htmlPath -Algorithm SHA256).Hash.ToLowerInvariant()
 $currentStyleHash = (Get-FileHash -LiteralPath $stylePath -Algorithm SHA256).Hash.ToLowerInvariant()
+$currentScriptHash = (Get-FileHash -LiteralPath $scriptPath -Algorithm SHA256).Hash.ToLowerInvariant()
+Assert-Test ($phase22CLocalManifest.scope -ceq 'PHASE_2_2C_AUTOMATIC_SLOT_DISCOVERY_UX' -and
+    $phase22CLocalManifest.status -ceq 'LOCAL_ONLY_NOT_DEPLOYED' -and
+    $phase22CLocalManifest.baseline.manifest -ceq 'CANDIDATE_CONSOLE_PHASE_2_2B_RELEASE_MANIFEST.json' -and
+    $phase22CLocalManifest.baseline.releaseStatus -ceq 'PUBLISHED' -and
+    $phase22CLocalManifest.deployment.eligible -eq $false -and
+    $phase22CLocalManifest.availability.providerOperationalInVerifiedBaseline -eq $false -and
+    $phase22CLocalManifest.availability.onlineTaOnlySupported -eq $false -and
+    $phase22CLocalResourceMap['os_/bso/candidate-console.html'].sha256 -ceq $currentHtmlHash -and
+    $phase22CLocalResourceMap['os_/bso/candidate-console.css'].sha256 -ceq $currentStyleHash -and
+    $phase22CLocalResourceMap['os_/bso/candidate-console.js'].sha256 -ceq $currentScriptHash -and
+    $phase22CLocalResourceMap['os_/bso/candidate-console.html'].previousSha256 -ceq
+        $phase22BResourceMap['os_/bso/candidate-console.html'].sha256 -and
+    $phase22CLocalResourceMap['os_/bso/candidate-console.css'].previousSha256 -ceq
+        $phase22BResourceMap['os_/bso/candidate-console.css'].sha256 -and
+    $phase22CLocalResourceMap['os_/bso/candidate-console.js'].previousSha256 -ceq
+        $phase22BResourceMap['os_/bso/candidate-console.js'].sha256 -and
+    $phase22CLocalManifest.uiContract.availabilityAutomaticallyDebounced -eq $true -and
+    $phase22CLocalManifest.uiContract.confirmBookingEnabled -eq $false -and
+    $phase22CLocalManifest.uiContract.onlineScheduleWritesEnabled -eq $false -and
+    $phase22CLocalManifest.uiContract.manualSchedulingPreserved -eq $true -and
+    $html.Contains("candidate-console.js?v=$($currentScriptHash.Substring(0, 12))") -and
+    $html.Contains("candidate-console.css?v=$($currentStyleHash.Substring(0, 12))")) `
+    'Pin the separate local-only Phase 2.2C source, preserve Phase 2.2B ancestry, and validate cache tokens'
 Assert-Test ($phase22AManifest.scope -ceq 'PHASE_2_2A_UNIFIED_ROUND1_UI' -and
     $phase22AManifest.environmentName -ceq 'VN LMV IT' -and
     $phase22AManifest.appUniqueName -ceq 'srapp' -and
@@ -1064,9 +1125,12 @@ Assert-Test ($phase22BManifest.scope -ceq 'PHASE_2_2B_INTERVIEW_TYPE_SEGMENTED_U
     @($phase22BManifest.resources).Count -eq 3 -and
     [string]::Join('|', $phase22BResourceNames) -ceq
         'os_/bso/candidate-console.css|os_/bso/candidate-console.html|os_/bso/candidate-console.js' -and
-    $phase22BResourceMap['os_/bso/candidate-console.html'].sha256 -ceq $currentHtmlHash -and
-    $phase22BResourceMap['os_/bso/candidate-console.css'].sha256 -ceq $currentStyleHash -and
-    $phase22BResourceMap['os_/bso/candidate-console.js'].sha256 -ceq $currentScriptHash -and
+    $phase22BResourceMap['os_/bso/candidate-console.html'].sha256 -ceq
+        '1a35008a974c42e68ac80afedcb53f33dfc3fbf33a641ebea94a384921af1432' -and
+    $phase22BResourceMap['os_/bso/candidate-console.css'].sha256 -ceq
+        'b222deb57a2eab7d461b8baf2901091fc278a5921de54f198f2e5e0cc009abb3' -and
+    $phase22BResourceMap['os_/bso/candidate-console.js'].sha256 -ceq
+        '998badeab4e53c0e12bae99a221cf277d9022dc56325190bca33a51303e56709' -and
     $phase22BResourceMap['os_/bso/candidate-console.html'].previousSha256 -ceq
         $phase22AResourceMap['os_/bso/candidate-console.html'].sha256 -and
     $phase22BManifest.baseline.resources[0].webResourceId -ceq
@@ -1080,9 +1144,9 @@ Assert-Test ($phase22BManifest.scope -ceq 'PHASE_2_2B_INTERVIEW_TYPE_SEGMENTED_U
     $phase22BResourceMap['os_/bso/candidate-console.js'].previousSha256 -ceq
         $phase22AResourceMap['os_/bso/candidate-console.js'].sha256 -and
     $phase22BResourceMap['os_/bso/candidate-console.html'].cacheReferences.javascript -ceq
-        "candidate-console.js?v=$($currentScriptHash.Substring(0, 12))" -and
+        'candidate-console.js?v=998badeab4e5' -and
     $phase22BResourceMap['os_/bso/candidate-console.html'].cacheReferences.stylesheet -ceq
-        "candidate-console.css?v=$($currentStyleHash.Substring(0, 12))" -and
+        'candidate-console.css?v=b222deb57a2e' -and
     $phase22BManifest.uiContract.availabilityProviderCallsEnabled -eq $false -and
     $phase22BManifest.uiContract.confirmBookingEnabled -eq $false -and
     $phase22BManifest.uiContract.onlineScheduleWritesEnabled -eq $false -and

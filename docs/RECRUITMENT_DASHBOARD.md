@@ -1,5 +1,9 @@
 # Recruitment Dashboard
 
+## Phase 2.2C local Candidate Console UX
+
+The existing Schedule Round 1 form has a local-only automatic slot-discovery UI change; it is **not deployed** and does not change the Phase 2.2B published baseline. The form removes the manual Verify availability action, clears stale slot selections on input changes, and debounces complete authorized Offline inputs before considering an availability request. The currently verified backend remains unavailable and does not support Online TA-only availability, so the UI shows `ProviderUnavailable` and keeps slots non-selectable. Confirm Booking, Online schedule writes, provider calls, and invitations remain disabled; existing Manual Scheduling and Console actions are preserved. See [Current State](CURRENT_STATE.md#phase-22c-automatic-slot-discovery-ui-local-only-not-deployed) and the [Phase 2.2C local manifest](CANDIDATE_CONSOLE_PHASE_2_2C_LOCAL_MANIFEST.json).
+
 ## Phase 2.2B segmented UI release gate (2026-11-30)
 
 The owner-approved Online/Offline segmented-control release was published through one exact-three-WebResource `PublishXml` operation. Independent current, published, and served readbacks match all three Phase 2.2B source hashes; the manifest is `PUBLISHED`. The released HTML references JS `998badeab4e5` and CSS `b222deb57a2e`. Availability, Confirm Booking, Online schedule writes, provider calls, and invitations remain disabled. Owner browser acceptance is still pending; see [Current State](CURRENT_STATE.md#phase-22b-segmented-ui-release-2026-11-30) for IDs, evidence, and recovery limits.

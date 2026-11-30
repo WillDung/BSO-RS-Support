@@ -4,11 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Candidate Management</title>
-  <link rel="stylesheet" href="candidate-console.css?v=b222deb57a2e">
+  <link rel="stylesheet" href="candidate-console.css?v=856c19cbaa7b">
   <script src="../../ClientGlobalContext.js.aspx"></script>
   <script defer src="candidate-console-environment.js?v=21ddcd925916"></script>
   <script defer src="candidate-console-policy.js?v=fbefadd65caa"></script>
-  <script defer src="candidate-console.js?v=998badeab4e5"></script>
+  <script defer src="candidate-console.js?v=efc9af3ae083"></script>
 </head>
 <body>
   <main class="shell">
@@ -275,11 +275,18 @@
             <h3 id="scheduling-heading">Schedule Round 1</h3>
           </div>
         </div>
-        <label class="field scheduling-candidate-context">
-          <span>Candidate</span>
-          <input id="scheduling-candidate" readonly>
-        </label>
         <form id="scheduling-form" class="form-grid">
+          <label id="scheduling-method-field" class="field field-wide" hidden>
+            <span>Scheduling method <b aria-hidden="true">*</b></span>
+            <select id="scheduling-method">
+              <option value="automatic">Automatic Scheduling - verified availability required</option>
+              <option id="scheduling-manual-option" value="manual" disabled>Manual Scheduling &#8212; availability not checked</option>
+            </select>
+          </label>
+          <label class="field scheduling-candidate-context">
+            <span>Candidate</span>
+            <input id="scheduling-candidate" readonly>
+          </label>
           <fieldset id="scheduling-interview-type" class="field scheduling-interview-type-group">
             <legend>Interview Type <b aria-hidden="true">*</b></legend>
             <div class="segmented-control">
@@ -313,10 +320,8 @@
           </label>
           <div id="scheduling-availability" class="field field-wide" hidden>
             <p>30-minute slots, Monday-Friday 09:00-17:00, SE Asia Standard Time (UTC+07:00).</p>
-            <button id="scheduling-check-availability" class="button button-secondary" type="button"
-              aria-describedby="scheduling-availability-status" disabled>Verify availability</button>
             <p id="scheduling-availability-status" class="storage-warning" role="status" aria-live="polite"
-              data-state="idle">Select an interview type, date and authorized interviewer. Availability is not verified.
+              data-state="idle">Select an interview type, date and authorized interviewer. Availability has not been checked.
             </p>
             <p class="muted" id="scheduling-availability-help">
               Only complete, verified 30-minute intervals can be selected. Intervals without evidence remain Unknown;
@@ -336,13 +341,6 @@
               Booking is disabled until the Online/Offline data model and authorized booking API are approved.
             </span>
           </div>
-          <label id="scheduling-method-field" class="field field-wide" hidden>
-            <span>Scheduling method <b aria-hidden="true">*</b></span>
-            <select id="scheduling-method">
-              <option value="automatic">Automatic Scheduling - verified availability required</option>
-              <option id="scheduling-manual-option" value="manual" disabled>Manual Scheduling &#8212; availability not checked</option>
-            </select>
-          </label>
           <p id="scheduling-manual-warning" class="storage-warning field-wide" role="status" hidden>
             Manual Scheduling &#8212; availability not checked. Enter times in SE Asia Standard Time (UTC+07:00).
             This records your schedule decision in ATSugg only; it creates no Outlook meeting or invitation.

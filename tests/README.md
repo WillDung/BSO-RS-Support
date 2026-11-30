@@ -1,5 +1,9 @@
 # Tests
 
+## Phase 2.2C local automatic slot discovery UI
+
+Run `node --test .\tests\CandidateConsoleScheduling.test.cjs` and `pwsh -NoLogo -NoProfile -File .\tests\CandidateConsole.Tests.ps1` for the focused UI/state-machine tests and static source-integrity checks. Run `node --check .\solutions\CandidateConsole\WebResources\os_\bso\candidate-console.js` for JavaScript syntax validation. The tests cover the requested field order and requiredness, automatic trigger guards, debounce/generation behavior, stale response invalidation, non-selectable Unknown/ProviderUnavailable states, disabled booking, and Manual Scheduling preservation. Provider responses in the harness are synthetic in-memory fixtures; no provider, Dataverse, business-write, or invitation request is sent. The [local Phase 2.2C manifest](../docs/CANDIDATE_CONSOLE_PHASE_2_2C_LOCAL_MANIFEST.json) keeps these source pins separate from the published Phase 2.2B release.
+
 ## Manual Save disabled-state validation
 
 Run `node --test .\tests\CandidateConsoleScheduling.test.cjs .\tests\CandidateConsoleReferences.Tests.js .\tests\CandidateConsoleRecordCall.test.cjs` for **25** focused offline tests, including **31 reference runtime checks**. Three added regressions reproduce missing Room and past Start feedback; cover every required field, Candidate/status/data-mode, capability, readiness, in-flight and reconciliation gate; and execute actual input/change event registrations. Valid future manual times enable Save with no provider evidence, including non-grid weekend times across UTC midnight. Changing Room/Date/TA preserves explicit manual times while invalidating automatic evidence. Switching method still clears times, and automatic Save remains evidence-bound.

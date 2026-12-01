@@ -261,7 +261,8 @@ namespace os_sr_cact
                 var location = Required<Guid>(values, "LocationId");
                 var start = Required<DateTime>(values, "StartAt");
                 var end = Required<DateTime>(values, "EndAt");
-                if (interviewer == Guid.Empty || location == Guid.Empty)
+                if (interviewer == Guid.Empty ||
+                    (location == Guid.Empty && Action != Round1Availability.QueryAction))
                     throw new OperationError("INVALID_SCHEDULE_REFERENCE");
                 if (start.Kind != DateTimeKind.Utc || end.Kind != DateTimeKind.Utc ||
                     (Action != Round1Availability.QueryAction && start <= utcNow) || end <= start ||

@@ -1753,9 +1753,9 @@
 
   function round1Selection() {
     if (!selectedCandidate || scheduleMode === "reschedule") throw new Error("AVAILABILITY_CANDIDATE_INVALID");
-    if (selectedRound1InterviewType() !== "offline") {
+    const interviewType = selectedRound1InterviewType();
+    if (interviewType !== "online" && interviewType !== "offline")
       throw new Error("AVAILABILITY_INTERVIEW_TYPE_INVALID");
-    }
     const date = $("scheduling-date").value;
     const start = new Date(`${date}T09:00:00+07:00`);
     const end = new Date(`${date}T17:00:00+07:00`);
@@ -1766,8 +1766,9 @@
     return {
       candidateId: normalizeGuid(selectedCandidate[TABLES.candidate.id]).toLowerCase(),
       actorId: currentUserId().toLowerCase(),
-      roomId: normalizeGuid($("scheduling-location").value).toLowerCase(),
-      taId: normalizeGuid($("scheduling-ta").value).toLowerCase(), date,
+      roomId: interviewType === "online" ? "00000000-0000-0000-0000-000000000000"
+        : normalizeGuid($("scheduling-location").value).toLowerCase(),
+      taId: normalizeGuid($("scheduling-ta").value).toLowerCase(), date, interviewType,
       startUtc: start.toISOString(), endUtc: end.toISOString()
     };
   }
@@ -1825,6 +1826,9 @@
     $("scheduling-booking-confirm").disabled = true;
     renderRound1SlotGrid();
     const blockers = [];
+    if (selectedRound1InterviewType() === "online") {
+      blockers.push("Online schedule writes are disabled.");
+    }
     if (busy) blockers.push("A request is in progress. Wait for it to finish.");
     if (!workspaceReady) blockers.push("Candidate workspace is not ready.");
     if (!referencesReady) blockers.push("Room and TA references are not ready. Refresh references.");
@@ -1895,8 +1899,23 @@
     const utc = (value) => typeof value === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value) &&
       Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
     const now = Date.now();
+    const interviewType = selection.interviewType === "online" ? "Online" : "Offline";
+    const expectedCalendars = [{ role: "TA", referenceId: selection.taId }];
+    if (selection.interviewType === "offline") {
+      expectedCalendars.push({ role: "Room", referenceId: selection.roomId });
+    }
+    const expectedIntervals = round1GridIntervals(selection.date);
+    const completeCoverage = data.coverageStatus === "Complete" &&
+      data.providerStatus === "VerifiedFreeBusy";
+    const suggestionCoverage = data.coverageStatus === "Partial" &&
+      data.providerStatus === "SuggestionsOnly";
     if (data.state !== "Ready" || data.queryId !== correlationId ||
         ["candidateId", "actorId", "roomId", "taId", "date"].some((key) => data[key] !== selection[key]) ||
+        data.interviewType !== interviewType || data.timeZone !== "SE Asia Standard Time" ||
+        !Array.isArray(data.requestedCalendars) ||
+        JSON.stringify(data.requestedCalendars) !== JSON.stringify(expectedCalendars) ||
+        (!completeCoverage && !suggestionCoverage) ||
+        !Array.isArray(data.intervals) || data.intervals.length !== expectedIntervals.length ||
         data.correlationId !== correlationId || normalizeGuid(data.evidenceId) !== data.evidenceId ||
         data.evidenceId === "00000000-0000-0000-0000-000000000000" ||
         !utc(data.observedAtUtc) || !utc(data.expiresAtUtc) ||
@@ -1904,6 +1923,20 @@
         Date.parse(data.expiresAtUtc) <= now || Date.parse(data.expiresAtUtc) <= Date.parse(data.observedAtUtc) ||
         Date.parse(data.expiresAtUtc) - Date.parse(data.observedAtUtc) > 120000 ||
         !Array.isArray(data.slots) || data.slots.length > 16) throw new Error("AVAILABILITY_EVIDENCE_INVALID");
+    const freeIntervals = [];
+    for (const [index, interval] of data.intervals.entries()) {
+      const expected = expectedIntervals[index];
+      if (!interval || interval.startUtc !== expected.startUtc || interval.endUtc !== expected.endUtc ||
+         !["Free", "Busy", "Unknown"].includes(interval.state)) {
+        throw new Error("AVAILABILITY_INTERVAL_INVALID");
+      }
+      if (interval.state === "Free") freeIntervals.push(`${interval.startUtc}|${interval.endUtc}`);
+    }
+    const slotIntervals = data.slots.map((slot) => `${slot.startUtc}|${slot.endUtc}`);
+    if (freeIntervals.length !== slotIntervals.length ||
+        freeIntervals.some((interval, index) => interval !== slotIntervals[index])) {
+      throw new Error("AVAILABILITY_INTERVAL_INVALID");
+    }
     let previousEnd = 0;
     for (const slot of data.slots) {
       if (!slot || !utc(slot.startUtc) || !utc(slot.endUtc) ||
@@ -1955,7 +1988,7 @@
 
   async function checkRound1Availability() {
     if (busy || round1Availability.checking || !round1Availability.providerOperational ||
-        !requiresTrustedScheduleAvailability() || selectedRound1InterviewType() !== "offline") return;
+        !requiresTrustedScheduleAvailability()) return;
     const inputState = round1AvailabilityInputState();
     if (!inputState.complete || isManualRound1Scheduling()) {
       setRound1AvailabilityState(ROUND1_AVAILABILITY_STATE.waitingForInputs, inputState.message);
@@ -1966,7 +1999,9 @@
     try { selection = round1Selection(); }
     catch (error) {
       logSafeFailure("ROUND1_AVAILABILITY_INPUT_INVALID", error);
-      showNotice("Select Offline, a valid Meeting Room, Interview Date and authorized Interviewer / TA.", true);
+      showNotice(inputState.interviewType === "online"
+        ? "Select Online, a valid Interview Date and authorized Interviewer / TA."
+        : "Select Offline, a valid Meeting Room, Interview Date and authorized Interviewer / TA.", true);
       return;
     }
     invalidateRound1Availability();
@@ -1991,15 +2026,19 @@
         return null;
       }
       round1Availability.evidence = data;
+      const requiredCalendars = inputState.interviewType === "online" ? "TA"
+        : "Meeting Room and TA";
       setRound1AvailabilityState(data.slots.length
         ? ROUND1_AVAILABILITY_STATE.available : ROUND1_AVAILABILITY_STATE.unknown, data.slots.length
-        ? `${data.slots.length} complete 30-minute intervals are verified free for the selected Room and TA. The server rechecks before saving.`
-        : "No verified free intervals were returned. Missing intervals remain Unknown; Busy cannot be distinguished from Unknown.");
+        ? `${data.slots.length} 30-minute intervals are verified free for ${requiredCalendars}. The server rechecks before saving.`
+        : "No verified free intervals were returned. Busy and Unknown intervals remain unselectable.");
       round1Availability.expiryTimer = window.setTimeout(() => {
         if (generation !== round1Availability.generation) return;
         invalidateRound1Availability();
         setRound1AvailabilityState(ROUND1_AVAILABILITY_STATE.unknown,
-          "Availability evidence expired. Verify Room + TA availability again.");
+            inputState.interviewType === "online"
+              ? "Availability evidence expired. Verify TA availability again."
+              : "Availability evidence expired. Verify Room + TA availability again.");
         updateRound1AvailabilityControls();
       }, Math.min(Date.parse(data.expiresAtUtc), ...data.slots.map((slot) => Date.parse(slot.startUtc))) - Date.now());
       return data;
@@ -2102,11 +2141,6 @@
         inputState.message);
       return;
     }
-    if (inputState.interviewType === "online") {
-      setRound1AvailabilityState(ROUND1_AVAILABILITY_STATE.providerUnavailable,
-        unavailableMessage);
-      return;
-    }
     const generation = round1Availability.generation;
     setRound1AvailabilityState(ROUND1_AVAILABILITY_STATE.idle,
       "Inputs are complete. Availability will be checked automatically.");
@@ -2115,7 +2149,7 @@
       if (generation !== round1Availability.generation || busy ||
           !round1Availability.providerOperational || isManualRound1Scheduling()) return;
       const current = round1AvailabilityInputState();
-      if (!current.complete || current.interviewType !== "offline") return;
+      if (!current.complete || current.interviewType !== inputState.interviewType) return;
       return checkRound1Availability();
     }, ROUND1_AVAILABILITY_DEBOUNCE_MS);
   }

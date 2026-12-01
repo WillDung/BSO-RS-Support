@@ -63,9 +63,19 @@ namespace os_sr_cact
                 .Append(Selection.Room.ToString("D")).Append("\",\"taId\":\"")
                 .Append(Selection.Ta.ToString("D")).Append("\",\"date\":\"")
                 .Append(Selection.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))
+                .Append("\",\"interviewType\":\"")
+                .Append(Selection.Mode == Round1InterviewMode.Online ? "Online" : "Offline")
+                .Append("\",\"timeZone\":\"").Append(Round1Availability.TimeZoneId)
+                .Append("\",\"requestedCalendars\":[{\"role\":\"TA\",\"referenceId\":\"")
+                .Append(Selection.Ta.ToString("D")).Append("\"}");
+            if (Selection.Mode == Round1InterviewMode.Offline)
+                builder.Append(",{\"role\":\"Room\",\"referenceId\":\"")
+                    .Append(Selection.Room.ToString("D")).Append("\"}");
+            builder.Append("],\"coverageStatus\":\"Unknown\",\"providerStatus\":\"")
+                .Append(State.ToString())
                 .Append("\",\"correlationId\":\"").Append(QueryId.ToString("D"))
                 .Append("\",\"queryId\":\"").Append(QueryId.ToString("D"))
-                .Append("\",\"slots\":[]");
+                .Append("\",\"slots\":[],\"intervals\":[]");
             if (ErrorCode != null)
                 builder.Append(",\"errorCode\":\"").Append(ErrorCode).Append('"');
             return builder.Append('}').ToString();
@@ -91,6 +101,7 @@ namespace os_sr_cact
         private const int Available = 100000001;
         private const int NoSlots = 100000002;
         private const int Failed = 100000003;
+        private const int Online = 100000000;
         private const int Onsite = 100000001;
         private const int MeetingMinutes = 30;
         private static readonly Regex SlotPattern = new Regex(
@@ -200,17 +211,22 @@ namespace os_sr_cact
             return rows.SingleOrDefault();
         }
 
-        private static Entity CreateRequest(Round1Selection selection) =>
-            new Entity(QueryTable, selection.Correlation)
+        private static Entity CreateRequest(Round1Selection selection)
+        {
+            var request = new Entity(QueryTable, selection.Correlation)
             {
                 ["os_sr_avq_corr"] = selection.Correlation.ToString("D"),
                 ["os_sr_avq_ta"] = new EntityReference("os_sr_ta", selection.Ta),
-                ["os_sr_avq_loc"] = new EntityReference("os_sr_loc", selection.Room),
-                ["os_sr_avq_mod"] = new OptionSetValue(Onsite),
+                ["os_sr_avq_mod"] = new OptionSetValue(
+                    selection.Mode == Round1InterviewMode.Online ? Online : Onsite),
                 ["os_sr_avq_strt"] = ToUtc(selection.Date.Add(selection.Opens)),
                 ["os_sr_avq_end"] = ToUtc(selection.Date.Add(selection.Closes)),
                 ["os_sr_avq_dur"] = MeetingMinutes
             };
+            if (selection.Mode == Round1InterviewMode.Offline)
+                request["os_sr_avq_loc"] = new EntityReference("os_sr_loc", selection.Room);
+            return request;
+        }
 
         private void ValidateRequest(Entity row, Round1Selection selection)
         {
@@ -219,8 +235,12 @@ namespace os_sr_cact
                 !OwnedBy(row, "ownerid", actor) || !OwnedBy(row, "createdby", actor) ||
                 row.GetAttributeValue<EntityReference>("createdonbehalfby") != null ||
                 row.GetAttributeValue<EntityReference>("os_sr_avq_ta")?.Id != selection.Ta ||
-                row.GetAttributeValue<EntityReference>("os_sr_avq_loc")?.Id != selection.Room ||
-                row.GetAttributeValue<OptionSetValue>("os_sr_avq_mod")?.Value != Onsite ||
+                (selection.Mode == Round1InterviewMode.Offline &&
+                    row.GetAttributeValue<EntityReference>("os_sr_avq_loc")?.Id != selection.Room) ||
+                (selection.Mode == Round1InterviewMode.Online &&
+                    row.GetAttributeValue<EntityReference>("os_sr_avq_loc") != null) ||
+                row.GetAttributeValue<OptionSetValue>("os_sr_avq_mod")?.Value !=
+                    (selection.Mode == Round1InterviewMode.Online ? Online : Onsite) ||
                 ReadUtc(row, "os_sr_avq_strt") != ToUtc(selection.Date.Add(selection.Opens)) ||
                 ReadUtc(row, "os_sr_avq_end") != ToUtc(selection.Date.Add(selection.Closes)) ||
                 row.GetAttributeValue<int?>("os_sr_avq_dur") != MeetingMinutes)
@@ -246,7 +266,8 @@ namespace os_sr_cact
                     new DateTimeOffset(observedAt), new DateTimeOffset(expiresAt),
                     workStart, workEnd, true, intervals);
             return new Round1ProviderEvidence(selection, evidenceId,
-                Resource(selection.Room), Resource(selection.Ta));
+                selection.Mode == Round1InterviewMode.Offline ? Resource(selection.Room) : null,
+                Resource(selection.Ta), Round1CoverageStatus.Partial, Round1ProviderStatus.SuggestionsOnly);
         }
 
         private static IReadOnlyList<AvailableSlot> ParseSlots(string? json, Round1Selection selection)

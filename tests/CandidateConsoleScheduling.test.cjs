@@ -19,6 +19,10 @@ const phase22CReleaseManifest = JSON.parse(fs.readFileSync(path.join(__dirname, 
   "CANDIDATE_CONSOLE_PHASE_2_2C_RELEASE_MANIFEST.json"), "utf8"));
 const polishManifest = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "docs",
   "CANDIDATE_CONSOLE_PHASE_2_2C_POLISH_LOCAL_MANIFEST.json"), "utf8"));
+const polishReleaseManifest = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "docs",
+  "CANDIDATE_CONSOLE_PHASE_2_2C_POLISH_RELEASE_MANIFEST.json"), "utf8"));
+const phase22DLocalManifest = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "docs",
+  "CANDIDATE_CONSOLE_PHASE_2_2D_LOCAL_MANIFEST.json"), "utf8"));
 const baselineManifest = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "docs",
   "CANDIDATE_CONSOLE_PHASE_2_2A_RELEASE_MANIFEST.json"), "utf8"));
 const resourceDirectory = path.join(__dirname, "..", "solutions", "CandidateConsole",
@@ -288,23 +292,36 @@ test("Phase 2.2C source and published manifest preserve Phase 2.2B evidence", ()
   }
 });
 
-test("local corrective manifest pins current bytes and published Phase 2.2C ancestry", () => {
+test("Phase 2.2C polish manifest remains pinned to the published release", () => {
   assert.equal(polishManifest.status, "LOCAL_ONLY_NOT_DEPLOYED");
   assert.equal(polishManifest.deployment.eligible, false);
   assert.equal(polishManifest.deployment.helperCompatibility, "SUPPORTED_PHASE_2_2C_POLISH_MANIFEST");
   assert.equal(polishManifest.ancestorManifest, "CANDIDATE_CONSOLE_PHASE_2_2C_RELEASE_MANIFEST.json");
-  assert.deepEqual(polishManifest.resources.map(({ name }) => name), phase22CReleaseManifest.resources.map(({ name }) => name));
+  assert.deepEqual(polishManifest.resources.map(({ name }) => name),
+    polishReleaseManifest.publication.resources.map(({ name }) => name));
   for (const [index, resource] of polishManifest.resources.entries()) {
-    const ancestor = phase22CReleaseManifest.resources[index];
+    const published = polishReleaseManifest.publication.resources[index];
+    assert.equal(resource.sha256, published.sha256, resource.name);
+  }
+});
+
+test("Phase 2.2D local manifest pins source bytes and stays deployment-ineligible", () => {
+  assert.equal(phase22DLocalManifest.status, "LOCAL_ONLY_NOT_DEPLOYED");
+  assert.equal(phase22DLocalManifest.deployment.eligible, false);
+  assert.equal(phase22DLocalManifest.ancestorManifest, "CANDIDATE_CONSOLE_PHASE_2_2C_POLISH_RELEASE_MANIFEST.json");
+  assert.deepEqual(phase22DLocalManifest.resources.map(({ name }) => name),
+    polishManifest.resources.map(({ name }) => name));
+  for (const [index, resource] of phase22DLocalManifest.resources.entries()) {
+    const ancestor = polishManifest.resources[index];
     assert.equal(resource.webResourceId, ancestor.webResourceId);
     assert.equal(resource.previousSha256, ancestor.sha256);
     assert.equal(resource.sha256, crypto.createHash("sha256")
       .update(fs.readFileSync(path.join(resourceDirectory, path.basename(resource.name)))).digest("hex"));
   }
   for (const [index, key] of [[1, "stylesheet"], [2, "javascript"]]) {
-    const resource = polishManifest.resources[index];
+    const resource = phase22DLocalManifest.resources[index];
     const reference = `${path.basename(resource.name)}?v=${resource.sha256.slice(0, 12)}`;
-    assert.equal(polishManifest.resources[0].cacheReferences[key], reference);
+    assert.equal(phase22DLocalManifest.resources[0].cacheReferences[key], reference);
     assert.ok(html.includes(reference));
   }
 });
@@ -355,13 +372,27 @@ function setInterviewType(ui, type) {
 
 function envelope(selection, correlationId, slots = true) {
   const now = Date.now();
+  const availableSlots = slots ? [{ startUtc: selection.startUtc,
+    endUtc: new Date(Date.parse(selection.startUtc) + 1800000).toISOString(),
+    evidenceCorrelationId: correlationId }] : [];
+  const intervals = Array.from({ length: 16 }, (_, index) => {
+    const startUtc = new Date(Date.parse(selection.startUtc) + index * 1800000).toISOString();
+    const endUtc = new Date(Date.parse(startUtc) + 1800000).toISOString();
+    return { startUtc, endUtc, state: availableSlots.some((slot) =>
+      slot.startUtc === startUtc && slot.endUtc === endUtc) ? "Free" : "Unknown" };
+  });
+  const requestedCalendars = [{ role: "TA", referenceId: selection.taId }];
+  if (selection.interviewType === "offline") {
+    requestedCalendars.push({ role: "Room", referenceId: selection.roomId });
+  }
   return { schemaVersion: 1, state: "Ready", queryId: correlationId, ...selection, correlationId,
+    interviewType: selection.interviewType === "online" ? "Online" : "Offline",
+    timeZone: "SE Asia Standard Time", requestedCalendars,
+    coverageStatus: "Partial", providerStatus: "SuggestionsOnly", intervals,
     evidenceId: "ffffffff-ffff-4fff-8fff-ffffffffffff",
     observedAtUtc: new Date(now - 1000).toISOString(),
     expiresAtUtc: new Date(now + 60000).toISOString(),
-    slots: slots ? [{ startUtc: selection.startUtc,
-      endUtc: new Date(Date.parse(selection.startUtc) + 1800000).toISOString(),
-      evidenceCorrelationId: correlationId }] : [] };
+    slots: availableSlots };
 }
 
 test("provider-backed response enables one slot, derives times and invalidates on reference change or expiry", async () => {
@@ -422,7 +453,7 @@ test("Online hides and clears Room, remains non-bookable, and Offline requires R
   const date = ui.element("scheduling-date").value;
   const ta = ui.element("scheduling-ta").value;
   ui.element("scheduling-location").value = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
-  ui.context.round1Availability.providerOperational = true;
+  ui.context.round1Availability.providerOperational = false;
   ui.context.round1InterviewTypeChanged();
   setInterviewType(ui, "online");
   ui.context.round1InterviewTypeChanged();
@@ -438,6 +469,7 @@ test("Online hides and clears Room, remains non-bookable, and Offline requires R
   assert.equal(ui.reads.filter(([action]) => action === "GetRound1Availability").length, before);
   assert.equal(ui.element("scheduling-availability-status").textContent, unavailableMessage);
   setInterviewType(ui, "offline");
+  ui.context.round1Availability.providerOperational = true;
   ui.context.round1InterviewTypeChanged();
   assert.equal(ui.element("scheduling-location-field").hidden, false);
   assert.equal(ui.element("scheduling-location").required, true);
@@ -486,9 +518,10 @@ test("disabled provider reports ProviderUnavailable even before inputs are compl
   assert.ok(ui.element("scheduling-slot-grid").children.every((button) => button.disabled));
 });
 
-test("complete Online inputs meet UI prerequisites but remain ProviderUnavailable", () => {
+test("complete Online inputs remain ProviderUnavailable while trusted handoff is disabled", () => {
   const ui = harness();
   readySelection(ui);
+  ui.context.round1Availability.providerOperational = false;
   setInterviewType(ui, "online");
   ui.context.round1InterviewTypeChanged();
   const inputs = ui.context.round1AvailabilityInputState();
@@ -499,17 +532,35 @@ test("complete Online inputs meet UI prerequisites but remain ProviderUnavailabl
   assert.equal(ui.reads.filter(([action]) => action === "GetRound1Availability").length, 0);
 });
 
+test("Online availability sends TA-only context and keeps schedule writes disabled", async () => {
+  const ui = harness();
+  readySelection(ui);
+  setInterviewType(ui, "online");
+  const selection = ui.context.round1Selection();
+  ui.context.reply = (_, _inputs, correlationId) => envelope(selection, correlationId);
+  ui.context.round1InterviewTypeChanged();
+  await ui.fireTimer(300);
+  const request = ui.reads.find(([action]) => action === "GetRound1Availability");
+  assert.ok(request);
+  assert.equal(request[1].InterviewerId, ui.taId);
+  assert.equal(request[1].LocationId, "00000000-0000-0000-0000-000000000000");
+  assert.equal(ui.context.round1Availability.state, "Available");
+  assert.equal(ui.element("save-schedule").disabled, true);
+  assert.equal(ui.element("scheduling-booking-confirm").disabled, true);
+});
+
 test("complete Offline inputs debounce an automatic request with a fresh correlation", async () => {
   const ui = harness();
   let selection = readySelection(ui);
   ui.context.reply = (_, _inputs, correlationId) => envelope(selection, correlationId);
-  assert.equal(ui.context.round1AvailabilityInputState().complete, true);
+  const laterInputs = ui.context.round1AvailabilityInputState();
+  assert.equal(laterInputs.complete, true, laterInputs.message);
   ui.context.round1SelectionChanged();
   const firstTimer = ui.timerRecords.at(-1);
   const generation = ui.context.round1Availability.generation;
   const nextDate = new Date(`${selection.date}T12:00:00+07:00`);
   nextDate.setUTCDate(nextDate.getUTCDate() + 1);
-  if ([0, 6].includes(nextDate.getUTCDay())) nextDate.setUTCDate(nextDate.getUTCDate() + 1);
+  while ([0, 6].includes(nextDate.getUTCDay())) nextDate.setUTCDate(nextDate.getUTCDate() + 1);
   ui.element("scheduling-date").value = nextDate.toISOString().slice(0, 10);
   selection = ui.context.round1Selection();
   ui.context.round1SelectionChanged();
@@ -527,10 +578,14 @@ test("complete Offline inputs debounce an automatic request with a fresh correla
   const firstCorrelation = requests[0][2];
   const laterDate = new Date(`${selection.date}T12:00:00+07:00`);
   laterDate.setUTCDate(laterDate.getUTCDate() + 1);
-  if ([0, 6].includes(laterDate.getUTCDay())) laterDate.setUTCDate(laterDate.getUTCDate() + 1);
+  while ([0, 6].includes(laterDate.getUTCDay())) laterDate.setUTCDate(laterDate.getUTCDate() + 1);
   ui.element("scheduling-date").value = laterDate.toISOString().slice(0, 10);
   selection = ui.context.round1Selection();
+  const updatedInputs = ui.context.round1AvailabilityInputState();
+  assert.equal(updatedInputs.complete, true, updatedInputs.message);
   ui.context.round1SelectionChanged();
+  assert.ok(ui.timerRecords.some((timer) => timer.delay === 300 && !timer.fired &&
+    !ui.clearedTimers.has(timer.id)));
   await ui.fireTimer(300);
   const refreshedRequests = ui.reads.filter(([action]) => action === "GetRound1Availability");
   assert.equal(refreshedRequests.length, 2);
@@ -563,13 +618,15 @@ test("grid builds exactly sixteen Ho Chi Minh 30-minute weekday intervals", () =
   assert.equal(ui.context.round1GridIntervals("2026-02-31").length, 0);
 });
 
-test("only complete provider-verified Room and TA intersections are selectable; other intervals stay Unknown", async () => {
+test("only verified suggestions are selectable; omitted intervals stay Unknown", async () => {
   const ui = harness();
   const selection = readySelection(ui);
   const freeSlot = { startUtc: new Date(Date.parse(selection.startUtc) + 3600000).toISOString(),
     endUtc: new Date(Date.parse(selection.startUtc) + 5400000).toISOString() };
   ui.context.reply = (_, inputs, correlationId) => ({
-    ...envelope(selection, correlationId, false), slots: [{ ...freeSlot, evidenceCorrelationId: correlationId }]
+    ...envelope(selection, correlationId, false), slots: [{ ...freeSlot, evidenceCorrelationId: correlationId }],
+    intervals: envelope(selection, correlationId, false).intervals.map((interval) =>
+      interval.startUtc === freeSlot.startUtc ? { ...interval, state: "Free" } : interval)
   });
   await ui.context.checkRound1Availability();
   const buttons = ui.element("scheduling-slot-grid").children;
@@ -701,9 +758,16 @@ test("strict envelope rejects stale, mismatched, overlapping and partial slots",
     { ...envelope(selection, correlationId), roomId: ui.taId },
     { ...envelope(selection, correlationId), expiresAtUtc: new Date(Date.now() - 1).toISOString() },
     { ...envelope(selection, correlationId), correlationId: ui.taId },
+    { ...envelope(selection, correlationId), interviewType: "Online" },
+    { ...envelope(selection, correlationId), requestedCalendars: [{ role: "TA", referenceId: ui.taId }] },
+    { ...envelope(selection, correlationId), coverageStatus: "Complete" },
+    { ...envelope(selection, correlationId), intervals: [] },
     { ...envelope(selection, correlationId), slots: [{ ...envelope(selection, correlationId).slots[0],
       endUtc: new Date(Date.parse(selection.startUtc) + 900000).toISOString() }] }
   ];
+  const unverifiedSlot = envelope(selection, correlationId);
+  unverifiedSlot.intervals[0].state = "Unknown";
+  invalid.push(unverifiedSlot);
   const overlapping = envelope(selection, correlationId);
   overlapping.slots.push(overlapping.slots[0]);
   invalid.push(overlapping);

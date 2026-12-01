@@ -65,8 +65,22 @@ internal static partial class Program
             new Round1ProviderEvidence(online, Guid.NewGuid(), room, ta);
         var onlineResult = Round1Availability.Calculate(online, OnlineEvidence(free.Ta), now);
         Check(onlineResult.Slots.Count == 16 && onlineResult.Slots[0].StartUtc.Hour == 2 &&
-            onlineResult.Slots.Last().EndUtc.Hour == 10,
+            onlineResult.Slots.Last().EndUtc.Hour == 10 &&
+            onlineResult.Intervals.Count == 16 &&
+            onlineResult.ToJson().Contains("\"interviewType\":\"Online\"") &&
+            onlineResult.ToJson().Contains("\"timeZone\":\"SE Asia Standard Time\"") &&
+            onlineResult.ToJson().Contains("\"role\":\"TA\"") &&
+            !onlineResult.ToJson().Contains("\"role\":\"Room\""),
             "Online uses complete TA evidence alone for sixteen Vietnam-time slots");
+        var partialResult = Round1Availability.Calculate(online,
+            new Round1ProviderEvidence(online, Guid.NewGuid(), null, free.Ta,
+                Round1CoverageStatus.Partial, Round1ProviderStatus.SuggestionsOnly), now);
+        Check(partialResult.CoverageStatus == Round1CoverageStatus.Partial &&
+            partialResult.ProviderStatus == Round1ProviderStatus.SuggestionsOnly &&
+            partialResult.Intervals.All(interval => interval.State == Round1BusyState.Free) &&
+            partialResult.ToJson().Contains("\"coverageStatus\":\"Partial\"") &&
+            partialResult.ToJson().Contains("\"providerStatus\":\"SuggestionsOnly\""),
+            "Suggestion evidence is explicitly partial and reports its per-slot status");
         var ta = free.Ta!;
         foreach (var unavailable in new[] { Round1BusyState.Busy, Round1BusyState.Unknown })
         {
@@ -74,7 +88,11 @@ internal static partial class Program
                 ? new Round1ProviderInterval(interval.Start, interval.End, unavailable) : interval);
             var blockedTa = new Round1ResourceEvidence(online.Ta, online.Correlation,
                 ta.ObservedAt, ta.ExpiresAt, ta.Start, ta.End, true, intervals);
-            Check(Round1Availability.Calculate(online, OnlineEvidence(blockedTa), now).Slots.Count == 15,
+            var blockedResult = Round1Availability.Calculate(online, OnlineEvidence(blockedTa), now);
+            Check(blockedResult.Slots.Count == 15 &&
+                blockedResult.Intervals[0].State == unavailable &&
+                blockedResult.ToJson().Contains("\"state\":\"" +
+                    (unavailable == Round1BusyState.Busy ? "Busy" : "Unknown") + "\""),
                 "Online rejects a complete slot containing TA " + unavailable);
         }
         RejectAvailability(() => Round1Availability.Calculate(online, OnlineEvidence(null), now),
@@ -195,6 +213,26 @@ internal static partial class Program
             query.ServiceOperations.All(operation => !operation.Contains("os_sr_avq")) &&
             query.Updates == 0 && query.Receipt == null,
             "Unverified availability returns Failed without reading or creating AVQ requests or Candidate writes");
+        var onlineQuery = SchedulingHost(Round1Availability.QueryAction);
+        onlineQuery.Input["LocationId"] = Guid.Empty;
+        var onlineRequest = new ActionRequest(Actor,
+            onlineQuery.Input.ToDictionary(pair => pair.Key, pair => (object?)pair.Value), DateTime.UtcNow);
+        Check(Round1Availability.FromRequest(onlineRequest).Mode == Round1InterviewMode.Online,
+            "An empty LocationId is interpreted as TA-only Online availability context");
+        new ApplyCandidateAction().Execute(onlineQuery);
+        Check((string)onlineQuery.Output["ResultCode"] == "AvailabilityRead" &&
+            ((string)onlineQuery.Output["ScopedData"]).Contains("\"interviewType\":\"Online\"") &&
+            ((string)onlineQuery.Output["ScopedData"]).Contains("\"timeZone\":\"SE Asia Standard Time\"") &&
+            ((string)onlineQuery.Output["ScopedData"]).Contains("\"role\":\"TA\"") &&
+            !((string)onlineQuery.Output["ScopedData"]).Contains("\"role\":\"Room\"") &&
+            onlineQuery.ServiceOperations.All(operation => !operation.Contains("os_sr_avq")) &&
+            onlineQuery.Updates == 0 && onlineQuery.Receipt == null,
+            "Online availability remains read-only and fail-closed while trusted handoff is disabled");
+        var emptyRoomWrite = SchedulingHost("MarkRound1Scheduled");
+        emptyRoomWrite.Input["LocationId"] = Guid.Empty;
+        Reject(() => new ActionRequest(Actor,
+            emptyRoomWrite.Input.ToDictionary(pair => pair.Key, pair => (object?)pair.Value), DateTime.UtcNow),
+            "INVALID_SCHEDULE_REFERENCE");
         foreach (var promote in new[] { false, true })
         {
             var blockedSave = SchedulingHost("MarkRound1Scheduled");

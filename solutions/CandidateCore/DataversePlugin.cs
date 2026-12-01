@@ -261,6 +261,9 @@ namespace os_sr_cact
             {
                 if (!request.Values.TryGetValue(reference.Input, out var value) || !(value is Guid id))
                     continue;
+                if (id == Guid.Empty && request.Action == Round1Availability.QueryAction &&
+                    reference.Input == "LocationId")
+                    continue;
 
                 try
                 {

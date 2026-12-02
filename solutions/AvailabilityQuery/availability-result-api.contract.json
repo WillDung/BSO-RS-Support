@@ -34,8 +34,8 @@
   "authorization": "Exact configured writer must equal both caller and initiating user. Reuse original requester/effective-role/scope/correlation/server-clock/Pending/result-field checks. No system service or impersonation.",
   "errors": "Throw safe fault on invalid input, stale state, wrong correlation, origin or scope. ProviderResponse is parsed before the same guarded conditional write and is never persisted. ConcurrencyVersionMismatch becomes CONCURRENCY_MISMATCH. Other SDK write faults become RESULT_WRITE_FAILED; never return Applied on fault or retry.",
   "metadataSource": {
-    "status": "DELTA_ONLY_NOT_DEPLOYMENT_READY",
-    "detail": "The local custom API folder contains the API descriptor and the new ProviderResponse parameter only; the existing request parameters and response property have not been freshly exported into this folder. Reconcile the complete target API metadata before packing or importing."
+    "status": "FULL_METADATA_RECONCILED_AND_DEPLOYED_READBACK_VERIFIED",
+    "detail": "The fresh post-import unmanaged export confirms the existing descriptor, nine prior request parameters, optional ProviderResponse input, and ResultCode response property. The API has ten request parameters in total. This verifies deployed metadata only; no live provider response or result handoff has been observed."
   },
-  "deployment": "The AvailabilityQuery Release build produces the assembly only; no deployable os_sr_avqg_pkg artifact or supported in-repository package-update path is present. Keep the provider disabled until complete API metadata, package registration, Flow deployment, and actual runtime handoff are verified."
+  "deployment": "The two-root unmanaged Flow/API solution was imported as os_sr_bso_rs_support 1.0.0.4. Post-import readback confirms os_sr_avq_complete metadata and the Active os_sr_avchk Flow. The os_sr_avqg_pkg 1.0.3 package was reported deployed in the preceding reconciliation but its live version was not re-read after this import. No os_sr_avchk runtime execution or trusted result handoff has been verified; keep availability disabled."
 }

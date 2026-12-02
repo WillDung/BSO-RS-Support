@@ -1,0 +1,12 @@
+<customapirequestparameter uniquename="TerminalStatus">
+  <description default="Calendar result input: TerminalStatus">
+    <label description="Calendar result input: TerminalStatus" languagecode="1033" />
+  </description>
+  <displayname default="TerminalStatus">
+    <label description="TerminalStatus" languagecode="1033" />
+  </displayname>
+  <iscustomizable>1</iscustomizable>
+  <isoptional>0</isoptional>
+  <name>os_sr_avq_complete.TerminalStatus</name>
+  <type>7</type>
+</customapirequestparameter>

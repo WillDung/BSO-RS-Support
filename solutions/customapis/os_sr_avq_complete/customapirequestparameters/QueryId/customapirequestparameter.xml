@@ -1,0 +1,12 @@
+<customapirequestparameter uniquename="QueryId">
+  <description default="Calendar result input: QueryId">
+    <label description="Calendar result input: QueryId" languagecode="1033" />
+  </description>
+  <displayname default="QueryId">
+    <label description="QueryId" languagecode="1033" />
+  </displayname>
+  <iscustomizable>1</iscustomizable>
+  <isoptional>0</isoptional>
+  <name>os_sr_avq_complete.QueryId</name>
+  <type>12</type>
+</customapirequestparameter>

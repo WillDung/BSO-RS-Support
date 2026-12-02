@@ -1,0 +1,12 @@
+<customapirequestparameter uniquename="SlotsJson">
+  <description default="Calendar result input: SlotsJson">
+    <label description="Calendar result input: SlotsJson" languagecode="1033" />
+  </description>
+  <displayname default="SlotsJson">
+    <label description="SlotsJson" languagecode="1033" />
+  </displayname>
+  <iscustomizable>1</iscustomizable>
+  <isoptional>0</isoptional>
+  <name>os_sr_avq_complete.SlotsJson</name>
+  <type>10</type>
+</customapirequestparameter>

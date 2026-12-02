@@ -26,7 +26,6 @@ const changedProperties = [
   ['Check_pending', 'expression', 'd1da29a690bb0b9635c47149c386d7bb0b0fbbf64d288a4e0468007401d228b5'],
   ['Read_query', 'inputs', 'ca829114f4523e1b20fe78086f96b25c8c7f427d797808b873c30113b601ec4b'],
   ['Write_terminal_result', 'inputs', 'cdb9482c8c3b0a25ac8c80daa172f3265ce76e2ac32a77abe70fc14a1321626d'],
-  ['Check_pending', 'runtimeConfiguration', '8af12b516767e5514188453ed0cab2825b393b7497d54074eda57be6f807803d'],
   ['Count_business_hour_keys', 'runAfter', '37f8dfc91bdc2b9dee8fd223893393178185c0f72ab3458bf513eabead50f6a5'],
   ['Compose_config', 'runAfter', '535a5e2a0d7dd5b09bc4f8027621aefb5cc19d738fb5ed6417df29951003c857'],
   ['Set_phase_reference', 'runAfter', '3133e36a1d50bf6f7eff1e1b103e0886649af33f37190f6090c2ed5149f6c757'],
@@ -63,6 +62,21 @@ function canonical(value) {
 
 function digest(value) {
   return createHash('sha256').update(JSON.stringify(canonical(value))).digest('hex');
+}
+
+function differencePaths(expected, actual, currentPath = '$') {
+  if (isDeepStrictEqual(expected, actual)) return [];
+  if (expected && actual && typeof expected === 'object' && typeof actual === 'object' &&
+      !Array.isArray(expected) && !Array.isArray(actual)) {
+    const keys = [...new Set([...Object.keys(expected), ...Object.keys(actual)])].sort();
+    return keys.flatMap(key => {
+      if (!Object.hasOwn(expected, key) || !Object.hasOwn(actual, key)) {
+        return [`${currentPath}.${key}`];
+      }
+      return differencePaths(expected[key], actual[key], `${currentPath}.${key}`);
+    });
+  }
+  return [currentPath];
 }
 
 function index(actions, result = new Map()) {
@@ -107,14 +121,20 @@ function assertReviewedDelta(candidate) {
     assert.ok(original.get(parent)?.actions, `${name} has its reviewed parent.`);
     original.get(parent).actions[name] = structuredClone(actual.get(name));
   }
+  for (const action of index(expected.properties.definition.actions).values()) {
+    if (!['If', 'Scope', 'Foreach'].includes(action.type) || !action.runtimeConfiguration) continue;
+    delete action.runtimeConfiguration.secureData;
+    if (Object.keys(action.runtimeConfiguration).length === 0) delete action.runtimeConfiguration;
+  }
   for (const action of original.values()) {
     if (action.type !== 'OpenApiConnection') continue;
     assert.deepEqual(action.retryPolicy, { type: 'none' });
     delete action.retryPolicy;
     action.inputs.retryPolicy = { type: 'none' };
   }
-  assert.ok(isDeepStrictEqual(expected, candidate),
-    'No other source, action placement, binding, trigger, expression or privacy change is permitted.');
+  const differences = differencePaths(expected, candidate);
+  assert.equal(differences.length, 0,
+    `No other source, action placement, binding, trigger, expression or privacy change is permitted: ${differences.join(', ')}`);
 }
 
 const typeCounts = {
@@ -157,6 +177,10 @@ function assertExecutionBoundary(candidate) {
       assert.ok(action && typeof action === 'object' && !Array.isArray(action));
       assert.ok(Object.hasOwn(typeCounts, action.type), `Unexpected action type in ${name}.`);
       assert.equal(actions.has(name), false, 'Action names must be unique.');
+      if (['If', 'Scope', 'Foreach'].includes(action.type)) {
+        assert.equal(action.runtimeConfiguration?.secureData, undefined,
+          `${name} cannot use unsupported secureData on a control action.`);
+      }
       actions.set(name, action);
       counts[action.type] = (counts[action.type] || 0) + 1;
       assert.equal(Object.hasOwn(action, 'cases'), false, `${name} has no switch branches.`);
@@ -248,6 +272,16 @@ test('write, connector, branch and Pending-gate mutations are rejected', () => {
     candidate => { candidate.properties.definition.actions.Write_terminal_result.inputs.parameters['item/QueryId'] = "@triggerOutputs()?['body/os_sr_avqid']"; },
     candidate => { candidate.properties.definition.actions.Read_query.inputs.host.operationId = 'UpdateOnlyRecord'; },
     candidate => { delete candidate.properties.definition.actions.Compose_terminal.runAfter.Check_pending; },
+    candidate => {
+      candidate.properties.definition.actions.Check_pending.runtimeConfiguration = {
+        secureData: { properties: ['inputs', 'outputs'] }
+      };
+    },
+    candidate => {
+      candidate.properties.definition.actions.Evaluate.runtimeConfiguration = {
+        secureData: { properties: ['inputs', 'outputs'] }
+      };
+    },
     candidate => { candidate.properties.definition.actions.Check_pending.cases = {}; },
     candidate => { candidate.properties.definition.actions.Check_pending.else.actions.Synthetic = { type: 'Http', inputs: {} }; }
   ];

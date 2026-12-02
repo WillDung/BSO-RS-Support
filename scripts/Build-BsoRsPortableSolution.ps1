@@ -1,10 +1,28 @@
 #requires -Version 7.4
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][string]$OutputPath
+    [Parameter(Mandatory)][string]$OutputPath,
+    [switch]$AvailabilityPhase22D,
+    [string]$BaselineSolutionDirectory,
+    [string]$AvailabilityQueryPackagePath
 )
 
 $ErrorActionPreference = 'Stop'
+if ($AvailabilityPhase22D) {
+    if ([string]::IsNullOrWhiteSpace($BaselineSolutionDirectory) -or
+        [string]::IsNullOrWhiteSpace($AvailabilityQueryPackagePath)) {
+        throw 'AvailabilityPhase22D requires a fresh baseline solution directory and Availability Query package path.'
+    }
+    & (Join-Path $PSScriptRoot 'Build-BsoRsAvailabilityPhase22D.ps1') `
+        -BaselineSolutionDirectory $BaselineSolutionDirectory `
+        -AvailabilityQueryPackagePath $AvailabilityQueryPackagePath `
+        -OutputPath $OutputPath
+    return
+}
+if (-not [string]::IsNullOrWhiteSpace($BaselineSolutionDirectory) -or
+    -not [string]::IsNullOrWhiteSpace($AvailabilityQueryPackagePath)) {
+    throw 'BaselineSolutionDirectory and AvailabilityQueryPackagePath are only valid with -AvailabilityPhase22D.'
+}
 Set-StrictMode -Version Latest
 
 $repositoryRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))

@@ -1,0 +1,12 @@
+<customapirequestparameter uniquename="ErrorCode">
+  <description default="Calendar result input: ErrorCode">
+    <label description="Calendar result input: ErrorCode" languagecode="1033" />
+  </description>
+  <displayname default="ErrorCode">
+    <label description="ErrorCode" languagecode="1033" />
+  </displayname>
+  <iscustomizable>1</iscustomizable>
+  <isoptional>1</isoptional>
+  <name>os_sr_avq_complete.ErrorCode</name>
+  <type>10</type>
+</customapirequestparameter>

@@ -408,14 +408,6 @@
             "Read_query": [
               "Succeeded"
             ]
-          },
-          "runtimeConfiguration": {
-            "secureData": {
-              "properties": [
-                "inputs",
-                "outputs"
-              ]
-            }
           }
         },
         "Evaluate": {
@@ -897,14 +889,6 @@
                               }
                             }
                           },
-                          "runtimeConfiguration": {
-                            "secureData": {
-                              "properties": [
-                                "inputs",
-                                "outputs"
-                              ]
-                            }
-                          },
                           "runAfter": {
                             "Validate_provider_response": [
                               "Succeeded"
@@ -972,14 +956,6 @@
                                     },
                                     "runAfter": {}
                                   }
-                                }
-                              },
-                              "runtimeConfiguration": {
-                                "secureData": {
-                                  "properties": [
-                                    "inputs",
-                                    "outputs"
-                                  ]
                                 }
                               },
                               "runAfter": {}
@@ -1132,14 +1108,6 @@
                                       "else": {
                                         "actions": {}
                                       },
-                                      "runtimeConfiguration": {
-                                        "secureData": {
-                                          "properties": [
-                                            "inputs",
-                                            "outputs"
-                                          ]
-                                        }
-                                      },
                                       "runAfter": {
                                         "Append_observation": [
                                           "Succeeded"
@@ -1157,14 +1125,6 @@
                                         },
                                         "runAfter": {}
                                       }
-                                    }
-                                  },
-                                  "runtimeConfiguration": {
-                                    "secureData": {
-                                      "properties": [
-                                        "inputs",
-                                        "outputs"
-                                      ]
                                     }
                                   },
                                   "runAfter": {}
@@ -1188,12 +1148,6 @@
                           "runtimeConfiguration": {
                             "concurrency": {
                               "repetitions": 1
-                            },
-                            "secureData": {
-                              "properties": [
-                                "inputs",
-                                "outputs"
-                              ]
                             }
                           }
                         },
@@ -1886,14 +1840,6 @@
             "Check_pending": [
               "Succeeded"
             ]
-          },
-          "runtimeConfiguration": {
-            "secureData": {
-              "properties": [
-                "inputs",
-                "outputs"
-              ]
-            }
           }
         },
         "Map_failure": {
@@ -1959,14 +1905,6 @@
               "Failed",
               "TimedOut"
             ]
-          },
-          "runtimeConfiguration": {
-            "secureData": {
-              "properties": [
-                "inputs",
-                "outputs"
-              ]
-            }
           }
         },
         "If_validated_snapshot": {
@@ -2133,27 +2071,11 @@
                   }
                 }
               },
-              "runAfter": {},
-              "runtimeConfiguration": {
-                "secureData": {
-                  "properties": [
-                    "inputs",
-                    "outputs"
-                  ]
-                }
-              }
+              "runAfter": {}
             }
           },
           "else": {
             "actions": {}
-          },
-          "runtimeConfiguration": {
-            "secureData": {
-              "properties": [
-                "inputs",
-                "outputs"
-              ]
-            }
           },
           "runAfter": {
             "Map_failure": [

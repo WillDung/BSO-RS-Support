@@ -1,6 +1,6 @@
 {
-  "status": "GRAPH_TRANSPORT_SOURCE_IMPLEMENTED_DEPLOYMENT_AND_RUNTIME_UNVERIFIED",
-  "deploymentState": "Local Flow source replaces FindMeetingTimes_V2 with the existing shared_webcontents InvokeHttp connection reference and sends the secured Graph response to the extended os_sr_avq_complete API. This source is not deployed; the live Flow remains on its previously verified connector definition. Trusted runtime identity, provider execution, and UI acceptance remain unverified. Calendar UI remains disabled.",
+  "status": "GRAPH_TRANSPORT_DEPLOYED_RUNTIME_ACCEPTANCE_BLOCKED_BY_REQUESTER_IDENTITY",
+  "deploymentState": "Solution version 1.0.0.4 was imported with the existing os_sr_avchk Flow and os_sr_avq_complete Custom API as the only roots. Post-import export confirms the Flow is Active, its existing shared_webcontents InvokeHttp action calls Microsoft Graph getSchedule through new_sharedwebcontents_8b646, and the optional ProviderResponse API input is present. The connection-reference binding is verified, but no os_sr_avchk provider run, result handoff, or UI acceptance has occurred. The configured requester differs from the result writer; the current authenticated identity is the result writer and is rejected by the request-create guard. Availability remains disabled.",
   "solutionUniqueName": "os_sr_bso_rs_support",
   "name": "os_sr_avchk",
   "displayName": "BSO-RS Availability Check",
@@ -83,12 +83,12 @@
       "error": "REFERENCE_CHANGED"
     },
     "terminalCoverage": ["Available", "NoSlots", "Failed"],
-    "storage": "Memory only. No mailbox snapshot, raw provider data or display-name snapshot is written to the business row. Local source applies action-level secure inputs/outputs to every sensitive path; run-history suppression remains runtime-verification-required.",
+    "storage": "Memory only. No mailbox snapshot, raw provider data or display-name snapshot is written to the business row. Source applies action-level secure inputs/outputs where supported; post-import readback confirms the Graph HTTP action retains them and If, Scope, and Foreach have no unsupported secure-data flags. Full run-history suppression remains runtime-verification-required.",
     "recovery": "No automatic replacement query or retry after drift; user may initiate a new query.",
     "boundary": "The re-read is immediately before the terminal write, not a distributed lock or a booking guarantee."
   },
   "runHistoryPrivacy": {
-    "status": "SOURCE_PROTECTIONS_ADDED_RUNTIME_VERIFICATION_REQUIRED",
+    "status": "SUPPORTED_ACTION_PROTECTIONS_DEPLOYED_RUNTIME_VERIFICATION_REQUIRED",
     "rule": "Secure each action that receives, generates, copies, evaluates, loops over or persists reference snapshots, provider responses, attendee observations or availability slots. Parent protection is not treated as protection for children.",
     "sensitiveActions": [
       "Read_query",
@@ -131,8 +131,8 @@
       "Validate_provider_response",
       "Validate_UTC_timestamps"
     ],
-    "platformEvidence": "Microsoft Power Automate guidance documents secure inputs and outputs as action settings but does not establish offline that every action type used here persists those settings through solution import and run history.",
-    "runtimeGate": "Before activation, verify the actual OFF definition retains every required setting. Only after separately approved bounded synthetic activation, with a stop and OFF-restoration plan, inspect actual executed trigger, SetVariable, Scope, If, Foreach, Query, Compose, ParseJson and connector paths. Stop further requests on visible sensitive data or dropped settings. Unexecuted paths remain unverified; offline fixtures do not prove suppression."
+    "platformEvidence": "Power Automate does not support secure-data settings on If, Scope, or Foreach control actions. Those settings were removed; supported sensitive child actions retain action-level secure inputs/outputs.",
+    "runtimeGate": "The Flow is Active, but no os_sr_avchk execution has occurred. Verify effective runtime identity, result handoff, and run-history masking through an authorized configured requester before enabling availability. Stop further requests on visible sensitive data or dropped settings. Unexecuted paths remain unverified; offline fixtures do not prove suppression."
   },
   "resultTransitions": [
     "Pending -> Available",
@@ -184,18 +184,18 @@
     "Calendar event create/update/cancel"
   ],
   "identity": {
-    "requestCreator": "Authorized BSO requester, validated by the Dataverse request guard",
-    "resultWriter": "Configured Dataverse connection reference; effective runtime identity is not yet verified",
-    "outlookConnection": "new_sharedwebcontents_8b646 (HTTP with Microsoft Entra ID); effective runtime identity is not yet verified",
-    "classification": "RUNTIME_IDENTITY_UNVERIFIED",
-    "production": "Must be verified from the actual Flow runtime before enabling availability."
+    "requestCreator": "Configured BSO RequesterUserId, validated by the Dataverse request guard; must differ from ResultWriterUserId",
+    "resultWriter": "Configured ResultWriterUserId matches the current authenticated PAC identity and the owner of os_sr_avchk_dataverse_cr; no Flow result write has been observed",
+    "outlookConnection": "new_sharedwebcontents_8b646 (HTTP with Microsoft Entra ID); binding is active, but effective os_sr_avchk runtime identity has not been observed",
+    "classification": "CONNECTION_BINDING_VERIFIED_RUNTIME_IDENTITY_AND_HANDOFF_UNVERIFIED",
+    "production": "A valid configured requester session is required for acceptance. Do not impersonate or weaken request/result-writer authorization."
   },
   "connectionReferences": [
     "new_sharedwebcontents_8b646 (HTTP with Microsoft Entra ID; source binding)",
     "os_sr_avchk_dataverse_cr (Microsoft Dataverse)"
   ],
   "sourceValidation": {
-    "state": "OFFLINE_SOURCE_LOGIC_CORRECTED_RUNTIME_UNVERIFIED",
+    "state": "DEPLOYED_GRAPH_FLOW_AND_API_RUNTIME_HANDOFF_UNVERIFIED",
     "pending": "Read_query must match the triggering row id and still be Pending; otherwise cancel without a write.",
     "request": "Validate required GUID references, mode, integer duration and explicit-Z UTC timestamps before reference connectors; validate business-hour and provider JSON schemas with fail-closed error mapping.",
     "provider": "Parse the Microsoft Graph getSchedule response with a strict schema. Require exact requested calendar identities, full 16-interval coverage, SE Asia Standard Time working hours, supported dateTime timezones, known availabilityView codes, and known schedule-item statuses. Reject unknown, partial, duplicated, mismatched, or malformed response content.",

@@ -1,6 +1,18 @@
 # Current State
 
-## Phase 2.2C UI polish and Phase 2.2D Graph transport implementation
+## Phase 2.2D current LIVE status (2026-12-02)
+
+**Flow/API delta deployed and read back; live availability acceptance is blocked by the configured requester identity.** The unmanaged `os_sr_bso_rs_support` solution was imported as version `1.0.0.4` with the `os_sr_avchk` Flow and `os_sr_avq_complete` Custom API as its two roots. A fresh export confirms the Flow is Active, its Graph `InvokeHttp` action calls `POST /v1.0/me/calendar/getSchedule` through `new_sharedwebcontents_8b646`, and the API contains the optional `ProviderResponse` input alongside `ResultCode`. The existing Graph connection reference is Active and maps to the connection used by the proven test Flow. This verifies the reference binding, not an `os_sr_avchk` runtime identity or execution. The `os_sr_avqg_pkg` 1.0.3 package deployment was reported in the preceding reconciliation but was not re-read during this post-import check.
+
+**Requester/result-writer separation is enforced and currently blocks acceptance.** Live plug-in step configuration names distinct `RequesterUserId` and `ResultWriterUserId` values. The current authenticated PAC identity is the configured result writer; the request-create guard rejects that identity as a requester. No request was created and no Graph call was made. A valid acceptance requires an authenticated session for the already configured BSO requester; do not impersonate, change the guard, or use a direct write as a substitute.
+
+`TrustedResultHandoffVerified()` remains false, so Candidate Console availability remains disabled. No actual Online or Offline result was obtained or displayed. Confirm Booking, Online schedule writes, and calendar event operations remain disabled; Manual Scheduling is unchanged. No Candidate/Schedule writes, calendar mutations, or invitations were performed.
+
+**Deployment side effect requiring review:** the import used `--publish-changes`, and PAC reported “Publishing All Customizations.” Pre/post solution export comparison found a changed `sharedConnectionId` in the existing Custom Page `CanvasApp` metadata, while the app version and `.msapp` binary were unchanged. Its cause and effective runtime impact are unknown; no corrective action was taken. Avoid another broad publish or attempt to restore this unrelated binding without a reviewed recovery plan.
+
+The targeted Flow integrity suite passed **5/5**; the two-root solution package passed PAC pack/unpack and import, and post-import readback confirmed the Flow/API delta. Source and post-import export show unsupported secure-data flags absent from `If`, `Scope`, and `Foreach`, with secure inputs/outputs retained on the Graph HTTP action. Full run-history masking and the Flow's effective runtime identity remain unverified. Earlier Availability Query SDK (890 assertions), Candidate Core SDK (963 assertions), and Release build results are recorded below as prior offline validation, not live acceptance.
+
+## Historical Phase 2.2C UI polish and Phase 2.2D source status (as of 2026-12-01; superseded by current status above)
 
 **Phase 2.2D Graph transport source implemented; deployment and runtime acceptance unverified.** Local `os_sr_avchk` source now uses the existing HTTP with Microsoft Entra ID connector reference `new_sharedwebcontents_8b646` to call Graph `POST /v1.0/me/calendar/getSchedule`. Online requests include only the active authorized TA; Offline requests include the active authorized TA and Room. The raw response is passed to the optional `ProviderResponse` input of `os_sr_avq_complete`; `GraphScheduleAdapter` validates exact calendar identity, complete 16-interval 30-minute coverage, timezone, availability codes and schedule items before the existing guarded conditional write. Longer supported durations are derived only from consecutive verified 30-minute intervals. These changes are local source only: the Flow/API/plugin changes have not been deployed, and no `os_sr_avchk` runtime call or weekday Online/Offline acceptance has been performed.
 
@@ -30,7 +42,7 @@ On 2026-11-30, PAC identity, exact target, source, Phase 2.2C ancestor, backup i
 
 Journal SHA-256: `b9427508f742102ed1a08f5955997bc0780f106628f94297765a3f7d62a5816c`; independent readback SHA-256: `fd42e032f6a9e089207d926995c4c2cb7772ede773e96b492bca05d957af58f5`; recovery manifest SHA-256: `d852e96d6c9fffed2f4dd96280d5c0031e932360062aa98fdeb27c6bafb410c7`. The backup is not a tested LIVE restore; rollback requires separate approval and fresh ETags. No business writes, provider calls or invitations were dispatched.
 
-**Phase 2.2D remaining integration and acceptance work:**
+**Historical Phase 2.2D remaining-integration checklist (as of 2026-12-01; current blocker is described above):**
 
 1. Local [selection and intersection](../solutions/CandidateCore/Round1Availability.cs), the request API and [asynchronous adapter](../solutions/CandidateCore/AsyncRound1AvailabilityProvider.cs) distinguish Online TA-only from Offline TA + Room. The Graph adapter, Flow definition and `ProviderResponse` API source are implemented locally and pass focused offline checks, but they are not deployed. `TrustedResultHandoffVerified()` remains false.
 2. Verify the current LIVE `os_sr_avchk` definition and connection binding, then verify the effective runtime provider and result-writer identities. The owner-supplied HTTP 200 was from a separate test Flow and is not evidence for the production Flow's identity or permissions. Do not impersonate the BSO through a fixed connection.

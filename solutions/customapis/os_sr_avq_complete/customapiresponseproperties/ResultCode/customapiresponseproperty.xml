@@ -1,0 +1,11 @@
+<customapiresponseproperty uniquename="ResultCode">
+  <description default="Applied only after conditional write.">
+    <label description="Applied only after conditional write." languagecode="1033" />
+  </description>
+  <displayname default="ResultCode">
+    <label description="ResultCode" languagecode="1033" />
+  </displayname>
+  <iscustomizable>1</iscustomizable>
+  <name>os_sr_avq_complete.ResultCode</name>
+  <type>10</type>
+</customapiresponseproperty>

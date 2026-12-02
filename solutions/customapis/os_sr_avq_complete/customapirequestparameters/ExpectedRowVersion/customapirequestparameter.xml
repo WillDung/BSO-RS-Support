@@ -1,0 +1,12 @@
+<customapirequestparameter uniquename="ExpectedRowVersion">
+  <description default="Calendar result input: ExpectedRowVersion">
+    <label description="Calendar result input: ExpectedRowVersion" languagecode="1033" />
+  </description>
+  <displayname default="ExpectedRowVersion">
+    <label description="ExpectedRowVersion" languagecode="1033" />
+  </displayname>
+  <iscustomizable>1</iscustomizable>
+  <isoptional>0</isoptional>
+  <name>os_sr_avq_complete.ExpectedRowVersion</name>
+  <type>10</type>
+</customapirequestparameter>

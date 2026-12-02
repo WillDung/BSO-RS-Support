@@ -1,0 +1,12 @@
+<customapirequestparameter uniquename="QueriedAt">
+  <description default="Calendar result input: QueriedAt">
+    <label description="Calendar result input: QueriedAt" languagecode="1033" />
+  </description>
+  <displayname default="QueriedAt">
+    <label description="QueriedAt" languagecode="1033" />
+  </displayname>
+  <iscustomizable>1</iscustomizable>
+  <isoptional>0</isoptional>
+  <name>os_sr_avq_complete.QueriedAt</name>
+  <type>10</type>
+</customapirequestparameter>

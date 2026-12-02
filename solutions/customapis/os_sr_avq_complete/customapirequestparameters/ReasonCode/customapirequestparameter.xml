@@ -1,0 +1,12 @@
+<customapirequestparameter uniquename="ReasonCode">
+  <description default="Calendar result input: ReasonCode">
+    <label description="Calendar result input: ReasonCode" languagecode="1033" />
+  </description>
+  <displayname default="ReasonCode">
+    <label description="ReasonCode" languagecode="1033" />
+  </displayname>
+  <iscustomizable>1</iscustomizable>
+  <isoptional>1</isoptional>
+  <name>os_sr_avq_complete.ReasonCode</name>
+  <type>10</type>
+</customapirequestparameter>

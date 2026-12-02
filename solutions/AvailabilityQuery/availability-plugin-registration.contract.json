@@ -80,7 +80,7 @@
   },
   "security": [
     "No tenant or user GUID is committed.",
-    "ResultWriterUserId is the current DEV owner identity used by the Dataverse Flow connection; the requester is a separate BSO test identity. A dedicated Dataverse application user is not a DEV prerequisite.",
+    "Owner decision (2026-12-02): the existing configured RequesterUserId is the permanent official single BSO; the earlier separate-BSO-test-identity label describes historical test use only. ResultWriterUserId remains the distinct environment-owner identity used by the Dataverse Flow connection and is not an additional official BSO. Preserve the requester/result-writer guard; no new user, Application User, Service Principal, or identity architecture is required.",
     "DEV_FUNCTIONAL_IDENTITY_NOT_SECURITY_ACCEPTANCE: operator deployment capability and earlier elevation evidence cannot establish a restricted writer. A later direct-role read returned BSO only; effective restriction remains unverified. Retain both caller and initiating-user checks.",
     "No secure configuration or secret is required by this plug-in.",
     "Step registration is not permission to grant any Candidate Core privilege."

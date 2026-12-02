@@ -52,7 +52,7 @@ The owner approved the Slice 2A architecture on 2026-11-05 with these invariants
 
 ### Trusted integration boundary
 
-Approved DEV option A is a solution-aware Cloud Flow using the standard Office 365 Outlook **Find meeting times (V2)** action and a Dataverse connection in the existing `os_sr_bso_rs_support` Solution. The request creator is a separate BSO test identity; the result writer is the current DEV owner identity used by the Dataverse Flow connection. The Outlook connection belongs to that owner, not to or impersonating the BSO. The guard checks both calling and initiating identity. `DEV_FUNCTIONAL_IDENTITY_ELEVATED_NOT_SECURITY_ACCEPTANCE`: the owner is elevated, so this is functional DEV wiring, not a least-privilege security acceptance. Production identity remains a later decision.
+The existing DEV identity boundary uses the configured requester, owner-confirmed on 2026-12-02 as the permanent official BSO, and the distinct current DEV owner as Dataverse result writer and Outlook connection owner. The earlier separate-BSO-test-identity label describes historical test use only. The Outlook connection belongs to the owner, not to or impersonating the BSO; the guard checks both calling and initiating identity. `DEV_FUNCTIONAL_IDENTITY_ELEVATED_NOT_SECURITY_ACCEPTANCE`: this is not a least-privilege security acceptance. The actual provider runtime binding and trusted result handoff remain unverified; see the [current Flow contract](../solutions/AvailabilityQuery/availability-flow.contract.json).
 
 ```text
 Candidate Console (browser JS; no tokens, no secrets)

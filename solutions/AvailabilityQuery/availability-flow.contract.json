@@ -1,6 +1,6 @@
 {
-  "status": "GRAPH_TRANSPORT_DEPLOYED_RUNTIME_ACCEPTANCE_BLOCKED_BY_REQUESTER_IDENTITY",
-  "deploymentState": "Solution version 1.0.0.4 was imported with the existing os_sr_avchk Flow and os_sr_avq_complete Custom API as the only roots. Post-import export confirms the Flow is Active, its existing shared_webcontents InvokeHttp action calls Microsoft Graph getSchedule through new_sharedwebcontents_8b646, and the optional ProviderResponse API input is present. The connection-reference binding is verified, but no os_sr_avchk provider run, result handoff, or UI acceptance has occurred. The configured requester differs from the result writer; the current authenticated identity is the result writer and is rejected by the request-create guard. Availability remains disabled.",
+  "status": "GRAPH_FLOW_DEPLOYED_RUNTIME_ACCEPTANCE_NOT_VERIFIED",
+  "deploymentState": "Solution version 1.0.0.4 was imported with the existing os_sr_avchk Flow and os_sr_avq_complete Custom API as the only roots. Post-import export confirms the Flow is Active, its existing shared_webcontents InvokeHttp action calls Microsoft Graph getSchedule through new_sharedwebcontents_8b646, and the optional ProviderResponse API input is present. The connection-reference binding is verified, but no os_sr_avchk provider run, result handoff, or UI acceptance has occurred. The configured requester is the owner-confirmed official BSO; the current authenticated identity is the distinct result writer and must not initiate the request. The Console remains closed by its trusted-handoff and synthetic-isolation gates; no direct API path was used to bypass them.",
   "solutionUniqueName": "os_sr_bso_rs_support",
   "name": "os_sr_avchk",
   "displayName": "BSO-RS Availability Check",
@@ -184,11 +184,11 @@
     "Calendar event create/update/cancel"
   ],
   "identity": {
-    "requestCreator": "Configured BSO RequesterUserId, validated by the Dataverse request guard; must differ from ResultWriterUserId",
-    "resultWriter": "Configured ResultWriterUserId matches the current authenticated PAC identity and the owner of os_sr_avchk_dataverse_cr; no Flow result write has been observed",
+    "requestCreator": "Configured RequesterUserId is the owner-confirmed permanent single BSO; exact UPN remains environment-only",
+    "resultWriter": "Configured ResultWriterUserId is the distinct owner-confirmed environment-owner identity and owner of os_sr_avchk_dataverse_cr; no Flow result write has been observed",
     "outlookConnection": "new_sharedwebcontents_8b646 (HTTP with Microsoft Entra ID); binding is active, but effective os_sr_avchk runtime identity has not been observed",
-    "classification": "CONNECTION_BINDING_VERIFIED_RUNTIME_IDENTITY_AND_HANDOFF_UNVERIFIED",
-    "production": "A valid configured requester session is required for acceptance. Do not impersonate or weaken request/result-writer authorization."
+    "classification": "OWNER_CONFIRMED_SINGLE_BSO_AND_DISTINCT_RESULT_WRITER; RUNTIME_HANDOFF_UNVERIFIED",
+    "production": "The existing requester/result-writer configuration matches the owner-confirmed identity model; no additional non-interactive principal is required. Use the official BSO session and an approved synthetic request path to verify effective runtime identity and handoff. Do not bypass Console or isolation gates, impersonate, or weaken the guard."
   },
   "connectionReferences": [
     "new_sharedwebcontents_8b646 (HTTP with Microsoft Entra ID; source binding)",

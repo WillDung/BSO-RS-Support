@@ -1,0 +1,15 @@
+<customapi uniquename="os_sr_avq_complete">
+  <allowedcustomprocessingsteptype>2</allowedcustomprocessingsteptype>
+  <bindingtype>0</bindingtype>
+  <description default="Atomic caller-scoped Calendar terminal write with exact expected row version.">
+    <label description="Atomic caller-scoped Calendar terminal write with exact expected row version." languagecode="1033" />
+  </description>
+  <displayname default="Complete Availability Query">
+    <label description="Complete Availability Query" languagecode="1033" />
+  </displayname>
+  <iscustomizable>1</iscustomizable>
+  <isfunction>0</isfunction>
+  <isprivate>0</isprivate>
+  <name>os_sr_avq_complete</name>
+  <workflowsdkstepenabled>0</workflowsdkstepenabled>
+</customapi>

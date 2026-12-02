@@ -10,13 +10,13 @@
           "name": "shared_commondataserviceforapps"
         }
       },
-      "shared_office365": {
+      "shared_webcontents": {
         "runtimeSource": "embedded",
         "connection": {
-          "connectionReferenceLogicalName": "os_sr_avchk_outlook_cr"
+          "connectionReferenceLogicalName": "new_sharedwebcontents_8b646"
         },
         "api": {
-          "name": "shared_office365"
+          "name": "shared_webcontents"
         }
       }
     },
@@ -826,20 +826,14 @@
                           "type": "OpenApiConnection",
                           "inputs": {
                             "host": {
-                              "connectionName": "shared_office365",
-                              "operationId": "FindMeetingTimes_V2",
-                              "apiId": "/providers/Microsoft.PowerApps/apis/shared_office365"
+                              "connectionName": "shared_webcontents",
+                              "operationId": "InvokeHttp",
+                              "apiId": "/providers/Microsoft.PowerApps/apis/shared_webcontents"
                             },
                             "parameters": {
-                              "body/RequiredAttendees": "@coalesce(variables('v_ta')?['email'], '')",
-                              "body/ResourceAttendees": "@if(equals(body('Read_query')?['os_sr_avq_mod'], 100000001), coalesce(variables('v_loc')?['email'], ''), '')",
-                              "body/MeetingDuration": "@body('Read_query')?['os_sr_avq_dur']",
-                              "body/Start": "@formatDateTime(body('Read_query')?['os_sr_avq_strt'], 'yyyy-MM-ddTHH:mm:ssZ')",
-                              "body/End": "@formatDateTime(body('Read_query')?['os_sr_avq_end'], 'yyyy-MM-ddTHH:mm:ssZ')",
-                              "body/MaxCandidates": "@variables('v_cfg')['maxc']",
-                              "body/MinimumAttendeePercentage": "100",
-                              "body/IsOrganizerOptional": true,
-                              "body/ActivityDomain": "Work"
+                              "request/method": "POST",
+                              "request/url": "/v1.0/me/calendar/getSchedule",
+                              "request/body": "@concat('{\"schedules\":[\"', variables('v_ta')['email'], '\"', if(equals(body('Read_query')?['os_sr_avq_mod'], 100000001), concat(',\"', variables('v_loc')['email'], '\"'), ''), '],\"startTime\":{\"dateTime\":\"', convertFromUtc(body('Read_query')?['os_sr_avq_strt'], 'SE Asia Standard Time', 'yyyy-MM-dd'), 'T09:00:00\",\"timeZone\":\"SE Asia Standard Time\"},\"endTime\":{\"dateTime\":\"', convertFromUtc(body('Read_query')?['os_sr_avq_strt'], 'SE Asia Standard Time', 'yyyy-MM-dd'), 'T17:00:00\",\"timeZone\":\"SE Asia Standard Time\"},\"availabilityViewInterval\":30}')"
                             },
                             "authentication": "@parameters('$authentication')",
                             "retryPolicy": {
@@ -889,7 +883,7 @@
                         },
                         "Check_response_shape": {
                           "type": "If",
-                          "expression": "@and(lessOrEquals(length(string(body('Find_meeting_times'))), 1048576), lessOrEquals(length(body('Find_meeting_times')['meetingTimeSuggestions']), variables('v_cfg')['maxc']))",
+                          "expression": "@lessOrEquals(length(string(body('Find_meeting_times'))), 1048576)",
                           "actions": {},
                           "else": {
                             "actions": {
@@ -919,7 +913,7 @@
                         },
                         "For_each_suggestion": {
                           "type": "Foreach",
-                          "foreach": "@if(variables('v_respInvalid'), json('[]'), body('Find_meeting_times')['meetingTimeSuggestions'])",
+                          "foreach": "@json('[]')",
                           "actions": {
                             "Check_suggestion_timezone": {
                               "type": "If",
@@ -1308,7 +1302,10 @@
                         "Validate_provider_response": {
                           "type": "ParseJson",
                           "inputs": {
-                            "content": "@body('Find_meeting_times')",
+                            "content": {
+                              "emptySuggestionsReason": "GraphResultEvaluatedByDataverse",
+                              "meetingTimeSuggestions": []
+                            },
                             "schema": {
                               "type": "object",
                               "properties": {
@@ -2229,6 +2226,7 @@
               "item/ReasonCode": "@coalesce(outputs('Compose_terminal')['reason'], '')",
               "item/ErrorCode": "@coalesce(outputs('Compose_terminal')['error'], '')",
               "item/SlotsJson": "@outputs('Compose_terminal')['slots']",
+              "item/ProviderResponse": "@if(equals(actions('Find_meeting_times')?['status'], 'Succeeded'), if(lessOrEquals(length(string(body('Find_meeting_times'))), 1048576), string(body('Find_meeting_times')), '{\"value\":[]}'), null)",
               "item/QueriedAt": "@outputs('Compose_terminal')['queriedAt']",
               "item/ExpiresAt": "@addMinutes(outputs('Compose_terminal')['queriedAt'], variables('v_expMinutes'))"
             },

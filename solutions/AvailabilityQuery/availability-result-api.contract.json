@@ -1,6 +1,6 @@
 {
   "uniqueName": "os_sr_avq_complete",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "bindingType": "Global",
   "isFunction": false,
   "isPrivate": false,
@@ -25,11 +25,17 @@
     { "name": "ReasonCode", "type": "String", "required": false },
     { "name": "ErrorCode", "type": "String", "required": false },
     { "name": "QueriedAt", "type": "String", "required": true },
-    { "name": "ExpiresAt", "type": "String", "required": true }
+    { "name": "ExpiresAt", "type": "String", "required": true },
+    { "name": "ProviderResponse", "type": "String", "required": false,
+      "maximumLength": 1048576, "purpose": "Unpersisted Microsoft Graph getSchedule response; validated against the current request and authorized references before terminal write." }
   ],
   "outputs": [{ "name": "ResultCode", "type": "String", "success": "Applied" }],
   "concurrency": "Accept only canonical positive decimal RowVersion or W/\"decimal\" ETag. Execute UpdateRequest(IfRowVersionMatches) through the caller service inside the synchronous transaction. Validation reads never authorize an unconditional update.",
   "authorization": "Exact configured writer must equal both caller and initiating user. Reuse original requester/effective-role/scope/correlation/server-clock/Pending/result-field checks. No system service or impersonation.",
-  "errors": "Throw safe fault on invalid input, stale state, wrong correlation, origin or scope. ConcurrencyVersionMismatch becomes CONCURRENCY_MISMATCH. Other SDK write faults become RESULT_WRITE_FAILED; never return Applied on fault or retry.",
-  "deployment": "Register the handler before wiring Flow. Keep Calendar disabled and no Pending creation until table guards and genuine restricted-writer/non-admin-requester runtime acceptance pass."
+  "errors": "Throw safe fault on invalid input, stale state, wrong correlation, origin or scope. ProviderResponse is parsed before the same guarded conditional write and is never persisted. ConcurrencyVersionMismatch becomes CONCURRENCY_MISMATCH. Other SDK write faults become RESULT_WRITE_FAILED; never return Applied on fault or retry.",
+  "metadataSource": {
+    "status": "DELTA_ONLY_NOT_DEPLOYMENT_READY",
+    "detail": "The local custom API folder contains the API descriptor and the new ProviderResponse parameter only; the existing request parameters and response property have not been freshly exported into this folder. Reconcile the complete target API metadata before packing or importing."
+  },
+  "deployment": "The AvailabilityQuery Release build produces the assembly only; no deployable os_sr_avqg_pkg artifact or supported in-repository package-update path is present. Keep the provider disabled until complete API metadata, package registration, Flow deployment, and actual runtime handoff are verified."
 }

@@ -73,12 +73,12 @@ test("fixture connector failure retains only the status contract and never retri
   const result = await run({
     Provider: {
       type: "OpenApiConnection",
-      inputs: { host: { operationId: "FindMeetingTimes_V2" }, parameters: {}, retryPolicy: { type: "none" } },
+      inputs: { host: { operationId: "InvokeHttp" }, parameters: {}, retryPolicy: { type: "none" } },
       runAfter: {}
     },
     Code: compose("@outputs('Provider')?['statusCode']", { Provider: ["Failed"] })
   }, {
-    outlook: async () => {
+    graph: async () => {
       attempts++;
       const error = new Error("SYNTHETIC_PRIVATE_ERROR");
       error.statusCode = 429;

@@ -479,7 +479,7 @@ class FlowFixture {
     const callbacks = {
       GetItem: this.options.getItem,
       PerformUnboundAction: this.options.completeQuery,
-      FindMeetingTimes_V2: this.options.outlook
+      InvokeHttp: this.options.graph ?? this.options.outlook
     };
     if (!Object.hasOwn(callbacks, operation) || typeof callbacks[operation] !== "function") {
       throw new Unsupported("Unstubbed connector operation: " + operation);

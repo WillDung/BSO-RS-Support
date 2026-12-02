@@ -1,0 +1,10 @@
+<customapirequestparameter uniquename="ProviderResponse">
+  <description>Optional raw Microsoft Graph getSchedule response, evaluated without persistence.</description>
+  <displayname default="ProviderResponse">
+    <label description="ProviderResponse" languagecode="1033" />
+  </displayname>
+  <iscustomizable>1</iscustomizable>
+  <isoptional>1</isoptional>
+  <name>os_sr_avq_complete.ProviderResponse</name>
+  <type>10</type>
+</customapirequestparameter>

@@ -25,7 +25,7 @@ const source = JSON.parse(fs.readFileSync(flowPath, 'utf8'));
 const changedProperties = [
   ['Check_pending', 'expression', 'd1da29a690bb0b9635c47149c386d7bb0b0fbbf64d288a4e0468007401d228b5'],
   ['Read_query', 'inputs', 'ca829114f4523e1b20fe78086f96b25c8c7f427d797808b873c30113b601ec4b'],
-  ['Write_terminal_result', 'inputs', '48b032bbd6623ef2abdbab2e8446c0bb5573e2b074e4d42ccb7f366764654903'],
+  ['Write_terminal_result', 'inputs', 'cdb9482c8c3b0a25ac8c80daa172f3265ce76e2ac32a77abe70fc14a1321626d'],
   ['Check_pending', 'runtimeConfiguration', '8af12b516767e5514188453ed0cab2825b393b7497d54074eda57be6f807803d'],
   ['Count_business_hour_keys', 'runAfter', '37f8dfc91bdc2b9dee8fd223893393178185c0f72ab3458bf513eabead50f6a5'],
   ['Compose_config', 'runAfter', '535a5e2a0d7dd5b09bc4f8027621aefb5cc19d738fb5ed6417df29951003c857'],
@@ -33,9 +33,10 @@ const changedProperties = [
   ['Set_ta_snapshot', 'runAfter', '2acfde89a1894e0ee2b403fd46c3a3f32a73b18c4cf74b1732144337e95fe1a7'],
   ['Set_location_snapshot', 'runAfter', '8c13fec8147d333a64de25b70bbbac2aea83094fcd75e799c848abcea008efca'],
   ['Compose_validation_error', 'inputs', '69df85246c379045bbe5bb209c61f320bf7bbbf2cc4474a73935209307b498b8'],
-  ['Check_response_shape', 'expression', '213016302e47af18d7ef10e2ff8911bc9bb588e009173f8e450b7db80b88eb55'],
+  ['Find_meeting_times', 'inputs', '6a8e8e69a8b009722c0ab304111be2ce5f826dee77abf6b2e701c3977943f87c'],
+  ['Check_response_shape', 'expression', '8e02a7309112a0ed37fd0632a18090d24c47f11ff728f51aa6e3c41bd644f8c1'],
   ['Check_response_shape', 'runAfter', '14c5de4da0a6cd0e9560c34f7eb7bb25e55071d2c8c40cc9a7cc520f0b3df1a6'],
-  ['For_each_suggestion', 'foreach', '6877a7e1bf690e48a9140b57915c02c6b6205f68fe36303bf431613cb18acb40'],
+  ['For_each_suggestion', 'foreach', '33b904bfa79d7cb16ee050e22386c9d581c3f6a8734a558b8ae835cfd22be68b'],
   ['Find_invalid_attendees', 'inputs', 'e3426f7a31167256d40a8486203943eb8e67db34e3aa31837f301e3d758082a2'],
   ['Compose_free', 'inputs', 'df7be72a63932dd19a04a1985050e1ff4d271b9b0e12aad55b3e3de2e764bbe4'],
   ['Set_result_slots', 'inputs', '2166d4c14732742e6d7788087ca534f40c5cc457f56d86eb459007bb4b125240'],
@@ -48,7 +49,7 @@ const validators = [
   ['Validate_request_shape', 'Check_mode', '0cd431412a0a8a98b6d35990b624da10e96ccf7987947877a549dd1d262794bf'],
   ['Validate_ta_response', 'Check_mode', '7efa1a2c68bbbeb7b765f174a318b8ba1db1ecc340b1de603333f0348eb00bae'],
   ['Validate_location_response', 'If_onsite_location_present', '4f2393c2b4adb2dff2abe7a835df2d508c2ff0496bbf801465d56e04a49fb0fb'],
-  ['Validate_provider_response', 'Check_validation', '6374bfaed40c5a78ebf2eeaaa77fe7edee253606f6c321c28accfe4798f70402'],
+  ['Validate_provider_response', 'Check_validation', 'ed297681ff71c2021fd474b5f676072463f485da817ac8c4076434206fcac2f7'],
   ['Validate_UTC_timestamps', 'Check_suggestion_timezone', 'd3022297e175bf7c5205517b2918ee09a92887606804da75e3debd809f0b5aec']
 ];
 
@@ -78,6 +79,17 @@ function index(actions, result = new Map()) {
 
 function assertReviewedDelta(candidate) {
   const expected = structuredClone(baseline);
+  const graphConnectionReferences = {
+    shared_commondataserviceforapps: structuredClone(
+      baseline.properties.connectionReferences.shared_commondataserviceforapps),
+    shared_webcontents: {
+      runtimeSource: 'embedded',
+      connection: { connectionReferenceLogicalName: 'new_sharedwebcontents_8b646' },
+      api: { name: 'shared_webcontents' }
+    }
+  };
+  assert.deepEqual(candidate.properties.connectionReferences, graphConnectionReferences);
+  expected.properties.connectionReferences = structuredClone(graphConnectionReferences);
   const original = index(expected.properties.definition.actions);
   const actual = index(candidate.properties.definition.actions);
   assert.equal(original.size, 96);
@@ -126,19 +138,14 @@ const terminalParameters = {
   'item/ReasonCode': "@coalesce(outputs('Compose_terminal')['reason'], '')",
   'item/ErrorCode': "@coalesce(outputs('Compose_terminal')['error'], '')",
   'item/SlotsJson': "@outputs('Compose_terminal')['slots']",
+  'item/ProviderResponse': "@if(equals(actions('Find_meeting_times')?['status'], 'Succeeded'), if(lessOrEquals(length(string(body('Find_meeting_times'))), 1048576), string(body('Find_meeting_times')), '{\"value\":[]}'), null)",
   'item/QueriedAt': "@outputs('Compose_terminal')['queriedAt']",
   'item/ExpiresAt': "@addMinutes(outputs('Compose_terminal')['queriedAt'], variables('v_expMinutes'))"
 };
-const outlookParameters = {
-  'body/RequiredAttendees': "@coalesce(variables('v_ta')?['email'], '')",
-  'body/ResourceAttendees': "@if(equals(body('Read_query')?['os_sr_avq_mod'], 100000001), coalesce(variables('v_loc')?['email'], ''), '')",
-  'body/MeetingDuration': "@body('Read_query')?['os_sr_avq_dur']",
-  'body/Start': "@formatDateTime(body('Read_query')?['os_sr_avq_strt'], 'yyyy-MM-ddTHH:mm:ssZ')",
-  'body/End': "@formatDateTime(body('Read_query')?['os_sr_avq_end'], 'yyyy-MM-ddTHH:mm:ssZ')",
-  'body/MaxCandidates': "@variables('v_cfg')['maxc']",
-  'body/MinimumAttendeePercentage': '100',
-  'body/IsOrganizerOptional': true,
-  'body/ActivityDomain': 'Work'
+const graphParameters = {
+  'request/method': 'POST',
+  'request/url': '/v1.0/me/calendar/getSchedule',
+  'request/body': "@concat('{\"schedules\":[\"', variables('v_ta')['email'], '\"', if(equals(body('Read_query')?['os_sr_avq_mod'], 100000001), concat(',\"', variables('v_loc')['email'], '\"'), ''), '],\"startTime\":{\"dateTime\":\"', convertFromUtc(body('Read_query')?['os_sr_avq_strt'], 'SE Asia Standard Time', 'yyyy-MM-dd'), 'T09:00:00\",\"timeZone\":\"SE Asia Standard Time\"},\"endTime\":{\"dateTime\":\"', convertFromUtc(body('Read_query')?['os_sr_avq_strt'], 'SE Asia Standard Time', 'yyyy-MM-dd'), 'T17:00:00\",\"timeZone\":\"SE Asia Standard Time\"},\"availabilityViewInterval\":30}')"
 };
 
 function assertExecutionBoundary(candidate) {
@@ -172,11 +179,11 @@ function assertExecutionBoundary(candidate) {
   assert.deepEqual(connectors, [...Object.keys(readContracts), 'Find_meeting_times', 'Write_terminal_result'].sort());
   for (const name of connectors) {
     const action = actions.get(name);
-    const outlook = name === 'Find_meeting_times';
-    const api = outlook ? 'shared_office365' : 'shared_commondataserviceforapps';
+    const provider = name === 'Find_meeting_times';
+    const api = provider ? 'shared_webcontents' : 'shared_commondataserviceforapps';
     assert.deepEqual(action.inputs.host, {
       connectionName: api,
-      operationId: outlook ? 'FindMeetingTimes_V2' : name === 'Write_terminal_result' ? 'PerformUnboundAction' : 'GetItem',
+      operationId: provider ? 'InvokeHttp' : name === 'Write_terminal_result' ? 'PerformUnboundAction' : 'GetItem',
       apiId: `/providers/Microsoft.PowerApps/apis/${api}`
     });
     assert.equal(action.inputs.authentication, "@parameters('$authentication')");
@@ -187,8 +194,14 @@ function assertExecutionBoundary(candidate) {
       assert.deepEqual(action.inputs.parameters, { entityName, recordId, $select: select });
     }
   }
-  assert.deepEqual(actions.get('Find_meeting_times').inputs.parameters, outlookParameters);
+  assert.deepEqual(actions.get('Find_meeting_times').inputs.parameters, graphParameters);
   assert.deepEqual(actions.get('Write_terminal_result').inputs.parameters, terminalParameters);
+  assert.equal(actions.get('For_each_suggestion').foreach, "@json('[]')");
+  assert.equal(terminalParameters['item/ProviderResponse'],
+    "@if(equals(actions('Find_meeting_times')?['status'], 'Succeeded'), if(lessOrEquals(length(string(body('Find_meeting_times'))), 1048576), string(body('Find_meeting_times')), '{\"value\":[]}'), null)");
+  assert.deepEqual(actions.get('Validate_provider_response').inputs.content, {
+    emptySuggestionsReason: 'GraphResultEvaluatedByDataverse', meetingTimeSuggestions: []
+  });
   assert.strictEqual(candidate.properties.definition.actions.Write_terminal_result, actions.get('Write_terminal_result'));
   assert.deepEqual(actions.get('Write_terminal_result').runAfter, { Compose_terminal: ['Succeeded'] });
   assert.deepEqual(actions.get('Compose_terminal').runAfter.Check_pending, ['Succeeded']);

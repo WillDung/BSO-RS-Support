@@ -29,6 +29,8 @@ internal static partial class Program
         TestOutlookRequest();
         TestOutlookAttendees();
         TestCombinedDurationSlots();
+        TestGraphScheduleAdapter();
+        TestGraphResultHandoff();
         TestDocumentedOutlookFixture();
         TestOutlookResponseShape();
         TestOutlookSlotFiltering();

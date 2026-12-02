@@ -46,10 +46,17 @@ namespace os_sr_cact
                 var normalCall = !requestedScope &&
                     (requestedAction == "RecordCall" || requestedAction == "ProceedToScheduling");
                 var normalScheduling = !requestedScope &&
-                    (ActionRequest.IsScheduleConfirmation(requestedAction) || Round1Availability.IsReadAction(requestedAction));
+                    (ActionRequest.IsScheduleConfirmation(requestedAction) ||
+                        requestedAction == Round1Availability.CapabilitiesAction);
                 var isSyntheticVerifier = requestedAction == SyntheticIsolation.VerifyAction;
                 var isSingleUserDevVerifier = requestedAction == SyntheticIsolation.VerifySingleUserDevAction;
                 var developmentOrganization = context.OrganizationId == DevCandidateSlice.DevelopmentOrganizationId;
+                var controlledAvailabilityRead = developmentOrganization && requestedScope &&
+                    Round1Availability.IsReadAction(requestedAction);
+                if (requestedAction == Round1Availability.QueryAction && !requestedScope)
+                    throw new OperationError(developmentOrganization
+                        ? "AVAILABILITY_SYNTHETIC_SCOPE_REQUIRED"
+                        : "AVAILABILITY_ACCEPTANCE_DEV_ONLY");
                 if (developmentOrganization)
                 {
                     var controlService = factory.CreateOrganizationService(null);
@@ -129,7 +136,9 @@ namespace os_sr_cact
                         context.OrganizationId, context.InitiatingUserId, request.CandidateId!.Value);
                 if (Round1Availability.IsReadAction(request.Action))
                 {
-                    if (!normalScheduling) throw new OperationError("AVAILABILITY_NORMAL_CONTEXT_REQUIRED");
+                    var syntheticRead = controlledAvailabilityRead && isolation != null;
+                    if (!normalScheduling && !syntheticRead)
+                        throw new OperationError("AVAILABILITY_NORMAL_CONTEXT_REQUIRED");
                     var candidate = callerService.Retrieve("os_sr_cand", request.CandidateId!.Value,
                         new ColumnSet("os_sr_cand_stat"));
                     if (request.ExpectedStatus != ActionRequest.Waiting ||
@@ -138,7 +147,8 @@ namespace os_sr_cact
                     if (request.Action == Round1Availability.CapabilitiesAction)
                         context.OutputParameters["ScopedData"] = "{\"schemaVersion\":1,\"providerOperational\":" +
                             (availabilityProvider.IsOperational ? "true" : "false") +
-                            ",\"manualSchedulingOperational\":true}";
+                            ",\"manualSchedulingOperational\":true,\"availabilityRequestEnabled\":" +
+                            (syntheticRead ? "true" : "false") + "}";
                     else
                     {
                         var selection = Round1Availability.FromRequest(request);

@@ -39,8 +39,14 @@ namespace os_sr_avqg
             var target = CreateTarget(context.InputParameters);
             var factory = (IOrganizationServiceFactory)serviceProvider.GetService(typeof(IOrganizationServiceFactory));
             var service = factory.CreateOrganizationService(context.UserId);
-            if (context.InputParameters.TryGetValue("ProviderResponse", out var rawProviderResponse) &&
-                rawProviderResponse != null)
+            var status = target.GetAttributeValue<OptionSetValue>("os_sr_avq_stat")?.Value
+                ?? throw Reject("INVALID_REQUEST");
+            var hasProviderResponse = context.InputParameters.TryGetValue("ProviderResponse",
+                out var rawProviderResponse) && rawProviderResponse != null;
+            if (!hasProviderResponse &&
+                (status == (int)QueryState.Available || status == (int)QueryState.NoSlots))
+                throw Reject("PROVIDER_RESPONSE_REQUIRED");
+            if (hasProviderResponse)
             {
                 if (!(rawProviderResponse is string providerResponse) ||
                     providerResponse.Length == 0 || providerResponse.Length > 1048576)

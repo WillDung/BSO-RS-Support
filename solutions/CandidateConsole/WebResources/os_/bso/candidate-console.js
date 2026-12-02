@@ -154,7 +154,8 @@
   });
   const ROUND1_AVAILABILITY_DEBOUNCE_MS = 300;
   const round1Availability = {
-    generation: 0, capabilityGeneration: 0, providerOperational: false, manualSchedulingOperational: false,
+    generation: 0, capabilityGeneration: 0, providerOperational: false,
+    availabilityRequestEnabled: false, manualSchedulingOperational: false,
     checking: false, evidence: null, expiryTimer: null, debounceTimer: null, correlationId: null,
     state: ROUND1_AVAILABILITY_STATE.idle
   };
@@ -1566,7 +1567,12 @@
   }
 
   function requiresTrustedScheduleAvailability() {
-    return referenceMode === "NORMAL" || environmentPolicy.syntheticDataOnly === false;
+    return referenceMode === "NORMAL" || environmentPolicy.syntheticDataOnly === false ||
+      environmentPolicy.candidateOperationMode === "BsoSynthetic";
+  }
+
+  function canRequestRound1Availability() {
+    return round1Availability.availabilityRequestEnabled || round1Availability.providerOperational;
   }
 
   function round1GridIntervals(date) {
@@ -1599,8 +1605,10 @@
     const intervals = round1GridIntervals($("scheduling-date").value);
     const state = round1Availability.state;
     const evidence = round1Availability.evidence;
-    const hasCurrentEvidence = state === ROUND1_AVAILABILITY_STATE.available && round1Availability.providerOperational &&
-      evidence && Date.parse(evidence.expiresAtUtc) > Date.now();
+    const hasCurrentEvidence = state === ROUND1_AVAILABILITY_STATE.available &&
+      canRequestRound1Availability() && evidence &&
+      evidence.coverageStatus === "Complete" && evidence.providerStatus === "VerifiedFreeBusy" &&
+      Date.parse(evidence.expiresAtUtc) > Date.now();
     const buttons = intervals.map((interval) => {
       const slot = hasCurrentEvidence && Array.isArray(evidence.slots)
         ? evidence.slots.find((item) => item.startUtc === interval.startUtc && item.endUtc === interval.endUtc)
@@ -1735,6 +1743,7 @@
     if (resetCapabilities) {
       round1Availability.capabilityGeneration++;
       round1Availability.providerOperational = false;
+      round1Availability.availabilityRequestEnabled = false;
       round1Availability.manualSchedulingOperational = false;
     }
     window.clearTimeout(round1Availability.expiryTimer);
@@ -1773,9 +1782,10 @@
     };
   }
 
-  function selectedVerifiedRound1Slot() {
+  function selectedDisplayedRound1Slot() {
     const evidence = round1Availability.evidence;
-    if (!round1Availability.providerOperational || round1Availability.checking || !evidence ||
+    if (!canRequestRound1Availability() || round1Availability.checking || !evidence ||
+        evidence.coverageStatus !== "Complete" || evidence.providerStatus !== "VerifiedFreeBusy" ||
         Date.parse(evidence.expiresAtUtc) <= Date.now()) return null;
     try {
       const current = round1Selection();
@@ -1786,6 +1796,10 @@
       if (error.message !== "DEV_DIRECT_WRITE_INVALID_RECORD_REFERENCE" && !error.message.startsWith("AVAILABILITY_")) throw error;
       return null;
     }
+  }
+
+  function selectedVerifiedRound1Slot() {
+    return round1Availability.providerOperational ? selectedDisplayedRound1Slot() : null;
   }
 
   function updateRound1AvailabilityControls() {
@@ -1878,14 +1892,17 @@
       }, newCorrelationId());
       if (generation !== round1Availability.capabilityGeneration) return;
       if (typeof data.providerOperational !== "boolean" ||
+          typeof data.availabilityRequestEnabled !== "boolean" ||
           typeof data.manualSchedulingOperational !== "boolean") throw new Error("AVAILABILITY_RESPONSE_INVALID");
       round1Availability.providerOperational = data.providerOperational;
+      round1Availability.availabilityRequestEnabled = data.availabilityRequestEnabled;
       round1Availability.manualSchedulingOperational = data.manualSchedulingOperational;
       round1SelectionChanged();
     } catch (error) {
       if (generation !== round1Availability.capabilityGeneration) return;
       logSafeFailure("ROUND1_CAPABILITY_READ_FAILED", error);
       round1Availability.providerOperational = false;
+      round1Availability.availabilityRequestEnabled = false;
       round1Availability.manualSchedulingOperational = false;
       const onlineSelected = selectedRound1InterviewType() === "online";
       setRound1AvailabilityState(ROUND1_AVAILABILITY_STATE.failed, onlineSelected
@@ -1907,14 +1924,12 @@
     const expectedIntervals = round1GridIntervals(selection.date);
     const completeCoverage = data.coverageStatus === "Complete" &&
       data.providerStatus === "VerifiedFreeBusy";
-    const suggestionCoverage = data.coverageStatus === "Partial" &&
-      data.providerStatus === "SuggestionsOnly";
     if (data.state !== "Ready" || data.queryId !== correlationId ||
         ["candidateId", "actorId", "roomId", "taId", "date"].some((key) => data[key] !== selection[key]) ||
         data.interviewType !== interviewType || data.timeZone !== "SE Asia Standard Time" ||
         !Array.isArray(data.requestedCalendars) ||
         JSON.stringify(data.requestedCalendars) !== JSON.stringify(expectedCalendars) ||
-        (!completeCoverage && !suggestionCoverage) ||
+        !completeCoverage ||
         !Array.isArray(data.intervals) || data.intervals.length !== expectedIntervals.length ||
         data.correlationId !== correlationId || normalizeGuid(data.evidenceId) !== data.evidenceId ||
         data.evidenceId === "00000000-0000-0000-0000-000000000000" ||
@@ -1987,7 +2002,7 @@
   }
 
   async function checkRound1Availability() {
-    if (busy || round1Availability.checking || !round1Availability.providerOperational ||
+    if (busy || round1Availability.checking || !canRequestRound1Availability() ||
         !requiresTrustedScheduleAvailability()) return;
     const inputState = round1AvailabilityInputState();
     if (!inputState.complete || isManualRound1Scheduling()) {
@@ -2030,7 +2045,7 @@
         : "Meeting Room and TA";
       setRound1AvailabilityState(data.slots.length
         ? ROUND1_AVAILABILITY_STATE.available : ROUND1_AVAILABILITY_STATE.unknown, data.slots.length
-        ? `${data.slots.length} 30-minute intervals are verified free for ${requiredCalendars}. The server rechecks before saving.`
+        ? `${data.slots.length} verified Free 30-minute intervals for ${requiredCalendars}. Schedule saving remains disabled.`
         : "No verified free intervals were returned. Busy and Unknown intervals remain unselectable.");
       round1Availability.expiryTimer = window.setTimeout(() => {
         if (generation !== round1Availability.generation) return;
@@ -2131,7 +2146,7 @@
     if (isManualRound1Scheduling()) return;
     const inputState = round1AvailabilityInputState();
     const unavailableMessage = "Chưa thể kiểm tra lịch trống. Kết nối Outlook Free/Busy chưa được kích hoạt. Các khung giờ chưa được xác minh nên chưa thể chọn lịch tự động.";
-    if (!round1Availability.providerOperational) {
+    if (!canRequestRound1Availability()) {
       setRound1AvailabilityState(ROUND1_AVAILABILITY_STATE.providerUnavailable,
         unavailableMessage);
       return;
@@ -2147,7 +2162,7 @@
     round1Availability.debounceTimer = window.setTimeout(() => {
       round1Availability.debounceTimer = null;
       if (generation !== round1Availability.generation || busy ||
-          !round1Availability.providerOperational || isManualRound1Scheduling()) return;
+          !canRequestRound1Availability() || isManualRound1Scheduling()) return;
       const current = round1AvailabilityInputState();
       if (!current.complete || current.interviewType !== inputState.interviewType) return;
       return checkRound1Availability();
@@ -2155,7 +2170,7 @@
   }
 
   function selectRound1Slot() {
-    const slot = selectedVerifiedRound1Slot();
+    const slot = selectedDisplayedRound1Slot();
     const localTime = (value) => new Date(Date.parse(value) + 7 * 3600000).toISOString().slice(11, 16);
     $("scheduling-time").value = slot ? localTime(slot.startUtc) : "";
     $("scheduling-end-time").value = slot ? localTime(slot.endUtc) : "";

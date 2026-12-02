@@ -68,7 +68,8 @@ function harness(singleUserDev = false) {
     selectedSchedule: null, proposedSchedule: null, scheduleRows: [],
     scheduleMode: "new", scheduleRetryBlockedCandidateId: null,
     round1Availability: { generation: 0, capabilityGeneration: 0, providerOperational: false,
-      manualSchedulingOperational: false, checking: false, evidence: null, expiryTimer: null,
+      availabilityRequestEnabled: false, manualSchedulingOperational: false,
+      checking: false, evidence: null, expiryTimer: null,
       debounceTimer: null, correlationId: null, state: "Idle" },
     window: { clearTimeout(id) { clearedTimers.add(id); }, setTimeout(fn, delay) {
       if (delay === 2000) queueMicrotask(fn);
@@ -98,7 +99,8 @@ function harness(singleUserDev = false) {
     isActiveSchedule: () => true, updateCandidatePagination() {},
     logSafeFailure: (...args) => errors.push(args),
     xrm: () => ({ Navigation: { openAlertDialog: async (value) => dialogs.push(value.text) } }),
-    reply: () => ({ schemaVersion: 1, providerOperational: false, manualSchedulingOperational: true }),
+    reply: () => ({ schemaVersion: 1, providerOperational: false,
+      availabilityRequestEnabled: false, manualSchedulingOperational: true }),
     sendCandidateCoreRequest: async (...args) => {
       reads.push(args);
       return { result: { ResultCode: "AvailabilityRead", ScopedData: JSON.stringify(await context.reply(...args)) } };
@@ -124,10 +126,12 @@ function harness(singleUserDev = false) {
     extract("  function sameOptionalGuid("),
     extract("  function assertCandidateCoreStatus("),
     extract("  function requiresTrustedScheduleAvailability("),
+    extract("  function canRequestRound1Availability("),
     extract("  function selectedRound1InterviewType("),
     ...["round1GridIntervals", "renderRound1SlotGrid", "setRound1AvailabilityState",
       "isManualRound1Scheduling", "manualRound1Selection", "round1SchedulingMethodChanged",
       "invalidateRound1Availability", "round1Selection", "selectedVerifiedRound1Slot",
+      "selectedDisplayedRound1Slot",
       "updateRound1AvailabilityControls", "validateRound1Availability", "round1SelectionChanged",
       "hasAuthorizedRound1Reference", "round1AvailabilityInputState", "scheduleRound1Availability",
       "selectRound1Slot", "round1InterviewTypeChanged"].map((name) => extract(`  function ${name}(`)),
@@ -362,6 +366,7 @@ function readySelection(ui) {
   });
   ui.element("scheduling-ta").options.push({ value: ui.taId, disabled: false });
   ui.context.round1Availability.providerOperational = true;
+  ui.context.round1Availability.availabilityRequestEnabled = true;
   return ui.context.round1Selection();
 }
 
@@ -388,7 +393,7 @@ function envelope(selection, correlationId, slots = true) {
   return { schemaVersion: 1, state: "Ready", queryId: correlationId, ...selection, correlationId,
     interviewType: selection.interviewType === "online" ? "Online" : "Offline",
     timeZone: "SE Asia Standard Time", requestedCalendars,
-    coverageStatus: "Partial", providerStatus: "SuggestionsOnly", intervals,
+    coverageStatus: "Complete", providerStatus: "VerifiedFreeBusy", intervals,
     evidenceId: "ffffffff-ffff-4fff-8fff-ffffffffffff",
     observedAtUtc: new Date(now - 1000).toISOString(),
     expiresAtUtc: new Date(now + 60000).toISOString(),
@@ -398,6 +403,7 @@ function envelope(selection, correlationId, slots = true) {
 test("provider-backed response enables one slot, derives times and invalidates on reference change or expiry", async () => {
   const ui = harness();
   readySelection(ui);
+  ui.context.round1Availability.providerOperational = false;
   ui.context.reply = (_, inputs, correlationId) => envelope(ui.context.round1Selection(), correlationId);
   await ui.context.checkRound1Availability();
   assert.equal(ui.element("scheduling-slot").disabled, false);
@@ -408,8 +414,10 @@ test("provider-backed response enables one slot, derives times and invalidates o
   availableButton.dispatch("click");
   assert.equal(ui.element("scheduling-time").value, "09:00");
   assert.equal(ui.element("scheduling-end-time").value, "09:30");
-  assert.equal(ui.element("save-schedule").disabled, false);
+  assert.equal(ui.element("save-schedule").disabled, true);
   assert.equal(ui.element("scheduling-booking-confirm").disabled, true);
+  await ui.context.createSchedule({ preventDefault() {} });
+  assert.equal(ui.requests.length, 0);
   ui.timers.at(-1)();
   assert.equal(ui.element("save-schedule").disabled, true);
   assert.equal(ui.context.round1Availability.evidence, null);
@@ -454,6 +462,7 @@ test("Online hides and clears Room, remains non-bookable, and Offline requires R
   const ta = ui.element("scheduling-ta").value;
   ui.element("scheduling-location").value = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
   ui.context.round1Availability.providerOperational = false;
+  ui.context.round1Availability.availabilityRequestEnabled = false;
   ui.context.round1InterviewTypeChanged();
   setInterviewType(ui, "online");
   ui.context.round1InterviewTypeChanged();
@@ -469,7 +478,7 @@ test("Online hides and clears Room, remains non-bookable, and Offline requires R
   assert.equal(ui.reads.filter(([action]) => action === "GetRound1Availability").length, before);
   assert.equal(ui.element("scheduling-availability-status").textContent, unavailableMessage);
   setInterviewType(ui, "offline");
-  ui.context.round1Availability.providerOperational = true;
+  ui.context.round1Availability.availabilityRequestEnabled = true;
   ui.context.round1InterviewTypeChanged();
   assert.equal(ui.element("scheduling-location-field").hidden, false);
   assert.equal(ui.element("scheduling-location").required, true);
@@ -495,7 +504,7 @@ test("incomplete availability inputs wait and never schedule a provider request"
   for (const missing of ["scheduling-location", "scheduling-ta"]) {
     const ui = harness();
     readySelection(ui);
-    ui.context.round1Availability.providerOperational = true;
+    ui.context.round1Availability.availabilityRequestEnabled = true;
     ui.element(missing).value = "";
     ui.context.round1SelectionChanged();
     assert.equal(ui.context.round1Availability.state, "WaitingForInputs", missing);
@@ -509,6 +518,7 @@ test("disabled provider reports ProviderUnavailable even before inputs are compl
   const ui = harness();
   readySelection(ui);
   ui.context.round1Availability.providerOperational = false;
+  ui.context.round1Availability.availabilityRequestEnabled = false;
   ui.element("scheduling-ta").value = "";
   ui.context.round1SelectionChanged();
   assert.equal(ui.context.round1Availability.state, "ProviderUnavailable");
@@ -522,6 +532,8 @@ test("complete Online inputs remain ProviderUnavailable while trusted handoff is
   const ui = harness();
   readySelection(ui);
   ui.context.round1Availability.providerOperational = false;
+  ui.context.round1Availability.availabilityRequestEnabled = false;
+  ui.context.round1Availability.availabilityRequestEnabled = false;
   setInterviewType(ui, "online");
   ui.context.round1InterviewTypeChanged();
   const inputs = ui.context.round1AvailabilityInputState();
@@ -596,6 +608,7 @@ test("ProviderUnavailable never invokes the provider for complete Offline inputs
   const ui = harness();
   readySelection(ui);
   ui.context.round1Availability.providerOperational = false;
+  ui.context.round1Availability.availabilityRequestEnabled = false;
   assert.equal(ui.context.round1AvailabilityInputState().complete, true);
   ui.context.round1SelectionChanged();
   assert.equal(ui.context.round1Availability.state, "ProviderUnavailable");
@@ -743,7 +756,8 @@ test("Room/Date/TA changes do not discard an in-flight capability response for t
   ui.context.reply = () => new Promise((resolve) => { release = resolve; });
   const pending = ui.context.loadRound1SchedulingCapabilities();
   ui.context.round1SelectionChanged();
-  release({ schemaVersion: 1, providerOperational: true, manualSchedulingOperational: true });
+  release({ schemaVersion: 1, providerOperational: false,
+    availabilityRequestEnabled: false, manualSchedulingOperational: true });
   await pending;
   readySelection(ui);
   ui.context.updateRound1AvailabilityControls();
@@ -760,7 +774,8 @@ test("strict envelope rejects stale, mismatched, overlapping and partial slots",
     { ...envelope(selection, correlationId), correlationId: ui.taId },
     { ...envelope(selection, correlationId), interviewType: "Online" },
     { ...envelope(selection, correlationId), requestedCalendars: [{ role: "TA", referenceId: ui.taId }] },
-    { ...envelope(selection, correlationId), coverageStatus: "Complete" },
+    { ...envelope(selection, correlationId), coverageStatus: "Partial" },
+    { ...envelope(selection, correlationId), providerStatus: "SuggestionsOnly" },
     { ...envelope(selection, correlationId), intervals: [] },
     { ...envelope(selection, correlationId), slots: [{ ...envelope(selection, correlationId).slots[0],
       endUtc: new Date(Date.parse(selection.startUtc) + 900000).toISOString() }] }
@@ -884,6 +899,7 @@ test("manual fallback requires verified capability, explicit method and future S
   const ui = harness();
   readySelection(ui);
   ui.context.round1Availability.providerOperational = false;
+  ui.context.round1Availability.availabilityRequestEnabled = false;
   ui.element("scheduling-method").value = "manual";
   ui.context.round1SchedulingMethodChanged();
   ui.element("scheduling-time").value = "09:00";

@@ -5,14 +5,15 @@
   "ancestorManifest": "CANDIDATE_CONSOLE_PHASE_2_2C_POLISH_RELEASE_MANIFEST.json",
   "deployment": {
     "eligible": false,
-    "blocker": "TRUSTED_PROVIDER_HANDOFF_DISABLED_AND_COMPLETE_FREE_BUSY_TRANSPORT_UNVERIFIED",
+    "blocker": "LIVE_FLOW_DRAFT_AND_OFFICIAL_BSO_SYNTHETIC_SCOPE_UNAVAILABLE",
     "requiredGates": [
-      "Authorized test-calendar permission and one successful read-only provider result",
-      "Verified result-writer and caller authorization boundary",
-      "Complete or explicitly partial provider contract accepted with per-slot Free/Busy/Unknown states",
-      "TrustedResultHandoffVerified runtime acceptance",
+      "Deploy and read back the minimum Candidate Core and Availability Query component changes",
+      "Provide an already-authorized official BSO-scoped synthetic Candidate context; none was found, and Candidate/Schedule creation or reassignment is not permitted",
+      "Verify the Flow definition, activation, authorized connection binding and effective runtime identity",
+      "Complete a controlled weekday Online and Offline request through the official BSO session",
+      "Verify raw Graph response, exact calendars, complete coverage, freshness, correlation and guarded result-writer handoff",
       "Focused Core and Console tests",
-      "Fresh target identity, backup, ETags, coordination and exact-scope reconciliation"
+      "Fresh target identity, backup, ETags, coordination and exact-scope reconciliation before any deployment"
     ]
   },
   "resources": [
@@ -20,10 +21,10 @@
       "name": "os_/bso/candidate-console.html",
       "webResourceId": "d83e5079-ced1-f111-a05a-7c1e52376817",
       "previousSha256": "18916a06106b62b55669a90bb531ba3bec90e543f77ee02f160e2fd1554fabcc",
-      "sha256": "a0e1346a4497b4a944609fac7ff76a27ba0cf1209d4af4a296278f0ff738cf04",
+      "sha256": "a3f9ca6692ffe6d76602b42b9211cceb09b91bb585ba264e04b57c833fb40e14",
       "cacheReferences": {
         "stylesheet": "candidate-console.css?v=5a70ee6e3a21",
-        "javascript": "candidate-console.js?v=d5cc86cef108"
+        "javascript": "candidate-console.js?v=22c45807a15b"
       }
     },
     {
@@ -36,7 +37,7 @@
       "name": "os_/bso/candidate-console.js",
       "webResourceId": "564803aa-ced1-f111-a05c-70a8a581cbfa",
       "previousSha256": "e48fcb905870c5fd84b56d49b2c21a092a56d81c85569599d97a1e44a408b6c9",
-      "sha256": "d5cc86cef108c8f2c7d89f9565e2c25058eb58bb5e229eec450944f4ce461bee"
+      "sha256": "22c45807a15bc07abf68304a971233123c16211d5d48fbbd9d1cd0deb3dd10ee"
     }
   ]
 }

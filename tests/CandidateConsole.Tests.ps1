@@ -220,12 +220,15 @@ Assert-Test ($script.Contains('waitingForInputs: "WaitingForInputs"') -and
     $script.Contains('providerUnavailable: "ProviderUnavailable"') -and
     $script.Contains('ROUND1_AVAILABILITY_DEBOUNCE_MS = 300') -and
     $script.Contains('function scheduleRound1Availability()') -and
-    $script.Contains('if (!round1Availability.providerOperational)') -and
+    $script.Contains('function canRequestRound1Availability()') -and
+    $script.Contains('return round1Availability.availabilityRequestEnabled || round1Availability.providerOperational;') -and
+    $script.Contains('if (!canRequestRound1Availability())') -and
     $script.Contains('if (!current.complete || current.interviewType !== inputState.interviewType) return;') -and
     $script.Contains('if (generation !== round1Availability.generation) return;') -and
-    $script.Contains('!round1Availability.providerOperational || round1Availability.checking || !evidence') -and
+    $script.Contains('canRequestRound1Availability() && evidence') -and
+    $script.Contains('return round1Availability.providerOperational ? selectedDisplayedRound1Slot() : null;') -and
     $script.Contains('function round1AvailabilityInputState()')) `
-    'Debounce only complete authorized inputs, require operational backend, reject stale evidence, and keep the provider gate fail-closed'
+    'Separate scoped read requests from schedule writes while requiring complete inputs and fresh evidence'
 Assert-Test ($html.Contains('id="schedule-history-rows"') -and
     $html.Contains('<th>Date/Time</th>') -and
     $script.Contains('function renderSchedulingDetails') -and
@@ -1116,7 +1119,7 @@ Assert-Test ($phase22DManifest.status -ceq 'LOCAL_ONLY_NOT_DEPLOYED' -and
     $phase22DManifest.deployment.eligible -eq $false -and
     $phase22DManifest.ancestorManifest -ceq 'CANDIDATE_CONSOLE_PHASE_2_2C_POLISH_RELEASE_MANIFEST.json' -and
     $phase22DManifest.deployment.blocker -ceq
-        'TRUSTED_PROVIDER_HANDOFF_DISABLED_AND_COMPLETE_FREE_BUSY_TRANSPORT_UNVERIFIED' -and
+        'LIVE_FLOW_DRAFT_AND_OFFICIAL_BSO_SYNTHETIC_SCOPE_UNAVAILABLE' -and
     @($phase22DManifest.resources).Count -eq 3 -and
     @($phase22DManifest.resources | Where-Object {
         $_.previousSha256 -cne $polishMap[[string]$_.name].sha256 -or

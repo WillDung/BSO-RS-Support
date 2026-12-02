@@ -253,6 +253,8 @@ namespace os_sr_cact
             var ta = ValidateResource(evidence.Ta, selection.Ta, selection.Correlation, start, end, nowUtc);
             var slots = new List<Round1Slot>();
             var intervals = new List<Round1AvailabilityInterval>();
+            var verified = evidence.CoverageStatus == Round1CoverageStatus.Complete &&
+                evidence.ProviderStatus == Round1ProviderStatus.VerifiedFreeBusy;
             if (selection.Date.DayOfWeek != DayOfWeek.Saturday && selection.Date.DayOfWeek != DayOfWeek.Sunday)
             {
                 var step = TimeSpan.FromMinutes(30).Ticks;
@@ -261,8 +263,10 @@ namespace os_sr_cact
                 {
                     var slotStart = Utc(selection.Date.AddTicks(ticks));
                     var slotEnd = Utc(selection.Date.AddTicks(ticks + step));
-                    var state = slotStart <= nowUtc ? Round1BusyState.Unknown
+                    var providerState = slotStart <= nowUtc ? Round1BusyState.Unknown
                         : CombinedState(room, ta, slotStart, slotEnd);
+                    var state = !verified && providerState == Round1BusyState.Free
+                        ? Round1BusyState.Unknown : providerState;
                     intervals.Add(new Round1AvailabilityInterval(slotStart, slotEnd, state));
                     if (state == Round1BusyState.Free)
                         slots.Add(new Round1Slot(slotStart, slotEnd, selection.Correlation));

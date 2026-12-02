@@ -108,7 +108,8 @@ namespace os_sr_cact
             "\\{\"startUtc\":\"(?<start>[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z)\",\"endUtc\":\"(?<end>[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z)\"\\}",
             RegexOptions.CultureInvariant);
         private static readonly ColumnSet QueryColumns = new ColumnSet(
-            "ownerid", "createdby", "createdonbehalfby", "createdon", "modifiedby", "versionnumber",
+            "ownerid", "createdby", "createdonbehalfby", "createdon", "modifiedby",
+            "modifiedon", "modifiedonbehalfby", "versionnumber",
             "os_sr_avq_corr", "os_sr_avq_ta", "os_sr_avq_loc", "os_sr_avq_mod",
             "os_sr_avq_strt", "os_sr_avq_end", "os_sr_avq_dur", "os_sr_avq_stat",
             "os_sr_avq_err", "os_sr_avq_rsn", "os_sr_avq_slts", "os_sr_avq_qat", "os_sr_avq_exp",
@@ -123,14 +124,13 @@ namespace os_sr_cact
             this.actor = actor;
         }
 
-        public bool IsOperational => TrustedResultHandoffVerified();
+        // Read-only AVQ evidence does not authorize schedule mutations.
+        public bool IsOperational => false;
 
         public AsyncAvailabilityResponse StartOrRead(Round1Selection selection, DateTime nowUtc)
         {
             if (selection == null || selection.Actor != actor || nowUtc.Kind != DateTimeKind.Utc)
                 throw new OperationError("AVAILABILITY_REQUEST_INVALID");
-            if (!IsOperational)
-                return AsyncAvailabilityResponse.Failed(selection, "AVAILABILITY_PROVIDER_UNAVAILABLE");
             var row = Find(selection.Correlation);
             if (row == null)
             {
@@ -165,11 +165,11 @@ namespace os_sr_cact
                 expiresAt - queriedAt > Round1Availability.MaximumEvidenceAge)
                 return AsyncAvailabilityResponse.Expired(selection);
 
+            if (!TrustedResultHandoffVerified(row, actor, nowUtc))
+                return AsyncAvailabilityResponse.Failed(selection, "AVAILABILITY_RESULT_UNTRUSTED");
             var slots = ParseSlots(row.GetAttributeValue<string>("os_sr_avq_slts"), selection);
             if ((status == Available) != (slots.Count > 0))
                 throw new OperationError("AVAILABILITY_RESULT_INVALID");
-            if (!TrustedResultHandoffVerified())
-                return AsyncAvailabilityResponse.Failed(selection, "AVAILABILITY_RESULT_UNTRUSTED");
 
             var evidence = CreateEvidence(selection, row.Id, queriedAt, expiresAt, slots);
             return AsyncAvailabilityResponse.Ready(selection,
@@ -194,6 +194,8 @@ namespace os_sr_cact
                 throw new OperationError("AVAILABILITY_EVIDENCE_STALE");
             if (row.GetAttributeValue<OptionSetValue>("os_sr_avq_stat")?.Value != Available)
                 throw new OperationError("AVAILABILITY_SLOT_UNAVAILABLE");
+            if (!TrustedResultHandoffVerified(row, actor, nowUtc))
+                throw new OperationError("AVAILABILITY_RESULT_UNTRUSTED");
             return CreateEvidence(selection, row.Id, queriedAt, expiresAt,
                 ParseSlots(row.GetAttributeValue<string>("os_sr_avq_slts"), selection));
         }
@@ -267,7 +269,7 @@ namespace os_sr_cact
                     workStart, workEnd, true, intervals);
             return new Round1ProviderEvidence(selection, evidenceId,
                 selection.Mode == Round1InterviewMode.Offline ? Resource(selection.Room) : null,
-                Resource(selection.Ta), Round1CoverageStatus.Partial, Round1ProviderStatus.SuggestionsOnly);
+                Resource(selection.Ta), Round1CoverageStatus.Complete, Round1ProviderStatus.VerifiedFreeBusy);
         }
 
         private static IReadOnlyList<AvailableSlot> ParseSlots(string? json, Round1Selection selection)
@@ -326,7 +328,28 @@ namespace os_sr_cact
             value.All(character => character >= 'A' && character <= 'Z' ||
                 character >= '0' && character <= '9' || character == '_');
 
-        private static bool TrustedResultHandoffVerified() => false;
+        internal static bool TrustedResultHandoffVerified(Entity row, Guid requester, DateTime nowUtc)
+        {
+            if (row.LogicalName != QueryTable || requester == Guid.Empty || nowUtc.Kind != DateTimeKind.Utc)
+                return false;
+            var status = row.GetAttributeValue<OptionSetValue>("os_sr_avq_stat")?.Value;
+            var owner = row.GetAttributeValue<EntityReference>("ownerid");
+            var creator = row.GetAttributeValue<EntityReference>("createdby");
+            var writer = row.GetAttributeValue<EntityReference>("modifiedby");
+            var createdAt = row.GetAttributeValue<DateTime>("createdon");
+            var modifiedAt = row.GetAttributeValue<DateTime>("modifiedon");
+            var queriedAt = row.GetAttributeValue<DateTime>("os_sr_avq_qat");
+            return (status == Available || status == NoSlots) &&
+                owner != null && owner.LogicalName == "systemuser" && owner.Id == requester &&
+                creator != null && creator.LogicalName == "systemuser" && creator.Id == requester &&
+                writer != null && writer.LogicalName == "systemuser" && writer.Id != requester &&
+                row.GetAttributeValue<EntityReference>("createdonbehalfby") == null &&
+                row.GetAttributeValue<EntityReference>("modifiedonbehalfby") == null &&
+                createdAt.Kind == DateTimeKind.Utc && queriedAt.Kind == DateTimeKind.Utc &&
+                modifiedAt.Kind == DateTimeKind.Utc && createdAt <= queriedAt &&
+                queriedAt <= modifiedAt && modifiedAt <= nowUtc &&
+                row.GetAttributeValue<long?>("versionnumber").GetValueOrDefault() > 0;
+        }
 
         private static DateTime ToUtc(DateTime local) =>
             TimeZoneInfo.ConvertTimeToUtc(local, TimeZoneInfo.FindSystemTimeZoneById(Round1Availability.TimeZoneId));

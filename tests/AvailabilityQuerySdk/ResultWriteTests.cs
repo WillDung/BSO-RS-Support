@@ -9,12 +9,12 @@ internal static partial class Program
 {
     private static ParameterCollection ResultInputs()
     {
-        var target = ResultTarget(QueryState.NoSlots);
+        var target = ResultTarget(QueryState.Failed);
         return new ParameterCollection
         {
             ["QueryId"] = target.Id, ["ExpectedRowVersion"] = "W/\"1\"",
-            ["CorrelationId"] = target.Id, ["TerminalStatus"] = (int)QueryState.NoSlots,
-            ["SlotsJson"] = "[]", ["ReasonCode"] = "NO_COMMON_SLOT", ["ErrorCode"] = "",
+            ["CorrelationId"] = target.Id, ["TerminalStatus"] = (int)QueryState.Failed,
+            ["SlotsJson"] = "[]", ["ReasonCode"] = "", ["ErrorCode"] = "REFERENCE_CHANGED",
             ["QueriedAt"] = Now.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'"),
             ["ExpiresAt"] = Now.AddMinutes(10).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'")
         };
@@ -24,11 +24,22 @@ internal static partial class Program
     {
         GuardHost Host(Guid? caller = null) =>
             new GuardHost("Update", caller ?? IntegrationUser, caller ?? IntegrationUser,
-                ResultTarget(QueryState.NoSlots));
+                ResultTarget(QueryState.Failed));
         void Reject(GuardHost host, ParameterCollection input, string category)
         {
             SecurityRejects(() => host.ExecuteResult(input), category, "Result operation must reject.");
             Equal(0, host.ConditionalWrites, "Rejected operation cannot persist.");
+        }
+        foreach (var status in new[] { QueryState.Available, QueryState.NoSlots })
+        {
+            var missingProviderProof = ResultInputs();
+            missingProviderProof["TerminalStatus"] = (int)status;
+            missingProviderProof["SlotsJson"] = status == QueryState.Available
+                ? SlotResultJson.Serialize(new[] { new AvailableSlot(Start, Start.AddMinutes(30)) }, 200, 32768)
+                : "[]";
+            missingProviderProof["ReasonCode"] = status == QueryState.NoSlots ? "NO_COMMON_SLOT" : "";
+            missingProviderProof["ErrorCode"] = "";
+            Reject(Host(), missingProviderProof, "PROVIDER_RESPONSE_REQUIRED");
         }
         var host = Host();
         host.ExecuteResult(ResultInputs());

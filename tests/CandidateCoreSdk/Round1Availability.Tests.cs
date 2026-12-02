@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using Microsoft.Xrm.Sdk;
 using os_sr_cact;
 
@@ -32,7 +33,9 @@ internal static partial class Program
             return new Round1ResourceEvidence(id, selection.Correlation, now.AddSeconds(-1), now.AddSeconds(90),
                 start, end, true, intervals);
         }
-        return new Round1ProviderEvidence(selection, Guid.NewGuid(), Resource(selection.Room, true), Resource(selection.Ta, false));
+        return new Round1ProviderEvidence(selection, Guid.NewGuid(), Resource(selection.Room, true),
+            Resource(selection.Ta, false), Round1CoverageStatus.Complete,
+            Round1ProviderStatus.VerifiedFreeBusy);
     }
 
     private static void RejectAvailability(Action action, string code)
@@ -62,7 +65,8 @@ internal static partial class Program
         var online = new Round1Selection(Actor, Candidate, Guid.Empty, selection.Ta, date,
             selection.Opens, selection.Closes, selection.Correlation, Round1InterviewMode.Online);
         Round1ProviderEvidence OnlineEvidence(Round1ResourceEvidence? ta, Round1ResourceEvidence? room = null) =>
-            new Round1ProviderEvidence(online, Guid.NewGuid(), room, ta);
+            new Round1ProviderEvidence(online, Guid.NewGuid(), room, ta,
+                Round1CoverageStatus.Complete, Round1ProviderStatus.VerifiedFreeBusy);
         var onlineResult = Round1Availability.Calculate(online, OnlineEvidence(free.Ta), now);
         Check(onlineResult.Slots.Count == 16 && onlineResult.Slots[0].StartUtc.Hour == 2 &&
             onlineResult.Slots.Last().EndUtc.Hour == 10 &&
@@ -77,10 +81,33 @@ internal static partial class Program
                 Round1CoverageStatus.Partial, Round1ProviderStatus.SuggestionsOnly), now);
         Check(partialResult.CoverageStatus == Round1CoverageStatus.Partial &&
             partialResult.ProviderStatus == Round1ProviderStatus.SuggestionsOnly &&
-            partialResult.Intervals.All(interval => interval.State == Round1BusyState.Free) &&
+            partialResult.Slots.Count == 0 &&
+            partialResult.Intervals.All(interval => interval.State == Round1BusyState.Unknown) &&
             partialResult.ToJson().Contains("\"coverageStatus\":\"Partial\"") &&
             partialResult.ToJson().Contains("\"providerStatus\":\"SuggestionsOnly\""),
-            "Suggestion evidence is explicitly partial and reports its per-slot status");
+            "Partial suggestions never become free or selectable availability");
+        var handoffType = typeof(Round1Availability).Assembly.GetType(
+            "os_sr_cact.AsyncRound1AvailabilityProvider", throwOnError: true)!;
+        var handoffVerifier = handoffType.GetMethod("TrustedResultHandoffVerified",
+            BindingFlags.Static | BindingFlags.NonPublic)!;
+        bool Trusted(Entity row) => (bool)handoffVerifier.Invoke(null, new object[] { row, Actor, now })!;
+        var trustedResult = new Entity("os_sr_avq", Guid.NewGuid())
+        {
+            ["ownerid"] = new EntityReference("systemuser", Actor),
+            ["createdby"] = new EntityReference("systemuser", Actor),
+            ["modifiedby"] = new EntityReference("systemuser", Guid.NewGuid()),
+            ["createdon"] = now.AddMinutes(-2),
+            ["os_sr_avq_qat"] = now.AddMinutes(-1),
+            ["modifiedon"] = now,
+            ["versionnumber"] = 2L,
+            ["os_sr_avq_stat"] = new OptionSetValue(100000001)
+        };
+        Check(Trusted(trustedResult), "Direct authorized writer after requester creation proves terminal handoff.");
+        trustedResult["modifiedby"] = new EntityReference("systemuser", Actor);
+        Check(!Trusted(trustedResult), "Requester cannot be the result writer.");
+        trustedResult["modifiedby"] = new EntityReference("systemuser", Guid.NewGuid());
+        trustedResult["modifiedonbehalfby"] = new EntityReference("systemuser", Guid.NewGuid());
+        Check(!Trusted(trustedResult), "Impersonated result writes fail handoff validation.");
         var ta = free.Ta!;
         foreach (var unavailable in new[] { Round1BusyState.Busy, Round1BusyState.Unknown })
         {
@@ -129,13 +156,15 @@ internal static partial class Program
                 "Any unavailable first quarter excludes the entire first slot: " + unavailable);
             var taBlocked = new Round1ProviderEvidence(selection, Guid.NewGuid(), free.Room,
                 new Round1ResourceEvidence(selection.Ta, selection.Correlation, now, now.AddMinutes(1),
-                    free.Ta!.Start, free.Ta.End, true, blocked.Room!.Intervals));
+                    free.Ta!.Start, free.Ta.End, true, blocked.Room!.Intervals),
+                Round1CoverageStatus.Complete, Round1ProviderStatus.VerifiedFreeBusy);
             Check(Round1Availability.Calculate(selection, taBlocked, now).Slots.Count == 15,
                 "The full-slot intersection independently checks TA " + unavailable);
         }
         var room = free.Room!;
         Round1ProviderEvidence WithRoom(Round1ResourceEvidence? replacement) =>
-            new Round1ProviderEvidence(selection, Guid.NewGuid(), replacement, free.Ta);
+            new Round1ProviderEvidence(selection, Guid.NewGuid(), replacement, free.Ta,
+                Round1CoverageStatus.Complete, Round1ProviderStatus.VerifiedFreeBusy);
         Round1ResourceEvidence CopyRoom(IEnumerable<Round1ProviderInterval> intervals,
             DateTime? observed = null, DateTime? expires = null, bool complete = true, Guid? correlation = null, Guid? id = null) =>
             new Round1ResourceEvidence(id ?? selection.Room, correlation ?? selection.Correlation,
@@ -200,37 +229,28 @@ internal static partial class Program
         new ApplyCandidateAction().Execute(capability);
         Check((string)capability.Output["ResultCode"] == "AvailabilityRead" &&
             (string)capability.Output["ScopedData"] ==
-                "{\"schemaVersion\":1,\"providerOperational\":false,\"manualSchedulingOperational\":true}" &&
+                "{\"schemaVersion\":1,\"providerOperational\":false,\"manualSchedulingOperational\":true,\"availabilityRequestEnabled\":false}" &&
             capability.Updates == 0 && capability.Receipt == null,
             "Production capability is server-controlled, explicitly false and read-only");
         var query = SchedulingHost(Round1Availability.QueryAction);
-        new ApplyCandidateAction().Execute(query);
-        var blockedQuery = (string)query.Output["ScopedData"];
-        Check((string)query.Output["ResultCode"] == "AvailabilityRead" &&
-            blockedQuery.Contains("\"state\":\"Failed\"") &&
-            blockedQuery.Contains("\"errorCode\":\"AVAILABILITY_PROVIDER_UNAVAILABLE\"") &&
-            blockedQuery.Contains("\"queryId\":\"" + ((Guid)query.Input["CorrelationId"]).ToString("D") + "\"") &&
-            query.ServiceOperations.All(operation => !operation.Contains("os_sr_avq")) &&
+        Reject(() => new ApplyCandidateAction().Execute(query), "AVAILABILITY_ACCEPTANCE_DEV_ONLY");
+        Check(query.ServiceOperations.Count == 0 &&
             query.Updates == 0 && query.Receipt == null,
-            "Unverified availability returns Failed without reading or creating AVQ requests or Candidate writes");
+            "Unscoped availability queries are rejected before any AVQ or Candidate access");
         var onlineQuery = SchedulingHost(Round1Availability.QueryAction);
         onlineQuery.Input["LocationId"] = Guid.Empty;
+        onlineQuery.Input.Remove("Notes");
         var onlineRequest = new ActionRequest(Actor,
             onlineQuery.Input.ToDictionary(pair => pair.Key, pair => (object?)pair.Value), DateTime.UtcNow);
         Check(Round1Availability.FromRequest(onlineRequest).Mode == Round1InterviewMode.Online,
             "An empty LocationId is interpreted as TA-only Online availability context");
-        new ApplyCandidateAction().Execute(onlineQuery);
-        Check((string)onlineQuery.Output["ResultCode"] == "AvailabilityRead" &&
-            ((string)onlineQuery.Output["ScopedData"]).Contains("\"interviewType\":\"Online\"") &&
-            ((string)onlineQuery.Output["ScopedData"]).Contains("\"timeZone\":\"SE Asia Standard Time\"") &&
-            ((string)onlineQuery.Output["ScopedData"]).Contains("\"role\":\"TA\"") &&
-            !((string)onlineQuery.Output["ScopedData"]).Contains("\"role\":\"Room\"") &&
-            onlineQuery.ServiceOperations.All(operation => !operation.Contains("os_sr_avq")) &&
+        Reject(() => new ApplyCandidateAction().Execute(onlineQuery), "AVAILABILITY_ACCEPTANCE_DEV_ONLY");
+        Check(onlineQuery.ServiceOperations.Count == 0 &&
             onlineQuery.Updates == 0 && onlineQuery.Receipt == null,
-            "Online availability remains read-only and fail-closed while trusted handoff is disabled");
+            "Online availability also requires the authorized synthetic acceptance scope");
         var emptyRoomWrite = SchedulingHost("MarkRound1Scheduled");
         emptyRoomWrite.Input["LocationId"] = Guid.Empty;
-        Reject(() => new ActionRequest(Actor,
+        RejectAvailability(() => new ActionRequest(Actor,
             emptyRoomWrite.Input.ToDictionary(pair => pair.Key, pair => (object?)pair.Value), DateTime.UtcNow),
             "INVALID_SCHEDULE_REFERENCE");
         foreach (var promote in new[] { false, true })
@@ -247,7 +267,7 @@ internal static partial class Program
         Reject(() => new ApplyCandidateAction().Execute(denied), "NORMAL_SCHEDULE_WRITE_ACCESS_REQUIRED");
         var fabricated = SchedulingHost(Round1Availability.QueryAction);
         fabricated.Input["FreeBusy"] = "Free";
-        Reject(() => new ApplyCandidateAction().Execute(fabricated), "UNEXPECTED_INPUT:SDK_ADAPTER:OTHER");
+        Reject(() => new ApplyCandidateAction().Execute(fabricated), "AVAILABILITY_ACCEPTANCE_DEV_ONLY");
         var replay = SchedulingHost("MarkRound1Scheduled");
         var replayRequest = new ActionRequest(Actor,
             replay.Input.ToDictionary(pair => pair.Key, pair => (object?)pair.Value), DateTime.UtcNow);

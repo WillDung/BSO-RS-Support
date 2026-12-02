@@ -230,6 +230,27 @@ internal static partial class Program
         var createCorrelation = (Guid)host.Input["CorrelationId"];
         Check(host.Writes == 2 && host.Rows.Count == 2 && host.Rows.ContainsKey(Scope),
             "Scoped Create executes existing Candidate and durable Receipt engine");
+        var availabilityHost = new IsolationHost { IncludeCreateReferences = true };
+        availabilityHost.Create();
+        availabilityHost.Rows[Scope]["os_sr_cand_stat"] = new OptionSetValue(ActionRequest.Waiting);
+        var candidateBeforeAvailability = Clone(availabilityHost.Rows[Scope]);
+        var writesBeforeAvailability = availabilityHost.Writes;
+        availabilityHost.Invoke(Round1Availability.CapabilitiesAction, ActionRequest.Waiting);
+        Check((string)availabilityHost.Output["ScopedData"] ==
+            "{\"schemaVersion\":1,\"providerOperational\":false,\"manualSchedulingOperational\":true,\"availabilityRequestEnabled\":true}" &&
+            availabilityHost.Writes == writesBeforeAvailability &&
+            availabilityHost.Rows.Values.All(row => row.LogicalName != "os_sr_intv"),
+            "Synthetic scope permits read-request capability without enabling scheduling writes");
+        availabilityHost.Invoke(Round1Availability.QueryAction, ActionRequest.Waiting);
+        var availability = (string)availabilityHost.Output["ScopedData"];
+        Check(availability.Contains("\"state\":\"Pending\"") &&
+            availability.Contains("\"queryId\":\"" + ((Guid)availabilityHost.Input["CorrelationId"]).ToString("D") + "\"") &&
+            availabilityHost.Writes == writesBeforeAvailability + 1 &&
+            availabilityHost.Rows.Values.Count(row => row.LogicalName == "os_sr_avq") == 1 &&
+            availabilityHost.Rows[Scope].GetAttributeValue<OptionSetValue>("os_sr_cand_stat")?.Value ==
+                candidateBeforeAvailability.GetAttributeValue<OptionSetValue>("os_sr_cand_stat")?.Value &&
+            availabilityHost.Rows.Values.All(row => row.LogicalName != "os_sr_intv"),
+            "Authorized scoped request creates only AVQ work and preserves Candidate/Schedule state");
         host.InvokeAgain();
         Check((string)host.Output["ResultCode"] == "DuplicateReplay" && host.Writes == 2,
             "Duplicate scoped Create writes no second row");
@@ -1062,6 +1083,19 @@ internal static partial class Program
                     Input["InterviewerId"] = Reference; Input["LocationId"] = Reference;
                     Input["StartAt"] = DateTime.UtcNow.AddDays(1);
                     Input["EndAt"] = DateTime.UtcNow.AddDays(1).AddHours(1);
+                }
+                if (action == Round1Availability.QueryAction)
+                {
+                    var date = DateTime.UtcNow.Date.AddDays(2);
+                    while (date.DayOfWeek == DayOfWeek.Saturday || date.DayOfWeek == DayOfWeek.Sunday)
+                        date = date.AddDays(1);
+                    var zone = TimeZoneInfo.FindSystemTimeZoneById(Round1Availability.TimeZoneId);
+                    var start = TimeZoneInfo.ConvertTimeToUtc(
+                        DateTime.SpecifyKind(date.AddHours(9), DateTimeKind.Unspecified), zone);
+                    Input["InterviewerId"] = Reference;
+                    Input["LocationId"] = Reference;
+                    Input["StartAt"] = start;
+                    Input["EndAt"] = start.AddHours(8);
                 }
             }
             InvokeAgain();

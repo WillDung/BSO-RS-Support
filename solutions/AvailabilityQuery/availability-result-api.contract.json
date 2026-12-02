@@ -27,7 +27,8 @@
     { "name": "QueriedAt", "type": "String", "required": true },
     { "name": "ExpiresAt", "type": "String", "required": true },
     { "name": "ProviderResponse", "type": "String", "required": false,
-      "maximumLength": 1048576, "purpose": "Unpersisted Microsoft Graph getSchedule response; validated against the current request and authorized references before terminal write." }
+      "maximumLength": 1048576, "requiredForTerminalStatuses": ["Available", "NoSlots"],
+      "purpose": "Unpersisted Microsoft Graph getSchedule response; validated against the current request and authorized references before terminal write. Available and NoSlots are rejected unless this response is present." }
   ],
   "outputs": [{ "name": "ResultCode", "type": "String", "success": "Applied" }],
   "concurrency": "Accept only canonical positive decimal RowVersion or W/\"decimal\" ETag. Execute UpdateRequest(IfRowVersionMatches) through the caller service inside the synchronous transaction. Validation reads never authorize an unconditional update.",

@@ -8,6 +8,14 @@ Actions workflow, NuGet dependency locks, and focused runner tests.
 has Linux, not a compatible Windows runtime. Compilation is not a test PASS.
 No booking assertion count or Windows harness exit code has been obtained.
 
+**Confirmed execution blocker:** corrected workflow run
+[47113133596](https://github.com/WillDung/BSO-RS-Support/actions/runs/47113133596)
+at runner commit `f2f40726764c9522b003e4e824ed38753851c597` is `action_required`.
+GitHub explicitly reports “awaiting approval” from a maintainer in PR #44.
+The jobs/logs API returned zero jobs; no artifacts or Windows results exist.
+An authorized maintainer must approve the current PR workflow run, or use the
+local Windows invocation below. Do not bypass the approval gate.
+
 Before implementation the Actions API listed only the dynamic Copilot workflow.
 The first D push created run
 [47112864710](https://github.com/WillDung/BSO-RS-Support/actions/runs/47112864710),
@@ -17,9 +25,9 @@ the runner context only in step inputs, with a regression assertion.
 No Windows job or harness executed in that run. The earlier PR36 run
 [47105955648](https://github.com/WillDung/BSO-RS-Support/actions/runs/47105955648)
 ran on Linux and skipped Windows processing. Its successful job conclusion is
-not booking execution evidence. No Windows run was dispatched in this session;
-workflow availability, owner approval if required, and Windows capacity remain
-external dependencies.
+not booking execution evidence. The corrected PR synchronize event reached the
+approval gate, not a Windows runner; no manual dispatch was made.
+Maintainer approval and Windows capacity remain external dependencies.
 
 ## Bounded preflight and provenance
 
@@ -113,6 +121,8 @@ exists from this implementation session.
 | PR36 tracked source integrity after restore/build | `git diff --exit-code HEAD --`: exit 0 |
 | Workflow YAML and PowerShell parsing | PASS |
 | Dependency advisory check | No vulnerabilities reported for pinned Actions and locked packages |
+| CodeQL Actions analysis | 0 alerts |
+| Corrected GitHub Actions run | `action_required`, maintainer approval pending; zero jobs |
 | Windows `--booking` | **NOT EXECUTED**; count and exit code unavailable |
 | Windows full SDK harness | **NOT EXECUTED**; count and exit code unavailable |
 

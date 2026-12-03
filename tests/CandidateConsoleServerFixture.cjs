@@ -106,7 +106,7 @@ function project(row, select) {
 
 // The optional scope simulates independent server authorization, never browser-provided approval.
 function createServer(fixtures, { authorized = () => true, fail, pageSize = 0,
-  organizationUrl = "https://synthetic-console.invalid" } = {}) {
+  candidateListPageSize = pageSize, organizationUrl = "https://synthetic-console.invalid" } = {}) {
   const requests = [];
   const responses = [];
   const pages = new Map();
@@ -117,7 +117,7 @@ function createServer(fixtures, { authorized = () => true, fail, pageSize = 0,
     async retrieveMultipleRecords(table, query) {
       requests.push({ operation: "retrieveMultipleRecords", table, query });
       if (fail) {
-        const error = fail(table, query);
+        const error = fail(table, query, "retrieveMultipleRecords");
         if (error) throw error;
       }
       let rows;
@@ -139,7 +139,7 @@ function createServer(fixtures, { authorized = () => true, fail, pageSize = 0,
       const entities = rows.slice(0, count).map((row) => project(row, select));
       const result = { entities };
       if (pageSize && rows.length > count) {
-        const nextLink = `https://fixture.invalid/continuation/${++nextPage}?token=%2F%2B%3D`;
+        const nextLink = `?__fixtureContinuation=${++nextPage}&token=%2F%2B%3D`;
         pages.set(nextLink, { table, rows: rows.slice(count), select });
         result.nextLink = nextLink;
       }
@@ -176,7 +176,7 @@ function createServer(fixtures, { authorized = () => true, fail, pageSize = 0,
     const query = pageKey ? requestUrl : url.search;
     requests.push({ operation: "retrieveMultipleRecords", table: "os_sr_cand", query, transport: "fetch" });
     if (fail) {
-      const error = fail("os_sr_cand", query);
+      const error = fail("os_sr_cand", query, "fetch");
       if (error) throw error;
     }
 
@@ -196,10 +196,10 @@ function createServer(fixtures, { authorized = () => true, fail, pageSize = 0,
       const top = Number(url.searchParams.get("$top"));
       if (top > 0) rows = rows.slice(0, top);
     }
-    const count = pageSize || rows.length;
+    const count = candidateListPageSize || rows.length;
     const entities = rows.slice(0, count).map((row) => project(row, select));
     let nextLink;
-    if (pageSize && rows.length > count) {
+    if (candidateListPageSize && rows.length > count) {
       const key = String(++nextCandidateListPage);
       const nextUrl = new URL(url);
       nextUrl.searchParams.set("$fixturePage", key);

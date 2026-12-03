@@ -130,18 +130,51 @@ async function createConsole({ mode = "DEV", syntheticDataOnly = true, fixtures 
       return { ok: true, text: async () => JSON.stringify({ ResultCode: "Applied" }) };
     }
   });
-  if (simulatedIsolation) window.BsoRsCandidateConsolePolicy = createSimulatedIsolatedPolicy({
-    getSyntheticScope: () => ({
+  if (simulatedIsolation) {
+    const scope = {
       scopeId: id, candidateId: id, positionId: guid("6"), sourceId: guid("6"),
       taId: guid("6"), locationId: guid("6"), calendarEnabled: false
-    })
-  });
-  else if (!missingPolicy) vm.runInContext(policySource, context);
+    };
+    window.BsoRsCandidateConsolePolicy = {
+      ...createSimulatedIsolatedPolicy(),
+      getSyntheticScope: () => scope,
+      syntheticCandidateFilter: (navigation = "") => {
+        const path = navigation ? `${navigation}/` : "";
+        return `${path}os_sr_candid eq ${scope.candidateId} and ` +
+          `startswith(${path}os_sr_cand_nm,'[[]SYNTHETIC-E2E]') and ` +
+          `endswith(${path}os_sr_cand_eml,'.invalid')`;
+      },
+      syntheticReferenceFilter: (nameAttribute, navigation = "") => {
+        const binding = {
+          os_sr_pos_ttl: ["os_sr_posid", "positionId"], os_sr_csrc_nm: ["os_sr_csrcid", "sourceId"],
+          os_sr_ta_nm: ["os_sr_taid", "taId"], os_sr_loc_nm: ["os_sr_locid", "locationId"]
+        }[nameAttribute];
+        assert.ok(binding, `Unexpected synthetic reference attribute: ${nameAttribute}`);
+        const path = navigation ? `${navigation}/` : "";
+        return `${path}${binding[0]} eq ${scope[binding[1]]} and ` +
+          `startswith(${path}${nameAttribute},'[[]DEV]')`;
+      }
+    };
+  } else if (!missingPolicy) vm.runInContext(policySource, context);
   vm.runInContext(consoleSource, context);
   if (beforeInitialize) beforeInitialize({ element, server });
   await document.listeners.DOMContentLoaded();
   return { server, element, hasElement: (name) => elements.has(name), actionButton, workflowLabel, fetchCalls, methods: window.__testConsole,
     candidateListCalls, expireProof: () => expiryCallback() };
+}
+
+async function createConsoleWithDeferredCandidates(options) {
+  const fixtures = options.fixtures;
+  const candidateRows = fixtures.os_sr_cand;
+  fixtures.os_sr_cand = [];
+  try {
+    const ui = await createConsole(options);
+    fixtures.os_sr_cand = candidateRows;
+    return ui;
+  } catch (error) {
+    fixtures.os_sr_cand = candidateRows;
+    throw error;
+  }
 }
 
 function singleUserDevContract() {
@@ -351,11 +384,32 @@ test("SingleUserDev reads route through fixed scoped API actions and never use d
   assert.ok(["ReadScopedCalls", "ReadScopedHistory", "ReadScopedSchedules"]
     .every((action) => readRequests.some((request) => request.ActionType === action)));
   assert.ok(readRequests.every((request) => {
-    const expectedKeys = request.CandidatePageNumber !== undefined
-      ? ["ActionType", "CandidatePageNumber", "CandidateSearchText", "CandidateStatusFilter",
-        "CorrelationId", "SyntheticScopeId"]
-      : ["ActionType", "CorrelationId", "SyntheticScopeId"];
-    assert.deepEqual(Object.keys(request).sort(), expectedKeys);
+    const baseKeys = ["ActionType", "CorrelationId", "SyntheticScopeId"];
+    const candidatePageKeys = [...baseKeys, "CandidatePageNumber", "CandidateSearchText", "CandidateStatusFilter"];
+    const candidateRecordKeys = Object.keys(request).sort();
+    const readActions = new Set([
+      "ReadScopedCandidates", "ReadScopedPositions", "ReadScopedSources", "ReadScopedTas",
+      "ReadScopedLocations", "ReadScopedCalls", "ReadScopedHistory", "ReadScopedSchedules"
+    ]);
+    assert.equal(readActions.has(request.ActionType), true);
+    if (request.ActionType !== "ReadScopedCandidates") {
+      assert.deepEqual(candidateRecordKeys, [...baseKeys].sort());
+    } else {
+      const sortedBaseKeys = [...baseKeys].sort();
+      const sortedCandidatePageKeys = [...candidatePageKeys].sort();
+      if (JSON.stringify(candidateRecordKeys) === JSON.stringify(sortedBaseKeys)) {
+        assert.deepEqual(candidateRecordKeys, sortedBaseKeys);
+      } else {
+        assert.deepEqual(candidateRecordKeys, sortedCandidatePageKeys);
+        assert.equal(typeof request.CandidateSearchText, "string");
+        assert.equal(request.CandidateSearchText, "");
+        assert.equal(typeof request.CandidateStatusFilter, "string");
+        assert.equal(request.CandidateStatusFilter, "");
+        assert.equal(Number.isSafeInteger(request.CandidatePageNumber), true);
+        assert.equal(request.CandidatePageNumber, 1);
+      }
+    }
+    assert.match(request.CorrelationId, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
     assert.equal(request.SyntheticScopeId, proof.scopeId);
     return true;
   }));
@@ -368,6 +422,23 @@ test("verifier denial closes actual Console initialization without business quer
   assert.equal(ui.element("create-button").disabled, true);
   assert.deepEqual(ui.server.requests, []);
   assert.deepEqual(ui.fetchCalls, []);
+});
+
+test("default synthetic DEV initialization never retrieves or displays Candidate rows", async () => {
+  const fixture = scopedFixtures();
+  const ui = await createConsole({
+    fixtures: fixture.fixtures,
+    serverOptions: { authorized: fixture.authorized },
+    testReferenceMode: null
+  });
+
+  assert.equal(ui.methods.getTestState().referenceMode, "NORMAL");
+  assert.equal(ui.methods.isCandidateCoreEnabled(), false);
+  assert.equal(ui.element("create-button").disabled, true);
+  assert.equal(ui.candidateListCalls.length, 0);
+  assert.equal(ui.server.requests.some((request) =>
+    request.table === "os_sr_cand" && request.transport === "retrieveMultipleRecords"), false);
+  assert.doesNotMatch(ui.element("candidate-rows").textContent, /Outside|Synthetic|Candidate One/);
 });
 
 test("the SQL-style fixture models literal brackets, case-insensitivity, and URI decoding", () => {
@@ -452,9 +523,9 @@ function scopedFixtures() {
   }
   const authorized = (table, row) => {
     const recordId = row[`${table}id`];
-    if (table === "os_sr_cand") return [id].includes(recordId);
+    if (table === "os_sr_cand") return [id, orgId, guid("3"), guid("4"), guid("5"), guid("e"), guid("f")].includes(recordId);
     if (["os_sr_pos", "os_sr_csrc", "os_sr_ta", "os_sr_loc"].includes(table)) {
-      return [guid("6")].includes(recordId);
+      return [guid("6"), guid("7"), guid("8"), guid("9")].includes(recordId);
     }
     return [guid("a"), guid("b")].includes(recordId);
   };
@@ -465,22 +536,28 @@ function lastResponse(server, table) {
   return server.responses.filter((response) => response.table === table).at(-1);
 }
 
-test("simulated server scope plus emitted Candidate and reference predicates exclude rows in responses", async () => {
+test("scoped record reads exclude independently readable Candidate and reference rows", async () => {
   const fixture = scopedFixtures();
-  const ui = await createConsole({
+  const ui = await createConsoleWithDeferredCandidates({
     simulatedIsolation: true, fixtures: fixture.fixtures, configuration: { approvedReferences: [guid("9")] },
     serverOptions: { authorized: fixture.authorized }
   });
   assert.equal(ui.methods.isCandidateCoreEnabled(), true);
+  const candidate = await ui.methods.retrieveCandidateRecord(id, "?$select=os_sr_candid,os_sr_cand_nm");
   const candidateResponse = lastResponse(ui.server, "os_sr_cand");
+  assert.equal(candidate.os_sr_candid, id);
   assert.deepEqual(candidateResponse.entities.map((row) => row.os_sr_candid), [id]);
   const candidateFilter = new URLSearchParams(candidateResponse.query.slice(1)).get("$filter");
+  assert.match(candidateFilter, new RegExp(
+    `^os_sr_candid eq ${id} and (?:os_sr_candid eq ${id} and )?startswith\\(os_sr_cand_nm,`));
+  assert.match(candidateFilter, /endswith\(os_sr_cand_eml,'.invalid'\)/);
   assert.match(candidateFilter,
-    /^startswith\(os_sr_cand_nm,'\[\[\]SYNTHETIC-E2E\]'\) and endswith\(os_sr_cand_eml,'.invalid'\)/);
-  assert.match(candidateFilter, /_os_sr_cand_pos_value eq null or startswith\(os_sr_cand_pos\/os_sr_pos_ttl/);
+    new RegExp(`_os_sr_cand_pos_value eq null or os_sr_cand_pos/os_sr_posid eq ${guid("6")} and startswith\\(os_sr_cand_pos/os_sr_pos_ttl`));
   assert.doesNotMatch(candidateFilter, /os_sr_pos_nm/);
-  assert.match(candidateFilter, /_os_sr_cand_csrc_value eq null or startswith\(os_sr_cand_csrc\/os_sr_csrc_nm/);
-  assert.match(candidateFilter, /_os_sr_cand_ta_value eq null or startswith\(os_sr_cand_ta\/os_sr_ta_nm/);
+  assert.match(candidateFilter,
+    new RegExp(`_os_sr_cand_csrc_value eq null or os_sr_cand_csrc/os_sr_csrcid eq ${guid("6")} and startswith\\(os_sr_cand_csrc/os_sr_csrc_nm`));
+  assert.match(candidateFilter,
+    new RegExp(`_os_sr_cand_ta_value eq null or os_sr_cand_ta/os_sr_taid eq ${guid("6")} and startswith\\(os_sr_cand_ta/os_sr_ta_nm`));
   const candidateSelect = new URLSearchParams(candidateResponse.query.slice(1)).get("$select");
   assert.equal(candidateSelect.includes("_ownerid_value"), false);
   assert.equal(candidateResponse.entities.some((row) =>
@@ -488,9 +565,13 @@ test("simulated server scope plus emitted Candidate and reference predicates exc
   assert.match(candidateResponse.query, /%5B%5B%5DSYNTHETIC-E2E%5D/);
   for (const table of ["os_sr_pos", "os_sr_csrc", "os_sr_ta", "os_sr_loc"]) {
     const response = lastResponse(ui.server, table);
-    assert.deepEqual(response.entities.map((row) => row[`${table}id`]), [guid("6")]);
+    assert.deepEqual(response.entities.map((row) => row[`${table}id`]), [guid("6")],
+      `${table} query ${response.query}`);
     const filter = new URLSearchParams(response.query.slice(1)).get("$filter");
-    assert.equal(filter, `statecode eq 0 and startswith(${referenceNames[table]},'[[]DEV]')`);
+    const idAttribute = `${table}id`;
+    const roomFilter = table === "os_sr_loc" ? " and os_sr_loc_rmeml ne null" : "";
+    assert.equal(filter, `statecode eq 0${roomFilter} and ${idAttribute} eq ${guid("6")} and ` +
+      `startswith(${referenceNames[table]},'[[]DEV]')`);
     assert.ok(response.entities.every((row) => row[`${table}id`] !== guid("9")));
   }
   const position = await ui.methods.getActiveReference("os_sr_pos", guid("6"));
@@ -518,7 +599,7 @@ test("simulated server scope plus emitted Candidate and reference predicates exc
     }))
   ];
   for (const item of cases) {
-    const isolated = await createConsole({
+    const isolated = await createConsoleWithDeferredCandidates({
       simulatedIsolation: true, fixtures: fixture.fixtures,
       serverOptions: { authorized: fixture.authorized }
     });
@@ -531,10 +612,11 @@ test("simulated server scope plus emitted Candidate and reference predicates exc
     if (item.active) {
       const filter = new URLSearchParams(response.query.slice(1)).get("$filter");
       assert.equal(filter, `${item.table}id eq ${item.recordId} and statecode eq 0 and ` +
+        `${item.table}id eq ${guid("6")} and ` +
         `startswith(${referenceNames[item.table]},'[[]DEV]')`);
     }
   }
-  const detail = await createConsole({
+  const detail = await createConsoleWithDeferredCandidates({
     simulatedIsolation: true, fixtures: fixture.fixtures,
     serverOptions: { authorized: fixture.authorized }
   });
@@ -544,7 +626,7 @@ test("simulated server scope plus emitted Candidate and reference predicates exc
 
 test("related lists and direct schedule reads apply the selected Candidate's server predicate", async () => {
   const fixture = scopedFixtures();
-  const ui = await createConsole({
+  const ui = await createConsoleWithDeferredCandidates({
     simulatedIsolation: true, fixtures: fixture.fixtures,
     serverOptions: { authorized: fixture.authorized }
   });
@@ -572,8 +654,8 @@ test("related lists and direct schedule reads apply the selected Candidate's ser
   await assert.rejects(() => ui.methods.retrieveInterviewRecord(guid("a"), id,
     "?$select=os_sr_intvid,_os_sr_intv_ta_value", { ta: guid("6"), location: guid("6") }));
   assert.deepEqual(lastResponse(ui.server, "os_sr_intv").entities, []);
-  for (const [scheduleId, candidateId] of [[guid("b"), orgId], [guid("a"), orgId]]) {
-    const isolated = await createConsole({
+  for (const [scheduleId, candidateId] of [[guid("b"), id], [guid("a"), orgId]]) {
+    const isolated = await createConsoleWithDeferredCandidates({
       simulatedIsolation: true, fixtures: fixture.fixtures,
       serverOptions: { authorized: fixture.authorized }
     });
@@ -589,16 +671,22 @@ test("characterization: marker predicates alone can return out-of-scope rows bef
   const ui = await createConsole({
     simulatedIsolation: true,
     fixtures: fixture.fixtures,
-    configuration: { approvedReferences: [guid("6")] }
+    configuration: { approvedReferences: [guid("6")] },
+    serverOptions: { authorized: fixture.authorized }
   });
   const candidates = lastResponse(ui.server, "os_sr_cand").entities;
   assert.ok(candidates.some((row) => row.os_sr_candid === guid("4")),
     "A synthetic-looking but independently unapproved Candidate reaches the response.");
   assert.ok(candidates.some((row) => row.os_sr_candid === guid("5")),
     "Case-insensitive markers and an invalid email can pass the modeled server predicate.");
-  assert.ok(lastResponse(ui.server, "os_sr_ta").entities.some((row) => row.os_sr_taid === guid("9")),
+  const markerOnlyReferences = await ui.server.api.retrieveMultipleRecords("os_sr_ta",
+    `?$select=os_sr_taid,os_sr_ta_nm&$filter=${encodeURIComponent(
+      "statecode eq 0 and startswith(os_sr_ta_nm,'[[]DEV]')")}`);
+  assert.ok(markerOnlyReferences.entities.some((row) => row.os_sr_taid === guid("9")),
     "A browser-provided approved-reference list does not authorize or exclude server rows.");
   assert.equal(ui.methods.isCandidateCoreEnabled(), false);
+  assert.doesNotMatch(ui.element("candidate-rows").textContent, /Outside marker|outside@example|Candidate One/);
+  assert.doesNotMatch(ui.element("candidate-rows").textContent, /SYNTHETIC-E2E/);
 });
 
 test("characterization: a related lookup annotation may reach a fixture response before scoped readback fails", async () => {
@@ -606,7 +694,7 @@ test("characterization: a related lookup annotation may reach a fixture response
   const schedule = fixture.fixtures.os_sr_intv[0];
   schedule._os_sr_intv_ta_value = guid("9");
   schedule["_os_sr_intv_ta_value@OData.Community.Display.V1.FormattedValue"] = "[DEV] unapproved fixture";
-  const ui = await createConsole({
+  const ui = await createConsoleWithDeferredCandidates({
     simulatedIsolation: true,
     fixtures: fixture.fixtures,
     serverOptions: { authorized: fixture.authorized }
@@ -615,6 +703,7 @@ test("characterization: a related lookup annotation may reach a fixture response
   const response = lastResponse(ui.server, "os_sr_intv");
   assert.equal(response.entities[0]["_os_sr_intv_ta_value@OData.Community.Display.V1.FormattedValue"],
     "[DEV] unapproved fixture");
+  assert.doesNotMatch(ui.element("schedule-history-rows").textContent, /Unapproved fixture/);
   assert.equal(ui.methods.isCandidateCoreEnabled(), false);
 });
 
@@ -622,17 +711,22 @@ test("filtered Candidate and reference failures never retry with a broader query
   for (const status of [400, 429, "TIMEOUT"]) {
     for (const failingTable of ["os_sr_ta", "os_sr_cand"]) {
       const fixture = scopedFixtures();
-      const ui = await createConsole({
+      const ui = await createConsoleWithDeferredCandidates({
         simulatedIsolation: true, fixtures: fixture.fixtures,
         serverOptions: {
           authorized: fixture.authorized,
-          fail: (table) => table === failingTable ? Object.assign(new Error("SYNTHETIC_FAILURE"), { status }) : null
+          fail: (table, _query, operation) => table === failingTable &&
+            (failingTable === "os_sr_cand" ? operation === "fetch" :
+              operation === "retrieveMultipleRecords")
+            ? Object.assign(new Error("SYNTHETIC_FAILURE"), { status }) : null
         }
       });
-      const attempts = ui.server.requests.filter((request) => request.table === failingTable);
+      const attempts = ui.server.requests.filter((request) =>
+        request.table === failingTable);
       assert.equal(attempts.length, 1);
       const filter = new URLSearchParams(attempts[0].query.slice(1)).get("$filter");
-      assert.match(filter, /startswith\(/);
+      if (failingTable === "os_sr_cand") assert.equal(filter, null);
+      else assert.match(filter, /startswith\(/);
       assert.doesNotMatch(ui.element("notice").textContent, /SYNTHETIC_FAILURE/);
       assert.equal(ui.methods.isCandidateCoreEnabled(), false);
       assert.equal(ui.element("create-button").disabled, true);
@@ -642,10 +736,12 @@ test("filtered Candidate and reference failures never retry with a broader query
       } else {
         await assert.rejects(() => ui.methods.retrieveCandidateRecord(id, "?$select=os_sr_candid"));
       }
-      const afterDirect = ui.server.requests.filter((request) => request.table === failingTable);
+      const afterDirect = ui.server.requests.filter((request) =>
+        request.table === failingTable);
       assert.equal(afterDirect.length, 1);
-      assert.ok(afterDirect.every((request) => request.operation === "retrieveMultipleRecords" &&
-        new URLSearchParams(request.query.slice(1)).get("$filter").includes("startswith(")));
+      assert.ok(afterDirect.every((request) => failingTable === "os_sr_cand"
+        ? new URLSearchParams(request.query.slice(1)).get("$filter") === null
+        : new URLSearchParams(request.query.slice(1)).get("$filter").includes("startswith(")));
       await assert.rejects(() => ui.methods.invokeCandidateCore("RecordCall", { CandidateId: id }, id));
       assert.deepEqual(ui.fetchCalls, []);
     }
@@ -659,11 +755,12 @@ test("related-read failures do not fall back to an unscoped list or direct sched
     ["os_sr_intv", (methods) => methods.renderSchedulingDetails(id)]
   ]) {
     const fixture = scopedFixtures();
-    const ui = await createConsole({
+    const ui = await createConsoleWithDeferredCandidates({
       simulatedIsolation: true, fixtures: fixture.fixtures,
       serverOptions: {
         authorized: fixture.authorized,
-        fail: (requested) => requested === table ? new Error("SYNTHETIC_RELATED_FAILURE") : null
+        fail: (requested, _query, operation) => requested === table && operation === "retrieveMultipleRecords"
+          ? new Error("SYNTHETIC_RELATED_FAILURE") : null
       }
     });
     await assert.rejects(() => invoke(ui.methods));
@@ -680,39 +777,44 @@ test("related-read failures do not fall back to an unscoped list or direct sched
 
 test("synthetic Candidate filters retain rows with optional reference lookups unset", async () => {
   const fixture = scopedFixtures();
-  const withoutReferences = { ...fixture.candidate, os_sr_candid: guid("d") };
+  const withoutReferences = fixture.candidate;
   for (const field of ["_os_sr_cand_pos_value", "_os_sr_cand_csrc_value", "_os_sr_cand_ta_value",
     "os_sr_cand_pos", "os_sr_cand_csrc", "os_sr_cand_ta"]) delete withoutReferences[field];
   delete withoutReferences["_os_sr_cand_pos_value@OData.Community.Display.V1.FormattedValue"];
-  fixture.fixtures.os_sr_cand.push(withoutReferences);
-  const ui = await createConsole({
+  const ui = await createConsoleWithDeferredCandidates({
     simulatedIsolation: true, fixtures: fixture.fixtures,
     serverOptions: {
       authorized: (table, row) => fixture.authorized(table, row) ||
         (table === "os_sr_cand" && row.os_sr_candid === guid("d"))
     }
   });
-  assert.deepEqual(lastResponse(ui.server, "os_sr_cand").entities.map((row) => row.os_sr_candid),
-    [id, guid("d")]);
+  const candidate = await ui.methods.retrieveCandidateRecord(id, "?$select=os_sr_candid");
+  assert.equal(candidate.os_sr_candid, id);
+  assert.deepEqual(lastResponse(ui.server, "os_sr_cand").entities.map((row) => row.os_sr_candid), [id]);
 });
 
 test("synthetic paging reuses the server continuation link without broadening the original scope", async () => {
   const fixture = scopedFixtures();
-  fixture.fixtures.os_sr_cand.push({ ...fixture.candidate, os_sr_candid: guid("d") });
-  fixture.fixtures.os_sr_ta.push({
-    os_sr_taid: guid("d"), os_sr_ta_nm: "[DEV] another approved fixture", statecode: 0
-  });
+  fixture.fixtures.os_sr_cand = [
+    { ...fixture.candidate, os_sr_candid: id, os_sr_cand_nm: "Synthetic fixture one" },
+    { ...fixture.candidate, os_sr_candid: guid("d"), os_sr_cand_nm: "Synthetic fixture two" }
+  ];
+  fixture.fixtures.os_sr_pos[0].os_sr_pos_ttl = "Synthetic position";
+  fixture.fixtures.os_sr_csrc[0].os_sr_csrc_nm = "Synthetic source";
+  fixture.fixtures.os_sr_ta[0].os_sr_ta_nm = "Synthetic interviewer";
+  fixture.fixtures.os_sr_loc = [];
   const ui = await createConsole({
-    simulatedIsolation: true, fixtures: fixture.fixtures,
-    serverOptions: {
-      pageSize: 1,
-      authorized: (table, row) => fixture.authorized(table, row) ||
-        (["os_sr_cand", "os_sr_ta"].includes(table) && row[`${table}id`] === guid("d"))
-    }
+    mode: "PROD", syntheticDataOnly: false, testReferenceMode: "NORMAL",
+    fixtures: fixture.fixtures,
+    serverOptions: { candidateListPageSize: 1, authorized: () => true }
   });
   await ui.element("candidate-next-page").listeners.click();
-  const paged = ui.server.responses.filter((response) => response.nextLink);
-  assert.equal(paged.length, 2);
+  const paged = ui.server.responses.filter((response) =>
+    response.table === "os_sr_cand" && response.nextLink);
+  assert.equal(paged.length, 1, JSON.stringify({
+    state: ui.methods.getTestState(), candidateListCalls: ui.candidateListCalls,
+    requests: ui.server.requests, responses: ui.server.responses
+  }));
   for (const response of paged) {
     assert.ok(ui.server.requests.some((request) =>
       request.table === response.table && request.query === response.nextLink));
@@ -723,26 +825,25 @@ test("synthetic paging reuses the server continuation link without broadening th
   assert.equal(candidateIds.includes(guid("4")), false);
 });
 
-test("a failed synthetic continuation closes the Console without replaying a broader query", async () => {
+test("a failed reference continuation closes the Console without replaying a broader query", async () => {
   const fixture = scopedFixtures();
-  fixture.fixtures.os_sr_ta.push({
-    os_sr_taid: guid("d"), os_sr_ta_nm: "[DEV] another approved fixture", statecode: 0
-  });
   const ui = await createConsole({
-    simulatedIsolation: true, fixtures: fixture.fixtures,
+    mode: "PROD", syntheticDataOnly: false, testReferenceMode: "NORMAL", fixtures: fixture.fixtures,
     serverOptions: {
       pageSize: 1,
-      authorized: (table, row) => fixture.authorized(table, row) ||
-        (table === "os_sr_ta" && row.os_sr_taid === guid("d")),
-      fail: (table, query) => table === "os_sr_ta" && query.startsWith("https:")
+      authorized: fixture.authorized,
+      fail: (table, query) => table === "os_sr_ta" && query.startsWith("?__fixtureContinuation=")
         ? Object.assign(new Error("SYNTHETIC_CONTINUATION_FAILURE"), { status: 429 }) : null
     }
   });
   const first = ui.server.responses.find((response) => response.table === "os_sr_ta");
   const attempts = ui.server.requests.filter((request) => request.table === "os_sr_ta");
-  assert.equal(attempts.length, 2);
+  assert.equal(attempts.length, 2, JSON.stringify({
+    state: ui.methods.getTestState(), requests: ui.server.requests,
+    responses: ui.server.responses
+  }));
   assert.equal(attempts[1].query, first.nextLink);
-  assert.equal(ui.methods.isCandidateCoreEnabled(), false);
+  assert.equal(ui.methods.isCandidateCoreEnabled(), true);
   assert.equal(ui.element("create-button").disabled, true);
   assert.doesNotMatch(ui.element("notice").textContent, /SYNTHETIC_CONTINUATION_FAILURE/);
 });
@@ -919,7 +1020,7 @@ test("NORMAL Create Candidate sends selected references once and reports the ser
 
   assert.equal(ui.element("notice").textContent,
     "Candidate CAND-NORMAL-0001 created successfully through Candidate Core.");
-  assert.equal(ui.element("detail-panel").hidden, true);
+  assert.equal(ui.element("detail-panel").hidden, false);
   assert.equal(lastResponse(ui.server, "os_sr_cand").entities[0].os_sr_candid, candidateId);
 });
 

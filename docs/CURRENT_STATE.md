@@ -1,5 +1,11 @@
 # Current State
 
+## P0 fast-track offline DEV Free/Busy preparation (2026-12-03)
+
+**Status: `OFFLINE_PREFLIGHT_COMPLETED_RELEASE_BLOCKED`; no live acceptance or release artifact.** Added a read-only local preflight and acceptance runbook for the proposed synthetic DEV Free/Busy next step. The preflight records hashes and cache-reference mismatches rather than rewriting the historical Phase 2.2D local manifest, identifies that this checkout's Graph source still uses 30-minute intervals, and confirms that the exact PR #16/#26/#28/#30 commits and PR #30 DOM harness are absent from the local shallow Git history. Exact pinned-source overlays are documented without copying dependency source.
+
+The existing last-recorded DEV blockers remain current for this preparation: `VerifySyntheticIsolation` rejected the official BSO caller, the authorized official-BSO synthetic Candidate is absent, and `os_sr_avchk` is Draft/OFF with effective connector identities unverified. No tenant/PAC/Dataverse/Graph/Outlook/Teams access, Flow activation, Candidate/Schedule write, role/identity/schema change, release package, commit or push was performed. The local .NET SDK run was attempted but stopped on `NU5128`; no package was produced. Schedule writes remain fail-closed, production Confirm Booking remains disabled and Manual Scheduling is unchanged. Read-only Graph acceptance, B1/B2 trusted handoff and any future booking are separate gates; see the [offline DEV acceptance runbook](P0_FAST_TRACK_OFFLINE_DEV_ACCEPTANCE.md) and [additive candidate inventory](P0_FAST_TRACK_RELEASE_CANDIDATE.json).
+
 ## Phase 2.2D owner-authorized live follow-up (2026-12-02; 14:14-14:16 UTC)
 
 **Status: no deployment or live availability acceptance; fail-closed behavior remains.** This fresh read-only follow-up supersedes the earlier statement below that the official BSO session was not verified.

@@ -32,6 +32,7 @@ $result = [ordered]@{
     actualBaselineSha = $null
     overlay = 'Runner-only global.json and exact NuGet locks; no tracked PR36 source changes'
     sdk = $sdk
+    restoreRuntimeIdentifiers = 'win7-x86'
     startedUtc = [DateTime]::UtcNow.ToString('o')
     status = 'NOT EXECUTED'
     phases = [ordered]@{}
@@ -94,11 +95,13 @@ try {
         if ($LASTEXITCODE -ne 0 -or $actualSdk -ne $sdk) { throw 'Exact SDK 8.0.428 is required; roll-forward is disabled.' }
         if ((Invoke-Logged 'toolchain' 'dotnet' @('--info')) -ne 0) { throw 'Toolchain inspection failed.' }
         $project = Join-Path $worktree 'tests/AvailabilityQuerySdk/AvailabilityQuerySdk.Tests.csproj'
-        if ((Invoke-Logged 'restore' 'dotnet' @('restore', $project, '--locked-mode',
+        # Match Windows Framework EXE restore inference without forcing an x86 binary.
+        $runtimeGraph = '-p:RuntimeIdentifiers=win7-x86'
+        if ((Invoke-Logged 'restore' 'dotnet' @('restore', $project, '--locked-mode', $runtimeGraph,
                     '--source', 'https://api.nuget.org/v3/index.json', '--packages', (Join-Path $worktree '.packages'))) -ne 0) {
             throw 'Exact dependency restore failed; harness not executed.'
         }
-        if ((Invoke-Logged 'build' 'dotnet' @('build', $project, '-c', 'Release', '--no-restore')) -ne 0) {
+        if ((Invoke-Logged 'build' 'dotnet' @('build', $project, '-c', 'Release', '--no-restore', $runtimeGraph)) -ne 0) {
             throw 'Build failed; harness not executed.'
         }
         if ((Invoke-Logged 'source-integrity' 'git' @('diff', '--exit-code', 'HEAD', '--')) -ne 0) {

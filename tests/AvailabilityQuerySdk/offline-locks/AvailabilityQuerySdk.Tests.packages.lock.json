@@ -113,6 +113,7 @@
       "os_sr_avqg_pkg": {
         "type": "Project"
       }
-    }
+    },
+    ".NETFramework,Version=v4.8/win7-x86": {}
   }
 }

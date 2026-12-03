@@ -19,6 +19,10 @@ $workflow = Get-Content -LiteralPath (Join-Path $root '.github/workflows/booking
 Assert-Test ($source.Contains("02d14878582b0cc04e3703a5e5573a5681848fc0")) 'Exact PR36 dependency is pinned.'
 Assert-Test ($source.Contains('"rollForward":"disable"')) 'SDK roll-forward is disabled.'
 Assert-Test ($source.Contains("'--locked-mode'")) 'Restore enforces exact dependency locks.'
+Assert-Test ($source.Contains("`$runtimeGraph = '-p:RuntimeIdentifiers=win7-x86'")) 'Windows inferred restore graph is explicit without forcing the binary RID.'
+Assert-Test ($source.Contains("'--locked-mode', `$runtimeGraph") -and
+    $source.Contains("'--no-restore', `$runtimeGraph")) 'Restore and build use the same runtime graph.'
+Assert-Test ($source -notmatch "'--runtime'|'-r'|PlatformTarget=|RuntimeIdentifier=") 'Runner does not override CPU target or singular RuntimeIdentifier.'
 Assert-Test ($source.Contains("'source-integrity'")) 'Tracked source is verified before execution.'
 Assert-Test ($workflow.Contains('runs-on: windows-2022')) 'Windows image family is explicit.'
 Assert-Test ($workflow.Contains("dotnet-version: '8.0.428'")) 'SDK setup matches runner.'
@@ -31,7 +35,10 @@ foreach ($lockName in @('AvailabilityQuery', 'AvailabilityQuerySdk.Tests')) {
     $lock = Get-Content -LiteralPath (Join-Path $PSScriptRoot "offline-locks/$lockName.packages.lock.json") -Raw |
         ConvertFrom-Json -AsHashtable
     Assert-Test ($lock.version -eq 1) "$lockName NuGet lock format is supported."
-    $dependencies = @($lock.dependencies.Values)[0]
+    $framework = if ($lockName -eq 'AvailabilityQuery') { '.NETFramework,Version=v4.6.2' } else { '.NETFramework,Version=v4.8' }
+    $dependencies = $lock.dependencies[$framework]
+    Assert-Test ($lock.dependencies.ContainsKey("$framework/win7-x86") -and
+        $lock.dependencies["$framework/win7-x86"].Count -eq 0) "$lockName locks the Windows graph without additional native dependencies."
     Assert-Test ($dependencies['Microsoft.CrmSdk.CoreAssemblies'].resolved -eq '9.0.2.60') "$lockName retains the baseline CRM SDK."
     Assert-Test ($dependencies['Microsoft.NETFramework.ReferenceAssemblies'].resolved -eq '1.0.3') "$lockName retains the baseline Framework references."
 }

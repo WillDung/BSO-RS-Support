@@ -8,13 +8,32 @@ Actions workflow, NuGet dependency locks, and focused runner tests.
 has Linux, not a compatible Windows runtime. Compilation is not a test PASS.
 No booking assertion count or Windows harness exit code has been obtained.
 
-**Confirmed execution blocker:** corrected workflow run
+**Latest observed Windows result:** run
+[47113291654, attempt 2](https://github.com/WillDung/BSO-RS-Support/actions/runs/47113291654/attempts/2)
+at `277bdb7a2a653a5073e427a41dfae421fc44c733` executed on Windows with SDK
+`8.0.428`. Runner contract checks passed, but locked restore exited 1 with
+NU1004: the inferred `win7-x86` graph was absent. Neither harness executed.
+Raw preparation evidence was uploaded as
+[artifact 15724376768](https://github.com/WillDung/BSO-RS-Support/actions/runs/47113291654/artifacts/15724376768).
+That artifact contains restore failure evidence, not booking results.
+
+**RID correction:** both locks now include NuGet-generated empty `win7-x86`
+sections; every existing package version, content hash and dependency entry is
+unchanged. Restore and build both receive `-p:RuntimeIdentifiers=win7-x86`.
+This plural property requests the restore graph without setting singular
+`RuntimeIdentifier` or `PlatformTarget`. SDK8's existing Windows Framework EXE
+inference remains responsible for native asset resolution and AnyCPU fallback;
+no CPU target, output path, project source or assertion was changed. In
+particular, explicit `--runtime win7-x86` is not used because that would force
+different CPU/output-path semantics.
+
+**Historical approval blocker:** corrected workflow run
 [47113133596](https://github.com/WillDung/BSO-RS-Support/actions/runs/47113133596)
 at runner commit `f2f40726764c9522b003e4e824ed38753851c597` is `action_required`.
 GitHub explicitly reports “awaiting approval” from a maintainer in PR #44.
-The jobs/logs API returned zero jobs; no artifacts or Windows results exist.
-An authorized maintainer must approve the current PR workflow run, or use the
-local Windows invocation below. Do not bypass the approval gate.
+The jobs/logs API returned zero jobs for that run. It is superseded by the
+Windows restore failure above. A fresh revision may require new maintainer
+approval; do not bypass the gate. The local Windows invocation remains below.
 
 Before implementation the Actions API listed only the dynamic Copilot workflow.
 The first D push created run
@@ -108,21 +127,22 @@ count includes booking assertions and must not be added to the booking count.
 Unsupported platform or failed preparation leaves harness results
 `NOT EXECUTED` and returns nonzero. The temporary worktree is removed after
 execution. Actions uploads evidence even on failure, with seven-day retention.
-Read its actual artifact before claiming execution; no such Windows artifact
-exists from this implementation session.
+Read its actual artifact before claiming harness execution; preparation-only
+artifacts are not test results.
 
 ## Actual local validation
 
 | Check | Result |
 |---|---|
-| Focused PowerShell runner suite | PASS, 33 assertions on Linux; 31 applicable on Windows (two Linux-only rejection checks) |
-| Exact PR36 locked restore under SDK `8.0.428` | Exit 0 |
+| Focused PowerShell runner suite | PASS, 38 assertions on Linux; 36 applicable on Windows (two Linux-only rejection checks) |
+| Exact PR36 locked restore under SDK `8.0.428` | Exit 0 with matched `RuntimeIdentifiers=win7-x86` |
+| RID locks regenerated with SDK `8.0.428` | Byte-identical to checked-in locks; all pre-existing dependency entries unchanged |
 | Exact PR36 Release build with `--no-restore` | Exit 0; 0 warnings, 0 errors; **not execution** |
 | PR36 tracked source integrity after restore/build | `git diff --exit-code HEAD --`: exit 0 |
 | Workflow YAML and PowerShell parsing | PASS |
 | Dependency advisory check | No vulnerabilities reported for pinned Actions and locked packages |
 | CodeQL Actions analysis | 0 alerts |
-| Corrected GitHub Actions run | `action_required`, maintainer approval pending; zero jobs |
+| Windows run 47113291654, attempt 2 (before RID correction) | Restore exit 1 / NU1004; preparation artifact retained; harnesses not executed |
 | Windows `--booking` | **NOT EXECUTED**; count and exit code unavailable |
 | Windows full SDK harness | **NOT EXECUTED**; count and exit code unavailable |
 

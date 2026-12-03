@@ -1,5 +1,17 @@
 # Current State
 
+## Offline Round 1 booking vertical slice (2026-12-03)
+
+**Status: `OFFLINE_BOOKING_SLICE_IMPLEMENTED_MOCK_ONLY_NOT_PRODUCTION_WIRED`.** The owner-approved issue scope fast-tracks this offline implementation only; live Check Calendar acceptance remains mandatory before any live booking or enablement. The isolated [.NET booking module](../solutions/OfflineBooking/) is not referenced by Candidate Core, a Dataverse solution, a Flow, or a production provider.
+
+- The module exercises the proposed `RequestRound1Booking` / `RecordBookingOutcome` lifecycle with an in-memory intent/receipt/schedule/history store and a deterministic `MockGraphProvider`. It validates `Waiting Manual Scheduling`, expected version, actor authorization, active assigned TA, valid linked Career, HTTPS CV URL, Online-without-room / Offline-with-active-room, policy timezone, configured duration, and fresh trusted complete strict-Free quarter-hour coverage immediately before create.
+- Successful mock bookings correlate lookup/create by the stable operation GUID, require room acceptance when Offline, and add the Candidate only after mock invitation readiness. Outstanding and reconciliation-required intents reserve their intervals against overlapping requests. In-memory Candidate, schedule, history, intent, and receipt confirmation occurs atomically after mock prerequisites pass. Busy, Unknown, stale/incomplete evidence, room decline/no response, uncertain create, and persistence failure do not advance Candidate. Uncertain creates are reconciled by correlation; they are never blindly retried.
+- The deterministic harness uses a 45-minute duration policy fixture to exercise full 15-minute coverage; this is test configuration, **not** approval of a production allowed-duration value. The accepted timezone identifier remains `SE Asia Standard Time`; the offline harness maps it to the equivalent `Asia/Ho_Chi_Minh` zone on hosts that lack the Windows identifier.
+- Focused validation passed 11 scenarios with `dotnet run --project tests/OfflineBooking/OfflineBooking.Tests.csproj --configuration Release`. The test store and calendar are in-memory only. The mock models an event and invitation readiness; it sends no Graph request, email, invitation, or Teams meeting and does not prove delivery or provider behavior.
+- `AsyncRound1AvailabilityProvider.IsOperational` remains false; Check Calendar, Confirm Booking, live availability, and automatic schedule writes remain disabled. Existing Manual Scheduling and its Candidate Core operations are unchanged. No schema, Flow, deployment, identity, authorization, or release artifact was changed.
+
+**Production gates remain open:** live Check Calendar acceptance; approved durable intent/receipt schema and Candidate Core operation contracts; effective organizer/connector identity and permissions; invitation semantics and readiness; Teams behavior; and cancellation/reschedule/reconciliation ownership. The offline simulator does not clear or substitute for these gates.
+
 ## Phase 2.2D owner-authorized live follow-up (2026-12-02; 14:14-14:16 UTC)
 
 **Status: no deployment or live availability acceptance; fail-closed behavior remains.** This fresh read-only follow-up supersedes the earlier statement below that the official BSO session was not verified.

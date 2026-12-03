@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
 using os_sr_cact;
 
 internal static partial class Program
@@ -90,24 +91,31 @@ internal static partial class Program
             "os_sr_cact.AsyncRound1AvailabilityProvider", throwOnError: true)!;
         var handoffVerifier = handoffType.GetMethod("TrustedResultHandoffVerified",
             BindingFlags.Static | BindingFlags.NonPublic)!;
-        bool Trusted(Entity row) => (bool)handoffVerifier.Invoke(null, new object[] { row, Actor, now })!;
+        var resultWriter = Guid.Parse("00000000-0000-0000-0000-000000000009");
+        var rotatedWriter = Guid.Parse("00000000-0000-0000-0000-000000000010");
+        bool Trusted(Entity row, Guid writer) =>
+            (bool)handoffVerifier.Invoke(null, new object[] { row, Actor, writer, now })!;
         var trustedResult = new Entity("os_sr_avq", Guid.NewGuid())
         {
             ["ownerid"] = new EntityReference("systemuser", Actor),
             ["createdby"] = new EntityReference("systemuser", Actor),
-            ["modifiedby"] = new EntityReference("systemuser", Guid.NewGuid()),
+            ["modifiedby"] = new EntityReference("systemuser", resultWriter),
             ["createdon"] = now.AddMinutes(-2),
             ["os_sr_avq_qat"] = now.AddMinutes(-1),
             ["modifiedon"] = now,
             ["versionnumber"] = 2L,
             ["os_sr_avq_stat"] = new OptionSetValue(100000001)
         };
-        Check(Trusted(trustedResult), "Direct authorized writer after requester creation proves terminal handoff.");
+        Check(Trusted(trustedResult, resultWriter), "Exact configured result writer after requester creation is accepted.");
+        Check(!Trusted(trustedResult, rotatedWriter), "A writer configuration drift rejects the existing writer.");
+        trustedResult["modifiedby"] = new EntityReference("systemuser", rotatedWriter);
+        Check(!Trusted(trustedResult, resultWriter) && Trusted(trustedResult, rotatedWriter),
+            "Rotation rejects old-writer evidence and accepts only a fresh result from the new writer.");
         trustedResult["modifiedby"] = new EntityReference("systemuser", Actor);
-        Check(!Trusted(trustedResult), "Requester cannot be the result writer.");
+        Check(!Trusted(trustedResult, resultWriter), "Requester cannot be the result writer.");
         trustedResult["modifiedby"] = new EntityReference("systemuser", Guid.NewGuid());
         trustedResult["modifiedonbehalfby"] = new EntityReference("systemuser", Guid.NewGuid());
-        Check(!Trusted(trustedResult), "Impersonated result writes fail handoff validation.");
+        Check(!Trusted(trustedResult, resultWriter), "Impersonated result writes fail handoff validation.");
         var ta = free.Ta!;
         foreach (var unavailable in new[] { Round1BusyState.Busy, Round1BusyState.Unknown })
         {
@@ -349,4 +357,180 @@ internal static partial class Program
                 "Manual notes distinguish an omitted field from an explicitly blank value");
         }
     }
-}
+
+    private static void TestAvailabilityResultWriterConfiguration()
+    {
+            var type = typeof(Round1Availability).Assembly.GetType(
+                "os_sr_cact.AvailabilityResultWriterConfiguration", throwOnError: true)!;
+            var read = type.GetMethod("Read", BindingFlags.Static | BindingFlags.Public)!;
+            var expectedWriter = Guid.Parse("00000000-0000-0000-0000-000000000009");
+            var rotatedWriter = Guid.Parse("00000000-0000-0000-0000-000000000010");
+            Guid Read(WriterSettingFixture fixture)
+            {
+                try { return (Guid)read.Invoke(null, new object[] { fixture.Service(), Actor })!; }
+                catch (TargetInvocationException error) { throw error.InnerException ?? error; }
+            }
+            void Reject(WriterSettingFixture fixture, string description)
+            {
+                try
+                {
+                    Read(fixture);
+                    throw new Exception("Expected AVAILABILITY_RESULT_WRITER_CONFIGURATION_REJECTED");
+                }
+                catch (OperationError error)
+                {
+                    Check(error.Message == "AVAILABILITY_RESULT_WRITER_CONFIGURATION_REJECTED", description);
+                }
+            }
+
+            var valid = new WriterSettingFixture { Value = expectedWriter.ToString("D") };
+            Check(Read(valid) == expectedWriter, "Only the active canonical current value resolves a writer.");
+            Check(valid.Queries.Count == 2 &&
+                valid.Queries[0].EntityName == "environmentvariabledefinition" &&
+                valid.Queries[1].EntityName == "environmentvariablevalue",
+                "Writer resolver performs two fixed environment-variable reads.");
+            foreach (var query in valid.Queries)
+                Check(query.TopCount == 2 && !query.ColumnSet.AllColumns,
+                    "Writer resolver bounds and projects each configuration read.");
+
+            Reject(new WriterSettingFixture { Value = expectedWriter.ToString("D"), DefinitionCount = 0 },
+                "Missing writer definition rejects.");
+            Reject(new WriterSettingFixture { Value = expectedWriter.ToString("D"), DefinitionCount = 2 },
+                "Duplicate writer definitions reject.");
+            Reject(new WriterSettingFixture { Value = expectedWriter.ToString("D"), DefinitionState = 1 },
+                "Inactive writer definition rejects.");
+            Reject(new WriterSettingFixture { ValueCount = 0 },
+                "Missing current value rejects instead of using a definition default.");
+            Reject(new WriterSettingFixture { Value = expectedWriter.ToString("D"), ValueCount = 2 },
+                "Duplicate current values reject.");
+            Reject(new WriterSettingFixture { Value = expectedWriter.ToString("D"), ValueState = 1 },
+                "Inactive current value rejects.");
+            Reject(new WriterSettingFixture { Value = "not-a-guid" },
+                "Malformed writer configuration rejects.");
+            Reject(new WriterSettingFixture { Value = expectedWriter.ToString("D").ToUpperInvariant() },
+                "Noncanonical writer GUID rejects.");
+            Reject(new WriterSettingFixture { Value = Guid.Empty.ToString("D") },
+                "Empty writer GUID rejects.");
+            Reject(new WriterSettingFixture { Value = Actor.ToString("D") },
+                "Requester cannot also be the configured writer.");
+            Reject(new WriterSettingFixture { Value = expectedWriter.ToString("D"), ReadFault = true },
+                "Configuration read faults reject without exposing the fault.");
+
+            var now = new DateTime(2026, 11, 16, 1, 0, 0, DateTimeKind.Utc);
+            var selection = new Round1Selection(Actor, Candidate, Guid.NewGuid(), Guid.NewGuid(),
+                new DateTime(2026, 11, 16), TimeSpan.FromHours(9), TimeSpan.FromHours(17), Guid.NewGuid());
+            var row = new Entity("os_sr_avq", selection.Correlation)
+            {
+                ["ownerid"] = new EntityReference("systemuser", Actor),
+                ["createdby"] = new EntityReference("systemuser", Actor),
+                ["createdon"] = now.AddMinutes(-2),
+                ["modifiedby"] = new EntityReference("systemuser", expectedWriter),
+                ["modifiedon"] = now,
+                ["versionnumber"] = 2L,
+                ["os_sr_avq_corr"] = selection.Correlation.ToString("D"),
+                ["os_sr_avq_ta"] = new EntityReference("os_sr_ta", selection.Ta),
+                ["os_sr_avq_loc"] = new EntityReference("os_sr_loc", selection.Room),
+                ["os_sr_avq_mod"] = new OptionSetValue(100000001),
+                ["os_sr_avq_strt"] = new DateTime(2026, 11, 16, 2, 0, 0, DateTimeKind.Utc),
+                ["os_sr_avq_end"] = new DateTime(2026, 11, 16, 10, 0, 0, DateTimeKind.Utc),
+                ["os_sr_avq_dur"] = 30,
+                ["os_sr_avq_stat"] = new OptionSetValue(100000001),
+                ["os_sr_avq_qat"] = now.AddMinutes(-1),
+                ["os_sr_avq_exp"] = now.AddMinutes(3),
+                ["os_sr_avq_dead"] = now.AddMinutes(5),
+                ["os_sr_avq_slts"] =
+                    "[{\"startUtc\":\"2026-11-16T02:00:00Z\",\"endUtc\":\"2026-11-16T02:30:00Z\"}]"
+            };
+            var queryService = Proxy<IOrganizationService>(call =>
+            {
+                if (call.MethodName != "RetrieveMultiple")
+                    throw new InvalidOperationException("Availability reader must not write.");
+                var query = (QueryExpression)call.Args[0];
+                if (query.EntityName != "os_sr_avq") throw new InvalidOperationException("Unexpected query.");
+                return new EntityCollection(new List<Entity> { row });
+            });
+            var providerType = typeof(Round1Availability).Assembly.GetType(
+                "os_sr_cact.AsyncRound1AvailabilityProvider", throwOnError: true)!;
+            var providerConstructor = providerType.GetConstructors(
+                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic).Single();
+            var settings = new WriterSettingFixture { Value = expectedWriter.ToString("D") };
+            var provider = (IRound1AvailabilityProvider)providerConstructor.Invoke(new object[]
+            {
+                queryService, Actor, (Func<IOrganizationService>)settings.Service
+            });
+            var startOrRead = providerType.GetMethod("StartOrRead", BindingFlags.Instance | BindingFlags.Public)!;
+            var response = startOrRead.Invoke(provider, new object[] { selection, now })!;
+            Check(response.GetType().GetProperty("State")!.GetValue(response)!.ToString() == "Ready",
+                "StartOrRead consumes terminal evidence only when modifiedby equals the current writer.");
+            Check(settings.ValueQueries == 1, "StartOrRead reads the current writer for each terminal result.");
+            settings.Value = rotatedWriter.ToString("D");
+            response = startOrRead.Invoke(provider, new object[] { selection, now })!;
+            Check(response.GetType().GetProperty("ErrorCode")!.GetValue(response)?.ToString() ==
+                "AVAILABILITY_RESULT_UNTRUSTED",
+                "StartOrRead rejects old-writer evidence immediately after configuration rotation.");
+            row["modifiedby"] = new EntityReference("systemuser", rotatedWriter);
+            response = startOrRead.Invoke(provider, new object[] { selection, now })!;
+            Check(response.GetType().GetProperty("State")!.GetValue(response)!.ToString() == "Ready",
+                "A fresh result from the rotated writer is accepted without a cached fallback.");
+            Check(!provider.IsOperational, "Availability remains non-operational.");
+            try
+            {
+                provider.Query(selection, now);
+                throw new Exception("Disabled provider Query must reject.");
+            }
+            catch (OperationError error)
+            {
+                Check(error.Message == "AVAILABILITY_PROVIDER_UNAVAILABLE",
+                    "Query remains fail-closed and cannot enable booking.");
+            }
+        }
+
+        private sealed class WriterSettingFixture
+        {
+            private static readonly Guid DefinitionId = Guid.Parse("00000000-0000-0000-0000-000000000011");
+            public int DefinitionCount = 1, ValueCount = 1;
+            public int DefinitionState, ValueState;
+            public string? Value;
+            public bool ReadFault;
+            public int ValueQueries;
+            public List<QueryExpression> Queries = new List<QueryExpression>();
+
+            public IOrganizationService Service() => Proxy<IOrganizationService>(call =>
+            {
+                if (call.MethodName != "RetrieveMultiple")
+                    throw new InvalidOperationException("Only bounded configuration queries are expected.");
+                if (ReadFault) throw new InvalidOperationException("SENSITIVE_SENTINEL");
+                var query = (QueryExpression)call.Args[0];
+                Queries.Add(query);
+                Check(query.TopCount == 2 && !query.ColumnSet.AllColumns,
+                    "Writer configuration query is fixed and bounded.");
+                if (query.EntityName == "environmentvariabledefinition")
+                {
+                    Check(query.ColumnSet.Columns.SequenceEqual(new[] { "statecode" }) &&
+                        query.Criteria.Conditions.Count == 1 &&
+                        query.Criteria.Conditions[0].AttributeName == "schemaname" &&
+                        query.Criteria.Conditions[0].Values.Contains("os_sr_avq_rwid"),
+                        "Definition lookup uses only the fixed schema name and active-state projection.");
+                    return new EntityCollection(Enumerable.Range(0, DefinitionCount).Select(index =>
+                        new Entity(query.EntityName, index == 0 ? DefinitionId : Guid.NewGuid())
+                        { ["statecode"] = new OptionSetValue(DefinitionState) }).ToList());
+                }
+                if (query.EntityName == "environmentvariablevalue")
+                {
+                    ValueQueries++;
+                    Check(query.ColumnSet.Columns.SequenceEqual(new[] { "statecode", "value" }) &&
+                        query.Criteria.Conditions.Count == 1 &&
+                        query.Criteria.Conditions[0].AttributeName == "environmentvariabledefinitionid" &&
+                        query.Criteria.Conditions[0].Values.Contains(DefinitionId),
+                        "Current-value lookup uses only the fixed definition ID and value/state projection.");
+                    return new EntityCollection(Enumerable.Range(0, ValueCount).Select(_ =>
+                        new Entity(query.EntityName, Guid.NewGuid())
+                        {
+                            ["statecode"] = new OptionSetValue(ValueState),
+                            ["value"] = Value
+                        }).ToList());
+                }
+                throw new InvalidOperationException("Unexpected configuration table.");
+            });
+        }
+    }

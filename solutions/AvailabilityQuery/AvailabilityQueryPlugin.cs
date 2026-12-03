@@ -60,6 +60,7 @@ namespace os_sr_avqg
             if (context.OrganizationId != security.OrganizationId) throw Reject(trace, "REQUEST_SCOPE");
             var serviceFactory = (IOrganizationServiceFactory)serviceProvider.GetService(typeof(IOrganizationServiceFactory));
             var service = serviceFactory.CreateOrganizationService(context.UserId);
+            CanonicalResultWriterConfiguration.RequireMatch(service, config.ResultWriterUserId);
             if (context.MessageName == "Create")
                 ValidateCreate(context, service, config, security, trace, utcNow());
             else
@@ -373,7 +374,9 @@ namespace os_sr_avqg
             }
 
             if (!values.TryGetValue("ResultWriterUserId", out var resultWriterText) ||
-                !Guid.TryParse(resultWriterText, out var resultWriterId) ||
+                !Guid.TryParseExact(resultWriterText, "D", out var resultWriterId) ||
+                resultWriterId == Guid.Empty ||
+                !string.Equals(resultWriterText, resultWriterId.ToString("D"), StringComparison.Ordinal) ||
                 !values.TryGetValue("AllowedEmailDomains", out var domainsText) ||
                 !values.TryGetValue("AllowedDurationsMinutes", out var durationsText) ||
                 !values.TryGetValue("MaximumHorizonDays", out var horizonText) ||

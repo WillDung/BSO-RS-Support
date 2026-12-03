@@ -32,7 +32,7 @@
   ],
   "outputs": [{ "name": "ResultCode", "type": "String", "success": "Applied" }],
   "concurrency": "Accept only canonical positive decimal RowVersion or W/\"decimal\" ETag. Execute UpdateRequest(IfRowVersionMatches) through the caller service inside the synchronous transaction. Validation reads never authorize an unconditional update.",
-  "authorization": "Exact configured writer must equal both caller and initiating user. Reuse original requester/effective-role/scope/correlation/server-clock/Pending/result-field checks. No system service or impersonation.",
+  "authorization": "Exact configured writer must equal both caller and initiating user and match the current os_sr_avq_rwid value read as Calling User on each execution. Reuse original requester/effective-role/scope/correlation/server-clock/Pending/result-field checks. No system service or impersonation.",
   "errors": "Throw safe fault on invalid input, stale state, wrong correlation, origin or scope. ProviderResponse is parsed before the same guarded conditional write and is never persisted. ConcurrencyVersionMismatch becomes CONCURRENCY_MISMATCH. Other SDK write faults become RESULT_WRITE_FAILED; never return Applied on fault or retry.",
   "metadataSource": {
     "status": "FULL_METADATA_RECONCILED_AND_DEPLOYED_READBACK_VERIFIED",

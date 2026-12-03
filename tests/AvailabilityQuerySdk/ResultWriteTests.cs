@@ -77,6 +77,12 @@ internal static partial class Program
         host = Host();
         host.AuthorizedRole = false;
         Reject(host, ResultInputs(), "REQUESTER_ROLE");
+        host = Host();
+        host.WriterValue = BsoUser.ToString("D");
+        Reject(host, ResultInputs(), "WRITER_CONFIGURATION");
+        host = Host();
+        host.WriterValueCount = 0;
+        Reject(host, ResultInputs(), "WRITER_CONFIGURATION");
 
         var first = Host();
         var second = Host();

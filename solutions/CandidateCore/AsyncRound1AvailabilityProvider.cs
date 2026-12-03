@@ -115,11 +115,15 @@ namespace os_sr_cact
             "os_sr_avq_err", "os_sr_avq_rsn", "os_sr_avq_slts", "os_sr_avq_qat", "os_sr_avq_exp",
             "os_sr_avq_dead");
         private readonly IOrganizationService service;
+        private readonly Func<IOrganizationService> configurationService;
         private readonly Guid actor;
 
-        public AsyncRound1AvailabilityProvider(IOrganizationService service, Guid actor)
+        public AsyncRound1AvailabilityProvider(IOrganizationService service, Guid actor,
+            Func<IOrganizationService> configurationService)
         {
             this.service = service ?? throw new ArgumentNullException(nameof(service));
+            this.configurationService = configurationService ??
+                throw new ArgumentNullException(nameof(configurationService));
             if (actor == Guid.Empty) throw new OperationError("INVALID_ACTOR");
             this.actor = actor;
         }
@@ -165,7 +169,8 @@ namespace os_sr_cact
                 expiresAt - queriedAt > Round1Availability.MaximumEvidenceAge)
                 return AsyncAvailabilityResponse.Expired(selection);
 
-            if (!TrustedResultHandoffVerified(row, actor, nowUtc))
+            var resultWriter = AvailabilityResultWriterConfiguration.Read(configurationService(), actor);
+            if (!TrustedResultHandoffVerified(row, actor, resultWriter, nowUtc))
                 return AsyncAvailabilityResponse.Failed(selection, "AVAILABILITY_RESULT_UNTRUSTED");
             var slots = ParseSlots(row.GetAttributeValue<string>("os_sr_avq_slts"), selection);
             if ((status == Available) != (slots.Count > 0))
@@ -194,7 +199,8 @@ namespace os_sr_cact
                 throw new OperationError("AVAILABILITY_EVIDENCE_STALE");
             if (row.GetAttributeValue<OptionSetValue>("os_sr_avq_stat")?.Value != Available)
                 throw new OperationError("AVAILABILITY_SLOT_UNAVAILABLE");
-            if (!TrustedResultHandoffVerified(row, actor, nowUtc))
+            var resultWriter = AvailabilityResultWriterConfiguration.Read(configurationService(), actor);
+            if (!TrustedResultHandoffVerified(row, actor, resultWriter, nowUtc))
                 throw new OperationError("AVAILABILITY_RESULT_UNTRUSTED");
             return CreateEvidence(selection, row.Id, queriedAt, expiresAt,
                 ParseSlots(row.GetAttributeValue<string>("os_sr_avq_slts"), selection));
@@ -328,9 +334,11 @@ namespace os_sr_cact
             value.All(character => character >= 'A' && character <= 'Z' ||
                 character >= '0' && character <= '9' || character == '_');
 
-        internal static bool TrustedResultHandoffVerified(Entity row, Guid requester, DateTime nowUtc)
+        internal static bool TrustedResultHandoffVerified(Entity row, Guid requester, Guid resultWriter,
+            DateTime nowUtc)
         {
-            if (row.LogicalName != QueryTable || requester == Guid.Empty || nowUtc.Kind != DateTimeKind.Utc)
+            if (row.LogicalName != QueryTable || requester == Guid.Empty || resultWriter == Guid.Empty ||
+                resultWriter == requester || nowUtc.Kind != DateTimeKind.Utc)
                 return false;
             var status = row.GetAttributeValue<OptionSetValue>("os_sr_avq_stat")?.Value;
             var owner = row.GetAttributeValue<EntityReference>("ownerid");
@@ -342,7 +350,7 @@ namespace os_sr_cact
             return (status == Available || status == NoSlots) &&
                 owner != null && owner.LogicalName == "systemuser" && owner.Id == requester &&
                 creator != null && creator.LogicalName == "systemuser" && creator.Id == requester &&
-                writer != null && writer.LogicalName == "systemuser" && writer.Id != requester &&
+                writer != null && writer.LogicalName == "systemuser" && writer.Id == resultWriter &&
                 row.GetAttributeValue<EntityReference>("createdonbehalfby") == null &&
                 row.GetAttributeValue<EntityReference>("modifiedonbehalfby") == null &&
                 createdAt.Kind == DateTimeKind.Utc && queriedAt.Kind == DateTimeKind.Utc &&

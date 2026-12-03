@@ -16,11 +16,12 @@ namespace os_sr_avqg
         private static readonly string[] EnvironmentNames =
         {
             "os_sr_avq_bhrs", "os_sr_avq_durs", "os_sr_avq_lead",
-            "os_sr_avq_hzn", "os_sr_avq_exp", "os_sr_avq_dom", "os_sr_avq_maxc"
+            "os_sr_avq_hzn", "os_sr_avq_exp", "os_sr_avq_dom", "os_sr_avq_maxc",
+            "os_sr_avq_rwid"
         };
 
         public static string RenderSecured(IEnumerable<KeyValuePair<string, string>> environmentValues,
-            Guid resultWriterUserId, IEnumerable<KeyValuePair<string, string>> securityBindings)
+            IEnumerable<KeyValuePair<string, string>> securityBindings)
         {
             var bindings = new Dictionary<string, string>(StringComparer.Ordinal);
             if (securityBindings == null) throw InvalidConfiguration();
@@ -33,16 +34,15 @@ namespace os_sr_avqg
             }
             if (bindings.Count != AvailabilityRequestSecurity.ConfigurationKeys.Length)
                 throw InvalidConfiguration();
-            var rendered = Render(environmentValues, resultWriterUserId) + "\n" +
+            var rendered = Render(environmentValues) + "\n" +
                 string.Join("\n", AvailabilityRequestSecurity.ConfigurationKeys
                     .Select(key => key + "=" + bindings[key]));
-            AvailabilityRequestSecurity.Parse(rendered, resultWriterUserId);
-            PluginConfiguration.Parse(rendered);
+            var settings = PluginConfiguration.Parse(rendered);
+            AvailabilityRequestSecurity.Parse(rendered, settings.ResultWriterUserId);
             return rendered;
         }
 
-        public static string Render(IEnumerable<KeyValuePair<string, string>> environmentValues,
-            Guid resultWriterUserId)
+        public static string Render(IEnumerable<KeyValuePair<string, string>> environmentValues)
         {
             var source = new Dictionary<string, string>(StringComparer.Ordinal);
             if (environmentValues == null) throw InvalidConfiguration();
@@ -54,6 +54,12 @@ namespace os_sr_avqg
                 source.Add(pair.Key, pair.Value);
             }
             if (source.Count != EnvironmentNames.Length) throw InvalidConfiguration();
+
+            var writerText = source["os_sr_avq_rwid"];
+            if (!Guid.TryParseExact(writerText, "D", out var resultWriterUserId) ||
+                resultWriterUserId == Guid.Empty ||
+                !string.Equals(writerText, resultWriterUserId.ToString("D"), StringComparison.Ordinal))
+                throw InvalidConfiguration();
 
             var hours = ReadBusinessHours(source["os_sr_avq_bhrs"]);
             var durations = source["os_sr_avq_durs"].Split(',').Select(ReadInteger).ToArray();

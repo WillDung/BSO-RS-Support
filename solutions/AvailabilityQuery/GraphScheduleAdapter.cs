@@ -13,23 +13,26 @@ namespace os_sr_avqg
 {
     public sealed class GraphScheduleRequest
     {
-        internal GraphScheduleRequest(IReadOnlyList<string> schedules, string start, string end)
+        internal GraphScheduleRequest(IReadOnlyList<string> schedules, string start, string end,
+            int availabilityViewInterval)
         {
             Schedules = schedules;
             Start = start;
             End = end;
+            AvailabilityViewInterval = availabilityViewInterval;
         }
 
         public IReadOnlyList<string> Schedules { get; }
         public string Start { get; }
         public string End { get; }
         public string TimeZone => AvailabilitySettings.TimeZoneId;
-        public int AvailabilityViewInterval => 30;
+        public int AvailabilityViewInterval { get; }
     }
 
     public static class GraphScheduleAdapter
     {
-        private const int IntervalCount = 16;
+        private const int BusinessDayMinutes = 480;
+        private const int DefaultIntervalMinutes = 30;
         private const int MaximumResponseLength = 1048576;
         private static readonly string[] TimestampFormats =
         {
@@ -45,13 +48,23 @@ namespace os_sr_avqg
         public static GraphScheduleRequest CreateRequest(AvailabilityQuery query,
             AvailabilitySettings settings, DateTime nowUtc)
         {
+            return CreateRequest(query, settings, nowUtc, DefaultIntervalMinutes);
+        }
+
+        public static GraphScheduleRequest CreateRequest(AvailabilityQuery query,
+            AvailabilitySettings settings, DateTime nowUtc, int intervalMinutes)
+        {
             var failure = AvailabilityRules.ValidateQuery(query, settings, nowUtc);
             if (failure != null) throw new AvailabilityFailure(failure);
+            if (intervalMinutes != AvailabilitySettings.IntervalMinutes &&
+                intervalMinutes != DefaultIntervalMinutes)
+                throw new AvailabilityFailure("INVALID_REQUEST");
             var zone = settings.TimeZone;
             var localStart = TimeZoneInfo.ConvertTimeFromUtc(query.StartUtc, zone);
             var localEnd = TimeZoneInfo.ConvertTimeFromUtc(query.EndUtc, zone);
-            if (query.DurationMinutes < 30 || query.DurationMinutes > IntervalCount * 30 ||
-                query.DurationMinutes % 30 != 0 ||
+            if (query.DurationMinutes < intervalMinutes ||
+                query.DurationMinutes > BusinessDayMinutes ||
+                query.DurationMinutes % intervalMinutes != 0 ||
                 localStart.TimeOfDay != TimeSpan.FromHours(9) ||
                 localEnd.TimeOfDay != TimeSpan.FromHours(17) ||
                 localStart.Date != localEnd.Date ||
@@ -63,28 +76,36 @@ namespace os_sr_avqg
                 schedules.Add(query.RoomEmail!.Trim().ToLowerInvariant());
             return new GraphScheduleRequest(System.Array.AsReadOnly(schedules.ToArray()),
                 localStart.ToString("yyyy-MM-dd'T'HH:mm:ss", CultureInfo.InvariantCulture),
-                localEnd.ToString("yyyy-MM-dd'T'HH:mm:ss", CultureInfo.InvariantCulture));
+                localEnd.ToString("yyyy-MM-dd'T'HH:mm:ss", CultureInfo.InvariantCulture),
+                intervalMinutes);
         }
 
         public static AvailabilityResult Evaluate(AvailabilityQuery query, string? providerResponse,
             AvailabilitySettings settings, DateTime nowUtc)
         {
+            return Evaluate(query, providerResponse, settings, nowUtc, DefaultIntervalMinutes);
+        }
+
+        public static AvailabilityResult Evaluate(AvailabilityQuery query, string? providerResponse,
+            AvailabilitySettings settings, DateTime nowUtc, int intervalMinutes)
+        {
             var failure = AvailabilityRules.ValidateQuery(query, settings, nowUtc);
             if (failure != null) return AvailabilityResult.Failed(failure);
             try
             {
-                var request = CreateRequest(query, settings, nowUtc);
+                var request = CreateRequest(query, settings, nowUtc, intervalMinutes);
                 var schedules = ReadSchedules(providerResponse, request, query, settings);
                 var slots = new List<AvailableSlot>();
-                var intervalCount = query.DurationMinutes / 30;
-                for (var index = 0; index <= IntervalCount - intervalCount; index++)
+                var intervalsPerDay = BusinessDayMinutes / intervalMinutes;
+                var intervalCount = query.DurationMinutes / intervalMinutes;
+                for (var index = 0; index <= intervalsPerDay - intervalCount; index++)
                 {
-                    var start = query.StartUtc.AddMinutes(index * 30);
+                    var start = query.StartUtc.AddMinutes(index * intervalMinutes);
                     var end = start.AddMinutes(query.DurationMinutes);
                     if (schedules.All(schedule => Enumerable.Range(index, intervalCount)
                         .All(interval => IsStrictlyFree(schedule, interval,
-                            query.StartUtc.AddMinutes(interval * 30),
-                            query.StartUtc.AddMinutes((interval + 1) * 30)))))
+                            query.StartUtc.AddMinutes(interval * intervalMinutes),
+                            query.StartUtc.AddMinutes((interval + 1) * intervalMinutes)))))
                     {
                         var slot = new AvailableSlot(start, end);
                         if (AvailabilityRules.IsEligibleSlot(slot, query, settings, nowUtc))
@@ -137,6 +158,7 @@ namespace os_sr_avqg
 
             var rootFields = Object(root, new[] { "value" }, new[] { "value" });
             var values = Array(rootFields["value"]);
+            var intervalCount = BusinessDayMinutes / request.AvailabilityViewInterval;
             if (values.Count != request.Schedules.Count) throw InvalidResponse();
             var expected = new HashSet<string>(request.Schedules, StringComparer.Ordinal);
             var results = new List<ScheduleCalendar>(values.Count);
@@ -148,7 +170,7 @@ namespace os_sr_avqg
                 var address = String(fields["scheduleId"]).Trim().ToLowerInvariant();
                 if (!expected.Remove(address)) throw InvalidResponse();
                 var view = String(fields["availabilityView"]);
-                if (view.Length != IntervalCount || view.Any(character => character < '0' || character > '4'))
+                if (view.Length != intervalCount || view.Any(character => character < '0' || character > '4'))
                     throw InvalidResponse();
                 var hours = Object(fields["workingHours"], new[] { "daysOfWeek", "startTime", "endTime", "timeZone" },
                     new[] { "timeZone" });

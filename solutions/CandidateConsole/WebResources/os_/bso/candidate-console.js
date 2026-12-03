@@ -986,7 +986,7 @@
     query.set("$select", candidateColumns().join(","));
     query.set("$orderby", `createdon desc,${filterAttribute(c.id)} asc`);
     query.set("$count", "true");
-    const filter = candidateServerFilter(searchText, statusFilter);
+    const filter = candidateScope(candidateServerFilter(searchText, statusFilter));
     if (filter) query.set("$filter", filter);
     url.search = query.toString();
     return url;

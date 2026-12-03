@@ -2,6 +2,7 @@ using System;
 using System.Globalization;
 using System.Linq;
 using System.Net.Mail;
+using os_sr_avqg.BookingTransport;
 
 namespace os_sr_avqg
 {
@@ -133,15 +134,24 @@ namespace os_sr_avqg
         private readonly ICalendarBookingLifecycle lifecycle;
         private readonly AvailabilitySettings settings;
         private readonly Func<DateTime> utcNow;
+        private readonly IDurableProviderAttemptClaim? attemptClaim;
 
         public CalendarBookingCoordinator(GraphCalendarBookingAdapter provider,
             ICalendarBookingLifecycle lifecycle, AvailabilitySettings settings,
             Func<DateTime>? utcNow = null)
+            : this(provider, lifecycle, settings, utcNow, null)
+        {
+        }
+
+        public CalendarBookingCoordinator(GraphCalendarBookingAdapter provider,
+            ICalendarBookingLifecycle lifecycle, AvailabilitySettings settings,
+            Func<DateTime>? utcNow, IDurableProviderAttemptClaim? attemptClaim)
         {
             this.provider = provider ?? throw new ArgumentNullException(nameof(provider));
             this.lifecycle = lifecycle ?? throw new ArgumentNullException(nameof(lifecycle));
             this.settings = settings ?? throw new ArgumentNullException(nameof(settings));
             this.utcNow = utcNow ?? (() => DateTime.UtcNow);
+            this.attemptClaim = attemptClaim;
         }
 
         public CalendarBookingResult Book(CalendarBookingCommand command)
@@ -211,27 +221,66 @@ namespace os_sr_avqg
                 {
                     if (!Current(intent))
                         return NonConfirmed(intent, CalendarBookingState.Failed, "STALE_SELECTION");
+                    if (attemptClaim == null)
+                        return Result(CalendarBookingState.ReconciliationRequired,
+                            "PROVIDER_ATTEMPT_CLAIM_UNBOUND");
+
+                    var claimSucceeded = false;
+                    var claimOutcomeUnknown = false;
                     try
                     {
-                        correlatedEventId = provider.CreateEvent(intent);
+                        claimSucceeded = attemptClaim.TryBeginProviderAttempt(intent.OperationId);
                     }
-                    catch (GraphCalendarProviderFailure failure)
+                    catch (Exception)
                     {
-                        if (!failure.OutcomeUnknown)
-                            return NonConfirmed(intent, CalendarBookingState.Failed, failure.Code);
+                        claimOutcomeUnknown = true;
+                    }
+
+                    if (!claimSucceeded)
+                    {
                         try
                         {
                             calendarEvent = provider.FindByCorrelation(intent.OperationId);
                         }
                         catch (GraphCalendarProviderFailure)
                         {
-                            return NonConfirmed(intent, CalendarBookingState.ReconciliationRequired,
-                                "CREATE_OUTCOME_UNKNOWN");
+                            return Result(CalendarBookingState.ReconciliationRequired,
+                                "PROVIDER_ATTEMPT_RECONCILIATION_REQUIRED");
                         }
                         if (calendarEvent == null)
-                            return NonConfirmed(intent, CalendarBookingState.Indeterminate,
-                                "CREATE_OUTCOME_UNKNOWN");
+                            return Result(CalendarBookingState.ReconciliationRequired,
+                                claimOutcomeUnknown
+                                    ? "PROVIDER_ATTEMPT_CLAIM_UNCERTAIN"
+                                    : "PROVIDER_ATTEMPT_ALREADY_CLAIMED");
                         correlatedEventId = calendarEvent.Id;
+                    }
+                    else
+                    {
+                        if (!Current(intent))
+                            return Result(CalendarBookingState.ReconciliationRequired,
+                                "STALE_SELECTION_AFTER_PROVIDER_CLAIM");
+                        try
+                        {
+                            correlatedEventId = provider.CreateEvent(intent);
+                        }
+                        catch (GraphCalendarProviderFailure failure)
+                        {
+                            if (!failure.OutcomeUnknown)
+                                return NonConfirmed(intent, CalendarBookingState.Failed, failure.Code);
+                            try
+                            {
+                                calendarEvent = provider.FindByCorrelation(intent.OperationId);
+                            }
+                            catch (GraphCalendarProviderFailure)
+                            {
+                                return NonConfirmed(intent, CalendarBookingState.ReconciliationRequired,
+                                    "CREATE_OUTCOME_UNKNOWN");
+                            }
+                            if (calendarEvent == null)
+                                return NonConfirmed(intent, CalendarBookingState.Indeterminate,
+                                    "CREATE_OUTCOME_UNKNOWN");
+                            correlatedEventId = calendarEvent.Id;
+                        }
                     }
                 }
             }

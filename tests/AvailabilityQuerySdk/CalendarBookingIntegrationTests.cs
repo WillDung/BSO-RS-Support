@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using os_sr_avqg;
+using os_sr_avqg.BookingTransport;
 
 internal static partial class Program
 {
@@ -20,11 +21,13 @@ internal static partial class Program
 
     private static void TestCalendarBooking()
     {
+        TestBookingTransport();
         TestOnlineCalendarBooking();
         TestOfflineCalendarBooking();
         TestCalendarBookingFailureGates();
         TestCalendarBookingReconciliation();
         TestCalendarBookingPersistenceFailures();
+        TestProviderAttemptClaimGate();
     }
 
     private static void TestOnlineCalendarBooking()
@@ -136,7 +139,8 @@ internal static partial class Program
         var elapsedProvider = new GraphCalendarBookingAdapter(elapsed.Transport,
             new GraphCalendarBookingConfiguration("organizer@example.invalid", BookingPropertySetId));
         var elapsedCoordinator = new CalendarBookingCoordinator(elapsedProvider,
-            elapsed.Lifecycle, Settings(), () => ++clockReads < 3 ? Now : Start.AddMinutes(15));
+            elapsed.Lifecycle, Settings(), () => ++clockReads < 3 ? Now : Start.AddMinutes(15),
+            elapsed.Claim);
         var elapsedResult = elapsedCoordinator.Book(elapsed.Command);
         Equal(CalendarBookingState.Failed, elapsedResult.State,
             "The selected slot is revalidated against the time after the provider response.");
@@ -312,6 +316,65 @@ internal static partial class Program
             "Failed atomic outcome persistence leaves Candidate unchanged.");
     }
 
+    private static void TestProviderAttemptClaimGate()
+    {
+        var unbound = BookingFixture(InterviewMode.Online);
+        var unboundProvider = new GraphCalendarBookingAdapter(unbound.Transport,
+            new GraphCalendarBookingConfiguration("organizer@example.invalid", BookingPropertySetId));
+        var unboundCoordinator = new CalendarBookingCoordinator(unboundProvider,
+            unbound.Lifecycle, Settings(), () => Now);
+        var unboundResult = unboundCoordinator.Book(unbound.Command);
+        Equal(CalendarBookingState.ReconciliationRequired, unboundResult.State,
+            "Missing durable claim binding is fail-closed.");
+        Equal("PROVIDER_ATTEMPT_CLAIM_UNBOUND", unboundResult.Code,
+            "Missing claim binding is reported as an integration seam.");
+        Equal(0, unbound.Transport.CreateCount,
+            "Missing durable claim binding prevents Graph event creation.");
+
+        var alreadyClaimed = BookingFixture(InterviewMode.Online);
+        alreadyClaimed.Claim.ClaimResult = false;
+        var alreadyClaimedResult = alreadyClaimed.Coordinator.Book(alreadyClaimed.Command);
+        Equal(CalendarBookingState.ReconciliationRequired, alreadyClaimedResult.State,
+            "An existing provider attempt requires reconciliation.");
+        Equal("PROVIDER_ATTEMPT_ALREADY_CLAIMED", alreadyClaimedResult.Code,
+            "An absent event after an existing claim is not blindly retried.");
+        Equal(0, alreadyClaimed.Transport.CreateCount,
+            "A previously claimed attempt never creates a second event.");
+        Equal(false, alreadyClaimed.Lifecycle.CandidateTransitionCommitted,
+            "A previous attempt with no event leaves Candidate unchanged.");
+
+        var uncertainClaim = BookingFixture(InterviewMode.Online);
+        uncertainClaim.Claim.ThrowOnClaim = true;
+        var uncertainResult = uncertainClaim.Coordinator.Book(uncertainClaim.Command);
+        Equal(CalendarBookingState.ReconciliationRequired, uncertainResult.State,
+            "An uncertain claim result requires reconciliation.");
+        Equal("PROVIDER_ATTEMPT_CLAIM_UNCERTAIN", uncertainResult.Code,
+            "Claim exceptions are not interpreted as permission to create.");
+        Equal(0, uncertainClaim.Transport.CreateCount,
+            "An uncertain claim result never creates a Graph event.");
+
+        var busy = BookingFixture(InterviewMode.Online);
+        busy.Transport.Busy = true;
+        busy.Coordinator.Book(busy.Command);
+        Equal(0, busy.Claim.ClaimCount,
+            "The exclusive claim is not acquired until the fresh availability check succeeds.");
+
+        var staleAfterClaim = BookingFixture(InterviewMode.Online);
+        staleAfterClaim.Claim.OnClaim = () => staleAfterClaim.Lifecycle.IsCurrentResult = false;
+        var staleResult = staleAfterClaim.Coordinator.Book(staleAfterClaim.Command);
+        Equal(CalendarBookingState.ReconciliationRequired, staleResult.State,
+            "A stale selection after claim acquisition is left for reconciliation.");
+        Equal(0, staleAfterClaim.Transport.CreateCount,
+            "A selection that became stale during claim acquisition is not booked.");
+
+        var successful = BookingFixture(InterviewMode.Online);
+        successful.Coordinator.Book(successful.Command);
+        Equal(1, successful.Claim.ClaimCount,
+            "A new Graph create requires exactly one durable claim.");
+        Equal(1, successful.Transport.CreateCount,
+            "A successful exclusive claim permits one Graph create.");
+    }
+
     private static BookingFixtureData BookingFixture(InterviewMode mode,
         AvailabilityQuery? queryOverride = null)
     {
@@ -330,27 +393,47 @@ internal static partial class Program
         transport.OnlineEvent = mode == InterviewMode.Online;
         transport.OfflineEvent = mode == InterviewMode.Onsite;
         var lifecycle = new FakeCalendarBookingLifecycle(intent);
+        var claim = new FakeDurableProviderAttemptClaim();
         var provider = new GraphCalendarBookingAdapter(transport,
             new GraphCalendarBookingConfiguration("organizer@example.invalid", BookingPropertySetId));
         return new BookingFixtureData(command, transport, lifecycle,
-            new CalendarBookingCoordinator(provider, lifecycle, Settings(), () => Now));
+            claim, new CalendarBookingCoordinator(provider, lifecycle, Settings(), () => Now, claim));
     }
 
     private sealed class BookingFixtureData
     {
         public BookingFixtureData(CalendarBookingCommand command, FakeGraphCalendarTransport transport,
-            FakeCalendarBookingLifecycle lifecycle, CalendarBookingCoordinator coordinator)
+            FakeCalendarBookingLifecycle lifecycle, FakeDurableProviderAttemptClaim claim,
+            CalendarBookingCoordinator coordinator)
         {
             Command = command;
             Transport = transport;
             Lifecycle = lifecycle;
+            Claim = claim;
             Coordinator = coordinator;
         }
 
         public CalendarBookingCommand Command { get; }
         public FakeGraphCalendarTransport Transport { get; }
         public FakeCalendarBookingLifecycle Lifecycle { get; }
+        public FakeDurableProviderAttemptClaim Claim { get; }
         public CalendarBookingCoordinator Coordinator { get; }
+    }
+
+    private sealed class FakeDurableProviderAttemptClaim : IDurableProviderAttemptClaim
+    {
+        public bool ClaimResult { get; set; } = true;
+        public bool ThrowOnClaim { get; set; }
+        public Action? OnClaim { get; set; }
+        public int ClaimCount { get; private set; }
+
+        public bool TryBeginProviderAttempt(Guid operationId)
+        {
+            ClaimCount++;
+            OnClaim?.Invoke();
+            if (ThrowOnClaim) throw new InvalidOperationException();
+            return ClaimResult;
+        }
     }
 
     private sealed class FakeCalendarBookingLifecycle : ICalendarBookingLifecycle

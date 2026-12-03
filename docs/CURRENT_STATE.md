@@ -1,5 +1,11 @@
 # Current State
 
+## Offline Candidate Console booking integration (2026-12-03; local only)
+
+The local Candidate Console now has an isolated Node DOM harness that exercises its existing Round 1 availability and slot-selection handlers through a .NET 8 stdio bridge linked to the exact PR #16/#26/#28 source commits. Synthetic Online and Offline flows, fresh provider recheck, idempotent replay, changed-calendar rejection, selection invalidation, and delayed-response invalidation pass offline. The harness and bridge are test-only; the feature is not deployed, and no dependency PR source was copied into this branch.
+
+Production availability remains non-operational, Confirm Booking remains disabled in the deployable Console, and Manual Scheduling is unchanged. No tenant, Graph, Outlook, Teams, Candidate, Schedule, or invitation operation was performed. The exact commands, test counts, source provenance, and remaining DEV acceptance gates are in [the test instructions](../tests/README.md#isolated-offline-candidate-console-booking-integration).
+
 ## Phase 2.2D owner-authorized live follow-up (2026-12-02; 14:14-14:16 UTC)
 
 **Status: no deployment or live availability acceptance; fail-closed behavior remains.** This fresh read-only follow-up supersedes the earlier statement below that the official BSO session was not verified.

@@ -6,6 +6,45 @@ Run `node --test .\tests\CandidateConsoleScheduling.test.cjs` and `pwsh -NoLogo 
 
 Run `pwsh -NoLogo -NoProfile -File .\tests\CandidateConsoleReleaseManifest.Tests.ps1` for offline coverage of the allowlisted Phase 2.2C manifest, Phase 2.2B ancestry, source hashes, LIVE drift and draft gates, attestation freshness, conditional PATCH failure, exact-ID PublishXml scope, no-write-before-gates ordering, and fresh rollback-backup package generation/readback. The suite uses synthetic snapshots in a temporary directory; it does not connect to Dataverse or write production resources.
 
+## Isolated offline Candidate Console booking integration
+
+The local test-only harness runs the existing Candidate Console slot-selection and availability handlers against a .NET 8 stdio bridge. The bridge links, without copying or merging their source, the exact approved dependency commits: PR #16 `d27f1297f3607382605bf113bbd9cc3cfaa6882c` (availability evaluator), PR #26 `ce517fefe85da4210ae2323031477c5045635615` (booking orchestrator/store), and PR #28 `7fe8c352eda15cfe8b076bc2647bd83533988806` (synthetic Graph provider and integrated scenarios). All fixture identities and mailbox addresses are synthetic and use `example.invalid`. The bridge has no network or credential configuration; its event, schedule, history, receipt, and status are in-memory only.
+
+From the repository root, create detached temporary worktrees for the exact source commits and run the original backend scenarios and Console-driven integration test:
+
+```powershell
+$overlay = Join-Path $env:TEMP "bso-rs-offline-booking"
+New-Item -ItemType Directory -Force $overlay | Out-Null
+git fetch origin d27f1297f3607382605bf113bbd9cc3cfaa6882c
+git fetch origin ce517fefe85da4210ae2323031477c5045635615
+git fetch origin 7fe8c352eda15cfe8b076bc2647bd83533988806
+git worktree add --detach (Join-Path $overlay "pr16") d27f1297f3607382605bf113bbd9cc3cfaa6882c
+git worktree add --detach (Join-Path $overlay "pr26") ce517fefe85da4210ae2323031477c5045635615
+git worktree add --detach (Join-Path $overlay "pr28") 7fe8c352eda15cfe8b076bc2647bd83533988806
+dotnet run --project (Join-Path $overlay "pr26\tests\OfflineBooking\OfflineBooking.Tests.csproj") --configuration Release
+dotnet run --project (Join-Path $overlay "pr28\tests\OfflineBookingIntegration\OfflineBookingIntegration.Tests.csproj") --configuration Release "--property:OfflineBookingProject=$overlay\pr26\solutions\OfflineBooking\OfflineBooking.csproj" "--property:AvailabilitySourceDirectory=$overlay\pr16\solutions\AvailabilityQuery"
+$env:OFFLINE_BOOKING_PINNED_ROOT = $overlay
+node --test .\tests\OfflineBookingIntegration\CandidateConsoleOffline.test.cjs
+node --test .\tests\CandidateConsoleBookingContext.test.cjs
+node --test .\tests\CandidateConsoleScheduling.test.cjs
+git worktree remove --force (Join-Path $overlay "pr16")
+git worktree remove --force (Join-Path $overlay "pr26")
+git worktree remove --force (Join-Path $overlay "pr28")
+```
+
+The original PR #26 suite passed **11/11** and PR #28 suite passed **8/8** scenarios. The new Node DOM harness passed **1/1** test, exercising both Online and Offline flows through the actual .NET evaluator/orchestrator: 30 selectable 45-minute slots on 15-minute starts, confirmed mock booking, fresh recheck, idempotent replay, and rejection when Free/Busy changes before confirmation. It also verifies busy and malformed provider failures, date-change invalidation, discards a delayed availability response after the selection changes, and confirms that changed mode/date/duration/version requests cannot create or advance records. The harness is not a real browser and does not establish tenant, connector, permission, or deployment acceptance. It is isolated test code; it does not set a production mock flag, enable production availability, or change the HTML's disabled Confirm control. The existing booking-context regression passed. The scheduling regression passed **41/42** tests; its sole failure is the existing immutable Phase 2.2D source-manifest hash expectation, not a functional scheduling assertion.
+
+### Remaining DEV acceptance gates
+
+These are external prerequisites, not capabilities supplied by this harness:
+
+1. Approve the exact DEV target and synthetic scope, and verify an authorized synthetic Candidate in `Waiting Manual Scheduling`.
+2. Verify effective BSO privileges and scoped identity; satisfy the trusted handoff and B1/B2 evidence gates without weakening fail-closed checks.
+3. Independently verify the actual connector identities and permissions for a controlled, read-only Free/Busy acceptance. Do not enable booking or send invitations for this step.
+4. Only after read-only acceptance, obtain separate approval for any booking acceptance. Organizer, Teams, and notification behavior remain open decisions; this implementation does not decide them.
+
+Production `IsOperational` and booking gates remain unchanged, production Confirm Booking stays disabled, and Manual Scheduling remains intact. No tenant access, live Graph/Outlook/Teams request, Candidate/Schedule write, calendar mutation, invitation, or deployment was performed.
+
 ## Manual Save disabled-state validation
 
 Run `node --test .\tests\CandidateConsoleScheduling.test.cjs .\tests\CandidateConsoleReferences.Tests.js .\tests\CandidateConsoleRecordCall.test.cjs` for **25** focused offline tests, including **31 reference runtime checks**. Three added regressions reproduce missing Room and past Start feedback; cover every required field, Candidate/status/data-mode, capability, readiness, in-flight and reconciliation gate; and execute actual input/change event registrations. Valid future manual times enable Save with no provider evidence, including non-grid weekend times across UTC midnight. Changing Room/Date/TA preserves explicit manual times while invalidating automatic evidence. Switching method still clears times, and automatic Save remains evidence-bound.

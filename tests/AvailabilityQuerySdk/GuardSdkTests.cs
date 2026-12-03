@@ -178,6 +178,27 @@ internal static partial class Program
         GuardRejects(new GuardHost("Create", IntegrationUser, IntegrationUser, create),
             "CREATE_CALLER", "The result writer cannot create requester rows.");
 
+        host = new GuardHost("Create", BsoUser, BsoUser, create);
+        host.Execute();
+        Equal(2, host.WriterConfigurationReads,
+            "A successful Create checks the canonical writer definition and current value as Calling User.");
+        foreach (var invalid in new[]
+        {
+            new GuardHost("Create", BsoUser, BsoUser, create) { WriterValue = BsoUser.ToString("D") },
+            new GuardHost("Create", BsoUser, BsoUser, create)
+                { WriterValueCount = 0, WriterDefaultValue = IntegrationUser.ToString("D") },
+            new GuardHost("Create", BsoUser, BsoUser, create) { WriterDefinitionCount = 0 },
+            new GuardHost("Create", BsoUser, BsoUser, create) { WriterDefinitionCount = 2 },
+            new GuardHost("Create", BsoUser, BsoUser, create) { WriterValueCount = 2 },
+            new GuardHost("Create", BsoUser, BsoUser, create) { DenyWriterConfigurationRead = true }
+        })
+        {
+            GuardRejects(invalid, "WRITER_CONFIGURATION",
+                "Create rejects a wrong, missing/default-only, duplicate, or unreadable canonical writer.");
+            Equal(0, invalid.Reads.Count,
+                "Create rejects invalid writer configuration before reading business references.");
+        }
+
         var writerDrift = new GuardHost("Update", IntegrationUser, IntegrationUser,
             ResultTarget(QueryState.NoSlots)) { WriterValue = BsoUser.ToString("D") };
         GuardRejects(writerDrift, "WRITER_CONFIGURATION",
@@ -328,11 +349,13 @@ internal static partial class Program
         public int ConditionalWrites { get; private set; }
         public bool DenyWritePrivilege { get; set; }
         public bool DenyWriterConfigurationRead { get; set; }
+        public int WriterConfigurationReads { get; private set; }
         public int WriterDefinitionCount { get; set; } = 1;
         public int WriterValueCount { get; set; } = 1;
         public int WriterDefinitionState { get; set; }
         public int WriterValueState { get; set; }
         public string WriterValue { get; set; } = IntegrationUser.ToString("D");
+        public string? WriterDefaultValue { get; set; }
         public ParameterCollection Outputs { get; } = new ParameterCollection();
 
         public void ExecuteResult(ParameterCollection inputs)
@@ -394,6 +417,7 @@ internal static partial class Program
                 if (query.EntityName == "environmentvariabledefinition" ||
                     query.EntityName == "environmentvariablevalue")
                 {
+                    WriterConfigurationReads++;
                     if (DenyWriterConfigurationRead)
                         throw new InvalidOperationException("SENSITIVE_SENTINEL");
                     if (query.TopCount != 2 || query.ColumnSet.AllColumns)
@@ -407,7 +431,10 @@ internal static partial class Program
                             throw new InvalidOperationException("Unexpected writer definition projection.");
                         return new EntityCollection(Enumerable.Range(0, WriterDefinitionCount).Select(index =>
                             new Entity(query.EntityName, index == 0 ? WriterDefinitionId : Guid.NewGuid())
-                            { ["statecode"] = new OptionSetValue(WriterDefinitionState) }).ToList());
+                            {
+                                ["statecode"] = new OptionSetValue(WriterDefinitionState),
+                                ["defaultvalue"] = WriterDefaultValue
+                            }).ToList());
                     }
                     if (!query.ColumnSet.Columns.SequenceEqual(new[] { "statecode", "value" }) ||
                         query.Criteria.Conditions.Count != 1 ||

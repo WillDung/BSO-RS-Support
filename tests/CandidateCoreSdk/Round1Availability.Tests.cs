@@ -401,6 +401,9 @@ internal static partial class Program
                 "Inactive writer definition rejects.");
             Reject(new WriterSettingFixture { ValueCount = 0 },
                 "Missing current value rejects instead of using a definition default.");
+            Reject(new WriterSettingFixture
+                { ValueCount = 0, DefinitionDefaultValue = expectedWriter.ToString("D") },
+                "A definition default without an active current value rejects.");
             Reject(new WriterSettingFixture { Value = expectedWriter.ToString("D"), ValueCount = 2 },
                 "Duplicate current values reject.");
             Reject(new WriterSettingFixture { Value = expectedWriter.ToString("D"), ValueState = 1 },
@@ -491,6 +494,7 @@ internal static partial class Program
             public int DefinitionCount = 1, ValueCount = 1;
             public int DefinitionState, ValueState;
             public string? Value;
+            public string? DefinitionDefaultValue;
             public bool ReadFault;
             public int ValueQueries;
             public List<QueryExpression> Queries = new List<QueryExpression>();
@@ -513,7 +517,10 @@ internal static partial class Program
                         "Definition lookup uses only the fixed schema name and active-state projection.");
                     return new EntityCollection(Enumerable.Range(0, DefinitionCount).Select(index =>
                         new Entity(query.EntityName, index == 0 ? DefinitionId : Guid.NewGuid())
-                        { ["statecode"] = new OptionSetValue(DefinitionState) }).ToList());
+                        {
+                            ["statecode"] = new OptionSetValue(DefinitionState),
+                            ["defaultvalue"] = DefinitionDefaultValue
+                        }).ToList());
                 }
                 if (query.EntityName == "environmentvariablevalue")
                 {

@@ -1,5 +1,9 @@
 # Current State
 
+## P0 Go Live Workflow privilege review (2026-12-03; offline)
+
+The owner-supplied sanitized Production inventory reports five effective denied privileges after the authorized removal of two direct roles: `prvCreateWorkflow`, `prvWriteWorkflow`, `prvDeleteWorkflow`, `prvAssignWorkflow`, and `prvShareWorkflow`. This session did not independently verify the inventory, privilege depths, or record access, and the official BSO verifier has not been rerun after the role removal. Offline review found no supported invariant to waive these checks: Microsoft's [Process (Workflow) table reference](https://learn.microsoft.com/en-us/power-apps/developer/data-platform/reference/entities/workflow) documents multiple process categories including Modern Flow, writable definition/connection-reference/run-as/state fields, and create/update/delete/assign/share/execute/state operations; the local [`SyntheticIsolation` verifier and guards](../solutions/CandidateCore/SyntheticIsolation.cs#L521) do not scope or guard Workflow records by type, depth, ownership, sharing, or execution identity. Keep all five denies and the existing Basic-depth, effective-team-grant, and other protected-table checks unchanged. No role or runtime change was made and no verifier PASS is claimed. B1/B2 trusted handoff and `IsOperational=false` remain unchanged; Manual Scheduling is preserved and live booking stays disabled.
+
 ## Phase 2.2D owner-authorized live follow-up (2026-12-02; 14:14-14:16 UTC)
 
 **Status: no deployment or live availability acceptance; fail-closed behavior remains.** This fresh read-only follow-up supersedes the earlier statement below that the official BSO session was not verified.

@@ -14,6 +14,11 @@ is not a test PASS. Prior PR44 approval-gated Windows runs exercised the
 PR36-only runner and are historical evidence only; they do not prove this
 combined source. Do not bypass maintainer approval for any new run.
 
+The combined-source workflow run
+[47223155123](https://github.com/WillDung/BSO-RS-Support/actions/runs/47223155123)
+is `action_required`; the Actions API reports zero jobs, zero artifacts, and no
+failed-job logs. The runner and both Windows harnesses were not started.
+
 **Historical PR36-only Windows result:** run
 [47113291654, attempt 2](https://github.com/WillDung/BSO-RS-Support/actions/runs/47113291654/attempts/2)
 at `277bdb7a2a653a5073e427a41dfae421fc44c733` executed on Windows with SDK

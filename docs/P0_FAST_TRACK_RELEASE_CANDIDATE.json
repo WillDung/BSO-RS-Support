@@ -1,0 +1,227 @@
+{
+  "schemaVersion": 1,
+  "candidate": "P0_FAST_TRACK_DEV_FREE_BUSY_ACCEPTANCE",
+  "status": "PREPARATION_ONLY_NOT_DEPLOYABLE",
+  "baseCommit": "58d10c0d0c5109679bae8b5f9eb9e6faf6e8beba",
+  "pinnedFunctionalDependencies": [
+    {
+      "pullRequest": 16,
+      "commit": "d27f1297f3607382605bf113bbd9cc3cfaa6882c",
+      "role": "15-minute Graph Free/Busy evaluator",
+      "sourcePresentInThisCheckout": false
+    },
+    {
+      "pullRequest": 26,
+      "commit": "ce517fefe85da4210ae2323031477c5045635615",
+      "role": "offline booking domain harness; test-only",
+      "sourcePresentInThisCheckout": false,
+      "releaseComponent": false
+    },
+    {
+      "pullRequest": 28,
+      "commit": "7fe8c352eda15cfe8b076bc2647bd83533988806",
+      "role": "offline Free/Busy-to-booking integration; test-only",
+      "sourcePresentInThisCheckout": false,
+      "releaseComponent": false
+    },
+    {
+      "pullRequest": 30,
+      "commit": "daa6917da582a9cca6c7ddf32de459574f079eb7",
+      "role": "Candidate Console 15-minute slot grid patch and DOM integration harness",
+      "sourcePresentInThisCheckout": false,
+      "testBridgeReleaseComponent": false
+    }
+  ],
+  "pinnedOverlayInventory": [
+    {
+      "pullRequest": 16,
+      "commit": "d27f1297f3607382605bf113bbd9cc3cfaa6882c",
+      "candidateSourcePaths": [
+        "solutions/AvailabilityQuery/GraphScheduleAdapter.cs",
+        "solutions/AvailabilityQuery/availability-flow.contract.json",
+        "solutions/AvailabilityQuery/os_sr_avchk.clientdata.json"
+      ],
+      "testOnlyPaths": [
+        "tests/AvailabilityFlowLogic.test.cjs",
+        "tests/AvailabilityQuery.Tests.ps1",
+        "tests/AvailabilityQuerySdk/GraphScheduleAdapterTests.cs",
+        "tests/CandidateConsoleAvailability.test.cjs",
+        "tests/CheckCalendar.Integration.test.cjs",
+        "tests/helpers/AvailabilityGuardBridge.cjs",
+        "tests/helpers/CheckCalendarFixtures.cjs"
+      ],
+      "releaseDisposition": "EXACT_PINNED_CANDIDATE_SOURCE_REQUIRES_REVIEW_NOT_IN_THIS_RELEASE"
+    },
+    {
+      "pullRequest": 26,
+      "commit": "ce517fefe85da4210ae2323031477c5045635615",
+      "mockOnlySourcePaths": [
+        "solutions/OfflineBooking/BookingDomain.cs",
+        "solutions/OfflineBooking/InMemoryBookingAdapters.cs",
+        "solutions/OfflineBooking/OfflineBooking.csproj"
+      ],
+      "testOnlyPaths": [
+        "tests/OfflineBooking/OfflineBooking.Tests.csproj",
+        "tests/OfflineBooking/Program.cs"
+      ],
+      "releaseDisposition": "MOCK_ONLY_NOT_A_PRODUCTION_COMPONENT"
+    },
+    {
+      "pullRequest": 28,
+      "commit": "7fe8c352eda15cfe8b076bc2647bd83533988806",
+      "testOnlyPaths": [
+        "tests/OfflineBookingIntegration/JavaScriptSerializerCompatibility.cs",
+        "tests/OfflineBookingIntegration/OfflineBookingIntegration.Tests.csproj",
+        "tests/OfflineBookingIntegration/Program.cs",
+        "tests/OfflineBookingIntegration/SyntheticGraphBookingProvider.cs"
+      ],
+      "releaseDisposition": "INTEGRATION_TEST_ONLY_EXCLUDE_FROM_RELEASE"
+    },
+    {
+      "pullRequest": 30,
+      "commit": "daa6917da582a9cca6c7ddf32de459574f079eb7",
+      "candidateSourcePaths": [
+        "solutions/CandidateConsole/WebResources/os_/bso/candidate-console.js"
+      ],
+      "testOnlyPaths": [
+        "tests/OfflineBookingIntegration/BridgeProgram.cs",
+        "tests/OfflineBookingIntegration/CandidateConsoleOffline.test.cjs",
+        "tests/OfflineBookingIntegration/CandidateConsoleOfflineBridge.csproj"
+      ],
+      "releaseDisposition": "CONSOLE_SOURCE_CHANGE_REQUIRES_REVIEW; DOM_BRIDGE_AND_TEST_EXCLUDED"
+    }
+  ],
+  "observedSource": {
+    "graphIntervalMinutes": 30,
+    "requiredGraphIntervalMinutes": 15,
+    "consoleCacheReferences": [
+      {
+        "resource": "candidate-console.css",
+        "htmlCacheToken": "5a70ee6e3a21",
+        "sourceSha256": "c6a22d22af4213cc1a50ec9deb0546603feb4c4eb5be9a501d70b25c98c7c0aa",
+        "matches": false
+      },
+      {
+        "resource": "candidate-console.js",
+        "htmlCacheToken": "22c45807a15b",
+        "sourceSha256": "e1bf085d82f8eb82d8154658af597242a0d28b8a749c1d6350fdcbbddb5167c6",
+        "matches": false
+      }
+    ],
+    "sourceFiles": [
+      {
+        "path": "solutions/AvailabilityQuery/os_sr_avchk.clientdata.json",
+        "sha256": "5171c430436b832afe32467a8ac44c688917e1183d74d386368d798938b683dc"
+      },
+      {
+        "path": "solutions/AvailabilityQuery/GraphScheduleAdapter.cs",
+        "sha256": "ea3f3d78d52ece2faa2110894133a0cbefb9adc0e40032fdffa65794826abe9b"
+      },
+      {
+        "path": "solutions/AvailabilityQuery/AvailabilityQuery.csproj",
+        "sha256": "5350f5d37a2e7a0aa76f22b6e664ced7ab6f72318ff98e8724ddd448c02056a7"
+      },
+      {
+        "path": "solutions/AvailabilityQuery/AvailabilityQueryPlugin.cs",
+        "sha256": "a7391f1a8aea1350f92765f2ed033315db48219dc406825fe97d6c4f51f46b71"
+      },
+      {
+        "path": "solutions/AvailabilityQuery/CompleteAvailabilityQuery.cs",
+        "sha256": "566d26d878718084d6f6d0f1728a8a4197c6a6b230532c890fce9b26b4d54c1b"
+      },
+      {
+        "path": "solutions/CandidateCore/AsyncRound1AvailabilityProvider.cs",
+        "sha256": "da70ea438940ceab41cdba45706c23dfb5c71febf31b8ce3b08a1f701cd58c7d"
+      },
+      {
+        "path": "solutions/AvailabilityQuery/availability-result-api.contract.json",
+        "sha256": "c940fb978c5b162a9524a286de250e73dffe5ba25d5c0fa8ce84c510ddae984a"
+      },
+      {
+        "path": "solutions/customapis/os_sr_avq_complete/customapi.xml",
+        "sha256": "dbbc4e5ec1cf8caccc61d34b0922bb7f0d4185fa1aea3e7d908a9d81259d4065"
+      },
+      {
+        "path": "solutions/customapis/os_sr_avq_complete/customapirequestparameters/ProviderResponse/customapirequestparameter.xml",
+        "sha256": "7f4a3eddee1296ae6a10012ceb73abcc3bd0117d102da27d9c71addf201feba7"
+      }
+    ],
+    "consoleResources": [
+      {
+        "path": "solutions/CandidateConsole/WebResources/os_/bso/candidate-console.html",
+        "sourceSha256": "0c6e464911e4475160ca7b3a913f3a59d669c398a120f6efe8a3b194d3b6f5b3",
+        "phase22dManifestSha256": "a3f9ca6692ffe6d76602b42b9211cceb09b91bb585ba264e04b57c833fb40e14",
+        "matches": false
+      },
+      {
+        "path": "solutions/CandidateConsole/WebResources/os_/bso/candidate-console.css",
+        "sourceSha256": "c6a22d22af4213cc1a50ec9deb0546603feb4c4eb5be9a501d70b25c98c7c0aa",
+        "phase22dManifestSha256": "5a70ee6e3a218a351a6e546e446f303f8bf95a2b4662c2e5b457bda3f192eacd",
+        "matches": false
+      },
+      {
+        "path": "solutions/CandidateConsole/WebResources/os_/bso/candidate-console.js",
+        "sourceSha256": "e1bf085d82f8eb82d8154658af597242a0d28b8a749c1d6350fdcbbddb5167c6",
+        "phase22dManifestSha256": "22c45807a15bc07abf68304a971233123c16211d5d48fbbd9d1cd0deb3dd10ee",
+        "matches": false
+      }
+    ],
+    "availabilityFlowSha256": "5171c430436b832afe32467a8ac44c688917e1183d74d386368d798938b683dc",
+    "graphAdapterSha256": "ea3f3d78d52ece2faa2110894133a0cbefb9adc0e40032fdffa65794826abe9b",
+    "providerResponseMetadataSha256": "7f4a3eddee1296ae6a10012ceb73abcc3bd0117d102da27d9c71addf201feba7"
+  },
+  "productionInventory": [
+    {
+      "component": "Availability Flow source",
+      "path": "solutions/AvailabilityQuery/os_sr_avchk.clientdata.json",
+      "deploymentState": "UNVERIFIED",
+      "releaseDisposition": "REQUIRES_PINNED_15_MINUTE_SOURCE_REVIEW"
+    },
+    {
+      "component": "Availability Query plug-in and guard",
+      "path": "solutions/AvailabilityQuery/AvailabilityQuery.csproj",
+      "deploymentState": "UNVERIFIED",
+      "releaseDisposition": "PACKAGE_BUILD_AND_EXACT_API_COMPATIBILITY_UNRESOLVED"
+    },
+    {
+      "component": "Availability result Custom API",
+      "path": "solutions/customapis/os_sr_avq_complete",
+      "deploymentState": "METADATA_HISTORY_REPORTED; FRESH_TARGET_READBACK_REQUIRED",
+      "releaseDisposition": "PROVIDER_RESPONSE_OPTIONAL_STRING_CONTRACT_PRESENT"
+    },
+    {
+      "component": "Candidate Console availability and booking UI",
+      "path": "solutions/CandidateConsole/WebResources/os_/bso",
+      "deploymentState": "SOURCE_HASHES_DO_NOT_MATCH_PHASE_2_2D_LOCAL_MANIFEST",
+      "releaseDisposition": "DO_NOT_REFRESH_HISTORICAL_MANIFEST_OR_PACKAGE"
+    }
+  ],
+  "excludedTestOnlyAssets": [
+    "solutions/OfflineBooking (mock-only domain implementation; not a production component)",
+    "tests/OfflineBooking",
+    "tests/OfflineBookingIntegration",
+    "tests/AvailabilityQuerySdk",
+    "test-only JavaScriptSerializer compatibility shim",
+    "synthetic Graph/mock provider",
+    ".NET stdio bridge",
+    "synthetic event, schedule, history, receipt and fixture data"
+  ],
+  "release": {
+    "deploymentEligible": false,
+    "solutionBaseline": null,
+    "targetEnvironmentId": null,
+    "targetOrganizationId": null,
+    "flowRuntimeState": null,
+    "flowEffectiveDataverseIdentity": null,
+    "flowEffectiveGraphIdentity": null,
+    "officialBsoEffectivePrivilegesIncludingTeams": null,
+    "authorizedBsoSyntheticCandidateScope": null,
+    "weekdayOnlineAcceptanceEvidence": null,
+    "weekdayOfflineAcceptanceEvidence": null,
+    "providerResponseProvenance": null,
+    "trustedB1B2Handoff": null,
+    "releaseArtifactSha256": null,
+    "bookingApproval": null,
+    "organizerInvitationTeamsDecisions": null
+  }
+}

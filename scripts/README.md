@@ -1,5 +1,9 @@
 # Scripts
 
+## P0 Availability offline preflight
+
+[Test-BsoRsAvailabilityOfflinePreflight.ps1](Test-BsoRsAvailabilityOfflinePreflight.ps1) reads local source/manifests and local Git objects only, emits a machine-readable report, and always sets `deploymentEligible=false`. It does not fetch pinned commits, connect to PAC/Dataverse/Graph, build packages, activate flows or write evidence. Run [its offline regression suite](../tests/BsoRsAvailabilityOfflinePreflight.Tests.ps1) before relying on its report; the latest recorded DEV blockers and future owner-approved read-only steps are in the [offline acceptance runbook](../docs/P0_FAST_TRACK_OFFLINE_DEV_ACCEPTANCE.md).
+
 ## Solution subcomponent membership
 
 [BsoRsSolutionMembership.psm1](BsoRsSolutionMembership.psm1) is an offline evidence validator. A child is accepted by an exact explicit target-Solution membership, or by the full chain of exact metadata ownership, a target entity root with behavior `0` (Include Subcomponents), and the exact unpacked Solution/entity/attribute/relationship export. Behavior `1`, behavior `2`, missing evidence and cross-Solution evidence do not qualify for inherited inclusion. It performs no tenant requests or writes and never manufactures child membership rows. Run the [synthetic regression suite](../tests/BsoRsSolutionMembership.Tests.ps1) before using it for reconciliation.

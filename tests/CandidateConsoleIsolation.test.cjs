@@ -5,8 +5,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
-const { createSimulatedIsolatedPolicy } = require("./helpers/AvailabilityConsoleHarness.cjs");
-const { createServer, matchesFilter } = require("./CandidateConsoleServerFixture.cjs");
+const { createSimulatedIsolatedPolicy } = require(".\\helpers\\AvailabilityConsoleHarness.cjs");
+const { createServer, matchesFilter } = require(".\\CandidateConsoleServerFixture.cjs");
 
 const root = path.join(__dirname, "..", "solutions", "CandidateConsole", "WebResources", "os_", "bso");
 const policySource = fs.readFileSync(path.join(root, "candidate-console-policy.js"), "utf8");

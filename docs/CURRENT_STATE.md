@@ -1,5 +1,15 @@
 # Current State
 
+## Offline Free/Busy-to-booking integration (2026-12-03)
+
+**Status: `OFFLINE_BOOKING_INTEGRATION_TEST_ONLY`.** The isolated [integration harness](../tests/OfflineBookingIntegration/) runs the exact 15-minute `GraphScheduleAdapter.CreateRequest` / `Evaluate` source from PR #16 (`d27f1297f3607382605bf113bbd9cc3cfaa6882c`) and the exact `OfflineBooking` orchestration/store source from PR #26 (`ce517fefe85da4210ae2323031477c5045635615`). Their source overlays are temporary test inputs only; this branch contains no dependency source copy, merge, or cherry-pick.
+
+The harness uses synthetic `example.invalid` calendars and the existing in-memory booking provider for mock event, room-response, invitation-readiness, and reconciliation behavior. Online queries evaluate only the TA; Offline maps to the evaluator's Onsite mode and evaluates both TA and Room. A selected evaluator result is bound to the booking request and is evaluated again immediately before mock event creation. The test-local `System.Web.Script.Serialization` compatibility shim only supports running the legacy evaluator source in a .NET 8 test process; it does not change the production target framework or parser.
+
+Focused validation passed the original PR #26 **11** offline scenarios and **8** integrated scenarios, including 45-minute/15-minute coverage, changed-calendar rejection before create, busy/tentative/unknown/missing/wrong-calendar/stale evidence, selection/version/reference binding, replay/fingerprint conflict, timeout reconciliation without duplicate event, room decline, persistence reconciliation, and unchanged manual/live gates. Sample output: `E2E mode=Offline; calendars=2; selectable=30; selected=2026-12-10 09:15 +07:00; duration=45m; rechecks=1; result=CONFIRMED; event=synthetic-event-20000000000000000000000000000005`.
+
+This proves only offline source composition and mocked behavior. It does not prove Graph/Outlook transport, mailbox permission, connector identity, invitation delivery, Dataverse persistence, runtime acceptance, deployment, or production readiness. `IsOperational` remains false, live booking remains disabled, Manual Scheduling is unchanged, and B1/B2 remain required live gates. See [integration run instructions](../tests/README.md#offline-freebusy-to-book-calendar-integration).
+
 ## Phase 2.2D owner-authorized live follow-up (2026-12-02; 14:14-14:16 UTC)
 
 **Status: no deployment or live availability acceptance; fail-closed behavior remains.** This fresh read-only follow-up supersedes the earlier statement below that the official BSO session was not verified.

@@ -706,7 +706,7 @@ test("regression: synthetic Candidate-list reads are scoped before retrieval and
   });
 });
 
-test("OBSERVED DEFECT: marker-only initialization can retrieve server-readable out-of-scope rows", async () => {
+test("post-fix regression: Candidate list is scoped despite server-readable rows (baseline #6+#8 was unfiltered)", async () => {
   const fixture = scopedFixtures();
   const ui = await createConsole({
     simulatedIsolation: true,
@@ -717,19 +717,22 @@ test("OBSERVED DEFECT: marker-only initialization can retrieve server-readable o
   const candidates = lastResponse(ui.server, "os_sr_cand").entities;
   const candidateListRequest = ui.server.requests.find((request) =>
     request.table === "os_sr_cand" && request.transport === "fetch");
-  assert.equal(new URLSearchParams(candidateListRequest.query.slice(1)).get("$filter"), null);
-  assert.ok(candidates.some((row) => row.os_sr_candid === guid("4")),
-    "A synthetic-looking but independently unapproved Candidate reaches the response.");
-  assert.ok(candidates.some((row) => row.os_sr_candid === guid("5")),
-    "Case-insensitive markers and an invalid email can pass the modeled server predicate.");
+  assert.equal(new URLSearchParams(candidateListRequest.query.slice(1)).get("$filter"),
+    expectedSyntheticCandidateFilter());
+  for (const recordId of [guid("4"), guid("5"), guid("e"), guid("f")]) {
+    assert.equal(fixture.authorized("os_sr_cand",
+      fixture.fixtures.os_sr_cand.find((row) => row.os_sr_candid === recordId)), true,
+    `Adversarial Candidate ${recordId} remains independently server-readable.`);
+  }
+  assert.deepEqual(candidates.map((row) => row.os_sr_candid), [id]);
   const markerOnlyReferences = await ui.server.api.retrieveMultipleRecords("os_sr_ta",
     `?$select=os_sr_taid,os_sr_ta_nm&$filter=${encodeURIComponent(
       "statecode eq 0 and startswith(os_sr_ta_nm,'[[]DEV]')")}`);
   assert.ok(markerOnlyReferences.entities.some((row) => row.os_sr_taid === guid("9")),
     "A browser-provided approved-reference list does not authorize or exclude server rows.");
-  assert.equal(ui.methods.isCandidateCoreEnabled(), false);
-  assert.deepEqual(renderedCandidateNumbers(ui), [],
-    "Initialization fails closed before rendering the retrieved adversarial rows.");
+  assert.equal(ui.methods.isCandidateCoreEnabled(), true);
+  assert.deepEqual(renderedCandidateNumbers(ui), ["SYN-001"]);
+  assert.doesNotMatch(ui.element("candidate-rows").textContent, /Outside marker|outside@example|Candidate One/);
 });
 
 test("OBSERVED DEFECT: a related lookup annotation may reach a fixture response before scoped readback fails", async () => {

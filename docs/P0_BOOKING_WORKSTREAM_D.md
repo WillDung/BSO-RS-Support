@@ -8,6 +8,15 @@ Actions workflow, NuGet dependency locks, and focused runner tests.
 has Linux, not a compatible Windows runtime. Compilation is not a test PASS.
 No booking assertion count or Windows harness exit code has been obtained.
 
+**Fresh approval gate after RID correction:** run
+[47117170867](https://github.com/WillDung/BSO-RS-Support/actions/runs/47117170867)
+at `e3c551a9d22daae76e08b159eae56c6499bc7c44` is `action_required`.
+GitHub explicitly says “awaiting approval” from a maintainer in PR #44.
+The jobs/logs API returned zero jobs, and the run has no artifacts.
+The corrected revision's `--booking` and full harness therefore remain
+**NOT EXECUTED**, with no assertion counts or exit codes. Approval of the
+current PR workflow run is needed before Windows execution can continue.
+
 **Latest observed Windows result:** run
 [47113291654, attempt 2](https://github.com/WillDung/BSO-RS-Support/actions/runs/47113291654/attempts/2)
 at `277bdb7a2a653a5073e427a41dfae421fc44c733` executed on Windows with SDK
@@ -143,6 +152,7 @@ artifacts are not test results.
 | Dependency advisory check | No vulnerabilities reported for pinned Actions and locked packages |
 | CodeQL Actions analysis | 0 alerts |
 | Windows run 47113291654, attempt 2 (before RID correction) | Restore exit 1 / NU1004; preparation artifact retained; harnesses not executed |
+| Fresh corrected run 47117170867 | `action_required`; maintainer approval pending, zero jobs/artifacts |
 | Windows `--booking` | **NOT EXECUTED**; count and exit code unavailable |
 | Windows full SDK harness | **NOT EXECUTED**; count and exit code unavailable |
 

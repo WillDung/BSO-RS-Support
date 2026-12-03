@@ -22,6 +22,7 @@ Assert-Test ($source.Contains("'--locked-mode'")) 'Restore enforces exact depend
 Assert-Test ($source.Contains("'source-integrity'")) 'Tracked source is verified before execution.'
 Assert-Test ($workflow.Contains('runs-on: windows-2022')) 'Windows image family is explicit.'
 Assert-Test ($workflow.Contains("dotnet-version: '8.0.428'")) 'SDK setup matches runner.'
+Assert-Test ($workflow -notmatch '(?m)^ {6}\w+:.*\$\{\{\s*runner\.') 'Job-level env does not reference the unavailable runner context.'
 Assert-Test ($workflow.Contains('contents: read') -and $workflow.Contains('persist-credentials: false')) 'Checkout is read-only without persisted credentials.'
 Assert-Test ($workflow -notmatch 'pull_request_target|secrets\.|continue-on-error|id-token:|contents: write') 'Workflow has no privileged trigger, secrets, or failure suppression.'
 Assert-Test (([regex]::Matches($workflow, 'uses: actions/[\w-]+@[0-9a-f]{40}')).Count -eq 3) 'Actions are SHA-pinned.'

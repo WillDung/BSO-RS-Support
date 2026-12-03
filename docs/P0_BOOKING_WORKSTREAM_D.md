@@ -8,8 +8,13 @@ Actions workflow, NuGet dependency locks, and focused runner tests.
 has Linux, not a compatible Windows runtime. Compilation is not a test PASS.
 No booking assertion count or Windows harness exit code has been obtained.
 
-The Actions API listed only the dynamic Copilot workflow, not an installed
-booking workflow. The earlier PR36 run
+Before implementation the Actions API listed only the dynamic Copilot workflow.
+The first D push created run
+[47112864710](https://github.com/WillDung/BSO-RS-Support/actions/runs/47112864710),
+which failed workflow validation with zero jobs: `runner.temp` is not available
+in job-level `env`. This was corrected to use `RUNNER_TEMP` during execution and
+the runner context only in step inputs, with a regression assertion.
+No Windows job or harness executed in that run. The earlier PR36 run
 [47105955648](https://github.com/WillDung/BSO-RS-Support/actions/runs/47105955648)
 ran on Linux and skipped Windows processing. Its successful job conclusion is
 not booking execution evidence. No Windows run was dispatched in this session;
@@ -102,7 +107,7 @@ exists from this implementation session.
 
 | Check | Result |
 |---|---|
-| Focused PowerShell runner suite | PASS, 32 assertions on Linux; 30 applicable on Windows (two Linux-only rejection checks) |
+| Focused PowerShell runner suite | PASS, 33 assertions on Linux; 31 applicable on Windows (two Linux-only rejection checks) |
 | Exact PR36 locked restore under SDK `8.0.428` | Exit 0 |
 | Exact PR36 Release build with `--no-restore` | Exit 0; 0 warnings, 0 errors; **not execution** |
 | PR36 tracked source integrity after restore/build | `git diff --exit-code HEAD --`: exit 0 |

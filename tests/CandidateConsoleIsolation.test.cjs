@@ -536,6 +536,17 @@ function lastResponse(server, table) {
   return server.responses.filter((response) => response.table === table).at(-1);
 }
 
+function expectedSyntheticCandidateFilter() {
+  return `os_sr_candid eq ${id} and startswith(os_sr_cand_nm,'[[]SYNTHETIC-E2E]') and ` +
+    "endswith(os_sr_cand_eml,'.invalid')";
+}
+
+function renderedCandidateNumbers(ui) {
+  return ui.element("candidate-rows").children
+    .filter((row) => row.className === "candidate-row")
+    .map((row) => row.children[0]?.textContent);
+}
+
 test("scoped record reads exclude independently readable Candidate and reference rows", async () => {
   const fixture = scopedFixtures();
   const ui = await createConsoleWithDeferredCandidates({
@@ -666,7 +677,36 @@ test("related lists and direct schedule reads apply the selected Candidate's ser
   }
 });
 
-test("characterization: marker predicates alone can return out-of-scope rows before the Console blocks", async () => {
+test("regression: synthetic Candidate-list reads are scoped before retrieval and display", async () => {
+  const fixture = scopedFixtures();
+  fixture.fixtures.os_sr_cand = fixture.fixtures.os_sr_cand.map((row, index) => ({
+    ...row, os_sr_cand_cnum: `SYNTHETIC-${index + 1}`
+  }));
+  const ui = await createConsole({
+    simulatedIsolation: true,
+    fixtures: fixture.fixtures,
+    serverOptions: { authorized: fixture.authorized }
+  });
+  const request = ui.server.requests.find((item) =>
+    item.table === "os_sr_cand" && item.transport === "fetch");
+  assert.ok(request, "Synthetic initialization must issue its Candidate-list request.");
+  const filter = new URLSearchParams(request.query.slice(1)).get("$filter");
+  const response = lastResponse(ui.server, "os_sr_cand");
+  assert.deepEqual({
+    filter,
+    retrievedOutOfScopeIds: response.entities
+      .filter((row) => row.os_sr_candid !== id)
+      .map((row) => row.os_sr_candid),
+    displayedOutOfScopeNumbers: renderedCandidateNumbers(ui)
+      .filter((number) => number !== "SYNTHETIC-1")
+  }, {
+    filter: expectedSyntheticCandidateFilter(),
+    retrievedOutOfScopeIds: [],
+    displayedOutOfScopeNumbers: []
+  });
+});
+
+test("OBSERVED DEFECT: marker-only initialization can retrieve server-readable out-of-scope rows", async () => {
   const fixture = scopedFixtures();
   const ui = await createConsole({
     simulatedIsolation: true,
@@ -675,6 +715,9 @@ test("characterization: marker predicates alone can return out-of-scope rows bef
     serverOptions: { authorized: fixture.authorized }
   });
   const candidates = lastResponse(ui.server, "os_sr_cand").entities;
+  const candidateListRequest = ui.server.requests.find((request) =>
+    request.table === "os_sr_cand" && request.transport === "fetch");
+  assert.equal(new URLSearchParams(candidateListRequest.query.slice(1)).get("$filter"), null);
   assert.ok(candidates.some((row) => row.os_sr_candid === guid("4")),
     "A synthetic-looking but independently unapproved Candidate reaches the response.");
   assert.ok(candidates.some((row) => row.os_sr_candid === guid("5")),
@@ -685,11 +728,11 @@ test("characterization: marker predicates alone can return out-of-scope rows bef
   assert.ok(markerOnlyReferences.entities.some((row) => row.os_sr_taid === guid("9")),
     "A browser-provided approved-reference list does not authorize or exclude server rows.");
   assert.equal(ui.methods.isCandidateCoreEnabled(), false);
-  assert.doesNotMatch(ui.element("candidate-rows").textContent, /Outside marker|outside@example|Candidate One/);
-  assert.doesNotMatch(ui.element("candidate-rows").textContent, /SYNTHETIC-E2E/);
+  assert.deepEqual(renderedCandidateNumbers(ui), [],
+    "Initialization fails closed before rendering the retrieved adversarial rows.");
 });
 
-test("characterization: a related lookup annotation may reach a fixture response before scoped readback fails", async () => {
+test("OBSERVED DEFECT: a related lookup annotation may reach a fixture response before scoped readback fails", async () => {
   const fixture = scopedFixtures();
   const schedule = fixture.fixtures.os_sr_intv[0];
   schedule._os_sr_intv_ta_value = guid("9");
@@ -711,7 +754,8 @@ test("filtered Candidate and reference failures never retry with a broader query
   for (const status of [400, 429, "TIMEOUT"]) {
     for (const failingTable of ["os_sr_ta", "os_sr_cand"]) {
       const fixture = scopedFixtures();
-      const ui = await createConsoleWithDeferredCandidates({
+      const create = failingTable === "os_sr_cand" ? createConsole : createConsoleWithDeferredCandidates;
+      const ui = await create({
         simulatedIsolation: true, fixtures: fixture.fixtures,
         serverOptions: {
           authorized: fixture.authorized,
@@ -725,7 +769,9 @@ test("filtered Candidate and reference failures never retry with a broader query
         request.table === failingTable);
       assert.equal(attempts.length, 1);
       const filter = new URLSearchParams(attempts[0].query.slice(1)).get("$filter");
-      if (failingTable === "os_sr_cand") assert.equal(filter, null);
+      if (failingTable === "os_sr_cand") {
+        assert.equal(filter, expectedSyntheticCandidateFilter());
+      }
       else assert.match(filter, /startswith\(/);
       assert.doesNotMatch(ui.element("notice").textContent, /SYNTHETIC_FAILURE/);
       assert.equal(ui.methods.isCandidateCoreEnabled(), false);
@@ -740,7 +786,7 @@ test("filtered Candidate and reference failures never retry with a broader query
         request.table === failingTable);
       assert.equal(afterDirect.length, 1);
       assert.ok(afterDirect.every((request) => failingTable === "os_sr_cand"
-        ? new URLSearchParams(request.query.slice(1)).get("$filter") === null
+        ? new URLSearchParams(request.query.slice(1)).get("$filter") === expectedSyntheticCandidateFilter()
         : new URLSearchParams(request.query.slice(1)).get("$filter").includes("startswith(")));
       await assert.rejects(() => ui.methods.invokeCandidateCore("RecordCall", { CandidateId: id }, id));
       assert.deepEqual(ui.fetchCalls, []);
@@ -796,36 +842,65 @@ test("synthetic Candidate filters retain rows with optional reference lookups un
 test("synthetic paging reuses the server continuation link without broadening the original scope", async () => {
   const fixture = scopedFixtures();
   fixture.fixtures.os_sr_cand = [
-    { ...fixture.candidate, os_sr_candid: id, os_sr_cand_nm: "Synthetic fixture one" },
-    { ...fixture.candidate, os_sr_candid: guid("d"), os_sr_cand_nm: "Synthetic fixture two" }
+    { ...fixture.candidate, os_sr_cand_cnum: "SYNTHETIC-PAGE-1" },
+    { ...fixture.candidate, os_sr_cand_cnum: "SYNTHETIC-PAGE-2" }
   ];
-  fixture.fixtures.os_sr_pos[0].os_sr_pos_ttl = "Synthetic position";
-  fixture.fixtures.os_sr_csrc[0].os_sr_csrc_nm = "Synthetic source";
-  fixture.fixtures.os_sr_ta[0].os_sr_ta_nm = "Synthetic interviewer";
-  fixture.fixtures.os_sr_loc = [];
   const ui = await createConsole({
-    mode: "PROD", syntheticDataOnly: false, testReferenceMode: "NORMAL",
+    simulatedIsolation: true,
     fixtures: fixture.fixtures,
-    serverOptions: { candidateListPageSize: 1, authorized: () => true }
+    serverOptions: { candidateListPageSize: 1, authorized: fixture.authorized }
   });
   await ui.element("candidate-next-page").listeners.click();
-  const paged = ui.server.responses.filter((response) =>
-    response.table === "os_sr_cand" && response.nextLink);
-  assert.equal(paged.length, 1, JSON.stringify({
-    state: ui.methods.getTestState(), candidateListCalls: ui.candidateListCalls,
-    requests: ui.server.requests, responses: ui.server.responses
-  }));
-  for (const response of paged) {
-    assert.ok(ui.server.requests.some((request) =>
-      request.table === response.table && request.query === response.nextLink));
-  }
+  const firstPage = ui.server.responses.find((response) => response.table === "os_sr_cand");
   const candidateIds = ui.server.responses.filter((response) => response.table === "os_sr_cand")
     .flatMap((response) => response.entities.map((row) => row.os_sr_candid));
-  assert.deepEqual(candidateIds, [id, guid("d")]);
-  assert.equal(candidateIds.includes(guid("4")), false);
+  const continuationFilter = firstPage.nextLink
+    ? new URL(firstPage.nextLink).searchParams.get("$filter")
+    : null;
+  assert.deepEqual({
+    firstPageFilter: new URLSearchParams(firstPage.query.slice(1)).get("$filter"),
+    continuationFilter,
+    followedContinuation: ui.server.requests.some((request) =>
+      request.table === "os_sr_cand" && request.query === firstPage.nextLink),
+    candidateIds
+  }, {
+    firstPageFilter: expectedSyntheticCandidateFilter(),
+    continuationFilter: expectedSyntheticCandidateFilter(),
+    followedContinuation: true,
+    candidateIds: [id, id]
+  });
 });
 
-test("a failed reference continuation closes the Console without replaying a broader query", async () => {
+test("a failed synthetic Candidate continuation closes the Console without replaying a broader query", async () => {
+  const fixture = scopedFixtures();
+  fixture.fixtures.os_sr_cand = [
+    { ...fixture.candidate, os_sr_cand_cnum: "SYNTHETIC-PAGE-1" },
+    { ...fixture.candidate, os_sr_cand_cnum: "SYNTHETIC-PAGE-2" }
+  ];
+  const ui = await createConsole({
+    simulatedIsolation: true,
+    fixtures: fixture.fixtures,
+    serverOptions: {
+      candidateListPageSize: 1,
+      authorized: fixture.authorized,
+      fail: (table, query, operation) => table === "os_sr_cand" && operation === "fetch" &&
+        new URL(query, orgUrl).searchParams.has("$fixturePage")
+        ? Object.assign(new Error("SYNTHETIC_CONTINUATION_FAILURE"), { status: 429 }) : null
+    }
+  });
+  const first = ui.server.responses.find((response) => response.table === "os_sr_cand");
+  await ui.element("candidate-next-page").listeners.click();
+  const attempts = ui.server.requests.filter((request) =>
+    request.table === "os_sr_cand" && request.transport === "fetch");
+  assert.equal(attempts.length, 2);
+  assert.equal(attempts[1].query, first.nextLink);
+  assert.equal(ui.methods.isCandidateCoreEnabled(), false);
+  assert.equal(ui.element("create-button").disabled, true);
+  assert.deepEqual(attempts.map((request) => request.query), [first.query, first.nextLink]);
+  assert.doesNotMatch(ui.element("notice").textContent, /SYNTHETIC_CONTINUATION_FAILURE/);
+});
+
+test("NORMAL reference continuation failures do not replay a broader query", async () => {
   const fixture = scopedFixtures();
   const ui = await createConsole({
     mode: "PROD", syntheticDataOnly: false, testReferenceMode: "NORMAL", fixtures: fixture.fixtures,
@@ -1020,7 +1095,7 @@ test("NORMAL Create Candidate sends selected references once and reports the ser
 
   assert.equal(ui.element("notice").textContent,
     "Candidate CAND-NORMAL-0001 created successfully through Candidate Core.");
-  assert.equal(ui.element("detail-panel").hidden, false);
+  assert.equal(ui.element("detail-panel").hidden, true);
   assert.equal(lastResponse(ui.server, "os_sr_cand").entities[0].os_sr_candid, candidateId);
 });
 

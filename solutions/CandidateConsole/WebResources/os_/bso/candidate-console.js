@@ -159,6 +159,16 @@
     checking: false, evidence: null, expiryTimer: null, debounceTimer: null, correlationId: null,
     state: ROUND1_AVAILABILITY_STATE.idle
   };
+  const ROUND1_BOOKING_POLL_ATTEMPTS = 5;
+  const ROUND1_BOOKING_POLL_INTERVAL_MS = 500;
+  const ROUND1_BOOKING_CAPABILITY_MAX_AGE_MS = 5 * 60 * 1000;
+  const ROUND1_BOOKING_OPERATION_STATES = new Set([
+    "Pending", "Confirmed", "Failed", "Indeterminate", "ReconciliationRequired"
+  ]);
+  const round1Booking = {
+    generation: 0, candidateId: null, capability: null, operationId: null, command: null,
+    state: "Unavailable"
+  };
   const referenceRequests = new WeakMap();
   let referencesReady = false;
   let workspaceReady = false;
@@ -1745,6 +1755,14 @@
       round1Availability.providerOperational = false;
       round1Availability.availabilityRequestEnabled = false;
       round1Availability.manualSchedulingOperational = false;
+      if (typeof round1Booking !== "undefined") {
+        round1Booking.generation++;
+        round1Booking.candidateId = null;
+        round1Booking.capability = null;
+        round1Booking.operationId = null;
+        round1Booking.command = null;
+        round1Booking.state = "Unavailable";
+      }
     }
     window.clearTimeout(round1Availability.expiryTimer);
     round1Availability.expiryTimer = null;
@@ -1814,6 +1832,7 @@
       $("save-schedule").disabled = busy || selectedRound1InterviewType() !== "offline" || workflowBlocked;
       $("scheduling-booking-confirm").disabled = true;
       renderRound1SlotGrid();
+      if (typeof updateRound1BookingControls === "function") updateRound1BookingControls();
       return;
     }
     const manual = isManualRound1Scheduling();
@@ -1870,6 +1889,7 @@
       ? [...new Set(blockers.concat(manualMessages))].join(" ") ||
         "Ready to save Manual Scheduling - availability not checked."
       : "";
+    if (typeof updateRound1BookingControls === "function") updateRound1BookingControls();
   }
 
   async function readRound1Availability(action, inputs, correlationId) {
@@ -1910,6 +1930,351 @@
         : "Scheduling service capability could not be verified. No availability or saving is enabled. Reopen Schedule Round 1 to retry.");
       updateRound1AvailabilityControls();
     }
+  }
+
+  function round1BookingTransport() {
+    try {
+      const host = window.parent || window;
+      const transport = host.BsoRsCandidateBookingContract;
+      return transport && transport.ContractVersion === 1 &&
+        typeof transport.getCapability === "function" &&
+        typeof transport.submit === "function" &&
+        typeof transport.getStatus === "function" ? transport : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function validateRound1BookingCapability(data, candidateId) {
+    const utc = (value) => typeof value === "string" &&
+      /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value) &&
+      Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
+    if (!data || data.ContractVersion !== 1 || data.CandidateId !== candidateId ||
+        typeof data.Enabled !== "boolean" || !Object.hasOwn(data, "ActiveOperation") ||
+        !Array.isArray(data.AllowedModes) ||
+        data.AllowedModes.some((mode) => mode !== "Online" && mode !== "Onsite") ||
+        new Set(data.AllowedModes).size !== data.AllowedModes.length) {
+      throw new Error("BOOKING_CAPABILITY_INVALID");
+    }
+    let activeOperation = null;
+    if (data.ActiveOperation !== null) {
+      const operation = data.ActiveOperation;
+      if (!operation || typeof operation.OperationId !== "string" ||
+          !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(operation.OperationId) ||
+          !ROUND1_BOOKING_OPERATION_STATES.has(operation.State)) {
+        throw new Error("BOOKING_CAPABILITY_INVALID");
+      }
+      activeOperation = { operationId: operation.OperationId.toLowerCase(), state: operation.State };
+    }
+    let expectedCandidateRowVersion = "";
+    let expiresAtUtc = "";
+    if (data.Enabled) {
+      if (typeof data.ExpectedCandidateRowVersion !== "string" ||
+          !data.ExpectedCandidateRowVersion.trim() || data.ExpectedCandidateRowVersion.length > 256 ||
+          /[\u0000-\u001f\u007f]/.test(data.ExpectedCandidateRowVersion) ||
+          !utc(data.ExpiresAtUtc) ||
+          Date.parse(data.ExpiresAtUtc) <= Date.now() ||
+          Date.parse(data.ExpiresAtUtc) - Date.now() > ROUND1_BOOKING_CAPABILITY_MAX_AGE_MS ||
+          data.AllowedModes.length === 0) {
+        throw new Error("BOOKING_CAPABILITY_INVALID");
+      }
+      expectedCandidateRowVersion = data.ExpectedCandidateRowVersion;
+      expiresAtUtc = data.ExpiresAtUtc;
+    }
+    return {
+      enabled: data.Enabled, candidateId, expectedCandidateRowVersion,
+      expiresAtUtc, allowedModes: data.AllowedModes, activeOperation
+    };
+  }
+
+  function validateRound1BookingResult(data, candidateId, operationId) {
+    const utc = (value) => typeof value === "string" &&
+      /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value) &&
+      Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
+    if (!data || data.ContractVersion !== 1 ||
+        typeof data.CandidateId !== "string" || data.CandidateId.toLowerCase() !== candidateId ||
+        typeof data.OperationId !== "string" || data.OperationId.toLowerCase() !== operationId ||
+        !ROUND1_BOOKING_OPERATION_STATES.has(data.State) ||
+        typeof data.CandidateTransitionCommitted !== "boolean" ||
+        (data.Code != null && (typeof data.Code !== "string" ||
+          !/^[A-Z][A-Z0-9_]{0,39}$/.test(data.Code))) ||
+        (data.State === "Confirmed" &&
+          (data.CandidateTransitionCommitted !== true ||
+            typeof data.EventId !== "string" || !data.EventId.trim() ||
+            !utc(data.SelectedStartUtc) || !utc(data.SelectedEndUtc) ||
+            Date.parse(data.SelectedEndUtc) <= Date.parse(data.SelectedStartUtc))) ||
+        (data.State !== "Confirmed" && data.CandidateTransitionCommitted)) {
+      throw new Error("BOOKING_RESULT_INVALID");
+    }
+    return data;
+  }
+
+  function setRound1BookingStatus(state, message) {
+    round1Booking.state = state;
+    const status = $("scheduling-booking-status");
+    status.dataset.state = state.toLowerCase();
+    status.textContent = message;
+  }
+
+  function updateRound1BookingControls() {
+    const button = $("scheduling-booking-confirm");
+    const candidateId = selectedCandidate &&
+      String(selectedCandidate[TABLES.candidate.id] || "").toLowerCase();
+    const operationPending = round1Booking.operationId &&
+      round1Booking.candidateId === candidateId &&
+      round1Booking.state !== "Failed" && round1Booking.state !== "Unavailable" &&
+      round1Booking.state !== "Ready";
+    if (operationPending) {
+      button.textContent = "Reconcile Booking";
+      button.disabled = busy || !round1BookingTransport();
+      return;
+    }
+    button.textContent = "Confirm Booking";
+    const capability = round1Booking.capability;
+    let mode = "";
+    let slot = null;
+    try {
+      mode = selectedRound1InterviewType() === "online" ? "Online" : "Onsite";
+      slot = selectedVerifiedRound1Slot();
+    } catch {
+      slot = null;
+    }
+    const canBook = !busy && referenceMode === "NORMAL" &&
+      environmentPolicy.syntheticDataOnly !== true && requiresTrustedScheduleAvailability() &&
+      !isManualRound1Scheduling() && scheduleMode === "new" && !selectedSchedule && selectedCandidate &&
+      selectedCandidate[TABLES.candidate.status] === STATUS.waitingManualScheduling &&
+      isCandidateCoreEnabled() && workspaceReady && referencesReady &&
+      isCandidateAllowedByDataMode(selectedCandidate) && round1BookingTransport() &&
+      round1Booking.candidateId === candidateId && capability && capability.enabled &&
+      Date.parse(capability.expiresAtUtc) > Date.now() &&
+      capability.allowedModes.includes(mode) && slot &&
+      typeof slot.startUtc === "string" && typeof slot.endUtc === "string";
+    button.disabled = !canBook;
+  }
+
+  async function loadRound1BookingCapabilities() {
+    if (!selectedCandidate || referenceMode !== "NORMAL" ||
+        environmentPolicy.syntheticDataOnly === true || scheduleMode !== "new") {
+      setRound1BookingStatus("Unavailable",
+        "Booking is disabled outside the authorized server booking scope.");
+      updateRound1BookingControls();
+      return;
+    }
+    const transport = round1BookingTransport();
+    const candidateId = String(selectedCandidate[TABLES.candidate.id] || "").toLowerCase();
+    const generation = ++round1Booking.generation;
+    round1Booking.candidateId = candidateId;
+    round1Booking.capability = null;
+    round1Booking.operationId = null;
+    round1Booking.command = null;
+    setRound1BookingStatus("Pending", "Checking the server-authoritative booking capability...");
+    updateRound1BookingControls();
+    if (!transport) {
+      setRound1BookingStatus("Unavailable",
+        "Booking remains disabled because the server-authoritative booking contract is not bound.");
+      updateRound1BookingControls();
+      return;
+    }
+    try {
+      const data = await transport.getCapability({ CandidateId: candidateId });
+      if (generation !== round1Booking.generation ||
+          !selectedCandidate || String(selectedCandidate[TABLES.candidate.id]).toLowerCase() !== candidateId) return;
+      const capability = validateRound1BookingCapability(data, candidateId);
+      round1Booking.capability = capability;
+      if (capability.activeOperation) {
+        round1Booking.operationId = capability.activeOperation.operationId;
+        round1Booking.state = capability.activeOperation.state;
+        setRound1BookingStatus(capability.activeOperation.state,
+          "An existing booking operation must be reconciled before another booking can be submitted.");
+        setBusy(true);
+        try {
+          await pollRound1BookingStatus(transport, candidateId, round1Booking.operationId,
+            generation, null);
+        } finally {
+          setBusy(false);
+        }
+      } else if (capability.enabled) {
+        setRound1BookingStatus("Ready",
+          "Server capability verified. Select a current verified interval to request booking.");
+      } else {
+        setRound1BookingStatus("Unavailable",
+          "Booking is disabled by the server capability. Manual Scheduling remains available.");
+      }
+    } catch {
+      if (generation !== round1Booking.generation) return;
+      round1Booking.capability = null;
+      round1Booking.operationId = null;
+      round1Booking.command = null;
+      setRound1BookingStatus("Unavailable",
+        "Booking capability could not be verified. No booking request was sent.");
+    }
+    updateRound1AvailabilityControls();
+  }
+
+  async function completeRound1BookingResult(result, candidateId, operationId, generation) {
+    if (generation !== round1Booking.generation ||
+        !selectedCandidate || String(selectedCandidate[TABLES.candidate.id]).toLowerCase() !== candidateId) return true;
+    if (result.State === "Pending") {
+      setRound1BookingStatus("Pending", "Booking is pending. The server outcome is being checked.");
+      return false;
+    }
+    if (result.State === "Indeterminate") {
+      setRound1BookingStatus("Indeterminate",
+        "Booking outcome is uncertain. Do not submit another booking; reconciliation is in progress.");
+      return false;
+    }
+    if (result.State === "Failed") {
+      round1Booking.capability = null;
+      round1Booking.operationId = null;
+      round1Booking.command = null;
+      setRound1BookingStatus("Failed",
+        "The server reported booking failure. Candidate state was not advanced; refresh capability before another attempt.");
+      return true;
+    }
+    if (result.State === "ReconciliationRequired") {
+      setRound1BookingStatus("ReconciliationRequired",
+        "Booking requires operator reconciliation. Do not retry or create another booking.");
+      return true;
+    }
+    setRound1BookingStatus("Pending",
+      "The server committed the booking outcome. Candidate state is being verified by readback.");
+    try {
+      const selectedStartUtc = result.SelectedStartUtc;
+      const selectedEndUtc = result.SelectedEndUtc;
+      if (round1Booking.command &&
+          (round1Booking.command.SelectedStartUtc !== selectedStartUtc ||
+            round1Booking.command.SelectedEndUtc !== selectedEndUtc)) {
+        throw new Error("BOOKING_READBACK_MISMATCH");
+      }
+      await refreshCoreCandidate(candidateId);
+      const interview = TABLES.interview;
+      const currentId = selectedCandidate &&
+        String(selectedCandidate[TABLES.candidate.id]).toLowerCase();
+      const activeSchedules = (scheduleRows || []).filter(isActiveSchedule);
+      const startUtc = Date.parse(selectedStartUtc);
+      const endUtc = Date.parse(selectedEndUtc);
+      if (currentId !== candidateId ||
+          selectedCandidate[TABLES.candidate.status] !== STATUS.round1Scheduled ||
+          activeSchedules.length !== 1 ||
+          Date.parse(activeSchedules[0][interview.start]) !== startUtc ||
+          Date.parse(activeSchedules[0][interview.end]) !== endUtc) {
+        throw new Error("BOOKING_READBACK_MISMATCH");
+      }
+      round1Booking.capability = null;
+      setRound1BookingStatus("Confirmed",
+        "Booking committed by the server and confirmed by Candidate and schedule readback.");
+      showNotice("Booking was committed by the server and confirmed by Candidate readback.");
+    } catch {
+      setRound1BookingStatus("ReconciliationRequired",
+        "The booking outcome may be committed, but Candidate readback did not verify it. Reconcile before any retry.");
+    }
+    return true;
+  }
+
+  async function pollRound1BookingStatus(transport, candidateId, operationId, generation, initialResult) {
+    let result = initialResult;
+    for (let attempt = 0; attempt < ROUND1_BOOKING_POLL_ATTEMPTS; attempt++) {
+      if (generation !== round1Booking.generation ||
+          !selectedCandidate || String(selectedCandidate[TABLES.candidate.id]).toLowerCase() !== candidateId) return;
+      if (attempt > 0) {
+        await new Promise((resolve) => window.setTimeout(resolve, ROUND1_BOOKING_POLL_INTERVAL_MS));
+      }
+      if (!result) {
+        try {
+          const response = await transport.getStatus({ CandidateId: candidateId, OperationId: operationId });
+          result = validateRound1BookingResult(response, candidateId, operationId);
+        } catch {
+          setRound1BookingStatus("ReconciliationRequired",
+            "Booking status could not be verified. Reconcile this operation before retrying.");
+          return;
+        }
+      }
+      const terminal = await completeRound1BookingResult(result, candidateId, operationId, generation);
+      if (terminal) return;
+      result = null;
+    }
+    if (generation === round1Booking.generation) {
+      setRound1BookingStatus("ReconciliationRequired",
+        "Booking remains unresolved after bounded status checks. Reconcile before any retry.");
+    }
+  }
+
+  async function confirmRound1Booking(event) {
+    if (event && typeof event.preventDefault === "function") event.preventDefault();
+    const button = $("scheduling-booking-confirm");
+    if (busy || button.disabled) return;
+    const transport = round1BookingTransport();
+    const candidateId = selectedCandidate &&
+      String(selectedCandidate[TABLES.candidate.id] || "").toLowerCase();
+    if (!transport || !candidateId) {
+      setRound1BookingStatus("Unavailable",
+        "Booking capability could not be verified. No booking request was sent.");
+      updateRound1BookingControls();
+      return;
+    }
+    const generation = round1Booking.generation;
+    if (round1Booking.operationId && round1Booking.candidateId === candidateId) {
+      setBusy(true);
+      try {
+        await pollRound1BookingStatus(transport, candidateId, round1Booking.operationId,
+          generation, null);
+      } finally {
+        setBusy(false);
+        updateRound1BookingControls();
+      }
+      return;
+    }
+    const capability = round1Booking.capability;
+    const slot = selectedVerifiedRound1Slot();
+    const mode = selectedRound1InterviewType() === "online" ? "Online" : "Onsite";
+    if (referenceMode !== "NORMAL" || environmentPolicy.syntheticDataOnly === true ||
+        !requiresTrustedScheduleAvailability() || isManualRound1Scheduling() ||
+        scheduleMode !== "new" || selectedSchedule ||
+        selectedCandidate[TABLES.candidate.status] !== STATUS.waitingManualScheduling ||
+        !isCandidateCoreEnabled() || !workspaceReady || !referencesReady ||
+        !isCandidateAllowedByDataMode(selectedCandidate) ||
+        !capability || !capability.enabled || capability.candidateId !== candidateId ||
+        Date.parse(capability.expiresAtUtc) <= Date.now() ||
+        !capability.allowedModes.includes(mode) || !slot ||
+        round1Booking.candidateId !== candidateId) {
+      setRound1BookingStatus("Unavailable",
+        "Booking capability or selected availability is no longer valid. Recheck before booking.");
+      updateRound1AvailabilityControls();
+      return;
+    }
+    const operationId = newCorrelationId().toLowerCase();
+    const command = Object.freeze({
+      OperationId: operationId,
+      CandidateId: candidateId,
+      ExpectedCandidateRowVersion: capability.expectedCandidateRowVersion,
+      Mode: mode,
+      SelectedStartUtc: slot.startUtc,
+      SelectedEndUtc: slot.endUtc
+    });
+    round1Booking.operationId = operationId;
+    round1Booking.command = command;
+    round1Booking.state = "Pending";
+    setRound1BookingStatus("Pending", "Booking request submitted. Waiting for the server outcome.");
+    setBusy(true);
+    updateRound1BookingControls();
+    try {
+      let initialResult = null;
+      try {
+        initialResult = validateRound1BookingResult(
+          await transport.submit(command), candidateId, operationId);
+      } catch {
+        setRound1BookingStatus("Indeterminate",
+          "The booking response was not verified. The same operation will be checked; it will not be resubmitted.");
+      }
+      await pollRound1BookingStatus(transport, candidateId, operationId, generation, initialResult);
+    } finally {
+      setBusy(false);
+      updateRound1AvailabilityControls();
+    }
+  }
+
+  function bindRound1BookingEvents() {
+    $("scheduling-booking-confirm").addEventListener("click", confirmRound1Booking);
   }
 
   function validateRound1Availability(data, selection, correlationId) {
@@ -2263,6 +2628,9 @@
     $("scheduling-panel").scrollIntoView({ behavior: "smooth", block: "center" });
     $(requiresTrustedScheduleAvailability() ? "scheduling-location" : "scheduling-ta").focus();
     if (requiresTrustedScheduleAvailability() && scheduleMode !== "reschedule") void loadRound1SchedulingCapabilities();
+    if (scheduleMode === "new" && typeof loadRound1BookingCapabilities === "function") {
+      void loadRound1BookingCapabilities();
+    }
   }
 
   function showCancellationPanel() {
@@ -4074,6 +4442,7 @@
   }
 
   function bindEvents() {
+    bindRound1BookingEvents();
     $("open-booking-context").addEventListener("click", showBookingContext);
     $("close-booking-context").addEventListener("click", () => $("booking-context").close());
     $("booking-context").addEventListener("close", () => {

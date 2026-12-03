@@ -24,6 +24,8 @@ The UI does not write Dataverse, call Graph/Outlook/Teams, send invitations, res
 
 The branch began at the main baseline plus its existing task commit; PR36 is an exact dependency/reference snapshot, not a patch copied into this workstream. PR20's scope filter and the existing Console UI are preserved. No historical pins or release manifests were changed.
 
+For dependency validation, the owned change set from commit `b50d3af` was copied into a temporary worktree checked out at PR36 `02d14878582b0cc04e3703a5e5573a5681848fc0`. This is the actual validation overlay; no PR36 files were merged into the submitted change set.
+
 ## Proposed client contract (unbound)
 
 The proposed bridge is version 1 and exposes `getCapability({ CandidateId })`, `submit(command)`, and `getStatus({ CandidateId, OperationId })`. Capability data must be server-derived and scoped to the current Candidate, including an expiry, enabled flag, allowed modes, Candidate row version, and any active operation. Results must echo the Candidate and operation IDs and distinguish `Pending`, `Confirmed`, `Failed`, `Indeterminate`, and `ReconciliationRequired`. A confirmed result must explicitly report a committed Candidate transition, a nonempty event reference, and the server-selected UTC interval.
@@ -49,4 +51,4 @@ B1/B2 and BSO privilege acceptance remain unresolved. Until the responsible owne
 
 `tests/CandidateConsoleBookingApi.test.cjs` exercises the production button handler and capability/status functions in a Node DOM harness with intercepted synthetic responses. It covers missing/disabled capability, typed command contents, successful server commit plus readback, failure without Candidate advancement, mismatched intervals, bounded indeterminate polling without resubmission, stale capability/operation responses, and manual/synthetic scope denial.
 
-At this checkpoint, the focused suite passes **8 tests**. This harness validates client behavior only; it does not validate a browser deployment, real provider, server API, tenant, Dataverse, Graph, Outlook, Teams, invitations, or production readiness. Final test results for this workstream are reported with the implementation review.
+Validation results: the focused suite passes **8/8** on both the implementation base and the exact PR36 validation overlay; existing booking-context tests pass **2/2**. The wider scheduling regression passes **39/40**, with the single failure the existing stale Phase 2.2D source-hash pin (the historical pin was intentionally not edited). The PowerShell static suite reaches an unchanged deployment-script assertion and fails at `tests/CandidateConsole.Tests.ps1:849`; no deployment tooling was changed. The Node harness validates client behavior only; it does not validate a browser deployment, real provider, server API, tenant, Dataverse, Graph, Outlook, Teams, invitations, or production readiness.

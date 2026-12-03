@@ -17,6 +17,12 @@ internal static partial class Program
     {
         if (args.Length == 1 && args[0] == "--calendar-bridge")
             return RunCalendarBridge();
+        if (args.Length == 1 && args[0] == "--booking")
+        {
+            TestCalendarBooking();
+            Console.WriteLine("Calendar booking checks passed: " + assertions);
+            return 0;
+        }
         if (args.Length == 1 && args[0] == "--security")
         {
             TestSdkGuard();
@@ -30,6 +36,7 @@ internal static partial class Program
         TestOutlookAttendees();
         TestCombinedDurationSlots();
         TestGraphScheduleAdapter();
+        TestCalendarBooking();
         TestGraphResultHandoff();
         TestDocumentedOutlookFixture();
         TestOutlookResponseShape();

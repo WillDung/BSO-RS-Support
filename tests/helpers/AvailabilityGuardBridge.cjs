@@ -11,7 +11,10 @@ function invokeGuard(input) {
   if (!fs.existsSync(executable)) {
     throw new Error("Build tests\\AvailabilityQuerySdk\\AvailabilityQuerySdk.Tests.csproj before integration tests.");
   }
-  const result = spawnSync(executable, ["--calendar-bridge"], {
+  const command = process.platform === "win32" ? executable : "mono";
+  const args = process.platform === "win32"
+    ? ["--calendar-bridge"] : [executable, "--calendar-bridge"];
+  const result = spawnSync(command, args, {
     input: JSON.stringify(input), encoding: "utf8", timeout: 30000, maxBuffer: 1024 * 1024
   });
   if (result.error || result.status !== 0) {

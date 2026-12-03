@@ -1,5 +1,46 @@
 # Current State
 
+## P0 combined booking source integration (2026-12-03; offline only)
+
+**Status: source-only contracts; not an end-to-end connected booking service.**
+Selected pinned PR36/40/42/43/44 inputs and PR16/20 dependencies are composed
+in the working source. The Graph schedule default now uses the approved
+15-minute interval. `CalendarBookingCoordinator` requires the versioned
+`DurableProviderAttemptClaim` contract before creating a new event, rejects an
+incomplete claim DTO, and replays a mapped terminal receipt without provider
+calls. Candidate attendee updates require an event ETag plus an `If-Match`
+conditional transport; the checked-in `ServerGraphCalendarTransport` does not
+implement that interface and therefore fails closed before attendee PATCH.
+
+**Critical integration seams remain open:** Candidate Core's
+`BookingPersistenceStore` exposes only the legacy operation-ID claim; no server
+adapter validates V2 claim fields against its persisted intent. No trusted
+production outcome provenance adapter, request/capability/status server API
+composition, registered endpoint, actual connector invoker, or approved
+booking-schema binding exists. The Console consumer remains disabled without
+the authoritative server capability. The synthetic conditional-transport
+fixture is not proof of Graph `If-Match` support or a live connector guarantee.
+Exact binding decisions and dependencies are listed in
+[Workstream A](P0_BOOKING_WORKSTREAM_A.md),
+[Workstream B](P0_BOOKING_WORKSTREAM_B.md),
+[Workstream C](P0_BOOKING_WORKSTREAM_C.md), and
+[Workstream D](P0_BOOKING_WORKSTREAM_D.md).
+
+**Focused local validation:** AvailabilityQuery and its net48 SDK harness build
+with zero warnings/errors; the net48 executable remains **NOT EXECUTED** on this
+Linux host. Console booking/context tests passed 11/11, availability/Flow tests
+passed 39/39, the independent BookingPersistence harness passed 33 assertions,
+and runner contract checks passed 43 assertions. These are separate suites, not
+an integrated end-to-end result. No Graph/Outlook/Teams calls, tenant reads or
+writes, API/schema registration, invitations, role changes, deployment, or
+production enablement occurred. `IsOperational=false`, manual scheduling, BSO
+verifier, and B1/B2 gates remain unchanged.
+
+The existing `CheckCalendar.Integration.test.cjs` regression currently reports
+3/13 passing and 10 failing: one stale policy cache-token hash and nine
+availability/handoff expectations that conflict with the current fail-closed
+policy. These failures were not modified or suppressed.
+
 ## Phase 2.2D owner-authorized live follow-up (2026-12-02; 14:14-14:16 UTC)
 
 **Status: no deployment or live availability acceptance; fail-closed behavior remains.** This fresh read-only follow-up supersedes the earlier statement below that the official BSO session was not verified.

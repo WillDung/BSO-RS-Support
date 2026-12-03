@@ -179,6 +179,7 @@ internal static partial class Program
         if (args.Length == 1 && args[0] == "--round1-availability")
         {
             TestRound1Availability();
+            TestAvailabilityResultWriterConfiguration();
             TestSingleUserDevScope();
             Console.WriteLine("Round 1 availability SDK checks passed: " + passed);
             return;

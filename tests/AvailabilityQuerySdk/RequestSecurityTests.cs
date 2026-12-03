@@ -11,7 +11,7 @@ internal static partial class Program
     private static readonly Guid SecurityLocation = Guid.Parse("33333333-4444-5555-6666-777777777777");
 
     private static string SecurityConfiguration() =>
-        AvailabilityConfigurationRenderer.Render(ConfigurationSource(), IntegrationUser) +
+        AvailabilityConfigurationRenderer.Render(ConfigurationSource()) +
         "\nSecurityVersion=2\nOrganizationId=" + SecurityOrganization.ToString("D") +
         "\nRequesterUserId=" + BsoUser.ToString("D") +
         "\nRequesterRoleId=" + SecurityRole.ToString("D") +
@@ -26,13 +26,13 @@ internal static partial class Program
             ["TaId"] = BsoUser.ToString("D"), ["LocationId"] = SecurityLocation.ToString("D")
         };
         Equal(SecurityConfiguration(), AvailabilityConfigurationRenderer.RenderSecured(
-            ConfigurationSource(), IntegrationUser, bindings), "Secured renderer produces canonical binding bytes.");
+            ConfigurationSource(), bindings), "Secured renderer produces canonical binding bytes.");
         void InvalidBindings(IEnumerable<KeyValuePair<string, string>> values)
         {
             assertions++;
             try
             {
-                AvailabilityConfigurationRenderer.RenderSecured(ConfigurationSource(), IntegrationUser, values);
+                AvailabilityConfigurationRenderer.RenderSecured(ConfigurationSource(), values);
             }
             catch (InvalidPluginExecutionException) { return; }
             throw new InvalidOperationException("Invalid security renderer bindings must fail closed.");

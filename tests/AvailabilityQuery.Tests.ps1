@@ -19,6 +19,8 @@ $rulesPath = Join-Path $root 'solutions\AvailabilityQuery\AvailabilityRules.cs'
 $adapterPath = Join-Path $root 'solutions\AvailabilityQuery\OutlookMeetingTimesAdapter.cs'
 $driftPath = Join-Path $root 'solutions\AvailabilityQuery\ReferenceDriftPolicy.cs'
 $rendererPath = Join-Path $root 'solutions\AvailabilityQuery\AvailabilityConfigurationRenderer.cs'
+$writerConfigurationPath = Join-Path $root 'solutions\AvailabilityQuery\CanonicalResultWriterConfiguration.cs'
+$writerDefinitionPath = Join-Path $root 'solutions\environmentvariabledefinitions\os_sr_avq_rwid\environmentvariabledefinition.xml'
 $consolePath = Join-Path $root 'solutions\CandidateConsole\WebResources\os_\bso\candidate-console-availability.js'
 $htmlPath = Join-Path $root 'solutions\CandidateConsole\WebResources\os_\bso\candidate-console.html'
 $configPath = Join-Path $root 'solutions\CandidateConsole\WebResources\os_\bso\candidate-console-environment.js'
@@ -109,9 +111,16 @@ Assert-Test ($flow.identity.classification -eq 'DEV_FUNCTIONAL_IDENTITY_ELEVATED
 Assert-Test ($environment.fixedConstants.timeZone -eq 'SE Asia Standard Time' -and $environment.fixedConstants.availabilityIntervalMinutes -eq 15) 'Timezone and interval are fixed constants.'
 Assert-Test ($environment.fixedConstants.maximumHorizonDays -eq 61) 'Existing conservative maximum horizon is 61 days.'
 Assert-Test (@($environment.definitions | Where-Object { $_.defaultValue -ne $null }).Count -eq 0) 'No tenant runtime configuration is invented.'
-Assert-Test (@($environment.definitions.schemaName | Sort-Object) -join ',' -eq 'os_sr_avq_bhrs,os_sr_avq_dom,os_sr_avq_durs,os_sr_avq_exp,os_sr_avq_hzn,os_sr_avq_lead,os_sr_avq_maxc') 'The canonical environment definitions include the bounded provider limit.'
+Assert-Test (@($environment.definitions.schemaName | Sort-Object) -join ',' -eq 'os_sr_avq_bhrs,os_sr_avq_dom,os_sr_avq_durs,os_sr_avq_exp,os_sr_avq_hzn,os_sr_avq_lead,os_sr_avq_maxc,os_sr_avq_rwid') 'The canonical environment definitions include the bounded provider limit and exact writer.'
 $maximum = @($environment.definitions | Where-Object schemaName -eq 'os_sr_avq_maxc')[0]
 Assert-Test ($maximum.minimum -eq 1 -and $maximum.maximum -eq 200 -and $maximum.technicalNameStatus -eq 'TECHNICAL_LEAD_APPROVED') 'Candidate-limit bounds and approved technical name are explicit.'
+$writer = @($environment.definitions | Where-Object schemaName -eq 'os_sr_avq_rwid')[0]
+Assert-Test ($writer.type -eq 'Text' -and $writer.defaultValue -eq $null -and
+    $writer.requiredAtDeployment -and $writer.technicalNameStatus -eq 'ISSUE_17_CONDITIONAL_NAME_APPROVED' -and
+    $environment.deploymentBinding.input -match 'never as a separate renderer argument') 'Writer has one value-less local contract and no separate renderer input.'
+$writerDefinition = Get-Content -LiteralPath $writerDefinitionPath -Raw
+Assert-Test ($writerDefinition -match 'schemaname="os_sr_avq_rwid"' -and
+    $writerDefinition -notmatch '<defaultvalue>') 'Writer definition is local source only and has no default value.'
 Assert-Test ($environment.deploymentBinding.renderer -eq 'AvailabilityConfigurationRenderer.RenderSecured' -and $registration.unsecureConfigurationBinding.renderer -eq $environment.deploymentBinding.renderer) 'Deployment and registration share the versioned security renderer.'
 Assert-Test (-not $registration.unsecureConfigurationBinding.manualValuesAllowed -and $registration.unsecureConfigurationBinding.sameRenderedBytesForSteps) 'All steps must use identical generated values, never hand-maintained copies.'
 Assert-Test ($registration.dateTimeFirstRuntimeGate.action -eq 'STOP' -and -not $registration.dateTimeFirstRuntimeGate.retry -and -not $registration.dateTimeFirstRuntimeGate.automaticNormalization) 'Unproven Dataverse DateTime transport requires stop and no normalization.'
@@ -132,6 +141,7 @@ $rules = Get-Content -LiteralPath $rulesPath -Raw
 $adapter = Get-Content -LiteralPath $adapterPath -Raw
 $drift = Get-Content -LiteralPath $driftPath -Raw
 $renderer = Get-Content -LiteralPath $rendererPath -Raw
+$writerConfiguration = Get-Content -LiteralPath $writerConfigurationPath -Raw
 $console = Get-Content -LiteralPath $consolePath -Raw
 $html = Get-Content -LiteralPath $htmlPath -Raw
 $config = Get-Content -LiteralPath $configPath -Raw
@@ -142,7 +152,11 @@ Assert-Test ($plugin -notmatch 'os_sr_cact|os_sr_cand|os_sr_intv|os_sr_csh|os_sr
 Assert-Test ($drift -notmatch 'Microsoft\.Xrm|IOrganizationService|os_sr_cact|os_sr_cand|os_sr_intv|os_sr_csh|os_sr_oprc|CreateRecord|UpdateRecord') 'Every drift path is pure: no business-table dependency or mutation service.'
 Assert-Test ($rules -match '"REFERENCE_CHANGED"' -and $console -match 'REFERENCE_CHANGED:') 'Guard category and safe Console mapping both cover drift.'
 Assert-Test ($plugin -match '!AllowedKeys.Contains\(name\)') 'Real parser rejects unknown configuration keys.'
-Assert-Test ($renderer -match 'PluginConfiguration.Parse\(rendered\)' -and $renderer -match 'parsed.BusinessHours.Count != hours.Count') 'Renderer round-trips through the real parser and verifies equality.'
+Assert-Test ($renderer -match 'PluginConfiguration.Parse\(rendered\)' -and $renderer -match 'parsed.BusinessHours.Count != hours.Count' -and
+    $renderer -match 'os_sr_avq_rwid' -and $renderer -notmatch 'RenderSecured\([^)]*resultWriterUserId') 'Renderer uses only the canonical writer setting.'
+Assert-Test ($writerConfiguration -match 'environmentvariabledefinition' -and
+    $writerConfiguration -match 'environmentvariablevalue' -and $writerConfiguration -match 'TopCount = 2' -and
+    $writerConfiguration -notmatch 'CreateOrganizationService\(null\)') 'AVQ writer comparison uses bounded configuration queries without SYSTEM service creation.'
 Assert-Test ($renderer -notmatch '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' -and (Get-Content -LiteralPath $registrationPath -Raw) -notmatch '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}') 'No deployment identity GUID is committed in renderer or registration.'
 Assert-Test ($plugin -match 'time.Kind != DateTimeKind.Utc') 'Strict UTC validation remains unchanged.'
 Assert-Test ($rules -match 'TimeZoneId = "SE Asia Standard Time"' -and $rules -match 'IntervalMinutes = 15') 'Pure calculator fixes the approved timezone and interval.'

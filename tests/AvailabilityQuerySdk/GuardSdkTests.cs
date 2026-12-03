@@ -178,6 +178,55 @@ internal static partial class Program
         GuardRejects(new GuardHost("Create", IntegrationUser, IntegrationUser, create),
             "CREATE_CALLER", "The result writer cannot create requester rows.");
 
+        host = new GuardHost("Create", BsoUser, BsoUser, create);
+        host.Execute();
+        Equal(2, host.WriterConfigurationReads,
+            "A successful Create checks the canonical writer definition and current value as Calling User.");
+        foreach (var invalid in new[]
+        {
+            new GuardHost("Create", BsoUser, BsoUser, create) { WriterValue = BsoUser.ToString("D") },
+            new GuardHost("Create", BsoUser, BsoUser, create)
+                { WriterValueCount = 0, WriterDefaultValue = IntegrationUser.ToString("D") },
+            new GuardHost("Create", BsoUser, BsoUser, create) { WriterDefinitionCount = 0 },
+            new GuardHost("Create", BsoUser, BsoUser, create) { WriterDefinitionCount = 2 },
+            new GuardHost("Create", BsoUser, BsoUser, create) { WriterValueCount = 2 },
+            new GuardHost("Create", BsoUser, BsoUser, create) { DenyWriterConfigurationRead = true }
+        })
+        {
+            GuardRejects(invalid, "WRITER_CONFIGURATION",
+                "Create rejects a wrong, missing/default-only, duplicate, or unreadable canonical writer.");
+            Equal(0, invalid.Reads.Count,
+                "Create rejects invalid writer configuration before reading business references.");
+        }
+
+        var writerDrift = new GuardHost("Update", IntegrationUser, IntegrationUser,
+            ResultTarget(QueryState.NoSlots)) { WriterValue = BsoUser.ToString("D") };
+        GuardRejects(writerDrift, "WRITER_CONFIGURATION",
+            "Table guard rejects registration writer drift from the current canonical setting.");
+        var writerReadFault = new GuardHost("Update", IntegrationUser, IntegrationUser,
+            ResultTarget(QueryState.NoSlots)) { DenyWriterConfigurationRead = true };
+        GuardRejects(writerReadFault, "WRITER_CONFIGURATION",
+            "Table guard fails closed when the caller cannot read canonical configuration.");
+        foreach (var invalid in new[]
+        {
+            new GuardHost("Update", IntegrationUser, IntegrationUser, ResultTarget(QueryState.NoSlots))
+                { WriterDefinitionCount = 0 },
+            new GuardHost("Update", IntegrationUser, IntegrationUser, ResultTarget(QueryState.NoSlots))
+                { WriterDefinitionCount = 2 },
+            new GuardHost("Update", IntegrationUser, IntegrationUser, ResultTarget(QueryState.NoSlots))
+                { WriterDefinitionState = 1 },
+            new GuardHost("Update", IntegrationUser, IntegrationUser, ResultTarget(QueryState.NoSlots))
+                { WriterValueCount = 0 },
+            new GuardHost("Update", IntegrationUser, IntegrationUser, ResultTarget(QueryState.NoSlots))
+                { WriterValueCount = 2 },
+            new GuardHost("Update", IntegrationUser, IntegrationUser, ResultTarget(QueryState.NoSlots))
+                { WriterValueState = 1 },
+            new GuardHost("Update", IntegrationUser, IntegrationUser, ResultTarget(QueryState.NoSlots))
+                { WriterValue = "not-a-guid" }
+        })
+            GuardRejects(invalid, "WRITER_CONFIGURATION",
+                "Missing, duplicate, inactive and malformed writer configuration rejects.");
+
         foreach (var field in new[] { "os_sr_avq_strt", "os_sr_avq_end" })
         {
             foreach (var kind in new[] { DateTimeKind.Unspecified, DateTimeKind.Local })
@@ -238,6 +287,8 @@ internal static partial class Program
 
     private sealed class GuardHost : IServiceProvider
     {
+        private static readonly Guid WriterDefinitionId =
+            Guid.Parse("77777777-8888-9999-aaaa-bbbbbbbbbbbb");
         private readonly Guid caller;
         private readonly Dictionary<string, object?> context;
         private readonly Entity ta;
@@ -297,6 +348,14 @@ internal static partial class Program
         public Action? BeforeConditionalWrite { get; set; }
         public int ConditionalWrites { get; private set; }
         public bool DenyWritePrivilege { get; set; }
+        public bool DenyWriterConfigurationRead { get; set; }
+        public int WriterConfigurationReads { get; private set; }
+        public int WriterDefinitionCount { get; set; } = 1;
+        public int WriterValueCount { get; set; } = 1;
+        public int WriterDefinitionState { get; set; }
+        public int WriterValueState { get; set; }
+        public string WriterValue { get; set; } = IntegrationUser.ToString("D");
+        public string? WriterDefaultValue { get; set; }
         public ParameterCollection Outputs { get; } = new ParameterCollection();
 
         public void ExecuteResult(ParameterCollection inputs)
@@ -355,6 +414,40 @@ internal static partial class Program
             if (call.MethodName == "RetrieveMultiple")
             {
                 var query = (QueryExpression)call.Args[0];
+                if (query.EntityName == "environmentvariabledefinition" ||
+                    query.EntityName == "environmentvariablevalue")
+                {
+                    WriterConfigurationReads++;
+                    if (DenyWriterConfigurationRead)
+                        throw new InvalidOperationException("SENSITIVE_SENTINEL");
+                    if (query.TopCount != 2 || query.ColumnSet.AllColumns)
+                        throw new InvalidOperationException("Writer configuration query was not bounded.");
+                    if (query.EntityName == "environmentvariabledefinition")
+                    {
+                        if (!query.ColumnSet.Columns.SequenceEqual(new[] { "statecode" }) ||
+                            query.Criteria.Conditions.Count != 1 ||
+                            query.Criteria.Conditions[0].AttributeName != "schemaname" ||
+                            !query.Criteria.Conditions[0].Values.Contains("os_sr_avq_rwid"))
+                            throw new InvalidOperationException("Unexpected writer definition projection.");
+                        return new EntityCollection(Enumerable.Range(0, WriterDefinitionCount).Select(index =>
+                            new Entity(query.EntityName, index == 0 ? WriterDefinitionId : Guid.NewGuid())
+                            {
+                                ["statecode"] = new OptionSetValue(WriterDefinitionState),
+                                ["defaultvalue"] = WriterDefaultValue
+                            }).ToList());
+                    }
+                    if (!query.ColumnSet.Columns.SequenceEqual(new[] { "statecode", "value" }) ||
+                        query.Criteria.Conditions.Count != 1 ||
+                        query.Criteria.Conditions[0].AttributeName != "environmentvariabledefinitionid" ||
+                        !query.Criteria.Conditions[0].Values.Contains(WriterDefinitionId))
+                        throw new InvalidOperationException("Unexpected writer value projection.");
+                    return new EntityCollection(Enumerable.Range(0, WriterValueCount).Select(_ =>
+                        new Entity(query.EntityName, Guid.NewGuid())
+                        {
+                            ["statecode"] = new OptionSetValue(WriterValueState),
+                            ["value"] = WriterValue
+                        }).ToList());
+                }
                 if (query.EntityName != "role") throw new InvalidOperationException("Unexpected security read.");
                 return new EntityCollection(AuthorizedRole
                     ? new List<Entity> { new Entity("role", SecurityRole) }

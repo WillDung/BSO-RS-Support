@@ -284,14 +284,14 @@ internal static partial class Program
     private static void TestConfigurationRendering()
     {
         var source = ConfigurationSource();
-        var rendered = AvailabilityConfigurationRenderer.Render(source, IntegrationUser);
-        Equal(rendered, AvailabilityConfigurationRenderer.Render(source.Reverse(), IntegrationUser),
+        var rendered = AvailabilityConfigurationRenderer.Render(source);
+        Equal(rendered, AvailabilityConfigurationRenderer.Render(source.Reverse()),
             "Environment enumeration order does not affect rendering.");
         var reorderedDays = new Dictionary<string, string>(source)
         {
             ["os_sr_avq_bhrs"] = "{\"monday\":{\"closes\":\"17:00\",\"opens\":\"09:00\"},\"friday\":{\"opens\":\"10:00\",\"closes\":\"16:00\"}}"
         };
-        Equal(rendered, AvailabilityConfigurationRenderer.Render(reorderedDays, IntegrationUser),
+        Equal(rendered, AvailabilityConfigurationRenderer.Render(reorderedDays),
             "JSON property order does not affect rendering.");
         Equal(false, rendered.Contains("\r"), "Canonical output uses LF separators.");
         var parsed = PluginConfiguration.Parse(rendered);
@@ -312,26 +312,28 @@ internal static partial class Program
         foreach (var key in source.Keys)
         {
             ConfigurationRejects(() => AvailabilityConfigurationRenderer.Render(
-                source.Where(pair => pair.Key != key), IntegrationUser), "Missing environment setting " + key);
+                source.Where(pair => pair.Key != key)), "Missing environment setting " + key);
         }
         ConfigurationRejects(() => AvailabilityConfigurationRenderer.Render(
-            source.Concat(source.Take(1)), IntegrationUser), "Duplicate environment settings reject.");
+            source.Concat(source.Take(1))), "Duplicate environment settings reject.");
         foreach (var unknown in new[] { "unknown", "client_secret", "access_token", "certificate", "refresh_token" })
         {
             ConfigurationRejects(() => AvailabilityConfigurationRenderer.Render(
-                source.Concat(new[] { new KeyValuePair<string, string>(unknown, "synthetic-not-a-secret") }),
-                IntegrationUser), "Unknown/credential settings never render: " + unknown);
+                source.Concat(new[] { new KeyValuePair<string, string>(unknown, "synthetic-not-a-secret") })),
+                "Unknown/credential settings never render: " + unknown);
             ConfigurationRejects(() => PluginConfiguration.Parse(rendered + "\n" + unknown + "=synthetic"),
                 "Unknown parser setting rejects: " + unknown);
         }
-        ConfigurationRejects(() => AvailabilityConfigurationRenderer.Render(source, Guid.Empty),
-            "Missing integration identity rejects.");
         void RejectValue(string key, string value)
         {
             var changed = new Dictionary<string, string>(source) { [key] = value };
-            ConfigurationRejects(() => AvailabilityConfigurationRenderer.Render(changed, IntegrationUser),
+            ConfigurationRejects(() => AvailabilityConfigurationRenderer.Render(changed),
                 "Invalid source rejects: " + key);
         }
+        RejectValue("os_sr_avq_rwid", "");
+        RejectValue("os_sr_avq_rwid", "not-a-guid");
+        RejectValue("os_sr_avq_rwid", Guid.Empty.ToString("D"));
+        RejectValue("os_sr_avq_rwid", IntegrationUser.ToString("D").ToUpperInvariant());
         RejectValue("os_sr_avq_hzn", "62");
         RejectValue("os_sr_avq_hzn", "0");
         RejectValue("os_sr_avq_maxc", "0");
@@ -386,7 +388,8 @@ internal static partial class Program
         ["os_sr_avq_hzn"] = "60",
         ["os_sr_avq_exp"] = "12",
         ["os_sr_avq_dom"] = "example.invalid,calendar.invalid",
-        ["os_sr_avq_maxc"] = "25"
+        ["os_sr_avq_maxc"] = "25",
+        ["os_sr_avq_rwid"] = IntegrationUser.ToString("D")
     };
 
     private static void ConfigurationRejects(Action action, string description)

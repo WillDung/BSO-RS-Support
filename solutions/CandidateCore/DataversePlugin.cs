@@ -35,7 +35,8 @@ namespace os_sr_cact
                 var factory = (IOrganizationServiceFactory)serviceProvider.GetService(typeof(IOrganizationServiceFactory));
                 var callerService = factory.CreateOrganizationService(context.InitiatingUserId);
                 var availabilityProvider = new AsyncRound1AvailabilityProvider(
-                    callerService, context.InitiatingUserId);
+                    callerService, context.InitiatingUserId,
+                    () => factory.CreateOrganizationService(null));
                 SyntheticIsolation? isolation = null;
                 var requestedAction = context.InputParameters.TryGetValue("ActionType", out var actionInput)
                     ? actionInput as string : null;

@@ -55,7 +55,7 @@ internal static partial class Program
             var taId = Guid.Parse(BridgeString(BridgeObject(references["ta"]), "id"));
             var locationId = references.TryGetValue("location", out var locationReference) && locationReference != null
                 ? Guid.Parse(BridgeString(BridgeObject(locationReference), "id")) : SecurityLocation;
-            var configuration = AvailabilityConfigurationRenderer.RenderSecured(settings, IntegrationUser,
+            var configuration = AvailabilityConfigurationRenderer.RenderSecured(settings,
                 new Dictionary<string, string>
                 {
                     ["SecurityVersion"] = "2", ["OrganizationId"] = SecurityOrganization.ToString("D"),

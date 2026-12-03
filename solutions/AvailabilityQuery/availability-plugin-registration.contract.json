@@ -3,7 +3,7 @@
   "version": "1.0.2",
   "deploymentPrerequisites": [
     "Provision reviewed correlation and immutable server-clock columns; verify optimistic concurrency metadata.",
-    "Render complete SecurityVersion=2 organization/requester/effective-role/TA/Location bindings with unchanged seven settings.",
+    "Render complete SecurityVersion=2 organization/requester/effective-role/TA/Location bindings with all eight current environment settings, including os_sr_avq_rwid.",
     "Requester submits identical request ID and correlation; no owner or clock fields.",
     "Result adapter invokes os_sr_avq_complete with correlation and exact expected RowVersion; its configured synchronous handler uses SDK IfRowVersionMatches. Verify API transport before table guard registration.",
     "Verify current deployed binary and rollback hashes before any replacement."
@@ -67,7 +67,14 @@
     "renderer": "AvailabilityConfigurationRenderer.RenderSecured",
     "contract": "availability-environment-variables.json#deploymentBinding",
     "sameRenderedBytesForSteps": true,
-    "manualValuesAllowed": false
+    "manualValuesAllowed": false,
+    "resultWriterCurrentValue": {
+      "schemaName": "os_sr_avq_rwid",
+      "checkedOnEveryApiAndGuardExecution": true,
+      "readExecutionIdentity": "Calling User",
+      "readFailureOrMismatch": "Reject; never fall back to the rendered value",
+      "tenantPrivilegeOrRegistrationChange": false
+    }
   },
   "dateTimeFirstRuntimeGate": {
     "request": "First synthetic availability create sends explicit UTC timestamps ending in Z.",

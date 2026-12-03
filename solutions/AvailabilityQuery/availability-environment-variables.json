@@ -13,23 +13,26 @@
     { "schemaName": "os_sr_avq_hzn", "displayName": "Availability Maximum Horizon", "type": "WholeNumber", "unit": "days", "minimum": 1, "maximum": 61, "defaultValue": null, "requiredAtDeployment": true },
     { "schemaName": "os_sr_avq_exp", "displayName": "Availability Result Expiry", "type": "WholeNumber", "unit": "minutes", "minimum": 1, "maximum": 1440, "defaultValue": null, "requiredAtDeployment": true },
     { "schemaName": "os_sr_avq_dom", "displayName": "Availability Allowed Email Domains", "type": "Text", "format": "comma-separated exact domains", "defaultValue": null, "requiredAtDeployment": true },
-    { "schemaName": "os_sr_avq_maxc", "displayName": "Availability Maximum Candidates", "type": "WholeNumber", "minimum": 1, "maximum": 200, "defaultValue": null, "requiredAtDeployment": true, "technicalNameStatus": "TECHNICAL_LEAD_APPROVED" }
+    { "schemaName": "os_sr_avq_maxc", "displayName": "Availability Maximum Candidates", "type": "WholeNumber", "minimum": 1, "maximum": 200, "defaultValue": null, "requiredAtDeployment": true, "technicalNameStatus": "TECHNICAL_LEAD_APPROVED" },
+    { "schemaName": "os_sr_avq_rwid", "displayName": "Availability Result Writer User ID", "type": "Text", "format": "canonical non-empty GUID D format", "defaultValue": null, "requiredAtDeployment": true, "technicalNameStatus": "ISSUE_17_CONDITIONAL_NAME_APPROVED" }
   ],
   "businessHoursExampleShape": {
     "monday": { "opens": "09:00", "closes": "17:00" },
     "tuesday": { "opens": "09:00", "closes": "17:00" }
   },
   "deploymentBinding": {
-    "sourceOfTruth": "Resolved approved environment-variable values for the seven definitions above; no separately maintained hand-written plug-in values.",
+    "sourceOfTruth": "Resolved approved environment-variable values for the eight definitions above, including the canonical result-writer setting; no separately maintained hand-written writer GUID.",
     "renderer": "AvailabilityConfigurationRenderer.RenderSecured",
-    "input": "Exactly one schema-name/value pair for every definition, the separate result-writer user GUID, and SecurityVersion=2 bindings for OrganizationId, RequesterUserId, RequesterRoleId, TaId and LocationId. Verify actual IDs; no credential inputs. Requester must differ from writer and hold the exact configured effective role. No environment-specific values are committed.",
+    "input": "Exactly one schema-name/value pair for every definition and SecurityVersion=2 bindings for OrganizationId, RequesterUserId, RequesterRoleId, TaId and LocationId. The writer is read only from os_sr_avq_rwid, never as a separate renderer argument. Verify actual IDs; no credential inputs. Requester must differ from writer and hold the exact configured effective role. No environment-specific values are committed.",
     "businessHours": "JSON object keyed by weekday name; exactly opens and closes string properties in HH:mm format per configured day. Missing days mean closed. Reject duplicate days/properties and unknown properties.",
     "domains": "Comma-separated canonical lowercase DNS domains without trailing dot; separator whitespace is ignored; duplicates reject.",
     "durations": "Comma-separated positive minutes, maximum 480, each divisible by 15; duplicates reject. List order is preserved.",
-    "output": "Canonical seven-value rendering followed by six ordered security binding keys; LF line endings, no trailing newline. All guard steps receive the exact same rendered bytes.",
+    "output": "Canonical configuration rendered from all eight environment settings followed by six ordered security binding keys; LF line endings, no trailing newline. All guard steps receive the exact same rendered bytes.",
     "validation": [
       "Missing, duplicate, unknown or empty environment settings reject.",
-      "Only the seven environment definitions and exact versioned nonsecret security bindings are accepted; credential/secret inputs reject.",
+      "Only the eight environment definitions and exact versioned nonsecret security bindings are accepted; credential/secret inputs reject.",
+      "The result writer is a canonical, non-empty GUID D-format current value with no default fallback; the writer must differ from the requester.",
+      "Every API and guard execution compares its configured writer with the current setting using the existing Calling User service; read denial, missing/duplicate/inactive/malformed configuration, or mismatch rejects.",
       "Maximum horizon is 1-61; durations are multiples of 15; MaxCandidates is 1-200 and no greater than the slot limit.",
       "Rendered output must parse through the real PluginConfiguration.Parse.",
       "Parsed identity, domain/duration lists, scalar values, and every business-hour boundary must equal the source semantics exactly.",

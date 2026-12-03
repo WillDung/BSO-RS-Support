@@ -39,6 +39,7 @@ namespace os_sr_avqg
             var target = CreateTarget(context.InputParameters);
             var factory = (IOrganizationServiceFactory)serviceProvider.GetService(typeof(IOrganizationServiceFactory));
             var service = factory.CreateOrganizationService(context.UserId);
+            CanonicalResultWriterConfiguration.RequireMatch(service, settings.ResultWriterUserId);
             var status = target.GetAttributeValue<OptionSetValue>("os_sr_avq_stat")?.Value
                 ?? throw Reject("INVALID_REQUEST");
             var hasProviderResponse = context.InputParameters.TryGetValue("ProviderResponse",

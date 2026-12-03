@@ -374,6 +374,22 @@ test("canonical slots must be UTC, chronological, aligned, in the submitted wind
   }
 });
 
+test("Console accepts exact 45-minute results on quarter-hour starts", async () => {
+  const slots = [
+    { startUtc: "2099-01-05T02:15:00Z", endUtc: "2099-01-05T03:00:00Z" },
+    { startUtc: "2099-01-05T02:45:00Z", endUtc: "2099-01-05T03:30:00Z" }
+  ];
+  const ui = await createUi({
+    values: { "availability-duration": "45" },
+    read: async () => row(100000001, { os_sr_avq_slts: JSON.stringify(slots) })
+  });
+  await ui.submit();
+  assert.equal(ui.calls.creates[0].payload.os_sr_avq_dur, 45);
+  assert.equal(ui.get("availability-result").children[1].children.length, 2);
+  assert.match(ui.get("availability-result").textContent, /09:15/);
+  assert.match(ui.get("availability-result").textContent, /09:45/);
+});
+
 test("a refreshed result clears old error styling and stale slots when it expires", async () => {
   let state = 0;
   const ui = await createUi({

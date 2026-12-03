@@ -1,5 +1,17 @@
 # Current State
 
+## Check Calendar 15-minute source alignment (2026-12-03; offline only)
+
+**Owner-approved rule, local source change only:** the owner confirmed the existing 15-minute Calendar interval on 2026-12-03. The local Graph adapter now requests and evaluates 15-minute coverage; its fixed 09:00-17:00 local weekday window requires exactly 32 intervals per calendar. Configured durations remain multiples of 15 minutes, with strict-Free evaluation over the full duration, including 45-minute slots. Online intersects TA only; Offline intersects TA and Room; BSO availability is excluded.
+
+The local Flow `getSchedule` request and source contract specify interval 15. Focused offline regressions cover the Flow request, 32-interval response shape, 45-minute results and quarter-hour starts. These source and test changes are not deployment or runtime acceptance evidence. The latest live read remains the 2026-12-02 observation below: Flow Draft/OFF; no provider call; Console availability and booking disabled; Confirm Booking and Online schedule writes disabled; Manual Scheduling preserved. `IsOperational` remains false.
+
+The PR #10 `workingHours` discrepancy remains open: the adapter requires `workingHours.timeZone.name` but does not validate returned `daysOfWeek`, `startTime`, or `endTime`. No new working-hours response rule was introduced. The Flow interval integrity review must preserve the prior pinned history and hashes; proposed procedure is to review the exact `Find_meeting_times.inputs` delta and focused tests independently, then add a separate 15-minute baseline pin without replacing the historical baseline. The integrity test's historical commit is not present in this shallow checkout; do not fetch or substitute a baseline to make it pass.
+
+**Offline validation (2026-12-03):** the Availability Query SDK passed **906 assertions** using the installed .NET 10.0.404 SDK and Mono 6.8 with a temporary `TZDIR` alias for `SE Asia Standard Time`; Flow harness/actual-WDL tests passed **18/18**; Console availability behavior passed **30/30** with a temporary Node preload for the existing Windows-style test imports; Console JavaScript syntax and both edited JSON files parsed successfully. These are synthetic offline checks only.
+
+**Blocked checks:** `AvailabilityFlowIntegrity.test.cjs` and `AvailabilityFlowPreservation.Tests.ps1` stop because their pinned historical commit is unavailable in this shallow checkout; their no-fetch/no-fallback rule was preserved. `CheckCalendar.Integration.test.cjs` is not accepted (3/13): its existing Console environment cache token is stale, and its simulated provider callback expects the legacy Outlook V2 attendee inputs while the current Flow source invokes Graph `getSchedule`; those fixtures were not changed. `AvailabilityQuery.Tests.ps1` reaches an unrelated existing result-API version assertion that expects 1.0.2 while the current contract says 1.0.3. The default SDK 11.0.100 pack path also emits existing NU5128 as an error; validation passed under SDK 10. No pin, cache token, API contract version, or authorization gate was relaxed.
+
 ## Phase 2.2D owner-authorized live follow-up (2026-12-02; 14:14-14:16 UTC)
 
 **Status: no deployment or live availability acceptance; fail-closed behavior remains.** This fresh read-only follow-up supersedes the earlier statement below that the official BSO session was not verified.

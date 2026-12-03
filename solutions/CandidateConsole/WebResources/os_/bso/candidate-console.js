@@ -1575,16 +1575,32 @@
     return round1Availability.availabilityRequestEnabled || round1Availability.providerOperational;
   }
 
-  function round1GridIntervals(date) {
+  function round1GridIntervals(date, availableSlots = null,
+    defaultDurationMinutes = 30, defaultStepMinutes = 30) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return [];
     const localNoon = new Date(`${date}T12:00:00+07:00`);
     if (!Number.isFinite(localNoon.getTime()) || localNoon.toISOString().slice(0, 10) !== date ||
         [0, 6].includes(localNoon.getUTCDay())) return [];
+    let durationMinutes = defaultDurationMinutes;
+    let stepMinutes = defaultStepMinutes;
+    if (Array.isArray(availableSlots) && availableSlots.length) {
+      const start = Date.parse(availableSlots[0].startUtc);
+      const end = Date.parse(availableSlots[0].endUtc);
+      const nextStart = availableSlots.length > 1 ? Date.parse(availableSlots[1].startUtc) : NaN;
+      const duration = (end - start) / 60000;
+      const step = (nextStart - start) / 60000;
+      if (Number.isInteger(duration) && duration >= 15 && duration <= 480 && duration % 15 === 0 &&
+          (availableSlots.length === 1 ||
+            Number.isInteger(step) && step >= 15 && step <= duration && step % 15 === 0)) {
+        durationMinutes = duration;
+        if (availableSlots.length > 1) stepMinutes = step;
+      }
+    }
     const intervals = [];
-    for (let minutes = 9 * 60; minutes < 17 * 60; minutes += 30) {
+    for (let minutes = 9 * 60; minutes + durationMinutes <= 17 * 60; minutes += stepMinutes) {
       const startHour = String(Math.floor(minutes / 60)).padStart(2, "0");
       const startMinute = String(minutes % 60).padStart(2, "0");
-      const endMinutes = minutes + 30;
+      const endMinutes = minutes + durationMinutes;
       const endHour = String(Math.floor(endMinutes / 60)).padStart(2, "0");
       const endMinute = String(endMinutes % 60).padStart(2, "0");
       const start = new Date(`${date}T${startHour}:${startMinute}:00+07:00`);
@@ -1602,13 +1618,14 @@
   function renderRound1SlotGrid() {
     const grid = $("scheduling-slot-grid");
     const selectedStart = $("scheduling-slot").value;
-    const intervals = round1GridIntervals($("scheduling-date").value);
     const state = round1Availability.state;
     const evidence = round1Availability.evidence;
     const hasCurrentEvidence = state === ROUND1_AVAILABILITY_STATE.available &&
       canRequestRound1Availability() && evidence &&
       evidence.coverageStatus === "Complete" && evidence.providerStatus === "VerifiedFreeBusy" &&
       Date.parse(evidence.expiresAtUtc) > Date.now();
+    const intervals = round1GridIntervals($("scheduling-date").value,
+      hasCurrentEvidence ? evidence.slots : null);
     const buttons = intervals.map((interval) => {
       const slot = hasCurrentEvidence && Array.isArray(evidence.slots)
         ? evidence.slots.find((item) => item.startUtc === interval.startUtc && item.endUtc === interval.endUtc)
@@ -1921,7 +1938,11 @@
     if (selection.interviewType === "offline") {
       expectedCalendars.push({ role: "Room", referenceId: selection.roomId });
     }
-    const expectedIntervals = round1GridIntervals(selection.date);
+    const coverageIntervalMinutes = Array.isArray(data.intervals) && data.intervals.length === 32 ? 15
+      : Array.isArray(data.intervals) && data.intervals.length === 16 ? 30 : 0;
+    const expectedIntervals = coverageIntervalMinutes
+      ? round1GridIntervals(selection.date, null, coverageIntervalMinutes, coverageIntervalMinutes)
+      : [];
     const completeCoverage = data.coverageStatus === "Complete" &&
       data.providerStatus === "VerifiedFreeBusy";
     if (data.state !== "Ready" || data.queryId !== correlationId ||
@@ -1937,34 +1958,33 @@
         Date.parse(data.observedAtUtc) > now || now - Date.parse(data.observedAtUtc) > 120000 ||
         Date.parse(data.expiresAtUtc) <= now || Date.parse(data.expiresAtUtc) <= Date.parse(data.observedAtUtc) ||
         Date.parse(data.expiresAtUtc) - Date.parse(data.observedAtUtc) > 120000 ||
-        !Array.isArray(data.slots) || data.slots.length > 16) throw new Error("AVAILABILITY_EVIDENCE_INVALID");
-    const freeIntervals = [];
+        !Array.isArray(data.slots) || data.slots.length > 200) throw new Error("AVAILABILITY_EVIDENCE_INVALID");
     for (const [index, interval] of data.intervals.entries()) {
       const expected = expectedIntervals[index];
       if (!interval || interval.startUtc !== expected.startUtc || interval.endUtc !== expected.endUtc ||
-         !["Free", "Busy", "Unknown"].includes(interval.state)) {
+          !["Free", "Busy", "Unknown"].includes(interval.state)) {
         throw new Error("AVAILABILITY_INTERVAL_INVALID");
       }
-      if (interval.state === "Free") freeIntervals.push(`${interval.startUtc}|${interval.endUtc}`);
     }
-    const slotIntervals = data.slots.map((slot) => `${slot.startUtc}|${slot.endUtc}`);
-    if (freeIntervals.length !== slotIntervals.length ||
-        freeIntervals.some((interval, index) => interval !== slotIntervals[index])) {
-      throw new Error("AVAILABILITY_INTERVAL_INVALID");
-    }
-    let previousEnd = 0;
+    let previousStart = 0;
     for (const slot of data.slots) {
+      const start = Date.parse(slot && slot.startUtc);
+      const end = Date.parse(slot && slot.endUtc);
       if (!slot || !utc(slot.startUtc) || !utc(slot.endUtc) ||
           slot.evidenceCorrelationId !== correlationId ||
-          Date.parse(slot.endUtc) - Date.parse(slot.startUtc) !== 1800000 ||
-          Date.parse(slot.startUtc) <= now || Date.parse(slot.startUtc) < previousEnd ||
-          Date.parse(slot.startUtc) < Date.parse(selection.startUtc) ||
-          Date.parse(slot.endUtc) > Date.parse(selection.endUtc) ||
-          Date.parse(slot.startUtc) % 1800000 !== 0 ||
+          end - start < 1800000 || end - start > 28800000 || (end - start) % 900000 !== 0 ||
+          start <= now || start <= previousStart ||
+          start < Date.parse(selection.startUtc) || end > Date.parse(selection.endUtc) ||
+          start % 900000 !== 0 ||
           [0, 6].includes(new Date(`${selection.date}T12:00:00+07:00`).getUTCDay())) {
         throw new Error("AVAILABILITY_SLOT_INVALID");
       }
-      previousEnd = Date.parse(slot.endUtc);
+      for (let cursor = start; cursor < end; cursor += 900000) {
+        const interval = data.intervals.find((item) =>
+          Date.parse(item.startUtc) <= cursor && Date.parse(item.endUtc) >= cursor + 900000);
+        if (!interval || interval.state !== "Free") throw new Error("AVAILABILITY_SLOT_INVALID");
+      }
+      previousStart = start;
     }
     return data;
   }
@@ -2043,9 +2063,12 @@
       round1Availability.evidence = data;
       const requiredCalendars = inputState.interviewType === "online" ? "TA"
         : "Meeting Room and TA";
+      const durationMinutes = data.slots.length
+        ? (Date.parse(data.slots[0].endUtc) - Date.parse(data.slots[0].startUtc)) / 60000
+        : null;
       setRound1AvailabilityState(data.slots.length
         ? ROUND1_AVAILABILITY_STATE.available : ROUND1_AVAILABILITY_STATE.unknown, data.slots.length
-        ? `${data.slots.length} verified Free 30-minute intervals for ${requiredCalendars}. Schedule saving remains disabled.`
+        ? `${data.slots.length} verified Free ${durationMinutes}-minute slots for ${requiredCalendars}. Schedule saving remains disabled.`
         : "No verified free intervals were returned. Busy and Unknown intervals remain unselectable.");
       round1Availability.expiryTimer = window.setTimeout(() => {
         if (generation !== round1Availability.generation) return;

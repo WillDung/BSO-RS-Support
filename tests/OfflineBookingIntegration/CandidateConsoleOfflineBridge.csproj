@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <OfflineBookingProject Condition="'$(OfflineBookingProject)' == ''"></OfflineBookingProject>
+    <AvailabilitySourceDirectory Condition="'$(AvailabilitySourceDirectory)' == ''"></AvailabilitySourceDirectory>
+    <AvailabilityIntegrationSourceDirectory Condition="'$(AvailabilityIntegrationSourceDirectory)' == ''"></AvailabilityIntegrationSourceDirectory>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="$(OfflineBookingProject)" />
+    <Compile Include="$(AvailabilitySourceDirectory)/AvailabilityRules.cs" Link="AvailabilityRules.cs" />
+    <Compile Include="$(AvailabilitySourceDirectory)/GraphScheduleAdapter.cs" Link="GraphScheduleAdapter.cs" />
+    <Compile Include="$(AvailabilitySourceDirectory)/OutlookMeetingTimesAdapter.cs" Link="OutlookMeetingTimesAdapter.cs" />
+    <Compile Include="$(AvailabilityIntegrationSourceDirectory)/SyntheticGraphBookingProvider.cs" Link="SyntheticGraphBookingProvider.cs" />
+    <Compile Include="$(AvailabilityIntegrationSourceDirectory)/JavaScriptSerializerCompatibility.cs" Link="JavaScriptSerializerCompatibility.cs" />
+  </ItemGroup>
+  <Target Name="ValidatePinnedSources" BeforeTargets="PrepareForBuild">
+    <Error Condition="!Exists('$(OfflineBookingProject)')" Text="Set OfflineBookingProject to the exact PR #26 source overlay." />
+    <Error Condition="!Exists('$(AvailabilitySourceDirectory)/GraphScheduleAdapter.cs')" Text="Set AvailabilitySourceDirectory to the exact PR #16 source overlay." />
+    <Error Condition="!Exists('$(AvailabilityIntegrationSourceDirectory)/SyntheticGraphBookingProvider.cs')" Text="Set AvailabilityIntegrationSourceDirectory to the exact PR #28 source overlay." />
+  </Target>
+</Project>

@@ -66,6 +66,8 @@ function matchesFilter(row, filter) {
     if (conjunction.length > 1) return conjunction.every(evaluate);
     const isNull = /^([a-z0-9_/]+) eq null$/i.exec(part);
     if (isNull) return attributeValue(row, isNull[1]) == null;
+    const isNotNull = /^([a-z0-9_/]+) ne null$/i.exec(part);
+    if (isNotNull) return attributeValue(row, isNotNull[1]) != null;
     const equal = /^([a-z0-9_/]+) eq (\d+)$/i.exec(part);
     if (equal) return attributeValue(row, equal[1]) === Number(equal[2]);
     const equalGuid = /^([a-z0-9_/]+) eq ([0-9a-f-]{36})$/i.exec(part);
@@ -103,11 +105,14 @@ function project(row, select) {
 }
 
 // The optional scope simulates independent server authorization, never browser-provided approval.
-function createServer(fixtures, { authorized = () => true, fail, pageSize = 0 } = {}) {
+function createServer(fixtures, { authorized = () => true, fail, pageSize = 0,
+  organizationUrl = "https://synthetic-console.invalid" } = {}) {
   const requests = [];
   const responses = [];
   const pages = new Map();
+  const candidateListPages = new Map();
   let nextPage = 0;
+  let nextCandidateListPage = 0;
   const api = {
     async retrieveMultipleRecords(table, query) {
       requests.push({ operation: "retrieveMultipleRecords", table, query });
@@ -160,7 +165,56 @@ function createServer(fixtures, { authorized = () => true, fail, pageSize = 0 } 
       throw new Error("Unexpected fixture write");
     }
   };
-  return { api, requests, responses };
+  async function fetchCandidateList(requestUrl, request = {}) {
+    const url = new URL(requestUrl);
+    const expectedUrl = new URL(organizationUrl);
+    if (request.method !== "GET" || url.origin !== expectedUrl.origin ||
+        url.pathname !== "/api/data/v9.2/os_sr_cands") {
+      throw new Error("Unexpected fixture fetch");
+    }
+    const pageKey = url.searchParams.get("$fixturePage");
+    const query = pageKey ? requestUrl : url.search;
+    requests.push({ operation: "retrieveMultipleRecords", table: "os_sr_cand", query, transport: "fetch" });
+    if (fail) {
+      const error = fail("os_sr_cand", query);
+      if (error) throw error;
+    }
+
+    let rows;
+    let select;
+    let totalCount;
+    if (pageKey) {
+      const page = candidateListPages.get(pageKey);
+      if (!page) throw new Error("Unknown fixture candidate page");
+      ({ rows, select, totalCount } = page);
+    } else {
+      const filter = url.searchParams.get("$filter");
+      select = url.searchParams.get("$select");
+      rows = (fixtures.os_sr_cand || [])
+        .filter((row) => authorized("os_sr_cand", row) && matchesFilter(row, filter));
+      totalCount = rows.length;
+      const top = Number(url.searchParams.get("$top"));
+      if (top > 0) rows = rows.slice(0, top);
+    }
+    const count = pageSize || rows.length;
+    const entities = rows.slice(0, count).map((row) => project(row, select));
+    let nextLink;
+    if (pageSize && rows.length > count) {
+      const key = String(++nextCandidateListPage);
+      const nextUrl = new URL(url);
+      nextUrl.searchParams.set("$fixturePage", key);
+      candidateListPages.set(key, { rows: rows.slice(count), select, totalCount });
+      nextLink = nextUrl.toString();
+    }
+    responses.push({ table: "os_sr_cand", query, entities, nextLink });
+    const data = {
+      value: entities,
+      "@odata.count": totalCount
+    };
+    if (nextLink) data["@odata.nextLink"] = nextLink;
+    return { ok: true, json: async () => data };
+  }
+  return { api, requests, responses, fetchCandidateList };
 }
 
 module.exports = { createServer, matchesFilter };

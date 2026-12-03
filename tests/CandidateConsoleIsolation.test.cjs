@@ -5,8 +5,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
-const { createSimulatedIsolatedPolicy } = require(".\\helpers\\AvailabilityConsoleHarness.cjs");
-const { createServer, matchesFilter } = require(".\\CandidateConsoleServerFixture.cjs");
+const { createSimulatedIsolatedPolicy } = require("./helpers/AvailabilityConsoleHarness.cjs");
+const { createServer, matchesFilter } = require("./CandidateConsoleServerFixture.cjs");
 
 const root = path.join(__dirname, "..", "solutions", "CandidateConsole", "WebResources", "os_", "bso");
 const policySource = fs.readFileSync(path.join(root, "candidate-console-policy.js"), "utf8");
@@ -44,6 +44,7 @@ class Element {
     this.hidden = false;
     this.checked = false;
     this.dataset = {};
+    this.style = {};
     this.children = [];
     this.listeners = {};
     this.classList = { add() {}, remove() {}, toggle() {} };
@@ -56,6 +57,7 @@ class Element {
   removeAttribute(name) { delete this[name]; }
   reportValidity() { return true; }
   requestSubmit() {}
+  focus() {}
   reset() {}
   scrollIntoView() {}
 }
@@ -63,7 +65,7 @@ class Element {
 async function createConsole({ mode = "DEV", syntheticDataOnly = true, fixtures = {},
   configuration = {}, serverOptions = {}, simulatedIsolation = false, verifier,
   coreFetch, missingPolicy = false, beforeInitialize, testReferenceMode = "CONFIGURED" } = {}) {
-  const server = createServer(fixtures, serverOptions);
+  const server = createServer(fixtures, { organizationUrl: orgUrl, ...serverOptions });
   const elements = new Map();
   const element = (name) => {
     if (!elements.has(name)) {
@@ -113,22 +115,33 @@ async function createConsole({ mode = "DEV", syntheticDataOnly = true, fixtures 
   };
   if (testReferenceMode !== null) window.__testReferenceMode = testReferenceMode;
   const fetchCalls = [];
+  const candidateListCalls = [];
   if (verifier) window.fetch = verifier;
   const context = vm.createContext({
     window, document, URL, URLSearchParams, crypto: window.crypto,
     fetch: async (...args) => {
+      const request = args[1] || {};
+      if (request.method === "GET") {
+        candidateListCalls.push(args);
+        return server.fetchCandidateList(...args);
+      }
       fetchCalls.push(args);
       if (coreFetch) return coreFetch(...args);
       return { ok: true, text: async () => JSON.stringify({ ResultCode: "Applied" }) };
     }
   });
-  if (simulatedIsolation) window.BsoRsCandidateConsolePolicy = createSimulatedIsolatedPolicy();
+  if (simulatedIsolation) window.BsoRsCandidateConsolePolicy = createSimulatedIsolatedPolicy({
+    getSyntheticScope: () => ({
+      scopeId: id, candidateId: id, positionId: guid("6"), sourceId: guid("6"),
+      taId: guid("6"), locationId: guid("6"), calendarEnabled: false
+    })
+  });
   else if (!missingPolicy) vm.runInContext(policySource, context);
   vm.runInContext(consoleSource, context);
   if (beforeInitialize) beforeInitialize({ element, server });
   await document.listeners.DOMContentLoaded();
   return { server, element, hasElement: (name) => elements.has(name), actionButton, workflowLabel, fetchCalls, methods: window.__testConsole,
-    expireProof: () => expiryCallback() };
+    candidateListCalls, expireProof: () => expiryCallback() };
 }
 
 function singleUserDevContract() {
@@ -306,11 +319,16 @@ test("SingleUserDev reads route through fixed scoped API actions and never use d
       readRequests.push(body);
       const table = actions[body.ActionType];
       assert.ok(table);
+      const scopedData = scopedReadFixture(table, proof);
+      const scopedRows = JSON.parse(scopedData);
       return {
         ok: true,
         text: async () => JSON.stringify({
           ResultCode: "ScopedRead",
-          ScopedData: scopedReadFixture(table, proof)
+          ScopedData: scopedData,
+          ...(body.ActionType === "ReadScopedCandidates"
+            ? { ScopedHasNextPage: false, ScopedTotalCount: scopedRows.length }
+            : {})
         })
       };
     }
@@ -333,7 +351,11 @@ test("SingleUserDev reads route through fixed scoped API actions and never use d
   assert.ok(["ReadScopedCalls", "ReadScopedHistory", "ReadScopedSchedules"]
     .every((action) => readRequests.some((request) => request.ActionType === action)));
   assert.ok(readRequests.every((request) => {
-    assert.deepEqual(Object.keys(request).sort(), ["ActionType", "CorrelationId", "SyntheticScopeId"]);
+    const expectedKeys = request.CandidatePageNumber !== undefined
+      ? ["ActionType", "CandidatePageNumber", "CandidateSearchText", "CandidateStatusFilter",
+        "CorrelationId", "SyntheticScopeId"]
+      : ["ActionType", "CorrelationId", "SyntheticScopeId"];
+    assert.deepEqual(Object.keys(request).sort(), expectedKeys);
     assert.equal(request.SyntheticScopeId, proof.scopeId);
     return true;
   }));
@@ -390,7 +412,10 @@ function scopedFixtures() {
   for (const table of ["os_sr_pos", "os_sr_csrc", "os_sr_ta", "os_sr_loc"]) {
     const name = referenceNames[table];
     fixtures[table] = [
-      { [`${table}id`]: guid("6"), [name]: "[DEV] approved fixture", statecode: 0 },
+      {
+        [`${table}id`]: guid("6"), [name]: "[DEV] approved fixture", statecode: 0,
+        ...(table === "os_sr_loc" ? { os_sr_loc_rmeml: "room@example.invalid" } : {})
+      },
       { [`${table}id`]: guid("7"), [name]: "Outside marker", statecode: 0 },
       { [`${table}id`]: guid("8"), [name]: "[DEV] inactive fixture", statecode: 1 },
       { [`${table}id`]: guid("9"), [name]: "[DEV] unapproved fixture", statecode: 0 }
@@ -427,9 +452,9 @@ function scopedFixtures() {
   }
   const authorized = (table, row) => {
     const recordId = row[`${table}id`];
-    if (table === "os_sr_cand") return [id, orgId, guid("3"), guid("e")].includes(recordId);
+    if (table === "os_sr_cand") return [id].includes(recordId);
     if (["os_sr_pos", "os_sr_csrc", "os_sr_ta", "os_sr_loc"].includes(table)) {
-      return [guid("6"), guid("7"), guid("8")].includes(recordId);
+      return [guid("6")].includes(recordId);
     }
     return [guid("a"), guid("b")].includes(recordId);
   };
@@ -685,6 +710,7 @@ test("synthetic paging reuses the server continuation link without broadening th
         (["os_sr_cand", "os_sr_ta"].includes(table) && row[`${table}id`] === guid("d"))
     }
   });
+  await ui.element("candidate-next-page").listeners.click();
   const paged = ui.server.responses.filter((response) => response.nextLink);
   assert.equal(paged.length, 2);
   for (const response of paged) {
@@ -893,7 +919,7 @@ test("NORMAL Create Candidate sends selected references once and reports the ser
 
   assert.equal(ui.element("notice").textContent,
     "Candidate CAND-NORMAL-0001 created successfully through Candidate Core.");
-  assert.equal(ui.element("detail-panel").hidden, false);
+  assert.equal(ui.element("detail-panel").hidden, true);
   assert.equal(lastResponse(ui.server, "os_sr_cand").entities[0].os_sr_candid, candidateId);
 });
 

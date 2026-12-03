@@ -12,6 +12,35 @@ Before booking, validate candidate status, active TA, valid linked LEGO Career, 
 
 The detailed P0 Slice 2 proposal is in [P0 Slice 2 calendar availability and booking](#p0-slice-2-calendar-availability-and-booking-proposed--architecture-approved).
 
+### Offline booking source vertical slice (2026-12-03; owner-authorized development only)
+
+`GraphCalendarBookingAdapter` and `CalendarBookingCoordinator` are local, production-oriented source code—not a bound connector, registered Custom API, Flow, or deployed feature. The adapter emits Graph v1.0 requests through `IGraphCalendarTransport`, which receives only relative `/v1.0/...` paths and typed request objects. Calendar addresses are transient in request bodies and are not logged or persisted by this adapter. The transport must be supplied server-side; this source contains no token acquisition, live HTTP implementation, browser identity, organizer address, or default production binding. Organizer mailbox and extended-property identifier are injected server configuration, not browser inputs.
+
+The booking path is intentionally separate from display-only `os_sr_avq` and manual scheduling:
+
+1. `ICalendarBookingLifecycle.BeginOrRead` is the proposed durable-intent boundary and must resolve/authorize the Candidate and exact current TA/room references, candidate email, linked LEGO Career, HTTPS CV URL, status and row version. The browser command contains only the operation/candidate identifiers, expected version, mode and selected UTC slot. `IsCurrent` rechecks the server-owned snapshot; no implementation or schema for these contracts is claimed.
+2. Before create, the adapter serializes `POST /users/{configuredOrganizer}/calendar/getSchedule` for TA only Online or TA plus room Offline, 09:00–17:00 `SE Asia Standard Time`, with a 15-minute `availabilityViewInterval`. It reuses `GraphScheduleAdapter` for complete-coverage, strict-Free evaluation. The existing display-only adapter/Flow default remains 30 minutes; this booking-specific request does not alter that Flow or its current OFF/Draft status.
+3. Before any event create, the coordinator performs an extended-property correlation lookup; after the full-slot recheck it repeats that lookup immediately before creation. It creates internal attendees only, sets `transactionId` to the stable operation GUID, and includes a single-value extended-property correlation. ONLINE sets `isOnlineMeeting: true` and `onlineMeetingProvider: "teamsForBusiness"`; OFFLINE adds the room as `type: "resource"`. A timeout, ambiguous create response, duplicate correlation, or lookup failure never triggers a blind create retry.
+4. It reads the event, correlation, exact selected start/end, and attendee set back. Only the expected TA and (Offline) room are allowed before candidate invitation; after invitation, only those internal attendees plus the Candidate are allowed. OFFLINE requires the room's response status to be exactly `accepted`; missing/no response is indeterminate and decline is failure. ONLINE requires the readback to show the Teams provider and an HTTPS Teams join URL. Only then can it add the candidate as a required attendee and read the event back again. That readback proves attendee state, not message delivery; no separate recruitment email is sent.
+5. Only `TryCommitConfirmedOutcome` may transition Candidate state. Its future implementation must atomically recheck expected Candidate status/version and write the approved schedule/history/receipt outcome. Persistence failure, stale selection, provider failure, uncertain attendee update, missing Teams link, or room non-acceptance leaves the Candidate transition uncommitted and returns a safe failure/indeterminate/reconciliation result. The existing manual schedule mutation is not a booking confirmation API.
+
+Example sanitized Graph `getSchedule` request body:
+
+```json
+{
+  "schedules": ["ta@example.invalid", "room@example.invalid"],
+  "startTime": {"dateTime": "2026-12-10T09:00:00", "timeZone": "SE Asia Standard Time"},
+  "endTime": {"dateTime": "2026-12-10T17:00:00", "timeZone": "SE Asia Standard Time"},
+  "availabilityViewInterval": 15
+}
+```
+
+The event request contains only TA and (Offline) room attendees; the Candidate is added later. On confirmed readback, the relevant sanitized response shape is `attendees[].status.response == "accepted"` for the Offline room, or `isOnlineMeeting == true`, `onlineMeetingProvider == "teamsForBusiness"`, and `onlineMeeting.joinUrl == "https://teams.microsoft.com/..."` Online. These shapes are source/test contracts, not recorded provider responses.
+
+Microsoft v1.0 references: [getSchedule](https://learn.microsoft.com/en-us/graph/api/calendar-getschedule?view=graph-rest-1.0), [create event](https://learn.microsoft.com/en-us/graph/api/calendar-post-events?view=graph-rest-1.0), [event](https://learn.microsoft.com/en-us/graph/api/resources/event?view=graph-rest-1.0), [update event](https://learn.microsoft.com/en-us/graph/api/event-update?view=graph-rest-1.0), [extended properties](https://learn.microsoft.com/en-us/graph/api/resources/extended-properties-overview?view=graph-rest-1.0), [attendee](https://learn.microsoft.com/en-us/graph/api/resources/attendee?view=graph-rest-1.0), and [online meeting info](https://learn.microsoft.com/en-us/graph/api/resources/onlinemeetinginfo?view=graph-rest-1.0). `transactionId` is a create retry identifier, not the authoritative lookup; the correlation property provides lookup/reconciliation. Room-processing timing and acceptance are not guaranteed by Graph.
+
+The existing Candidate Console booking and Online schedule controls remain disabled because no server-authoritative booking capability/API is registered or wired. No test-only/mock switch is exposed. Preserve stale-selection invalidation, existing security verification, requester/writer separation, the manual path, and `IsOperational = false`. Booking policy (including organizer identity, notifications, Teams launch, room acceptance duration, and Production enablement), actual transport binding/permissions, persistence schema, and trusted Candidate Core outcome operation remain unresolved gates.
+
 ## P0 Slice 2 calendar availability and booking (PROPOSED / ARCHITECTURE APPROVED)
 
 **Runtime wiring (2026-11-05): `P0_SLICE_2A_RUNTIME_WIRING_DEPLOYED_FEATURE_OFF`.**

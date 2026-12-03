@@ -1,0 +1,549 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using os_sr_avqg;
+
+internal static partial class Program
+{
+    private static readonly Guid BookingOperationId =
+        Guid.Parse("22222222-3333-4444-5555-666666666666");
+    private static readonly Guid BookingCandidateId =
+        Guid.Parse("33333333-4444-5555-6666-777777777777");
+    private static readonly Guid BookingCareerId =
+        Guid.Parse("44444444-5555-6666-7777-888888888888");
+    private static readonly Guid BookingTaId =
+        Guid.Parse("55555555-6666-7777-8888-999999999999");
+    private static readonly Guid BookingRoomId =
+        Guid.Parse("66666666-7777-8888-9999-aaaaaaaaaaaa");
+    private static readonly Guid BookingPropertySetId =
+        Guid.Parse("77777777-8888-9999-aaaa-bbbbbbbbbbbb");
+
+    private static void TestCalendarBooking()
+    {
+        TestOnlineCalendarBooking();
+        TestOfflineCalendarBooking();
+        TestCalendarBookingFailureGates();
+        TestCalendarBookingReconciliation();
+        TestCalendarBookingPersistenceFailures();
+    }
+
+    private static void TestOnlineCalendarBooking()
+    {
+        var fixture = BookingFixture(InterviewMode.Online);
+        var result = fixture.Coordinator.Book(fixture.Command);
+        Equal(CalendarBookingState.Confirmed, result.State, "Online event booking is confirmed after readback.");
+        Equal(true, result.CandidateTransitionCommitted,
+            "Candidate Core outcome is invoked only after verified Teams and attendee state.");
+        Equal(1, fixture.Transport.CreateCount, "Online replay-safe booking creates one event.");
+        Equal(1, fixture.Transport.PatchCount, "Online adds the candidate only after Teams verification.");
+        Equal(1, fixture.Lifecycle.CommittedTransitions,
+            "Only the trusted atomic outcome boundary changes Candidate state.");
+        var scheduleRequest = fixture.Transport.Requests.First(request =>
+            request.Path.EndsWith("/calendar/getSchedule", StringComparison.Ordinal));
+        Equal(true, scheduleRequest.Body!.Contains("\"availabilityViewInterval\":15"),
+            "Booking recheck requests 15-minute Graph coverage.");
+        Equal(true, scheduleRequest.Body.Contains("SE Asia Standard Time"),
+            "Booking recheck uses the approved timezone.");
+        Equal(false, scheduleRequest.Body.Contains("organizer@example.invalid"),
+            "The optional organizer is not part of the required Free/Busy intersection.");
+        var create = fixture.Transport.Requests.Single(request =>
+            request.Method == "POST" && request.Path.EndsWith("/calendar/events", StringComparison.Ordinal));
+        Equal(true, create.Path.Contains("organizer%40example.invalid"),
+            "The Graph path uses only the fixed server-configured organizer reference.");
+        Equal(true, create.Body!.Contains("\"transactionId\":\"" + BookingOperationId.ToString("D") + "\""),
+            "Stable operation GUID is sent as the Graph transactionId.");
+        Equal(true, create.Body.Contains("singleValueExtendedProperties"),
+            "Create includes a durable correlation property for reconciliation.");
+        Equal(true, create.Body.Contains("\"isOnlineMeeting\":true") &&
+            create.Body.Contains("\"onlineMeetingProvider\":\"teamsForBusiness\""),
+            "Online creates the event with the Teams meeting contract.");
+        Equal(true, create.Body.Contains("\"type\":\"required\"") &&
+            create.Body.Contains("ta@example.invalid"), "The TA is an internal required attendee.");
+        Equal(false, create.Body.Contains("candidate@example.invalid"),
+            "Candidate is excluded from initial event creation.");
+        var update = fixture.Transport.Requests.Single(request => request.Method == "PATCH");
+        Equal(true, update.Body!.Contains("candidate@example.invalid"),
+            "Candidate is added only by the later attendee update.");
+        Equal(false, fixture.Transport.Requests.Any(request =>
+            request.Path.StartsWith("https://", StringComparison.OrdinalIgnoreCase)),
+            "Transport receives relative Graph paths only, never arbitrary URLs.");
+    }
+
+    private static void TestOfflineCalendarBooking()
+    {
+        var fixture = BookingFixture(InterviewMode.Onsite);
+        var result = fixture.Coordinator.Book(fixture.Command);
+        Equal(CalendarBookingState.Confirmed, result.State,
+            "Offline booking is confirmed after the resource response is accepted.");
+        var create = fixture.Transport.Requests.Single(request =>
+            request.Method == "POST" && request.Path.EndsWith("/calendar/events", StringComparison.Ordinal));
+        Equal(true, create.Body!.Contains("\"type\":\"resource\"") &&
+            create.Body.Contains("room@example.invalid"), "Offline creates the room as a resource attendee.");
+        Equal(false, create.Body.Contains("\"isOnlineMeeting\":true"),
+            "Offline does not request Teams.");
+        Equal(true, fixture.Lifecycle.LastConfirmation?.InternalAttendeesVerified == true,
+            "Offline outcome retains verified internal attendee evidence.");
+    }
+
+    private static void TestCalendarBookingFailureGates()
+    {
+        var stale = BookingFixture(InterviewMode.Online);
+        stale.Lifecycle.IsCurrentResult = false;
+        var staleResult = stale.Coordinator.Book(stale.Command);
+        Equal("STALE_SELECTION", staleResult.Code, "Stale Candidate selection is rejected server-side.");
+        Equal(0, stale.Transport.Requests.Count, "Stale selection sends no Graph request.");
+        Equal(false, stale.Lifecycle.CandidateTransitionCommitted,
+            "Stale selection leaves Candidate unchanged.");
+
+        var busy = BookingFixture(InterviewMode.Online);
+        busy.Transport.Busy = true;
+        var busyResult = busy.Coordinator.Book(busy.Command);
+        Equal(CalendarBookingState.Failed, busyResult.State, "A busy recheck fails closed.");
+        Equal(0, busy.Transport.CreateCount, "Busy TA prevents event creation.");
+        Equal(false, busy.Lifecycle.CandidateTransitionCommitted, "Busy recheck leaves Candidate unchanged.");
+
+        var busyRoom = BookingFixture(InterviewMode.Onsite);
+        busyRoom.Transport.BusySchedule = "room@example.invalid";
+        var busyRoomResult = busyRoom.Coordinator.Book(busyRoom.Command);
+        Equal(CalendarBookingState.Failed, busyRoomResult.State,
+            "A busy Offline room prevents event creation.");
+        Equal(0, busyRoom.Transport.CreateCount, "Busy Offline room prevents event creation.");
+        Equal(false, busyRoom.Lifecycle.CandidateTransitionCommitted,
+            "Busy Offline room leaves Candidate unchanged.");
+
+        var changedEventTime = BookingFixture(InterviewMode.Online);
+        changedEventTime.Transport.WrongEventTime = true;
+        var changedTimeResult = changedEventTime.Coordinator.Book(changedEventTime.Command);
+        Equal("EVENT_READBACK_MISMATCH", changedTimeResult.Code,
+            "A correlated event at a different time cannot be treated as this booking.");
+        Equal(0, changedEventTime.Transport.PatchCount,
+            "A mismatched event time prevents the Candidate invitation.");
+        Equal(false, changedEventTime.Lifecycle.CandidateTransitionCommitted,
+            "A mismatched event time leaves Candidate unchanged.");
+
+        var unexpectedAttendee = BookingFixture(InterviewMode.Online);
+        unexpectedAttendee.Transport.UnexpectedAttendee = true;
+        var unexpectedResult = unexpectedAttendee.Coordinator.Book(unexpectedAttendee.Command);
+        Equal("EVENT_ATTENDEE_MISMATCH", unexpectedResult.Code,
+            "An unexpected event recipient blocks Candidate invitation.");
+        Equal(0, unexpectedAttendee.Transport.PatchCount,
+            "An unexpected recipient prevents the Candidate invitation.");
+        Equal(false, unexpectedAttendee.Lifecycle.CandidateTransitionCommitted,
+            "An unexpected recipient leaves Candidate unchanged.");
+
+        var elapsed = BookingFixture(InterviewMode.Online);
+        var clockReads = 0;
+        var elapsedProvider = new GraphCalendarBookingAdapter(elapsed.Transport,
+            new GraphCalendarBookingConfiguration("organizer@example.invalid", BookingPropertySetId));
+        var elapsedCoordinator = new CalendarBookingCoordinator(elapsedProvider,
+            elapsed.Lifecycle, Settings(), () => ++clockReads < 3 ? Now : Start.AddMinutes(15));
+        var elapsedResult = elapsedCoordinator.Book(elapsed.Command);
+        Equal(CalendarBookingState.Failed, elapsedResult.State,
+            "The selected slot is revalidated against the time after the provider response.");
+        Equal(0, elapsed.Transport.CreateCount,
+            "A slot that expires during the provider request is not booked.");
+        Equal(false, elapsed.Lifecycle.CandidateTransitionCommitted,
+            "A slot that expires during the provider request leaves Candidate unchanged.");
+
+        var wrongMode = BookingFixture(InterviewMode.Online, Query(InterviewMode.Onsite));
+        var wrongModeResult = wrongMode.Coordinator.Book(wrongMode.Command);
+        Equal("BOOKING_PRECONDITION_FAILED", wrongModeResult.Code,
+            "An Online intent cannot accidentally recheck an Offline room.");
+        Equal(0, wrongMode.Transport.Requests.Count, "Mismatched mode sends no Graph request.");
+
+        foreach (var status in new[] { 401, 403, 429 })
+        {
+            var denied = BookingFixture(InterviewMode.Online);
+            denied.Transport.AvailabilityStatus = status;
+            var result = denied.Coordinator.Book(denied.Command);
+            Equal(status == 401 ? "PROVIDER_AUTH" : status == 403
+                ? "PROVIDER_PERMISSION" : "PROVIDER_THROTTLED", result.Code,
+                "Provider authorization/throttle errors are sanitized: " + status);
+            Equal(0, denied.Transport.CreateCount, "Provider error prevents event creation: " + status);
+            Equal(false, denied.Lifecycle.CandidateTransitionCommitted,
+                "Provider error leaves Candidate unchanged: " + status);
+        }
+
+        var malformed = BookingFixture(InterviewMode.Online);
+        malformed.Transport.MalformedAvailability = true;
+        var malformedResult = malformed.Coordinator.Book(malformed.Command);
+        Equal(CalendarBookingState.Failed, malformedResult.State,
+            "Malformed Graph availability does not establish a free slot.");
+        Equal("PROVIDER_RESPONSE_INVALID", malformedResult.Code,
+            "Malformed Graph response retains its safe failure category.");
+        Equal(0, malformed.Transport.CreateCount, "Malformed provider data prevents event creation.");
+
+        var wrongCoverage = BookingFixture(InterviewMode.Online);
+        wrongCoverage.Transport.WrongIntervalCount = true;
+        var wrongCoverageResult = wrongCoverage.Coordinator.Book(wrongCoverage.Command);
+        Equal("PROVIDER_RESPONSE_INVALID", wrongCoverageResult.Code,
+            "A 30-minute-shaped response cannot satisfy the 15-minute booking recheck.");
+        Equal(0, wrongCoverage.Transport.CreateCount,
+            "Incomplete 15-minute coverage prevents event creation.");
+
+        var duplicate = BookingFixture(InterviewMode.Online);
+        duplicate.Transport.EventExists = true;
+        duplicate.Transport.DuplicateEvents = true;
+        var duplicateResult = duplicate.Coordinator.Book(duplicate.Command);
+        Equal(CalendarBookingState.ReconciliationRequired, duplicateResult.State,
+            "Multiple correlation matches are not treated as a successful replay.");
+        Equal(0, duplicate.Transport.CreateCount, "Ambiguous correlation never triggers another create.");
+        Equal(false, duplicate.Lifecycle.CandidateTransitionCommitted,
+            "Ambiguous correlation leaves Candidate unchanged.");
+
+        var declinedRoom = BookingFixture(InterviewMode.Onsite);
+        declinedRoom.Transport.RoomResponse = "declined";
+        var declinedResult = declinedRoom.Coordinator.Book(declinedRoom.Command);
+        Equal("ROOM_DECLINED", declinedResult.Code, "Room decline blocks the Candidate invitation.");
+        Equal(0, declinedRoom.Transport.PatchCount, "Candidate is not invited when the room declines.");
+        Equal(false, declinedRoom.Lifecycle.CandidateTransitionCommitted,
+            "Room decline leaves Candidate unchanged.");
+
+        var noRoomResponse = BookingFixture(InterviewMode.Onsite);
+        noRoomResponse.Transport.RoomResponse = "notResponded";
+        var pendingRoomResult = noRoomResponse.Coordinator.Book(noRoomResponse.Command);
+        Equal(CalendarBookingState.Indeterminate, pendingRoomResult.State,
+            "Missing room acceptance is indeterminate, not success.");
+        Equal(0, noRoomResponse.Transport.PatchCount,
+            "Candidate is not invited before room acceptance.");
+        Equal(false, noRoomResponse.Lifecycle.CandidateTransitionCommitted,
+            "Room with no response leaves Candidate unchanged.");
+
+        var roomDeclinesAfterInvite = BookingFixture(InterviewMode.Onsite);
+        roomDeclinesAfterInvite.Transport.DeclineRoomAfterPatch = true;
+        var lateRoomDecline = roomDeclinesAfterInvite.Coordinator.Book(
+            roomDeclinesAfterInvite.Command);
+        Equal("ROOM_DECLINED", lateRoomDecline.Code,
+            "A room decline on post-invite reconciliation cannot confirm the booking.");
+        Equal(false, roomDeclinesAfterInvite.Lifecycle.CandidateTransitionCommitted,
+            "A post-invite room decline leaves Candidate unchanged.");
+
+        var missingTeams = BookingFixture(InterviewMode.Online);
+        missingTeams.Transport.TeamsJoinUrl = null;
+        var missingTeamsResult = missingTeams.Coordinator.Book(missingTeams.Command);
+        Equal("TEAMS_LINK_MISSING", missingTeamsResult.Code,
+            "Online booking requires a readback-verified Teams join URL.");
+        Equal(0, missingTeams.Transport.PatchCount,
+            "Candidate is not invited when the Teams link is missing.");
+        Equal(false, missingTeams.Lifecycle.CandidateTransitionCommitted,
+            "Missing Teams link leaves Candidate unchanged.");
+
+        var wrongTeamsHost = BookingFixture(InterviewMode.Online);
+        wrongTeamsHost.Transport.TeamsJoinUrl = "https://teams.attacker.invalid/join";
+        var wrongTeamsResult = wrongTeamsHost.Coordinator.Book(wrongTeamsHost.Command);
+        Equal("TEAMS_LINK_MISSING", wrongTeamsResult.Code,
+            "An untrusted Teams URL is not accepted as meeting evidence.");
+        Equal(0, wrongTeamsHost.Transport.PatchCount,
+            "Candidate is not invited when the Teams URL host is untrusted.");
+
+        var recipientAddedDuringUpdate = BookingFixture(InterviewMode.Online);
+        recipientAddedDuringUpdate.Transport.UnexpectedAttendeeAfterPatch = true;
+        var recipientUpdateResult = recipientAddedDuringUpdate.Coordinator.Book(
+            recipientAddedDuringUpdate.Command);
+        Equal(CalendarBookingState.Indeterminate, recipientUpdateResult.State,
+            "Unexpected attendee state after update is not treated as confirmed.");
+        Equal(false, recipientAddedDuringUpdate.Lifecycle.CandidateTransitionCommitted,
+            "Unexpected post-update attendees leave Candidate unchanged.");
+    }
+
+    private static void TestCalendarBookingReconciliation()
+    {
+        var timeout = BookingFixture(InterviewMode.Online);
+        timeout.Transport.CreateThenTimeout = true;
+        var timeoutResult = timeout.Coordinator.Book(timeout.Command);
+        Equal(CalendarBookingState.Confirmed, timeoutResult.State,
+            "Create timeout is reconciled through the operation correlation.");
+        Equal(1, timeout.Transport.CreateCount,
+            "A create timeout never blindly retries event creation.");
+        Equal(true, timeout.Transport.Requests.Any(request =>
+            request.Method == "GET" && request.Path.Contains("$filter=")),
+            "Timeout recovery performs a correlation lookup.");
+
+        var uncertain = BookingFixture(InterviewMode.Online);
+        uncertain.Transport.CreateTimeoutWithoutEvent = true;
+        var uncertainResult = uncertain.Coordinator.Book(uncertain.Command);
+        Equal(CalendarBookingState.Indeterminate, uncertainResult.State,
+            "Unresolved create timeout remains indeterminate.");
+        Equal(1, uncertain.Transport.CreateCount,
+            "Unresolved create timeout does not retry POST.");
+        Equal(false, uncertain.Lifecycle.CandidateTransitionCommitted,
+            "Unresolved create outcome leaves Candidate unchanged.");
+
+        var duplicateReplay = BookingFixture(InterviewMode.Online);
+        duplicateReplay.Transport.EventExists = true;
+        duplicateReplay.Transport.CandidatePresent = true;
+        var replayResult = duplicateReplay.Coordinator.Book(duplicateReplay.Command);
+        Equal(CalendarBookingState.Confirmed, replayResult.State,
+            "A duplicate operation reuses its correlated event.");
+        Equal(0, duplicateReplay.Transport.CreateCount, "Duplicate replay does not create another event.");
+        Equal(0, duplicateReplay.Transport.PatchCount,
+            "Duplicate replay does not send a second attendee update.");
+        Equal(1, duplicateReplay.Lifecycle.CommittedTransitions,
+            "Replay does not duplicate the Candidate transition.");
+
+        var inviteUnknown = BookingFixture(InterviewMode.Online);
+        inviteUnknown.Transport.PatchTimeout = true;
+        inviteUnknown.Transport.PatchApplies = false;
+        var inviteResult = inviteUnknown.Coordinator.Book(inviteUnknown.Command);
+        Equal(CalendarBookingState.Indeterminate, inviteResult.State,
+            "Unacknowledged invite update is reconciled by event readback.");
+        Equal(false, inviteUnknown.Lifecycle.CandidateTransitionCommitted,
+            "Unconfirmed attendee state leaves Candidate unchanged.");
+        Equal(1, inviteUnknown.Transport.PatchCount,
+            "Ambiguous attendee update is not blindly retried.");
+    }
+
+    private static void TestCalendarBookingPersistenceFailures()
+    {
+        var eventReference = BookingFixture(InterviewMode.Online);
+        eventReference.Lifecycle.FailEventPersistence = true;
+        var referenceResult = eventReference.Coordinator.Book(eventReference.Command);
+        Equal(CalendarBookingState.ReconciliationRequired, referenceResult.State,
+            "Failure to persist an external event reference is reported for reconciliation.");
+        Equal(false, eventReference.Lifecycle.CandidateTransitionCommitted,
+            "Event-reference persistence failure leaves Candidate unchanged.");
+
+        var outcome = BookingFixture(InterviewMode.Online);
+        outcome.Lifecycle.FailOutcomePersistence = true;
+        var outcomeResult = outcome.Coordinator.Book(outcome.Command);
+        Equal(CalendarBookingState.ReconciliationRequired, outcomeResult.State,
+            "Outcome persistence failure never reports booking success.");
+        Equal(false, outcome.Lifecycle.CandidateTransitionCommitted,
+            "Failed atomic outcome persistence leaves Candidate unchanged.");
+    }
+
+    private static BookingFixtureData BookingFixture(InterviewMode mode,
+        AvailabilityQuery? queryOverride = null)
+    {
+        var query = queryOverride ?? (mode == InterviewMode.Online
+            ? Query(mode, locationActive: null, roomEmail: null)
+            : Query(mode));
+        var intent = new CalendarBookingIntent(BookingOperationId, BookingCandidateId, "1",
+            true, "candidate@example.invalid", BookingCareerId,
+            "https://careers.example.invalid/cv/synthetic", BookingTaId,
+            mode == InterviewMode.Onsite ? BookingRoomId : (Guid?)null, mode,
+            Start, Start.AddHours(1), query);
+        var command = new CalendarBookingCommand(BookingOperationId, BookingCandidateId, "1",
+            mode, Start, Start.AddHours(1));
+        var transport = new FakeGraphCalendarTransport(BookingOperationId,
+            BookingPropertySetId);
+        transport.OnlineEvent = mode == InterviewMode.Online;
+        transport.OfflineEvent = mode == InterviewMode.Onsite;
+        var lifecycle = new FakeCalendarBookingLifecycle(intent);
+        var provider = new GraphCalendarBookingAdapter(transport,
+            new GraphCalendarBookingConfiguration("organizer@example.invalid", BookingPropertySetId));
+        return new BookingFixtureData(command, transport, lifecycle,
+            new CalendarBookingCoordinator(provider, lifecycle, Settings(), () => Now));
+    }
+
+    private sealed class BookingFixtureData
+    {
+        public BookingFixtureData(CalendarBookingCommand command, FakeGraphCalendarTransport transport,
+            FakeCalendarBookingLifecycle lifecycle, CalendarBookingCoordinator coordinator)
+        {
+            Command = command;
+            Transport = transport;
+            Lifecycle = lifecycle;
+            Coordinator = coordinator;
+        }
+
+        public CalendarBookingCommand Command { get; }
+        public FakeGraphCalendarTransport Transport { get; }
+        public FakeCalendarBookingLifecycle Lifecycle { get; }
+        public CalendarBookingCoordinator Coordinator { get; }
+    }
+
+    private sealed class FakeCalendarBookingLifecycle : ICalendarBookingLifecycle
+    {
+        private readonly CalendarBookingIntent intent;
+
+        public FakeCalendarBookingLifecycle(CalendarBookingIntent intent) => this.intent = intent;
+        public bool IsCurrentResult { get; set; } = true;
+        public bool FailEventPersistence { get; set; }
+        public bool FailOutcomePersistence { get; set; }
+        public bool CandidateTransitionCommitted { get; private set; }
+        public int CommittedTransitions { get; private set; }
+        public CalendarBookingConfirmation? LastConfirmation { get; private set; }
+
+        public CalendarBookingIntent BeginOrRead(CalendarBookingCommand command) => intent;
+        public bool IsCurrent(CalendarBookingIntent bookingIntent) => IsCurrentResult;
+
+        public void RecordExternalEvent(CalendarBookingIntent bookingIntent, string eventId)
+        {
+            if (FailEventPersistence) throw new InvalidOperationException();
+        }
+
+        public void RecordNonConfirmedOutcome(CalendarBookingIntent bookingIntent, string state,
+            string code, string? eventId) { }
+
+        public bool TryCommitConfirmedOutcome(CalendarBookingIntent bookingIntent,
+            CalendarBookingConfirmation confirmation)
+        {
+            if (FailOutcomePersistence) throw new InvalidOperationException();
+            LastConfirmation = confirmation;
+            if (!CandidateTransitionCommitted)
+            {
+                CandidateTransitionCommitted = true;
+                CommittedTransitions++;
+            }
+            return true;
+        }
+    }
+
+    private sealed class FakeGraphCalendarTransport : IGraphCalendarTransport
+    {
+        private const string Organizer = "organizer@example.invalid";
+        private const string Ta = "ta@example.invalid";
+        private const string Room = "room@example.invalid";
+        private const string Candidate = "candidate@example.invalid";
+        private readonly Guid operationId;
+        private readonly string propertyId;
+
+        public FakeGraphCalendarTransport(Guid operationId, Guid propertySetId)
+        {
+            this.operationId = operationId;
+            propertyId = "String {" + propertySetId.ToString("D").ToUpperInvariant() +
+                "} Name os_sr_bookingCorrelationId";
+        }
+
+        public List<GraphCalendarRequest> Requests { get; } = new List<GraphCalendarRequest>();
+        public bool Busy { get; set; }
+        public string? BusySchedule { get; set; }
+        public bool MalformedAvailability { get; set; }
+        public bool WrongIntervalCount { get; set; }
+        public int AvailabilityStatus { get; set; } = 200;
+        public string RoomResponse { get; set; } = "accepted";
+        public bool DeclineRoomAfterPatch { get; set; }
+        public string? TeamsJoinUrl { get; set; } =
+            "https://teams.microsoft.com/l/meetup-join/synthetic";
+        public bool EventExists { get; set; }
+        public bool OnlineEvent { get; set; }
+        public bool OfflineEvent { get; set; }
+        public bool WrongEventTime { get; set; }
+        public bool UnexpectedAttendee { get; set; }
+        public bool UnexpectedAttendeeAfterPatch { get; set; }
+        public bool CandidatePresent { get; set; }
+        public bool DuplicateEvents { get; set; }
+        public bool CreateThenTimeout { get; set; }
+        public bool CreateTimeoutWithoutEvent { get; set; }
+        public bool PatchTimeout { get; set; }
+        public bool PatchApplies { get; set; } = true;
+        public int CreateCount { get; private set; }
+        public int PatchCount { get; private set; }
+
+        public GraphCalendarResponse Send(GraphCalendarRequest request)
+        {
+            Requests.Add(request);
+            if (request.Path.EndsWith("/calendar/getSchedule", StringComparison.Ordinal))
+            {
+                if (AvailabilityStatus != 200)
+                    return new GraphCalendarResponse(AvailabilityStatus, "{}");
+                return new GraphCalendarResponse(200, MalformedAvailability
+                    ? "{"
+                    : ScheduleResponse(Has(request.Body!, Room), WrongIntervalCount));
+            }
+            if (request.Method == "GET" && Has(request.Path, "/events?"))
+            {
+                var response = EventExists ? EventList() : "{\"value\":[]}";
+                if (DuplicateEvents && EventExists)
+                    response = "{\"value\":[" + EventJson() + "," + EventJson() + "]}";
+                return new GraphCalendarResponse(200, response);
+            }
+            if (request.Method == "POST" &&
+                request.Path.EndsWith("/calendar/events", StringComparison.Ordinal))
+            {
+                CreateCount++;
+                if (!CreateTimeoutWithoutEvent) EventExists = true;
+                OnlineEvent = request.Body!.Contains("\"isOnlineMeeting\":true");
+                OfflineEvent = request.Body.Contains("\"type\":\"resource\"");
+                if (CreateThenTimeout || CreateTimeoutWithoutEvent) throw new TimeoutException();
+                return new GraphCalendarResponse(201,
+                    "{\"id\":\"event-synthetic-1\",\"transactionId\":\"" +
+                    operationId.ToString("D") + "\"}");
+            }
+            if (request.Method == "GET" && Has(request.Path, "/events/event-synthetic-1?"))
+                return EventExists
+                    ? new GraphCalendarResponse(200, EventJson())
+                    : new GraphCalendarResponse(404, "{}");
+            if (request.Method == "PATCH" &&
+                request.Path.EndsWith("/events/event-synthetic-1", StringComparison.Ordinal))
+            {
+                PatchCount++;
+                if (PatchApplies) CandidatePresent = true;
+                if (PatchTimeout) throw new TimeoutException();
+                return new GraphCalendarResponse(200, EventJson());
+            }
+            return new GraphCalendarResponse(404, "{}");
+        }
+
+        private string ScheduleResponse(bool onsite, bool wrongIntervalCount)
+        {
+            var intervalCount = wrongIntervalCount ? 16 : 32;
+            var taBusy = Busy || BusySchedule == Ta;
+            var roomBusy = Busy || BusySchedule == Room;
+            var taView = taBusy ? "2" + new string('0', intervalCount - 1) :
+                new string('0', intervalCount);
+            var roomView = roomBusy ? "2" + new string('0', intervalCount - 1) :
+                new string('0', intervalCount);
+            var taBusyItem = taBusy
+                ? ",{\"start\":{\"dateTime\":\"2026-01-05T09:00:00\",\"timeZone\":\"SE Asia Standard Time\"}," +
+                    "\"end\":{\"dateTime\":\"2026-01-05T10:00:00\",\"timeZone\":\"SE Asia Standard Time\"}," +
+                    "\"status\":\"busy\"}"
+                : "";
+            var roomBusyItem = roomBusy
+                ? ",{\"start\":{\"dateTime\":\"2026-01-05T09:00:00\",\"timeZone\":\"SE Asia Standard Time\"}," +
+                    "\"end\":{\"dateTime\":\"2026-01-05T10:00:00\",\"timeZone\":\"SE Asia Standard Time\"}," +
+                    "\"status\":\"busy\"}"
+                : "";
+            var calendars = new List<string> { ScheduleCalendar(Ta, taView, taBusyItem) };
+            if (onsite) calendars.Add(ScheduleCalendar(Room, roomView, roomBusyItem));
+            return "{\"value\":[" + string.Join(",", calendars) + "]}";
+        }
+
+        private static string ScheduleCalendar(string address, string view, string items) =>
+            "{\"scheduleId\":\"" + address + "\",\"availabilityView\":\"" + view +
+            "\",\"scheduleItems\":[" + items.TrimStart(',') + "],\"workingHours\":{" +
+            "\"timeZone\":{\"name\":\"SE Asia Standard Time\"},\"daysOfWeek\":[\"monday\"," +
+            "\"tuesday\",\"wednesday\",\"thursday\",\"friday\"],\"startTime\":\"09:00:00\"," +
+            "\"endTime\":\"17:00:00\"}}";
+
+        private string EventList() => "{\"value\":[" + EventJson() + "]}";
+
+        private string EventJson()
+        {
+            var createRequest = Requests.FirstOrDefault(request => request.Method == "POST" &&
+                request.Path.EndsWith("/calendar/events", StringComparison.Ordinal));
+            var attendeeValues = new List<string>
+            {
+                Attendee(Ta, "required", "accepted")
+            };
+            if (OfflineEvent || createRequest?.Body?.Contains("\"type\":\"resource\"") == true)
+                attendeeValues.Add(Attendee(Room, "resource",
+                    DeclineRoomAfterPatch && PatchCount > 0 ? "declined" : RoomResponse));
+            if (CandidatePresent) attendeeValues.Add(Attendee(Candidate, "required", "notResponded"));
+            if (UnexpectedAttendee || UnexpectedAttendeeAfterPatch && PatchCount > 0)
+                attendeeValues.Add(Attendee("unexpected@example.invalid", "required", "notResponded"));
+            var online = OnlineEvent || createRequest?.Body?.Contains("\"isOnlineMeeting\":true") == true;
+            var meeting = online && TeamsJoinUrl != null
+                ? ",\"onlineMeeting\":{\"joinUrl\":\"" + TeamsJoinUrl + "\"}"
+                : "";
+            var start = WrongEventTime ? "2026-01-05T09:15:00" : "2026-01-05T09:00:00";
+            return "{\"id\":\"event-synthetic-1\",\"transactionId\":\"" + operationId.ToString("D") +
+                "\",\"start\":{\"dateTime\":\"" + start +
+                "\",\"timeZone\":\"SE Asia Standard Time\"},\"end\":{\"dateTime\":\"2026-01-05T10:00:00\"," +
+                "\"timeZone\":\"SE Asia Standard Time\"}" +
+                ",\"attendees\":[" + string.Join(",", attendeeValues) + "],\"isOnlineMeeting\":" +
+                online.ToString().ToLowerInvariant() +
+                (online ? ",\"onlineMeetingProvider\":\"teamsForBusiness\"" : "") + meeting +
+                ",\"singleValueExtendedProperties\":[{\"id\":\"" + propertyId +
+                "\",\"value\":\"" + operationId.ToString("D") + "\"}]}";
+        }
+
+        private static string Attendee(string address, string type, string response) =>
+            "{\"emailAddress\":{\"address\":\"" + address + "\"},\"type\":\"" + type +
+            "\",\"status\":{\"response\":\"" + response + "\"}}";
+
+        private static bool Has(string value, string fragment) =>
+            value.IndexOf(fragment, StringComparison.Ordinal) >= 0;
+    }
+}

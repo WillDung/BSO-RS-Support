@@ -751,11 +751,11 @@ test("OBSERVED DEFECT: a related lookup annotation may reach a fixture response 
 });
 
 test("filtered Candidate and reference failures never retry with a broader query", async () => {
+  const candidateFilterMismatches = [];
   for (const status of [400, 429, "TIMEOUT"]) {
     for (const failingTable of ["os_sr_ta", "os_sr_cand"]) {
       const fixture = scopedFixtures();
-      const create = failingTable === "os_sr_cand" ? createConsole : createConsoleWithDeferredCandidates;
-      const ui = await create({
+      const ui = await createConsoleWithDeferredCandidates({
         simulatedIsolation: true, fixtures: fixture.fixtures,
         serverOptions: {
           authorized: fixture.authorized,
@@ -770,7 +770,9 @@ test("filtered Candidate and reference failures never retry with a broader query
       assert.equal(attempts.length, 1);
       const filter = new URLSearchParams(attempts[0].query.slice(1)).get("$filter");
       if (failingTable === "os_sr_cand") {
-        assert.equal(filter, expectedSyntheticCandidateFilter());
+        if (filter !== expectedSyntheticCandidateFilter()) {
+          candidateFilterMismatches.push({ status, phase: "initial", filter });
+        }
       }
       else assert.match(filter, /startswith\(/);
       assert.doesNotMatch(ui.element("notice").textContent, /SYNTHETIC_FAILURE/);
@@ -785,13 +787,22 @@ test("filtered Candidate and reference failures never retry with a broader query
       const afterDirect = ui.server.requests.filter((request) =>
         request.table === failingTable);
       assert.equal(afterDirect.length, 1);
-      assert.ok(afterDirect.every((request) => failingTable === "os_sr_cand"
-        ? new URLSearchParams(request.query.slice(1)).get("$filter") === expectedSyntheticCandidateFilter()
-        : new URLSearchParams(request.query.slice(1)).get("$filter").includes("startswith(")));
+      const directFilters = afterDirect.map((request) =>
+        new URLSearchParams(request.query.slice(1)).get("$filter"));
+      if (failingTable === "os_sr_cand") {
+        directFilters.forEach((directFilter, index) => {
+          if (directFilter !== expectedSyntheticCandidateFilter()) {
+            candidateFilterMismatches.push({ status, phase: "after-direct", index, filter: directFilter });
+          }
+        });
+      } else {
+        assert.ok(directFilters.every((directFilter) => directFilter.includes("startswith(")));
+      }
       await assert.rejects(() => ui.methods.invokeCandidateCore("RecordCall", { CandidateId: id }, id));
       assert.deepEqual(ui.fetchCalls, []);
     }
   }
+  assert.deepEqual(candidateFilterMismatches, []);
 });
 
 test("related-read failures do not fall back to an unscoped list or direct schedule read", async () => {

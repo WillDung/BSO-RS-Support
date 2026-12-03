@@ -2,6 +2,17 @@
 
 This log separates explicit product rules from choices requiring confirmation. Dated entries identify the applicable decision and acceptance evidence; a design proposal is not approval.
 
+## Check Calendar interval (APPROVED, 2026-12-03)
+
+**Source:** the owner's explicit approval of the existing 15-minute Calendar interval rule for Check Calendar.
+
+- Graph `getSchedule` requests use 15-minute intervals. The approved Monday-Friday 09:00-17:00 local window therefore requires exactly 32 intervals per requested calendar.
+- Configured interview durations remain positive multiples of 15 minutes, including 45 minutes. A candidate slot is eligible only when every 15-minute interval across its full duration is strictly Free for every required calendar.
+- Online requires TA only; Offline requires TA and Room. BSO availability is not a mandatory intersection.
+- This confirms the existing product rule; it does not enable the provider, booking, or schedule writes. Keep availability fail-closed, booking disabled, and Manual Scheduling unchanged.
+- The adapter's `workingHours` validation still checks the returned timezone name but does not validate `daysOfWeek`, `startTime`, or `endTime`. This previously identified discrepancy remains unresolved; this approval does not add a new response-validation rule.
+- Any Flow integrity-baseline change must be additive: retain historical source pins and hashes, independently review the exact Flow delta and focused tests, then add a separate reviewed pin. Do not replace historical evidence.
+
 ## Combined Calendar participants (APPROVED, 2026-11-11)
 
 **Source:** the owner's latest "UPDATE CALENDAR PARTICIPANT REQUIREMENTS" directive. This supersedes any assumption that BSO, TA and room are all mandatory for availability.

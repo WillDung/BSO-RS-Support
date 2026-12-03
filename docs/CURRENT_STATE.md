@@ -1,5 +1,19 @@
 # Current State
 
+## Phase 2.2D owner-authorized live follow-up (2026-12-02; 14:14-14:16 UTC)
+
+**Status: no deployment or live availability acceptance; fail-closed behavior remains.** This fresh read-only follow-up supersedes the earlier statement below that the official BSO session was not verified.
+
+- The authenticated BSO-scoped `VerifySyntheticIsolation` call returned HTTP 400 `SYNTHETIC_CALLER_PRIVILEGES_REJECTED`. The API does not disclose whether the rejected condition was a missing required table-read privilege, a read depth above Basic, or an effective privilege on the denylist in [SyntheticIsolation.cs](../solutions/CandidateCore/SyntheticIsolation.cs). No Candidate lifecycle action was sent; the authorized BSO synthetic Candidate remains absent. Do not bypass this guard or change roles under the current authorization.
+- The approved TA and Room references remain active and mapped to the approved calendars. No availability request or provider call was made.
+- The unmanaged solution is still `1.0.0.4`. The existing `os_sr_avchk` is Draft/Draft and OFF with no active workflow. Its exported definition contains the Graph `InvokeHttp` / `getSchedule` path. The referenced Dataverse and HTTP-with-Entra connection-reference records are Active, but their effective runtime identities were not verified: Power Platform CLI flow/connection reads timed out, and the Maker details page confirmed OFF without exposing the effective connection binding. No activation was attempted.
+- `os_sr_avq_complete` is Active with 10 request parameters, including optional String `ProviderResponse`, and its String result output.
+- The verified post-import `1.0.0.4` export was reused to build unmanaged solution `1.0.0.5` with exactly two roots: the existing Flow and Custom API. PAC pack/unpack round-trip validation passed through the [Phase 2.2D builder](../scripts/Build-BsoRsAvailabilityPhase22D.ps1). The package remains outside the repository and was not imported.
+- Live Candidate Console availability resources remain on earlier versions: availability script `14759348` (2026-11-05), environment configuration `14951666` and policy `14951671` (2026-11-17). The Phase 2.2D Console configuration is not deployed; no verified slots are displayed. Confirm Booking and Online schedule writes remain disabled; Manual Scheduling is preserved.
+- No Candidate/Schedule writes, solution imports, Flow activation, availability requests, Graph calls, calendar mutations, invitations, commits, or pushes occurred.
+
+**Remaining external gates:** the existing restricted-caller verifier must accept the authorized BSO context without weakening its controls, and the effective Graph/Dataverse connection identities must be verified before activation. Only then can real Online/Offline acceptance be run and availability exposed.
+
 ## Phase 2.2D current LIVE status (2026-12-02)
 
 **Fresh LIVE workflow readback (read-only, 2026-12-02):** an explicit-target query returned `os_sr_avchk` with state and status `Draft`. This supersedes the earlier post-import statement that the Flow was Active; the prior import/export evidence does not establish its current runnable state. No Flow activation, provider execution, Graph request, availability request, or business-data write was performed in this check. The existing `RequesterUserId` and `ResultWriterUserId` were previously reconciled as distinct and matching the owner's final identity decision; neither was changed.

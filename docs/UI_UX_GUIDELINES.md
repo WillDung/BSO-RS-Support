@@ -12,6 +12,12 @@ The existing model-driven shell supplies navigation. On wide screens the candida
 
 This source-only styling does not change authorized projections, business operations, provider trust or deployment scope. Concurrent Console runtime changes require integration and cache-token verification before any separately approved release.
 
+Candidate status badges use text as well as color: Need Call is amber, Answered indigo, Waiting blue, Scheduled green, and Candidate Failed red. The activity timeline uses only dated entries already returned for Call Log, Status History and Round 1 schedules; the existing history tables remain available. No calendar booking is inferred from a schedule record.
+
+### Integration boundary
+
+The inspected heads of PRs #46 (`bf0cff9`) and #48 (`3052cab`) also modify Console HTML and JavaScript; #48 additionally changes a local manifest. PR #36 (`02d1487`) supplies booking behavior and tests. These heads may advance. On an isolated integration branch, compare the complete diffs at the selected heads, combine the approved booking bindings with the presentation and activity changes without replacing whole files, and preserve the existing gates, IDs, uncertain-outcome handling and operation contracts. Recalculate HTML cache tokens from the final CSS and referenced JavaScript bytes, then run the offline Console booking, scheduling, isolation and presentation tests on the combined source. The existing DEV change-set builder does not stage CSS and is not sufficient for this release. Produce separately approved release evidence; do not rewrite historical manifests or treat this guidance as deployment authorization.
+
 ## Operating experience
 
 Build a calm, enterprise-grade, data-dense operations console optimized for repeated BSO work. Use Model-driven App conventions by default and keep navigation predictable. Prioritize candidate queues, sortable/filterable tables, search, candidate status visibility, and direct access to candidate history and current actions. Avoid marketing-style landing pages and decorative card-heavy layouts.

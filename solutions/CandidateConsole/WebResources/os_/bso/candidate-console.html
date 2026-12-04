@@ -4,11 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Candidate Management</title>
-  <link rel="stylesheet" href="candidate-console.css?v=46bdb4d204b8">
+  <link rel="stylesheet" href="candidate-console.css?v=68e64acd811a">
   <script src="../../ClientGlobalContext.js.aspx"></script>
   <script defer src="candidate-console-environment.js?v=bb4ed7a4e0bc"></script>
   <script defer src="candidate-console-policy.js?v=7969ce5c27f4"></script>
-  <script defer src="candidate-console.js?v=e1bf085d82f8"></script>
+  <script defer src="candidate-console.js?v=835cfd60f72f"></script>
 </head>
 <body>
   <main class="shell">
@@ -36,6 +36,7 @@
       </div>
       <p class="form-intro">Name and email are required. The candidate number is generated when the candidate is saved.</p>
       <form id="candidate-form" class="form-grid">
+        <h3 class="form-section-title field-wide">Contact information</h3>
         <label class="field field-wide">
           <span>Candidate Name <b aria-hidden="true">*</b></span>
           <input id="candidate-name" name="candidateName" maxlength="200" required autocomplete="off" placeholder="[SYNTHETIC-E2E] Demo Candidate">
@@ -52,6 +53,7 @@
           <span>Candidate CV URL</span>
           <input id="candidate-cv-url" name="candidateCvUrl" type="url" maxlength="2000" autocomplete="off">
         </label>
+        <h3 class="form-section-title field-wide">Recruitment information</h3>
         <label class="field">
           <span>Position</span>
           <select id="candidate-position" name="positionId">
@@ -121,7 +123,7 @@
             </tr>
           </thead>
           <tbody id="candidate-rows">
-            <tr><td class="empty" colspan="11">Loading candidates…</td></tr>
+            <tr><td class="empty" colspan="11"><span class="loading-skeleton" aria-hidden="true"></span>Loading candidates…</td></tr>
           </tbody>
         </table>
       </div>
@@ -234,6 +236,7 @@
           </div>
         </div>
         <p id="call-candidate-label" class="muted"></p>
+        <p class="form-intro">Choose the outcome and add any relevant notes. A successful save is confirmed by the server.</p>
         <form id="call-form" class="form-grid">
           <label class="field">
             <span>Call Outcome <b aria-hidden="true">*</b></span>
@@ -244,7 +247,7 @@
             </select>
           </label>
           <label class="field">
-            <span>Notes</span>
+            <span>Notes <span class="muted">(optional, up to 4,000 characters)</span></span>
             <textarea id="call-notes" maxlength="4000" rows="3"></textarea>
           </label>
           <div class="form-actions field-wide">
@@ -276,6 +279,7 @@
             <h3 id="scheduling-heading">Schedule Round 1</h3>
           </div>
         </div>
+        <p class="form-intro">Round 1 · SE Asia Standard Time (UTC+07:00). Manual scheduling does not check availability or create a calendar booking.</p>
         <form id="scheduling-form" class="form-grid">
           <label id="scheduling-method-field" class="field field-wide" hidden>
             <span>Scheduling method <b aria-hidden="true">*</b></span>

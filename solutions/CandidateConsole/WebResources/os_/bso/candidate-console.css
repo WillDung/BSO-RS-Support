@@ -167,6 +167,22 @@ h3 { font-size: 16px; font-weight: 600; }
 .section-heading { flex-wrap: wrap; gap: 12px; }
 .section-heading > div:not(:first-child) { display: flex; flex-wrap: wrap; gap: 8px; }
 .form-intro { margin: 0 0 16px; color: var(--secondary); font-size: 13px; }
+.form-section-title { margin: 4px 0 0; padding-bottom: 8px; border-bottom: 1px solid var(--border); }
+.call-entry-panel { border-color: var(--border); }
+.history-grid { margin-top: 24px; }
+.history-grid h3, #schedule-history-heading { margin-bottom: 12px; }
+.status-badge { display: inline-block; padding: 3px 8px; border: 1px solid currentColor; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: normal; }
+.status-badge--need-call { color: #92400e; background: #fef3c7; }
+.status-badge--answered { color: #3730a3; background: #e0e7ff; }
+.status-badge--waiting { color: #1e40af; background: #dbeafe; }
+.status-badge--scheduled, .status-badge--offer { color: #166534; background: #dcfce7; }
+.status-badge--failed { color: #991b1b; background: #fee2e2; }
+.status-badge--unknown { color: #475569; background: #f1f5f9; }
+.activity-timeline { margin: 24px 0; padding-top: 20px; border-top: 1px solid var(--border); }
+.activity-timeline__list { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; }
+.activity-timeline__item { display: grid; gap: 4px; padding: 12px; border: 1px solid var(--border); border-left: 3px solid var(--primary); border-radius: 8px; background: var(--surface-alt); overflow-wrap: anywhere; }
+.activity-timeline__label { color: var(--text); font-weight: 600; }
+.activity-timeline__time { color: var(--secondary); font-size: 12px; }
 .field, .scheduling-interview-type-group legend { color: var(--secondary); }
 .muted { color: var(--muted); font-size: 13px; }
 input, select, textarea { border-color: var(--border-strong); color: var(--text); background: var(--surface); }
@@ -190,6 +206,7 @@ th { color: var(--secondary); background: var(--surface-alt); }
 tr.candidate-row:hover { background: var(--surface-alt); }
 tr.candidate-row.selected { background: var(--primary-soft); box-shadow: inset 3px 0 var(--primary); }
 .empty { color: var(--secondary); }
+.loading-skeleton { display: inline-block; width: 48px; height: 8px; margin-right: 8px; border-radius: 4px; background: var(--border); vertical-align: middle; }
 .detail-item dt { color: var(--muted); }
 .history-grid > section { min-width: 0; }
 .segmented-control, .segmented-option + .segmented-option { border-color: var(--border-strong); }

@@ -127,6 +127,8 @@
   };
 
   let selectedCandidate = null;
+  let activityGeneration = 0;
+  let activitySection = null;
   let selectedSchedule = null;
   let proposedSchedule = null;
   let scheduleRows = [];
@@ -872,6 +874,43 @@
     return cell;
   }
 
+  function candidateStatusBadge(record, attribute) {
+    const badge = document.createElement("span");
+    const classes = {
+      [STATUS.needCall]: "status-badge--need-call",
+      [STATUS.answered]: "status-badge--answered",
+      [STATUS.waitingManualScheduling]: "status-badge--waiting",
+      [STATUS.round1Scheduled]: "status-badge--scheduled",
+      [STATUS.offerExtended]: "status-badge--offer",
+      [STATUS.candidateFailed]: "status-badge--failed"
+    };
+    badge.className = `status-badge ${classes[record[attribute]] || "status-badge--unknown"}`;
+    badge.textContent = choiceLabel(record, attribute, STATUS_LABELS) || "Unknown";
+    return badge;
+  }
+
+  function setCandidateListMessage(message) {
+    const row = document.createElement("tr");
+    const cell = appendCell(row, message);
+    cell.colSpan = 11;
+    cell.className = "empty";
+    $("candidate-rows").replaceChildren(row);
+  }
+
+  function setHistoryMessage(message) {
+    for (const [id, columns] of [
+      ["call-history-rows", 3],
+      ["status-history-rows", 4],
+      ["schedule-history-rows", 12]
+    ]) {
+      const row = document.createElement("tr");
+      const cell = appendCell(row, message);
+      cell.colSpan = columns;
+      cell.className = "empty";
+      $(id).replaceChildren(row);
+    }
+  }
+
   function renderCandidateRows(rows) {
     currentRows = rows;
     const body = $("candidate-rows");
@@ -891,6 +930,7 @@
     for (const candidate of rows) {
       const row = document.createElement("tr");
       row.className = "candidate-row";
+      row.dataset.candidateId = candidate[TABLES.candidate.id];
       row.tabIndex = 0;
       if (selectedCandidate && selectedCandidate[TABLES.candidate.id] === candidate[TABLES.candidate.id]) {
         row.classList.add("selected");
@@ -911,7 +951,7 @@
       appendCell(row, formatted(candidate, TABLES.candidate.position));
       appendCell(row, formatted(candidate, TABLES.candidate.source));
       appendCell(row, formatted(candidate, TABLES.candidate.assignedTa));
-      appendCell(row, choiceLabel(candidate, TABLES.candidate.status, STATUS_LABELS));
+      appendCell(row, "").appendChild(candidateStatusBadge(candidate, TABLES.candidate.status));
       appendCell(row, formatted(candidate, "_ownerid_value"));
       appendCell(row, formatDate(candidate.createdon));
       const actions = document.createElement("td");
@@ -1130,7 +1170,7 @@
     return record[primaryName] || "";
   }
 
-  async function renderCandidateDetails(candidate) {
+  async function renderCandidateDetails(candidate, generation = activityGeneration) {
     const details = $("candidate-details");
     details.replaceChildren();
     const lookups = await Promise.all([
@@ -1138,11 +1178,13 @@
       getLookupName("os_sr_csrc", candidate[TABLES.candidate.source]),
       getLookupName("os_sr_ta", candidate[TABLES.candidate.assignedTa])
     ]);
+    if (generation !== activityGeneration) return;
     addDetailItem(details, "Candidate Number", candidate[TABLES.candidate.number]);
     addDetailItem(details, "Candidate Name", candidate[TABLES.candidate.name]);
     addDetailItem(details, "Email", candidate[TABLES.candidate.email]);
     addDetailItem(details, "Phone", candidate[TABLES.candidate.phone]);
-    addDetailItem(details, "Status", choiceLabel(candidate, TABLES.candidate.status, STATUS_LABELS));
+    addDetailItem(details, "Status", "");
+    details.lastElementChild.lastElementChild.appendChild(candidateStatusBadge(candidate, TABLES.candidate.status));
     addDetailItem(details, "Position", lookups[0]);
     addDetailItem(details, "Candidate Source", lookups[1]);
     addDetailItem(details, "Assigned TA", lookups[2]);
@@ -1151,12 +1193,13 @@
     addDetailItem(details, "Created On", formatDate(candidate.createdon));
   }
 
-  async function renderCallHistory(candidateId) {
+  async function renderCallHistory(candidateId, generation = activityGeneration) {
     const c = TABLES.call;
     const rows = await retrieveAll(c.logicalName,
       `?$select=${[c.id, c.outcome, c.contactedAt, c.notes, c.reference].join(",")}` +
       `&$filter=${encodeURIComponent(relatedCandidateFilter(c, candidateId))}` +
       `&$orderby=${c.contactedAt} desc`);
+    if (generation !== activityGeneration) return rows;
     const body = $("call-history-rows");
     body.replaceChildren();
     if (!rows.length) {
@@ -1165,7 +1208,7 @@
       cell.colSpan = 3;
       cell.className = "empty";
       body.appendChild(row);
-      return;
+      return rows;
     }
     for (const call of rows) {
       const row = document.createElement("tr");
@@ -1174,14 +1217,16 @@
       appendCell(row, call[c.notes]).style.whiteSpace = "pre-wrap";
       body.appendChild(row);
     }
+    return rows;
   }
 
-  async function renderStatusHistory(candidateId) {
+  async function renderStatusHistory(candidateId, generation = activityGeneration) {
     const h = TABLES.history;
     const rows = await retrieveAll(h.logicalName,
       `?$select=${[h.id, h.previous, h.current, h.changedAt, h.reason, "createdon"].join(",")}` +
       `&$filter=${encodeURIComponent(relatedCandidateFilter(h, candidateId))}` +
       `&$orderby=${h.changedAt} desc`);
+    if (generation !== activityGeneration) return rows;
     const body = $("status-history-rows");
     body.replaceChildren();
     if (!rows.length) {
@@ -1190,7 +1235,7 @@
       cell.colSpan = 4;
       cell.className = "empty";
       body.appendChild(row);
-      return;
+      return rows;
     }
     for (const history of rows) {
       const row = document.createElement("tr");
@@ -1200,15 +1245,17 @@
       appendCell(row, history[h.reason]);
       body.appendChild(row);
     }
+    return rows;
   }
 
-  async function renderSchedulingDetails(candidateId) {
+  async function renderSchedulingDetails(candidateId, generation = activityGeneration) {
     const interview = TABLES.interview;
     const rows = await retrieveAll(interview.logicalName,
       `?$select=${[interview.id, interview.round, interview.start, interview.end, interview.notes, interview.ta, interview.location, interview.result, interview.resultRecordedAt, interview.resultNotes, interview.status, interview.reason, interview.changedAt, "createdon"].join(",")}` +
       `&$filter=${encodeURIComponent(relatedCandidateFilter(interview, candidateId,
         `${interview.round} eq ${interview.round1}`))}` +
       `&$orderby=createdon desc`);
+    if (generation !== activityGeneration) return rows;
     const body = $("schedule-history-rows");
     body.replaceChildren();
     scheduleRows = rows;
@@ -1228,6 +1275,7 @@
         getLookupName("os_sr_ta", schedule[interview.ta]),
         getLookupName("os_sr_loc", schedule[interview.location])
       ])));
+      if (generation !== activityGeneration) return rows;
       rows.forEach((schedule, index) => {
         const row = document.createElement("tr");
         appendCell(row, choiceLabel(schedule, interview.round, { [interview.round1]: "Round 1" }));
@@ -1296,6 +1344,73 @@
     $("cancel-round1-button").hidden = !canManage;
     $("reschedule-round1-button").disabled = busy || !canManage;
     $("cancel-round1-button").disabled = busy || !canManage;
+    return rows;
+  }
+
+  function activityContainer() {
+    if (!activitySection) {
+      activitySection = document.createElement("section");
+      activitySection.className = "activity-timeline";
+      const heading = document.createElement("h3");
+      heading.textContent = "Activity timeline";
+      const content = document.createElement("div");
+      content.className = "activity-timeline__content";
+      content.setAttribute("role", "status");
+      activitySection.append(heading, content);
+      const details = $("candidate-details");
+      details.parentNode.insertBefore(activitySection, details.nextSibling);
+    }
+    return activitySection.lastElementChild;
+  }
+
+  function renderActivityTimeline(calls, history, schedules) {
+    const events = [];
+    function add(timestamp, type, label) {
+      if (typeof timestamp !== "string" || !timestamp.trim()) return;
+      const time = Date.parse(timestamp);
+      if (!Number.isFinite(time)) return;
+      events.push({ timestamp, time, type, label });
+    }
+    const c = TABLES.call, h = TABLES.history, i = TABLES.interview;
+    for (const call of calls) {
+      add(call[c.contactedAt], "call", `Call: ${choiceLabel(call, c.outcome, OUTCOME_LABELS) || "Unknown outcome"}`);
+    }
+    for (const entry of history) {
+      const previous = choiceLabel(entry, h.previous, STATUS_LABELS) || "Unknown";
+      const current = choiceLabel(entry, h.current, STATUS_LABELS) || "Unknown";
+      add(entry[h.changedAt] || entry.createdon, "status", `Status: ${previous} → ${current}`);
+    }
+    for (const schedule of schedules) {
+      add(schedule.createdon, "interview", "Round 1 schedule record created");
+      add(schedule[i.changedAt], "interview", `Round 1 schedule state: ${scheduleStatusLabel(schedule) || "Unknown"}`);
+      if (schedule[i.result] != null && schedule[i.result] !== INTERVIEW_RESULT.pending) {
+        add(schedule[i.resultRecordedAt], "interview",
+          `Round 1 result: ${choiceLabel(schedule, i.result, INTERVIEW_RESULT_LABELS) || "Unknown"}`);
+      }
+    }
+    events.sort((a, b) => b.time - a.time);
+    const content = activityContainer();
+    content.replaceChildren();
+    if (!events.length) {
+      content.textContent = "No dated activity available.";
+      return;
+    }
+    const list = document.createElement("ol");
+    list.className = "activity-timeline__list";
+    for (const event of events) {
+      const item = document.createElement("li");
+      item.className = `activity-timeline__item activity-timeline__item--${event.type}`;
+      const label = document.createElement("span");
+      label.className = "activity-timeline__label";
+      label.textContent = event.label;
+      const time = document.createElement("time");
+      time.className = "activity-timeline__time";
+      time.dateTime = event.timestamp;
+      time.textContent = formatDate(event.timestamp);
+      item.append(label, time);
+      list.appendChild(item);
+    }
+    content.appendChild(list);
   }
 
   function isActiveSchedule(schedule) {
@@ -1328,12 +1443,16 @@
   }
 
   async function openCandidate(candidateId) {
+    const generation = ++activityGeneration;
     hideNotice();
     invalidateRound1Availability(true);
     $("open-booking-context").hidden = true;
+    setHistoryMessage("Loading history…");
+    activityContainer().textContent = "Loading activity…";
     try {
       const candidate = currentRows.find((row) => row[TABLES.candidate.id] === candidateId) ||
         await retrieveCandidateRecord(candidateId);
+      if (generation !== activityGeneration) return false;
       if (!isCandidateAllowedByDataMode(candidate)) throw new Error("CONSOLE_CANDIDATE_NOT_AVAILABLE");
       selectedCandidate = candidate;
       selectedSchedule = null;
@@ -1365,17 +1484,23 @@
       $("record-interview-result-button").hidden = true;
       $("interview-result-panel").hidden = true;
       renderCandidateRows(currentRows);
-      await Promise.all([
-        renderCandidateDetails(candidate),
-        renderCallHistory(candidateId),
-        renderStatusHistory(candidateId),
-        renderSchedulingDetails(candidateId)
+      const [, calls, history, schedules] = await Promise.all([
+        renderCandidateDetails(candidate, generation),
+        renderCallHistory(candidateId, generation),
+        renderStatusHistory(candidateId, generation),
+        renderSchedulingDetails(candidateId, generation)
       ]);
+      if (generation !== activityGeneration) return false;
+      renderActivityTimeline(calls, history, schedules);
       $("open-booking-context").hidden = referenceMode !== "NORMAL" || environmentPolicy.syntheticDataOnly;
       $("interview-result-panel").hidden = true;
       $("detail-panel").scrollIntoView({ behavior: "smooth", block: "start" });
       return true;
     } catch {
+      if (generation !== activityGeneration) return false;
+      activityGeneration++;
+      setHistoryMessage("History could not be loaded.");
+      activityContainer().textContent = "Activity could not be loaded.";
       logSafeFailure("DEV_DIRECT_WRITE_CANDIDATE_DETAIL_READ_FAILED");
       showNotice("Candidate details could not be loaded. Refresh and try again.", true);
       return false;
@@ -4194,6 +4319,8 @@
       }
     });
     $("close-detail").addEventListener("click", () => {
+      const candidateId = selectedCandidate && selectedCandidate[TABLES.candidate.id];
+      activityGeneration++;
       $("detail-panel").hidden = true;
       $("call-entry-panel").hidden = true;
       $("edit-candidate-panel").hidden = true;
@@ -4208,6 +4335,9 @@
       selectedCandidate = null;
       selectedSchedule = null;
       renderCandidateRows(currentRows);
+      const row = Array.from($("candidate-rows").children)
+        .find((item) => item.dataset.candidateId === candidateId);
+      if (row) row.focus();
     });
     $("waiting-status-button").addEventListener("click", moveToWaitingManualScheduling);
     $("schedule-round1-button").addEventListener("click", showSchedulingPanel);
@@ -4277,6 +4407,7 @@
       await loadCandidateWorkspace();
     } catch (error) {
       logSafeFailure("NORMAL_REFERENCE_INITIALIZATION_FAILED", error);
+      setCandidateListMessage("Candidate data is unavailable.");
       showNotice("NORMAL reference options could not be loaded. Check access and use Refresh reference options to retry.", true);
     } finally {
       setBusy(false);
@@ -4299,6 +4430,7 @@
         const message = rejection
           ? `Candidate Management is blocked: server-side synthetic isolation rejected this scope (${rejection[1]}). No Candidate data was loaded; contact support to reconcile the scoped DEV records.`
           : "Candidate Management is blocked until server-side synthetic data isolation is established: the verifier is unavailable or rejected this scope.";
+        setCandidateListMessage("Candidate data is unavailable.");
         showNotice(message, true);
         return;
       }
@@ -4309,6 +4441,7 @@
       document.querySelectorAll("button[data-action]").forEach((button) => {
         button.disabled = true;
       });
+      setCandidateListMessage("Candidate data is unavailable.");
       showNotice(environmentPolicy.allowed === true && environmentPolicy.syntheticDataOnly
         ? "Candidate Management is blocked until server-side synthetic data isolation is established."
         : environmentPolicy.reason === "BLOCK_UNRECOGNIZED_ENVIRONMENT"
@@ -4348,11 +4481,7 @@
       document.querySelectorAll("button[data-action]").forEach((button) => {
         button.disabled = true;
       });
-      const row = document.createElement("tr");
-      const cell = appendCell(row, "Candidate data is unavailable.");
-      cell.colSpan = 11;
-      cell.className = "empty";
-      $("candidate-rows").replaceChildren(row);
+      setCandidateListMessage("Candidate data is unavailable.");
     }
   }
 

@@ -54,18 +54,100 @@ files and their manifest does not qualify different bytes.
 
 ## Read-only target preflight
 
-The following is an operator template and was **not run** for this change. It
-performs target reads and writes only local evidence files. Run it only after
-the target URL and identity are independently approved and confirmed. Supply
-the exact environment and organization IDs from that approval; do not infer
-them from a remembered or prior session. Keep the evidence directory outside
-the repository and restrict access because the journal contains target
-metadata and concurrency evidence.
+The following is an operator template and was **not run against a target** for
+this change. It performs target reads and writes only local evidence files.
+Run it only after the target URL and identity are independently approved and
+confirmed. Supply a detached-CMS-signed installed-baseline evidence file and
+its signature from the approved evidence process, plus that process's
+independently trusted signer thumbprint. The baseline binds the profile hash,
+stage inventory, target environment/app/solution identity, exact six resource
+identities, current/published/served hashes and versions, component states,
+and solution membership. It records configured environment identity and the
+cache contract `QUERY_STRING_IS_CACHE_BUSTER_RESOURCE_NAME_IS_AUTHORITATIVE`.
+The source stage's UNCONFIGURED environment JavaScript is validated only as a
+source/cache-binding input; its hash is not an expected installed target hash
+and it is never selected for refresh.
+
+The read-only preflight compares the signed evidence with fresh target reads
+and the exact historical three-resource baseline. The signed evidence is not
+proof that the current target still matches it; any byte, identity, version,
+ETag, membership, or cache-contract mismatch must stop. The checked-in
+historical manifest remains immutable and is not treated as a live snapshot.
+Keep all evidence outside the repository and restrict access because the
+journal contains target metadata and concurrency evidence.
+
+The signed installed-baseline JSON uses schema version `1` and this contract:
+
+```json
+{
+  "schemaVersion": 1,
+  "purpose": "CANDIDATE_CONSOLE_PR60_INSTALLED_BASELINE",
+  "sourceProfileSha256": "<profile file SHA-256>",
+  "stageInventorySha256": "<verified inventory SHA-256>",
+  "cacheSemantics": "QUERY_STRING_IS_CACHE_BUSTER_RESOURCE_NAME_IS_AUTHORITATIVE",
+  "target": {
+    "environmentName": "<approved name>",
+    "environmentId": "<approved environment GUID>",
+    "organizationUrl": "<approved organization URL>",
+    "organizationId": "<approved organization GUID>",
+    "appUniqueName": "<approved app unique name>",
+    "solutionUniqueName": "<approved solution unique name>"
+  },
+  "resources": [
+    {
+      "name": "<one of the three release resources or three read-only dependencies>",
+      "webResourceId": "<target resource GUID>",
+      "webResourceIdUnique": "<target unique GUID>",
+      "currentSha256": "<64 lowercase hex characters>",
+      "publishedSha256": "<64 lowercase hex characters>",
+      "servedSha256": "<64 lowercase hex characters>",
+      "currentVersionNumber": "<exact current version>",
+      "publishedVersionNumber": "<exact published version>",
+      "currentComponentState": 0,
+      "publishedComponentState": 0,
+      "solutionMembershipCount": 1,
+      "configuration": {
+        "mode": "DEV, TEST, or PROD",
+        "environmentId": "<same approved environment GUID>",
+        "organizationId": "<same approved organization GUID>",
+        "organizationUrl": "<same approved organization URL>",
+        "candidateCoreEnabled": "<boolean extracted from installed config>",
+        "syntheticDataOnly": "<boolean extracted from installed config>",
+        "normalModeEnabled": "<boolean extracted from installed config>",
+        "devDirectWriteFallbackEnabled": "<boolean extracted from installed config>",
+        "diagnosticsMode": "<OFF or SAFE from installed config>"
+      }
+    }
+  ]
+}
+```
+
+`configuration` is required only on the environment JavaScript resource; its
+values must be extracted from the signed installed resource, not copied from
+the source template; replace the placeholders with correctly typed JSON
+values. The other five resource rows must omit that property.
+The three release-resource hashes and published versions must equal the
+historical pins; all three dependency hashes and layers must match their
+signed target rows exactly. The evidence process must sign the exact JSON
+bytes using detached CMS; both the JSON and `.p7s` are external inputs.
+
+Apply authorization is a separate detached-CMS-signed JSON with schema version
+`1` and purpose `CANDIDATE_CONSOLE_PR60_APPLY_AUTHORIZATION`. It must contain
+the same `target` object and exact source/profile, inventory, and installed-baseline hashes,
+`rollbackManifestSha256`, `authorizedResources` (the three release names only),
+and `approval` fields `deploymentApproved`, `exclusivePublishingWindowConfirmed`,
+`windowStartUtc`, `windowEndUtc`, and
+`publisherCoordinationReceiptSha256`. The signer thumbprint must come from an
+independently approved trust source; placing a thumbprint in either JSON file
+does not establish trust.
 
 ```powershell
 $repo = '<this repository checkout>'
 $stage = '<verified external PR60 stage>'
 $evidenceRoot = '<existing external evidence directory>'
+$installedBaseline = Join-Path $evidenceRoot 'pr60-installed-baseline.json'
+$installedBaselineSignature = Join-Path $evidenceRoot 'pr60-installed-baseline.p7s'
+$trustedSignerThumbprint = '<independently verified trusted signer thumbprint>'
 $target = @{
     EnvironmentName = '<approved target name>'
     OrganizationUrl = '<approved target URL>'
@@ -75,9 +157,9 @@ $target = @{
 $evidence = Join-Path $evidenceRoot 'pr60-console-preflight.json'
 $snapshot = Join-Path $evidenceRoot 'pr60-console-baseline.json'
 $rollback = Join-Path $evidenceRoot 'pr60-console-rollback'
-if (Test-Path -LiteralPath $evidence -or
-    Test-Path -LiteralPath $snapshot -or
-    Test-Path -LiteralPath $rollback) {
+if ((Test-Path -LiteralPath $evidence) -or
+    (Test-Path -LiteralPath $snapshot) -or
+    (Test-Path -LiteralPath $rollback)) {
     throw 'Use new, empty evidence paths.'
 }
 $parameters = @{
@@ -85,6 +167,9 @@ $parameters = @{
     RefreshExisting = $true
     CandidateConsolePr60ReleaseManifestPath = Join-Path $repo 'docs/CANDIDATE_CONSOLE_PR60_RELEASE_PROFILE.json'
     Pr60StagePath = $stage
+    Pr60InstalledBaselinePath = $installedBaseline
+    Pr60InstalledBaselineSignaturePath = $installedBaselineSignature
+    Pr60TrustedSignerThumbprint = $trustedSignerThumbprint
     RefreshResourceNames = @(
         'os_/bso/candidate-console.html',
         'os_/bso/candidate-console.css',
@@ -102,24 +187,40 @@ if ($LASTEXITCODE -ne 0) { throw 'Read-only PR60 preflight failed; stop for revi
 Do not add `-Apply`, `-ExclusivePublishingWindowConfirmed`, `-Continue`,
 `-PublishOnly`, or `-ReconcilePublishOnly` to this preflight. The deployer
 checks the exact three static WebResource identities and Solution membership,
-fresh current/published/served hashes and versions, ETags, the three unchanged
-dependencies, and source/cache bindings. It records a new external baseline
-snapshot and byte-verified rollback package; these are not live rollback
-tests. Any ambiguity or drift is a stop condition, not a reason to retry.
+the signed historical-baseline match, fresh current/published/served hashes
+and versions, ETags, the three unchanged dependencies, configured environment
+identity, and source/cache bindings. Dependency hashes come from the signed
+installed-baseline evidence, not from staged source files. A new HTML
+cache-buster URL is compatible with a different configured environment
+resource hash because the URL's resource name remains authoritative; fresh
+reads still verify all installed layers and bytes. It records a new external
+baseline snapshot and byte-verified rollback package; these are not live
+rollback tests. Any ambiguity or drift is a stop condition, not a reason to
+retry.
 
 The current profile intentionally fails the apply gate: there is no verified
-installed baseline, owner deployment approval, active publishing-window
-evidence, or captured rollback-manifest hash in the checked-in profile. The
-owner must provide and review those evidence inputs separately before the
-profile can be made eligible. Capturing a rollback package or passing
-read-only preflight does not authorize writes. No apply command is provided
-while the checked-in profile remains blocked.
+installed baseline, signed target-specific deployment authorization, active
+publishing-window evidence, or captured rollback-manifest hash in the
+checked-in profile. A future apply invocation must also provide detached-CMS
+authorization evidence signed by the independently trusted signer. That
+evidence must bind the exact profile SHA-256, stage inventory SHA-256,
+installed-baseline SHA-256, target identities, the exact three-resource
+allowlist, a current approved publishing window and coordination receipt, and
+the freshly captured rollback-manifest SHA-256. The deployer rechecks the
+rollback hash after capture and before any PATCH. Editable manifest flags and
+`-ExclusivePublishingWindowConfirmed` alone do not authorize writes. No
+authorization signer identity or evidence is approved or supplied here.
+Capturing a rollback package or passing read-only preflight does not authorize
+writes. No apply command is provided while the checked-in profile remains
+blocked.
 
 ## Validation record
 
 - `pwsh -NoProfile -File /tmp/bso-rs-pr60/scripts/New-BsoRsCandidateConsoleOfflineStage.ps1 -Mode Verify -OutputDirectory /tmp/bso-rs-candidate-stage/ux-c05-staging-pr60` — exit 0; six staged resources verified.
-- `pwsh -NoProfile -File tests/CandidateConsolePr60Release.Tests.ps1` — exit 0; 15 synthetic checks passed.
+- `pwsh -NoProfile -File tests/CandidateConsolePr60Release.Tests.ps1` — exit 0; 25 synthetic checks passed, including detached-CMS tamper/missing-input rejection, signed-evidence binding, installed/staged environment hash separation, dependency drift/identity rejection, apply-resource allowlist, and the documented path guard executed against synthetic paths.
 - `node --test tests/CandidateConsoleScheduling.test.cjs` — exit 0; 41/41 passed.
+- PowerShell parser validation — exit 0; `Deploy-BsoRsCandidateConsole.ps1`, `CandidateConsoleReleaseManifest.psm1`, and `CandidateConsolePr60Release.Tests.ps1` parsed without errors.
+- `git diff --check` — exit 0.
 - Offline profile validation returned three write targets, three read-only dependencies, and the inventory hash above. It made no target requests.
 - `TEMP=/tmp pwsh -NoProfile -File tests/CandidateConsoleReleaseManifest.Tests.ps1` — exit 1 at the existing `CANDIDATE_CONSOLE_PHASE_2_2C_SOURCE_HASH_MISMATCH:os_/bso/candidate-console.css` assertion.
 - `TEMP=/tmp pwsh -NoProfile -File tests/CandidateConsole.Tests.ps1` — exit 1 at the existing NORMAL-only release source/pin assertion, before the remainder of that suite. These failures are from the non-integrated source/pin baseline and are not represented as passes.

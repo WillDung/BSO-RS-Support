@@ -14,6 +14,11 @@ param(
     [string]$CandidateConsolePhase22CReleaseManifestPath,
     [string]$CandidateConsolePr60ReleaseManifestPath,
     [string]$Pr60StagePath,
+    [string]$Pr60InstalledBaselinePath,
+    [string]$Pr60InstalledBaselineSignaturePath,
+    [string]$Pr60ApplyAuthorizationPath,
+    [string]$Pr60ApplyAuthorizationSignaturePath,
+    [string]$Pr60TrustedSignerThumbprint,
     [Alias('RecordCallReleaseManifestPath', 'SchedulingUiReleaseManifestPath', 'Round1SchedulingReleaseManifestPath')][string]$CandidatePaginationReleaseManifestPath,
     [switch]$PublishOnly,
     [switch]$ReconcilePublishOnly,
@@ -250,6 +255,7 @@ $phase22AUiRelease = $null
 $phase22BUiRelease = $null
 $phase22CReleasePlan = $null
 $pr60ReleasePlan = $null
+$pr60AuthorizationEvidence = $null
 $isPr60Release = $false
 $isPolishRelease = $false
 $phase22CReleasePath = Join-Path $repositoryRoot 'docs\CANDIDATE_CONSOLE_PHASE_2_2C_RELEASE_MANIFEST.json'
@@ -852,6 +858,17 @@ if (-not [string]::IsNullOrWhiteSpace($CandidateConsolePr60ReleaseManifestPath))
         -not [string]::IsNullOrWhiteSpace($CandidatePaginationReleaseManifestPath) -or
         -not [string]::IsNullOrWhiteSpace($CandidateConsoleReleaseManifestPath) -or
         [string]::IsNullOrWhiteSpace($Pr60StagePath) -or
+        [string]::IsNullOrWhiteSpace($Pr60InstalledBaselinePath) -or
+        [string]::IsNullOrWhiteSpace($Pr60InstalledBaselineSignaturePath) -or
+        [string]::IsNullOrWhiteSpace($Pr60TrustedSignerThumbprint) -or
+        ($Apply -and (
+            [string]::IsNullOrWhiteSpace($Pr60ApplyAuthorizationPath) -or
+            [string]::IsNullOrWhiteSpace($Pr60ApplyAuthorizationSignaturePath)
+        )) -or
+        (-not $Apply -and (
+            -not [string]::IsNullOrWhiteSpace($Pr60ApplyAuthorizationPath) -or
+            -not [string]::IsNullOrWhiteSpace($Pr60ApplyAuthorizationSignaturePath)
+        )) -or
         -not [string]::IsNullOrWhiteSpace($EnvironmentConfigurationPath) -or
         -not [string]::IsNullOrWhiteSpace($EnvironmentHtmlPath)) {
         throw 'CANDIDATE_CONSOLE_PR60_PROFILE_SELECTION_INVALID'
@@ -870,12 +887,33 @@ if (-not [string]::IsNullOrWhiteSpace($CandidateConsolePr60ReleaseManifestPath))
         -TargetEnvironmentName $target.EnvironmentName `
         -TargetAppUniqueName $target.AppUniqueName `
         -TargetSolutionUniqueName $target.SolutionUniqueName `
-        -ForApply:$Apply
+        -TargetEnvironmentId $target.EnvironmentId `
+        -TargetOrganizationUrl $target.OrganizationUrl `
+        -TargetOrganizationId $target.OrganizationId `
+        -InstalledBaselinePath $Pr60InstalledBaselinePath `
+        -InstalledBaselineSignaturePath $Pr60InstalledBaselineSignaturePath `
+        -TrustedSignerThumbprint $Pr60TrustedSignerThumbprint
     $isPr60Release = $true
     $candidateConsoleReleaseVersion = 'PR60'
     $phase22BUiRelease = $pr60ReleasePlan.Manifest
     $phase22UiRelease = $phase22BUiRelease
     $sourceAheadRelease = $phase22BUiRelease
+    if ($Apply) {
+        $pr60AuthorizationEvidence = Read-CandidateConsolePr60SignedEvidence `
+            -EvidencePath $Pr60ApplyAuthorizationPath `
+            -SignaturePath $Pr60ApplyAuthorizationSignaturePath `
+            -TrustedSignerThumbprint $Pr60TrustedSignerThumbprint `
+            -RepositoryRoot $repositoryRoot `
+            -Purpose 'CANDIDATE_CONSOLE_PR60_APPLY_AUTHORIZATION'
+        if ([string]$pr60AuthorizationEvidence.Document.sourceProfileSha256 -cne
+                $pr60ReleasePlan.ProfileSha256 -or
+            [string]$pr60AuthorizationEvidence.Document.stageInventorySha256 -cne
+                $pr60ReleasePlan.StageInventorySha256 -or
+            [string]$pr60AuthorizationEvidence.Document.installedBaselineSha256 -cne
+                $pr60ReleasePlan.InstalledBaselineSha256) {
+            throw 'CANDIDATE_CONSOLE_PR60_RELEASE_NOT_READY'
+        }
+    }
     $phase22BManifestRaw = Get-Content -LiteralPath $CandidateConsolePr60ReleaseManifestPath -Raw
     $phase22BWindowEvidence = Get-Phase22BWindowEvidence -ManifestJson $phase22BManifestRaw
     if ($ExclusivePublishingWindowConfirmed) {
@@ -916,9 +954,8 @@ if (-not [string]::IsNullOrWhiteSpace($CandidateConsolePr60ReleaseManifestPath))
         if ($null -eq $dependency) { throw 'CANDIDATE_CONSOLE_PR60_RELEASE_PROFILE_INVALID' }
         $expectedCandidateConsoleHashes[$dependencyName] = [string]$dependency.Sha256
         $resource = @($allResources | Where-Object Name -CEQ $dependencyName)
-        if ($resource.Count -eq 1) {
-            $resource[0].Path = [string]$dependency.Path
-        } elseif ($dependencyName -cne 'os_/bso/candidate-console-availability.js') {
+        if ($resource.Count -eq 0 -and
+            $dependencyName -cne 'os_/bso/candidate-console-availability.js') {
             throw 'CANDIDATE_CONSOLE_RESOURCE_INVENTORY_DRIFT'
         }
     }
@@ -2512,6 +2549,18 @@ try {
                 [int]$_.componenttype -eq $target.WebResourceObjectTypeCode -and
                 [string]$_.objectid -ieq $unchangedId
             }).Count
+            $approvedInstalled = if ($isPr60Release) {
+                @($pr60ReleasePlan.InstalledBaseline.resources | Where-Object {
+                    [string]$_.name -ceq $unchangedName
+                })
+            } else { @() }
+            $pr60InstalledStateMatches = if ($isPr60Release) {
+                $approvedInstalled.Count -eq 1 -and (Test-CandidateConsolePr60InstalledResource `
+                    -ApprovedResource $approvedInstalled[0] `
+                    -ActualResourceId $unchangedId `
+                    -ActualState $unchangedState `
+                    -ActualSolutionMembershipCount $unchangedMembershipCount)
+            } else { $true }
             $unchangedEquivalence = Test-WebResourceDefinitionEquivalence `
                 -PublishedSha256 $unchangedState.PublishedSha256 `
                 -CurrentSha256 $unchangedState.CurrentSha256 `
@@ -2526,6 +2575,7 @@ try {
                         $unchangedState.EffectiveSha256 -ceq $unchangedExpectedHash)
             }
             if (-not $unchangedLayerReconciled -or
+                -not $pr60InstalledStateMatches -or
                 [int]$unchangedState.CurrentComponentState -ne 0 -or
                 [int]$unchangedState.PublishedComponentState -ne 0 -or
                 $unchangedMembershipCount -ne 1) {
@@ -3777,6 +3827,21 @@ try {
                 -RepositoryRoot $repositoryRoot `
                 -AllowPublishedLayerUniqueIdDifference:($candidateConsoleReleaseVersion -eq '2.2C')
             $script:Journal.RecoveryBackup = $recoveryBackup
+            if ($isPr60Release) {
+                Assert-CandidateConsolePr60ApplyEligible `
+                    -Manifest $phase22BUiRelease `
+                    -Authorization $pr60AuthorizationEvidence.Document `
+                    -ProfileSha256 $pr60ReleasePlan.ProfileSha256 `
+                    -StageInventorySha256 $pr60ReleasePlan.StageInventorySha256 `
+                    -InstalledBaselineSha256 $pr60ReleasePlan.InstalledBaselineSha256 `
+                    -RollbackManifestSha256 $recoveryBackup.ManifestSha256 `
+                    -TargetEnvironmentName $target.EnvironmentName `
+                    -TargetEnvironmentId $target.EnvironmentId `
+                    -TargetOrganizationUrl $target.OrganizationUrl `
+                    -TargetOrganizationId $target.OrganizationId `
+                    -TargetAppUniqueName $target.AppUniqueName `
+                    -TargetSolutionUniqueName $target.SolutionUniqueName
+            }
             Save-Journal
         }
 

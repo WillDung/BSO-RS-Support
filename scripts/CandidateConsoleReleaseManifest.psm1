@@ -849,9 +849,112 @@ function Test-CandidateConsolePr60Stage {
     }
 }
 
+function Test-CandidateConsolePr60PropertyNames {
+    param(
+        [AllowNull()][object]$Object,
+        [Parameter(Mandatory)][string[]]$ExpectedNames
+    )
+    if ($null -eq $Object) { return $false }
+    $actualNames = @($Object.PSObject.Properties.Name | Sort-Object -CaseSensitive)
+    $expectedSorted = @($ExpectedNames | Sort-Object -CaseSensitive)
+    [string]::Join('|', $actualNames) -ceq [string]::Join('|', $expectedSorted)
+}
+
+function Read-CandidateConsolePr60SignedEvidence {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$EvidencePath,
+        [Parameter(Mandatory)][string]$SignaturePath,
+        [Parameter(Mandatory)][string]$TrustedSignerThumbprint,
+        [Parameter(Mandatory)][string]$RepositoryRoot,
+        [Parameter(Mandatory)][string]$Purpose
+    )
+
+    $failure = 'CANDIDATE_CONSOLE_PR60_SIGNED_EVIDENCE_INVALID'
+    $repository = [IO.Path]::GetFullPath($RepositoryRoot).TrimEnd(
+        [IO.Path]::DirectorySeparatorChar,
+        [IO.Path]::AltDirectorySeparatorChar
+    )
+    $paths = @()
+    foreach ($path in @($EvidencePath, $SignaturePath)) {
+        if (-not [IO.Path]::IsPathFullyQualified($path) -or
+            -not (Test-Path -LiteralPath $path -PathType Leaf)) {
+            throw $failure
+        }
+        $fullPath = [IO.Path]::GetFullPath($path)
+        $relative = [IO.Path]::GetRelativePath($repository, $fullPath)
+        if ($relative -eq '.' -or
+            (-not [IO.Path]::IsPathRooted($relative) -and
+                $relative -ne '..' -and
+                -not $relative.StartsWith(
+                    '..' + [IO.Path]::DirectorySeparatorChar,
+                    [StringComparison]::Ordinal
+                ))) {
+            throw $failure
+        }
+        $probe = Get-Item -LiteralPath $fullPath -Force
+        while ($null -ne $probe) {
+            if (($probe.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+                throw $failure
+            }
+            $parentPath = [IO.Path]::GetDirectoryName($probe.FullName)
+            if ([string]::IsNullOrWhiteSpace($parentPath) -or
+                $parentPath -ceq $probe.FullName) { break }
+            $probe = Get-Item -LiteralPath $parentPath -Force
+        }
+        $paths += $fullPath
+    }
+
+    $expectedThumbprint = $TrustedSignerThumbprint.Replace(' ', '').ToUpperInvariant()
+    if ($expectedThumbprint -cnotmatch '^[0-9A-F]{40}$') { throw $failure }
+    try {
+        $content = [IO.File]::ReadAllBytes($paths[0])
+        $signature = [IO.File]::ReadAllBytes($paths[1])
+        $cms = [System.Security.Cryptography.Pkcs.SignedCms]::new(
+            [System.Security.Cryptography.Pkcs.ContentInfo]::new($content),
+            $true
+        )
+        $cms.Decode($signature)
+        $cms.CheckSignature($true)
+        if (-not $cms.Detached -or
+            $cms.SignerInfos.Count -ne 1 -or
+            $null -eq $cms.SignerInfos[0].Certificate -or
+            $cms.SignerInfos[0].Certificate.Thumbprint.ToUpperInvariant() -cne $expectedThumbprint -or
+            [Convert]::ToBase64String($cms.Encode()) -cne [Convert]::ToBase64String($signature)) {
+            throw $failure
+        }
+        $document = [Text.UTF8Encoding]::new($false, $true).GetString($content) | ConvertFrom-Json
+    } catch {
+        throw $failure
+    }
+    if ([string]$document.purpose -cne $Purpose) { throw $failure }
+
+    [pscustomobject]@{
+        Document = $document
+        Sha256 = [Convert]::ToHexString(
+            [Security.Cryptography.SHA256]::HashData($content)
+        ).ToLowerInvariant()
+        SignerThumbprint = $expectedThumbprint
+    }
+}
+
 function Assert-CandidateConsolePr60ApplyEligible {
     [CmdletBinding()]
-    param([Parameter(Mandatory)][pscustomobject]$Manifest)
+    param(
+        [Parameter(Mandatory)][pscustomobject]$Manifest,
+        [Parameter(Mandatory)][pscustomobject]$Authorization,
+        [Parameter(Mandatory)][string]$ProfileSha256,
+        [Parameter(Mandatory)][string]$StageInventorySha256,
+        [Parameter(Mandatory)][string]$InstalledBaselineSha256,
+        [Parameter(Mandatory)][string]$RollbackManifestSha256,
+        [Parameter(Mandatory)][string]$TargetEnvironmentName,
+        [Parameter(Mandatory)][string]$TargetEnvironmentId,
+        [Parameter(Mandatory)][string]$TargetOrganizationUrl,
+        [Parameter(Mandatory)][string]$TargetOrganizationId,
+        [Parameter(Mandatory)][string]$TargetAppUniqueName,
+        [Parameter(Mandatory)][string]$TargetSolutionUniqueName,
+        [datetimeoffset]$Now = [datetimeoffset]::UtcNow
+    )
 
     if ($Manifest.status -cne 'READY_FOR_DEPLOYMENT' -or
         $Manifest.deploymentEligible -ne $true -or
@@ -861,7 +964,74 @@ function Assert-CandidateConsolePr60ApplyEligible {
         $Manifest.rollback.backupCapturedReadOnly -ne $true -or
         $Manifest.rollback.liveRollbackTested -ne $false -or
         $Manifest.rollback.requiresSeparateApprovalAndFreshEtags -ne $true -or
-        [string]$Manifest.rollback.backupManifestSha256 -cnotmatch '^[0-9a-f]{64}$') {
+        [string]$Manifest.rollback.backupManifestSha256 -cne $RollbackManifestSha256 -or
+        $Authorization.schemaVersion -ne 1 -or
+        -not (Test-CandidateConsolePr60PropertyNames -Object $Authorization -ExpectedNames @(
+            'schemaVersion', 'purpose', 'sourceProfileSha256', 'stageInventorySha256',
+            'installedBaselineSha256', 'rollbackManifestSha256', 'target',
+            'authorizedResources', 'approval'
+        )) -or
+        -not (Test-CandidateConsolePr60PropertyNames -Object $Authorization.target -ExpectedNames @(
+            'environmentName', 'environmentId', 'organizationUrl', 'organizationId',
+            'appUniqueName', 'solutionUniqueName'
+        )) -or
+        -not (Test-CandidateConsolePr60PropertyNames -Object $Authorization.approval -ExpectedNames @(
+            'deploymentApproved', 'exclusivePublishingWindowConfirmed', 'windowStartUtc',
+            'windowEndUtc', 'publisherCoordinationReceiptSha256'
+        )) -or
+        [string]$Authorization.purpose -cne 'CANDIDATE_CONSOLE_PR60_APPLY_AUTHORIZATION' -or
+        [string]$Authorization.sourceProfileSha256 -cne $ProfileSha256 -or
+        [string]$Authorization.stageInventorySha256 -cne $StageInventorySha256 -or
+        [string]$Authorization.installedBaselineSha256 -cne $InstalledBaselineSha256 -or
+        [string]$Authorization.rollbackManifestSha256 -cne $RollbackManifestSha256 -or
+        [string]$Authorization.target.environmentName -cne $TargetEnvironmentName -or
+        [string]$Authorization.target.environmentId -ine $TargetEnvironmentId -or
+        [string]$Authorization.target.organizationUrl.TrimEnd('/') -ine $TargetOrganizationUrl.TrimEnd('/') -or
+        [string]$Authorization.target.organizationId -ine $TargetOrganizationId -or
+        [string]$Authorization.target.appUniqueName -cne $TargetAppUniqueName -or
+        [string]$Authorization.target.solutionUniqueName -cne $TargetSolutionUniqueName -or
+        $Authorization.approval.deploymentApproved -ne $true -or
+        $Authorization.approval.exclusivePublishingWindowConfirmed -ne $true -or
+        [string]$Authorization.approval.publisherCoordinationReceiptSha256 -cnotmatch '^[0-9a-f]{64}$' -or
+        @($Authorization.authorizedResources | Sort-Object -CaseSensitive) -join '|' -cne
+            'os_/bso/candidate-console.css|os_/bso/candidate-console.html|os_/bso/candidate-console.js') {
+        throw 'CANDIDATE_CONSOLE_PR60_RELEASE_NOT_READY'
+    }
+    $windowStart = [datetimeoffset]::MinValue
+    $windowEnd = [datetimeoffset]::MinValue
+    $manifestWindowStart = [datetimeoffset]::MinValue
+    $manifestWindowEnd = [datetimeoffset]::MinValue
+    if (-not [datetimeoffset]::TryParse(
+            [string]$Authorization.approval.windowStartUtc,
+            [Globalization.CultureInfo]::InvariantCulture,
+            [Globalization.DateTimeStyles]::AssumeUniversal,
+            [ref]$windowStart
+        ) -or
+        -not [datetimeoffset]::TryParse(
+            [string]$Authorization.approval.windowEndUtc,
+            [Globalization.CultureInfo]::InvariantCulture,
+            [Globalization.DateTimeStyles]::AssumeUniversal,
+            [ref]$windowEnd
+        ) -or
+        -not [datetimeoffset]::TryParse(
+            [string]$Manifest.exclusivePublishingWindowDetails.start,
+            [Globalization.CultureInfo]::InvariantCulture,
+            [Globalization.DateTimeStyles]::RoundtripKind,
+            [ref]$manifestWindowStart
+        ) -or
+        -not [datetimeoffset]::TryParse(
+            [string]$Manifest.exclusivePublishingWindowDetails.end,
+            [Globalization.CultureInfo]::InvariantCulture,
+            [Globalization.DateTimeStyles]::RoundtripKind,
+            [ref]$manifestWindowEnd
+        ) -or
+        [string]$Authorization.approval.windowStartUtc -cnotmatch 'Z$' -or
+        [string]$Authorization.approval.windowEndUtc -cnotmatch 'Z$' -or
+        $windowStart.ToUniversalTime() -ne $manifestWindowStart.ToUniversalTime() -or
+        $windowEnd.ToUniversalTime() -ne $manifestWindowEnd.ToUniversalTime() -or
+        $windowEnd -le $windowStart -or
+        $Now -lt $windowStart -or
+        $Now -ge $windowEnd) {
         throw 'CANDIDATE_CONSOLE_PR60_RELEASE_NOT_READY'
     }
 }
@@ -895,6 +1065,36 @@ function Assert-CandidateConsolePr60SourcePins {
     }
 }
 
+function Test-CandidateConsolePr60InstalledResource {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][pscustomobject]$ApprovedResource,
+        [Parameter(Mandatory)][string]$ActualResourceId,
+        [Parameter(Mandatory)][pscustomobject]$ActualState,
+        [Parameter(Mandatory)][int]$ActualSolutionMembershipCount
+    )
+
+    [string]$ApprovedResource.webResourceId -ieq $ActualResourceId -and
+        [string]$ApprovedResource.webResourceIdUnique -ieq
+            [string]$ActualState.WebResourceIdUnique -and
+        [string]$ApprovedResource.currentSha256 -ceq
+            [string]$ActualState.CurrentSha256 -and
+        [string]$ApprovedResource.publishedSha256 -ceq
+            [string]$ActualState.PublishedSha256 -and
+        [string]$ApprovedResource.servedSha256 -ceq
+            [string]$ActualState.EffectiveSha256 -and
+        [string]$ApprovedResource.currentVersionNumber -ceq
+            [string]$ActualState.CurrentVersionNumber -and
+        [string]$ApprovedResource.publishedVersionNumber -ceq
+            [string]$ActualState.PublishedVersionNumber -and
+        [int]$ApprovedResource.currentComponentState -eq
+            [int]$ActualState.CurrentComponentState -and
+        [int]$ApprovedResource.publishedComponentState -eq
+            [int]$ActualState.PublishedComponentState -and
+        [int]$ApprovedResource.solutionMembershipCount -eq
+            $ActualSolutionMembershipCount
+}
+
 function Get-CandidateConsolePr60ReleasePlan {
     [CmdletBinding()]
     param(
@@ -905,7 +1105,12 @@ function Get-CandidateConsolePr60ReleasePlan {
         [Parameter(Mandatory)][string]$TargetEnvironmentName,
         [Parameter(Mandatory)][string]$TargetAppUniqueName,
         [Parameter(Mandatory)][string]$TargetSolutionUniqueName,
-        [switch]$ForApply
+        [Parameter(Mandatory)][string]$TargetEnvironmentId,
+        [Parameter(Mandatory)][string]$TargetOrganizationUrl,
+        [Parameter(Mandatory)][string]$TargetOrganizationId,
+        [Parameter(Mandatory)][string]$InstalledBaselinePath,
+        [Parameter(Mandatory)][string]$InstalledBaselineSignaturePath,
+        [Parameter(Mandatory)][string]$TrustedSignerThumbprint
     )
 
     $failure = 'CANDIDATE_CONSOLE_PR60_RELEASE_PROFILE_INVALID'
@@ -925,6 +1130,10 @@ function Get-CandidateConsolePr60ReleasePlan {
         throw 'CANDIDATE_CONSOLE_PR60_STAGE_PATH_UNSAFE'
     }
     $manifest = Get-Content -LiteralPath $ManifestPath -Raw | ConvertFrom-Json
+    $manifestBytes = [IO.File]::ReadAllBytes($ManifestPath)
+    $profileHash = [Convert]::ToHexString(
+        [Security.Cryptography.SHA256]::HashData($manifestBytes)
+    ).ToLowerInvariant()
     $baselinePath = Join-Path $RepositoryRoot (
         'docs\' + [string]$manifest.baseline.manifest
     )
@@ -996,6 +1205,146 @@ function Get-CandidateConsolePr60ReleasePlan {
     Assert-CandidateConsolePr60SourcePins -Manifest $manifest
     $stage = Test-CandidateConsolePr60Stage -StagePath $fullStage `
         -StageManifest $manifest.stage
+    $signedBaseline = Read-CandidateConsolePr60SignedEvidence `
+        -EvidencePath $InstalledBaselinePath `
+        -SignaturePath $InstalledBaselineSignaturePath `
+        -TrustedSignerThumbprint $TrustedSignerThumbprint `
+        -RepositoryRoot $fullRoot `
+        -Purpose 'CANDIDATE_CONSOLE_PR60_INSTALLED_BASELINE'
+    $installedBaseline = $signedBaseline.Document
+    $expectedTarget = [ordered]@{
+        environmentName = $TargetEnvironmentName
+        environmentId = $TargetEnvironmentId
+        organizationUrl = $TargetOrganizationUrl.TrimEnd('/')
+        organizationId = $TargetOrganizationId
+        appUniqueName = $TargetAppUniqueName
+        solutionUniqueName = $TargetSolutionUniqueName
+    }
+    if ($installedBaseline.schemaVersion -ne 1 -or
+        -not (Test-CandidateConsolePr60PropertyNames -Object $installedBaseline -ExpectedNames @(
+            'schemaVersion', 'purpose', 'sourceProfileSha256', 'stageInventorySha256',
+            'cacheSemantics', 'target', 'resources'
+        )) -or
+        -not (Test-CandidateConsolePr60PropertyNames -Object $installedBaseline.target -ExpectedNames @(
+            'environmentName', 'environmentId', 'organizationUrl', 'organizationId',
+            'appUniqueName', 'solutionUniqueName'
+        )) -or
+        [string]$installedBaseline.sourceProfileSha256 -cne $profileHash -or
+        [string]$installedBaseline.stageInventorySha256 -cne
+            [string]$stage.InventorySha256 -or
+        [string]$installedBaseline.cacheSemantics -cne
+            'QUERY_STRING_IS_CACHE_BUSTER_RESOURCE_NAME_IS_AUTHORITATIVE' -or
+        $installedBaseline.target.environmentName -cne $expectedTarget.environmentName -or
+        $installedBaseline.target.environmentId -ine $expectedTarget.environmentId -or
+        [string]$installedBaseline.target.organizationUrl.TrimEnd('/') -ine
+            $expectedTarget.organizationUrl -or
+        $installedBaseline.target.organizationId -ine $expectedTarget.organizationId -or
+        $installedBaseline.target.appUniqueName -cne $expectedTarget.appUniqueName -or
+        $installedBaseline.target.solutionUniqueName -cne $expectedTarget.solutionUniqueName) {
+        throw 'CANDIDATE_CONSOLE_PR60_INSTALLED_BASELINE_MISMATCH'
+    }
+    $installedRows = @($installedBaseline.resources)
+    $installedNames = @($installedRows | ForEach-Object { [string]$_.name } |
+        Sort-Object -CaseSensitive)
+    $expectedInstalledNames = @(
+        'os_/bso/candidate-console-availability.js',
+        'os_/bso/candidate-console-environment.js',
+        'os_/bso/candidate-console-policy.js',
+        'os_/bso/candidate-console.css',
+        'os_/bso/candidate-console.html',
+        'os_/bso/candidate-console.js'
+    )
+    if ($installedRows.Count -ne $expectedInstalledNames.Count -or
+        [string]::Join('|', $installedNames) -cne
+            [string]::Join('|', $expectedInstalledNames)) {
+        throw 'CANDIDATE_CONSOLE_PR60_INSTALLED_BASELINE_MISMATCH'
+    }
+    $installedMap = @{}
+    foreach ($row in $installedRows) {
+        $name = [string]$row.name
+        $rowProperties = @(
+            'name', 'webResourceId', 'webResourceIdUnique', 'currentSha256',
+            'publishedSha256', 'servedSha256', 'currentVersionNumber',
+            'publishedVersionNumber', 'currentComponentState',
+            'publishedComponentState', 'solutionMembershipCount'
+        )
+        if ($name -ceq 'os_/bso/candidate-console-environment.js') {
+            $rowProperties += 'configuration'
+        }
+        if (-not (Test-CandidateConsolePr60PropertyNames `
+                -Object $row -ExpectedNames $rowProperties)) {
+            throw 'CANDIDATE_CONSOLE_PR60_INSTALLED_BASELINE_MISMATCH'
+        }
+        $hashes = @(
+            [string]$row.currentSha256,
+            [string]$row.publishedSha256,
+            [string]$row.servedSha256
+        )
+        if ($hashes | Where-Object { $_ -cnotmatch '^[0-9a-f]{64}$' } |
+            Select-Object -First 1) {
+            throw 'CANDIDATE_CONSOLE_PR60_INSTALLED_BASELINE_MISMATCH'
+        }
+        foreach ($identityName in @('webResourceId', 'webResourceIdUnique')) {
+            if ([string]$row.$identityName -notmatch
+                '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$') {
+                throw 'CANDIDATE_CONSOLE_PR60_INSTALLED_BASELINE_MISMATCH'
+            }
+        }
+        if ($hashes[0] -cne $hashes[1] -or $hashes[1] -cne $hashes[2] -or
+            [int]$row.currentComponentState -ne 0 -or
+            [int]$row.publishedComponentState -ne 0 -or
+            [int]$row.solutionMembershipCount -ne 1 -or
+            [string]::IsNullOrWhiteSpace([string]$row.currentVersionNumber) -or
+            [string]::IsNullOrWhiteSpace([string]$row.publishedVersionNumber) -or
+            [string]$row.currentVersionNumber -cne [string]$row.publishedVersionNumber) {
+            throw 'CANDIDATE_CONSOLE_PR60_INSTALLED_BASELINE_MISMATCH'
+        }
+        if ($name -ceq 'os_/bso/candidate-console-environment.js') {
+            $configuration = $row.configuration
+            $configurationProperties = @(
+                'mode', 'environmentId', 'organizationId', 'organizationUrl',
+                'candidateCoreEnabled', 'syntheticDataOnly', 'normalModeEnabled',
+                'devDirectWriteFallbackEnabled', 'diagnosticsMode'
+            )
+            $booleanConfigurationFields = @(
+                'candidateCoreEnabled',
+                'syntheticDataOnly',
+                'normalModeEnabled',
+                'devDirectWriteFallbackEnabled'
+            )
+            $invalidBooleanConfiguration = $null -eq $configuration
+            $operationModeIsValid = $false
+            if ($null -ne $configuration) {
+                if ($null -ne $configuration.PSObject.Properties['candidateOperationMode']) {
+                    $configurationProperties += 'candidateOperationMode'
+                }
+                $invalidBooleanConfiguration = -not (
+                    Test-CandidateConsolePr60PropertyNames `
+                        -Object $configuration `
+                        -ExpectedNames $configurationProperties
+                )
+                $invalidBooleanConfiguration = @($booleanConfigurationFields | Where-Object {
+                    $null -eq $configuration.PSObject.Properties[$_] -or
+                    $configuration.PSObject.Properties[$_].Value -isnot [bool]
+                }).Count -gt 0 -or $invalidBooleanConfiguration
+                $operationModeIsValid =
+                    $null -eq $configuration.PSObject.Properties['candidateOperationMode'] -or
+                    [string]$configuration.candidateOperationMode -ceq 'SingleUserDev'
+            }
+            if ($null -eq $configuration -or
+                $configuration.mode -notin @('DEV', 'TEST', 'PROD') -or
+                [string]$configuration.environmentId -ine $expectedTarget.environmentId -or
+                [string]$configuration.organizationId -ine $expectedTarget.organizationId -or
+                [string]$configuration.organizationUrl.TrimEnd('/') -ine
+                    $expectedTarget.organizationUrl -or
+                $invalidBooleanConfiguration -or
+                [string]$configuration.diagnosticsMode -notin @('OFF', 'SAFE') -or
+                -not $operationModeIsValid) {
+                throw 'CANDIDATE_CONSOLE_PR60_INSTALLED_BASELINE_MISMATCH'
+            }
+        }
+        $installedMap[$name] = $row
+    }
     $resourceMap = @{}
     foreach ($resource in $manifest.resources) {
         $identity = $ResourceIdentities[[string]$resource.name]
@@ -1021,6 +1370,16 @@ function Get-CandidateConsolePr60ReleasePlan {
             $stageRows.Count -ne 1 -or
             [string]$resource.sha256 -cne [string]$stageRows[0].sha256) {
             throw $failure
+        }
+        $installedPin = $installedMap[[string]$resource.name]
+        if ($null -eq $installedPin -or
+            [string]$installedPin.webResourceId -ine [string]$identity.WebResourceId -or
+            [string]$installedPin.webResourceIdUnique -ine [string]$identity.WebResourceIdUnique -or
+            [string]$installedPin.currentSha256 -cne [string]$historical[0].sha256 -or
+            [string]$installedPin.publishedSha256 -cne [string]$historical[0].sha256 -or
+            [string]$installedPin.servedSha256 -cne [string]$historical[0].sha256 -or
+            [string]$installedPin.publishedVersionNumber -cne [string]$historical[0].version) {
+            throw 'CANDIDATE_CONSOLE_PR60_INSTALLED_BASELINE_MISMATCH'
         }
         $resourceMap[[string]$resource.name] = [pscustomobject]@{
             Name = [string]$resource.name
@@ -1048,7 +1407,8 @@ function Get-CandidateConsolePr60ReleasePlan {
         }
         $dependencyMap[$name] = [pscustomobject]@{
             Name = $name
-            Sha256 = [string]$dependency.sha256
+            Sha256 = [string]$installedMap[$name].currentSha256
+            StageSha256 = [string]$dependency.sha256
             Path = [string]$stage.Paths[$stageName]
         }
     }
@@ -1080,14 +1440,15 @@ function Get-CandidateConsolePr60ReleasePlan {
         -not $scriptText.Contains('External booking is disabled; use the existing manual workflow if needed.')) {
         throw 'CANDIDATE_CONSOLE_PR60_RUNTIME_GATE_SIGNATURE_INVALID'
     }
-    if ($ForApply) { Assert-CandidateConsolePr60ApplyEligible -Manifest $manifest }
-
     [pscustomobject]@{
         Manifest = $manifest
         Resources = $resourceMap
         Dependencies = $dependencyMap
         Baseline = $manifest.baseline
         StageInventorySha256 = $stage.InventorySha256
+        ProfileSha256 = $profileHash
+        InstalledBaseline = $installedBaseline
+        InstalledBaselineSha256 = $signedBaseline.Sha256
     }
 }
 
@@ -1098,6 +1459,8 @@ Export-ModuleMember -Function @(
     'New-CandidateConsoleReleasePublishXml',
     'New-CandidateConsoleRecoveryBackupPackage',
     'Test-CandidateConsolePr60Stage',
+    'Read-CandidateConsolePr60SignedEvidence',
+    'Test-CandidateConsolePr60InstalledResource',
     'Get-CandidateConsolePr60ReleasePlan',
     'Assert-CandidateConsolePr60ApplyEligible',
     'Assert-CandidateConsolePr60SourcePins'

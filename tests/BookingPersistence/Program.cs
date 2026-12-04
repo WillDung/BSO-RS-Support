@@ -32,6 +32,7 @@ internal static partial class Program
         BoundCheckpointRequiresExactIntentVersion();
         ForgedNonConfirmedOutcomeRejected();
         ConfirmedOutcomeIsAtomicAndReplayable();
+        TerminalOutcomeExpectedVersion();
         VersionedProviderClaimMatchesPersistedIntent();
         TransactionFaultRollsBackModeledWrites();
         ManualSchedulingRemainsSeparate();
@@ -204,14 +205,12 @@ internal static partial class Program
         Check(fixture.Store.TryBeginProviderAttempt(ProviderClaim(fixture, request)),
             "first provider attempt is claimed");
         var outcomeId = Guid.NewGuid();
-        fixture.Store.RecordNonConfirmedOutcome(
-            NonConfirmedOutcome(fixture, outcomeId, request,
-                BookingPersistenceState.Indeterminate, "PROVIDER_TIMEOUT"));
+        var outcome = NonConfirmedOutcome(fixture, outcomeId, request,
+            BookingPersistenceState.Indeterminate, "PROVIDER_TIMEOUT");
+        fixture.Store.RecordNonConfirmedOutcome(outcome);
         Reject(() => fixture.Store.TryBeginProviderAttempt(request.OperationId),
             "PROVIDER_ATTEMPT_V2_CLAIM_REQUIRED");
-        fixture.Store.RecordNonConfirmedOutcome(
-            NonConfirmedOutcome(fixture, outcomeId, request,
-                BookingPersistenceState.Indeterminate, "PROVIDER_TIMEOUT"));
+        fixture.Store.RecordNonConfirmedOutcome(outcome);
         Check(fixture.Service.Count("os_sr_oprc") == 2, "indeterminate terminal receipt replays without duplication");
         Reject(() => fixture.Store.RecordNonConfirmedOutcome(
             NonConfirmedOutcome(fixture, outcomeId, request,
@@ -291,6 +290,107 @@ internal static partial class Program
         var requestReplay = fixture.Store.BeginOrRead(request);
         Check(requestReplay.Replay && requestReplay.CandidateTransitionCommitted,
             "original intent GUID replays after terminal commit");
+    }
+
+    private static void TerminalOutcomeExpectedVersion()
+    {
+        foreach (var mode in new[] { BookingMode.Online, BookingMode.Offline })
+        {
+            var fixture = new Fixture();
+            var request = Request(Guid.NewGuid());
+            request.Mode = mode;
+            fixture.Store.BeginOrRead(request);
+            fixture.Store.TryBeginProviderAttempt(ProviderClaim(fixture, request));
+            fixture.Store.RecordExternalEvent(request.OperationId, "synthetic-event");
+            var outcome = Outcome(fixture, request);
+            var outcomeId = Guid.NewGuid();
+            var originalId = outcome.IntentId;
+            var originalVersion = outcome.IntentRowVersion;
+            outcome.IntentId = Guid.NewGuid();
+            Reject(() => fixture.Store.TryCommitConfirmedOutcome(outcomeId, outcome),
+                "UNTRUSTED_BOOKING_OUTCOME");
+            outcome.IntentId = originalId;
+            outcome.IntentRowVersion = "stale";
+            Reject(() => fixture.Store.TryCommitConfirmedOutcome(outcomeId, outcome),
+                "BOOKING_INTENT_VERSION_CONFLICT");
+            outcome.IntentRowVersion = originalVersion;
+            fixture.Service.Transaction(() => fixture.Store.TryCommitConfirmedOutcome(outcomeId, outcome));
+            Check(fixture.CandidateState().Status == ActionRequest.Scheduled &&
+                fixture.Service.Count("os_sr_csh") == 1 && fixture.Service.Count("os_sr_oprc") == 2,
+                mode + " terminal commit persists Candidate, history and receipt");
+            Check(fixture.Store.TryCommitConfirmedOutcome(outcomeId, outcome).Replay,
+                mode + " terminal replay uses original expected version");
+            outcome.IntentRowVersion = "changed";
+            Reject(() => fixture.Store.TryCommitConfirmedOutcome(outcomeId, outcome),
+                "CORRELATION_CONFLICT");
+            Check(fixture.Service.Count("os_sr_csh") == 1 && fixture.Service.Count("os_sr_oprc") == 2,
+                mode + " replay adds no writes");
+        }
+
+        var raced = new Fixture();
+        var racedRequest = Request(Guid.NewGuid());
+        raced.Store.BeginOrRead(racedRequest);
+        raced.Store.TryBeginProviderAttempt(ProviderClaim(raced, racedRequest));
+        raced.Store.RecordExternalEvent(racedRequest.OperationId, "synthetic-event");
+        var racedOutcome = Outcome(raced, racedRequest);
+        raced.Service.AfterReceiptRead = () =>
+        {
+            var intent = raced.Service.Get("os_sr_intv", racedOutcome.IntentId);
+            intent["os_sr_intv_lsync"] = DateTime.UtcNow;
+            raced.Service.Update(intent);
+        };
+        try
+        {
+            raced.Service.Transaction(() =>
+                raced.Store.TryCommitConfirmedOutcome(Guid.NewGuid(), racedOutcome));
+            throw new Exception("Expected intent CAS conflict");
+        }
+        catch (FaultException<OrganizationServiceFault>) { }
+        Check(raced.CandidateState().Status == ActionRequest.Waiting &&
+            raced.Service.Count("os_sr_csh") == 0 && raced.Service.Count("os_sr_oprc") == 1,
+            "intent change after validation causes CAS conflict and modeled rollback");
+
+        var candidateRace = new Fixture();
+        var candidateRequest = Request(Guid.NewGuid());
+        candidateRace.Store.BeginOrRead(candidateRequest);
+        candidateRace.Store.TryBeginProviderAttempt(ProviderClaim(candidateRace, candidateRequest));
+        candidateRace.Store.RecordExternalEvent(candidateRequest.OperationId, "synthetic-event");
+        var candidateOutcome = Outcome(candidateRace, candidateRequest);
+        candidateRace.Service.BeforeConditionalUpdate = target =>
+        {
+            if (target.LogicalName != "os_sr_cand") return;
+            var candidate = candidateRace.Service.Get("os_sr_cand", Candidate);
+            candidate["synthetic_change"] = true;
+            candidateRace.Service.Update(candidate);
+        };
+        try
+        {
+            candidateRace.Service.Transaction(() =>
+                candidateRace.Store.TryCommitConfirmedOutcome(Guid.NewGuid(), candidateOutcome));
+            throw new Exception("Expected Candidate CAS conflict");
+        }
+        catch (FaultException<OrganizationServiceFault>) { }
+        Check(candidateRace.CandidateState().Status == ActionRequest.Waiting &&
+            candidateRace.Service.Count("os_sr_csh") == 0 &&
+            candidateRace.Service.Count("os_sr_oprc") == 1,
+            "Candidate change after validation causes CAS conflict and modeled rollback");
+
+        var failed = new Fixture();
+        var failedRequest = Request(Guid.NewGuid());
+        failed.Store.BeginOrRead(failedRequest);
+        var nonConfirmed = NonConfirmedOutcome(failed, Guid.NewGuid(), failedRequest,
+            BookingPersistenceState.Failed, "PROVIDER_REJECTED");
+        var version = nonConfirmed.IntentRowVersion;
+        nonConfirmed.IntentRowVersion = "stale";
+        Reject(() => failed.Store.RecordNonConfirmedOutcome(nonConfirmed),
+            "BOOKING_INTENT_VERSION_CONFLICT");
+        nonConfirmed.IntentRowVersion = version;
+        failed.Service.Transaction(() => failed.Store.RecordNonConfirmedOutcome(nonConfirmed));
+        failed.Store.RecordNonConfirmedOutcome(nonConfirmed);
+        nonConfirmed.IntentRowVersion = "changed";
+        Reject(() => failed.Store.RecordNonConfirmedOutcome(nonConfirmed), "CORRELATION_CONFLICT");
+        Check(failed.Service.Count("os_sr_oprc") == 2 && failed.Service.Count("os_sr_csh") == 0,
+            "non-confirmed exact replay adds no receipt or history");
     }
 
     private static void VersionedProviderClaimMatchesPersistedIntent()
@@ -431,6 +531,8 @@ internal static partial class Program
         {
             OutcomeCorrelationId = outcomeCorrelationId,
             OperationId = request.OperationId,
+            IntentId = intent.Id,
+            IntentRowVersion = intent.RowVersion,
             CandidateId = request.CandidateId,
             ActorId = intent.GetAttributeValue<EntityReference>("ownerid")!.Id,
             ScopeId = fixture.Resolver.ScopeId,
@@ -649,6 +751,7 @@ internal static partial class Program
         public Barrier? CapabilityReadBarrier { get; set; }
         public string? FailOnReceiptAction { get; set; }
         public Action? AfterReceiptRead { get; set; }
+        public Action<Entity>? BeforeConditionalUpdate { get; set; }
         public bool TransactionActive { get; private set; }
 
         public Guid Create(Entity entity)
@@ -722,7 +825,10 @@ internal static partial class Program
             if (request is UpdateRequest update)
             {
                 if (update.ConcurrencyBehavior == ConcurrencyBehavior.IfRowVersionMatches)
+                {
+                    BeforeConditionalUpdate?.Invoke(update.Target);
                     Update(update.Target);
+                }
                 else throw new InvalidOperationException("UNEXPECTED_CONCURRENCY_MODE");
                 return new UpdateResponse();
             }

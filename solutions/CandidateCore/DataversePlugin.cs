@@ -1398,6 +1398,8 @@ namespace os_sr_cact
     {
         public Guid OutcomeCorrelationId { get; set; }
         public Guid OperationId { get; set; }
+        public Guid IntentId { get; set; }
+        public string IntentRowVersion { get; set; } = "";
         public Guid CandidateId { get; set; }
         public Guid ActorId { get; set; }
         public Guid? ScopeId { get; set; }
@@ -1687,7 +1689,8 @@ namespace os_sr_cact
             if (outcome == null || outcome.OutcomeCorrelationId == Guid.Empty ||
                 outcome.OperationId == Guid.Empty ||
                 outcome.OutcomeCorrelationId == outcome.OperationId ||
-                outcome.CandidateId == Guid.Empty)
+                outcome.CandidateId == Guid.Empty || outcome.IntentId == Guid.Empty ||
+                string.IsNullOrWhiteSpace(outcome.IntentRowVersion))
                 throw new OperationError("INVALID_BOOKING_OUTCOME");
             if (outcome.State != BookingPersistenceState.Failed &&
                 outcome.State != BookingPersistenceState.Indeterminate &&
@@ -1697,7 +1700,8 @@ namespace os_sr_cact
                 outcome.Code.Any(character => !IsAsciiAlphaNumeric(character) && character != '_'))
                 throw new OperationError("INVALID_BOOKING_OUTCOME");
             var intent = RequireIntent(outcome.OperationId);
-            if (outcome.CandidateId != intent.GetAttributeValue<EntityReference>("os_sr_intv_cand")?.Id ||
+            if (outcome.IntentId != intent.Id ||
+                outcome.CandidateId != intent.GetAttributeValue<EntityReference>("os_sr_intv_cand")?.Id ||
                 !HasValidOutcomeBinding(intent, outcome.ActorId, outcome.ScopeId,
                     outcome.RequestFingerprint, outcome.RequestReceiptCorrelationId) ||
                 !string.Equals(outcome.EventId,
@@ -1717,6 +1721,8 @@ namespace os_sr_cact
                     throw new OperationError("CORRELATION_CONFLICT");
                 return;
             }
+            if (!string.Equals(outcome.IntentRowVersion, intent.RowVersion, StringComparison.Ordinal))
+                throw new OperationError("BOOKING_INTENT_VERSION_CONFLICT");
             if (StateValue(intent) == settings.StateValues[BookingPersistenceState.Confirmed])
                 throw new OperationError("BOOKING_ALREADY_CONFIRMED");
             var currentState = StateValue(intent);
@@ -1734,7 +1740,7 @@ namespace os_sr_cact
                 currentState != settings.StateValues[BookingPersistenceState.ProviderAttemptStarted] &&
                 currentState != settings.StateValues[BookingPersistenceState.ExternalCreated])
                 throw new OperationError("BOOKING_STATE_CONFLICT");
-            var update = new Entity(IntentTable, intent.Id) { RowVersion = intent.RowVersion };
+            var update = new Entity(IntentTable, outcome.IntentId) { RowVersion = outcome.IntentRowVersion };
             update["os_sr_intv_bkst"] = State(outcome.State);
             update["os_sr_intv_err"] = outcome.Code;
             update["os_sr_intv_lsync"] = DateTime.UtcNow;
@@ -1756,6 +1762,7 @@ namespace os_sr_cact
             if (outcomeCorrelationId == Guid.Empty || outcome == null ||
                 outcome.OperationId == Guid.Empty || outcome.CandidateId == Guid.Empty ||
                 outcomeCorrelationId == outcome.OperationId ||
+                outcome.IntentId == Guid.Empty || string.IsNullOrWhiteSpace(outcome.IntentRowVersion) ||
                 string.IsNullOrWhiteSpace(outcome.EventId))
                 throw new OperationError("INVALID_BOOKING_OUTCOME");
             var outcomeFingerprint = OutcomeFingerprint(outcome);
@@ -1763,7 +1770,8 @@ namespace os_sr_cact
             var persistedModeValue = intent.GetAttributeValue<OptionSetValue>("os_sr_intv_mod")?.Value;
             var outcomeModeValue = outcome.Mode == BookingMode.Online ? settings.OnlineModeValue :
                 outcome.Mode == BookingMode.Offline ? settings.OfflineModeValue : int.MinValue;
-            if (outcome.CandidateId != intent.GetAttributeValue<EntityReference>("os_sr_intv_cand")?.Id ||
+            if (outcome.IntentId != intent.Id ||
+                outcome.CandidateId != intent.GetAttributeValue<EntityReference>("os_sr_intv_cand")?.Id ||
                 !string.Equals(outcome.EventId, intent.GetAttributeValue<string>("os_sr_intv_evt"), StringComparison.Ordinal) ||
                 !string.Equals(outcome.CandidateRowVersion, intent.GetAttributeValue<string>("os_sr_intv_cvrv"), StringComparison.Ordinal) ||
                 persistedModeValue != outcomeModeValue ||
@@ -1789,6 +1797,8 @@ namespace os_sr_cact
                 };
             }
 
+            if (!string.Equals(outcome.IntentRowVersion, intent.RowVersion, StringComparison.Ordinal))
+                throw new OperationError("BOOKING_INTENT_VERSION_CONFLICT");
             if (outcome.CandidateId != intent.GetAttributeValue<EntityReference>("os_sr_intv_cand")?.Id ||
                 !string.Equals(outcome.EventId, intent.GetAttributeValue<string>("os_sr_intv_evt"), StringComparison.Ordinal) ||
                 StateValue(intent) != settings.StateValues[BookingPersistenceState.ExternalCreated] ||
@@ -1821,7 +1831,7 @@ namespace os_sr_cact
                 !string.Equals(outcome.CandidateRowVersion, expectedVersion, StringComparison.Ordinal))
                 throw new OperationError("STALE_EXPECTED_STATUS");
 
-            var candidateUpdate = new Entity("os_sr_cand", candidate.Id) { RowVersion = candidate.RowVersion };
+            var candidateUpdate = new Entity("os_sr_cand", candidate.Id) { RowVersion = outcome.CandidateRowVersion };
             candidateUpdate["os_sr_cand_stat"] = new OptionSetValue(ActionRequest.Scheduled);
             service.Execute(new UpdateRequest
             {
@@ -1829,7 +1839,7 @@ namespace os_sr_cact
                 ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches
             });
 
-            var scheduleUpdate = new Entity(IntentTable, intent.Id) { RowVersion = intent.RowVersion };
+            var scheduleUpdate = new Entity(IntentTable, outcome.IntentId) { RowVersion = outcome.IntentRowVersion };
             scheduleUpdate["os_sr_intv_stat"] = new OptionSetValue(ActionRequest.ScheduleActive);
             scheduleUpdate["os_sr_intv_bkst"] = State(BookingPersistenceState.Confirmed);
             scheduleUpdate["os_sr_intv_bkat"] = DateTime.UtcNow;
@@ -2066,6 +2076,7 @@ namespace os_sr_cact
         private static string OutcomeFingerprint(BookingProviderOutcome outcome)
         {
             var value = string.Join("|", outcome.OperationId.ToString("D"), outcome.CandidateId.ToString("D"),
+                outcome.IntentId.ToString("D"), outcome.IntentRowVersion,
                 outcome.ActorId.ToString("D"), outcome.ScopeId?.ToString("D") ?? "",
                 outcome.RequestFingerprint, outcome.RequestReceiptCorrelationId.ToString("D"),
                 outcome.EventId, outcome.CandidateRowVersion, outcome.Mode.ToString());
@@ -2076,6 +2087,7 @@ namespace os_sr_cact
         private static string NonConfirmedFingerprint(BookingNonConfirmedOutcome outcome)
         {
             var value = string.Join("|", outcome.OperationId.ToString("D"),
+                outcome.IntentId.ToString("D"), outcome.IntentRowVersion,
                 outcome.CandidateId.ToString("D"), outcome.ActorId.ToString("D"),
                 outcome.ScopeId?.ToString("D") ?? "", outcome.RequestFingerprint,
                 outcome.RequestReceiptCorrelationId.ToString("D"), outcome.EventId ?? "",

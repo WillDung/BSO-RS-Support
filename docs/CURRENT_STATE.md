@@ -39,10 +39,15 @@ entrypoints remain disabled. A source proof store can verify and consume
 preseeded synthetic MAC-bound rows, but issuance and authenticated provider
 handoff are unavailable. The bound event checkpoint now requires the intended
 row identity and version and uses the validated version for its conditional
-update rather than rereading and adopting a newer version. That is not an
-authenticated proof handoff: the terminal persistence path still needs
-proof-bound version enforcement, and mutable Candidate and reference rows
-also need a safe transaction fence; the proposed Stage 2
+update rather than rereading and adopting a newer version. The direct terminal
+persistence methods now require an intent ID and expected version, use that
+version for their conditional update, and include both in the receipt
+fingerprint. The Candidate update also uses the supplied expected version.
+Synthetic Online and Offline persistence tests exercise those changes, not a
+production activation. Terminal dispatcher commands remain disabled because
+the expected version is not yet authenticated by a proof handoff, the full
+immutable snapshot is not verified, and mutable reference rows still lack a
+transaction fence. The proposed Stage 2
 operations are disabled rather than claiming those races are resolved.
 There is no complete worker host or atomic
 Candidate/Schedule/history/receipt/work outcome transaction.

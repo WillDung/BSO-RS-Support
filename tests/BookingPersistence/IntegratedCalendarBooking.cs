@@ -470,6 +470,8 @@ internal static partial class Program
             {
                 OutcomeCorrelationId = correlation,
                 OperationId = intent.OperationId,
+                IntentId = persistedIntent.Id,
+                IntentRowVersion = persistedIntent.RowVersion,
                 CandidateId = intent.CandidateId,
                 ActorId = intent.ActorId,
                 ScopeId = intent.ScopeId,
@@ -494,9 +496,13 @@ internal static partial class Program
                 !confirmation.CandidateAttendeePresent ||
                 !confirmation.InternalAttendeesVerified)
                 return false;
+            var persistedIntent = fixture.Service.GetByValue("os_sr_intv", "os_sr_intv_idem",
+                intent.OperationId.ToString("D"));
             var outcome = new BookingProviderOutcome
             {
                 OperationId = confirmation.OperationId,
+                IntentId = persistedIntent.Id,
+                IntentRowVersion = persistedIntent.RowVersion,
                 CandidateId = confirmation.CandidateId,
                 ActorId = intent.ActorId,
                 ScopeId = intent.ScopeId,

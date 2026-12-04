@@ -78,6 +78,8 @@ namespace os_sr_cact.BookingRuntime
                     {
                         OutcomeCorrelationId = Required<Guid>(input, "OutcomeId"),
                         OperationId = Required<Guid>(input, "OperationId"),
+                        IntentId = Required<Guid>(input, "IntentId"),
+                        IntentRowVersion = Required<string>(input, "IntentRowVersion"),
                         CandidateId = Required<Guid>(input, "CandidateId"),
                         ActorId = Required<Guid>(input, "ActorId"),
                         ScopeId = OptionalGuid(input, "ScopeId"),
@@ -97,6 +99,8 @@ namespace os_sr_cact.BookingRuntime
             new BookingProviderOutcome
             {
                 OperationId = Required<Guid>(input, "OperationId"),
+                IntentId = Required<Guid>(input, "IntentId"),
+                IntentRowVersion = Required<string>(input, "IntentRowVersion"),
                 CandidateId = Required<Guid>(input, "CandidateId"),
                 ActorId = Required<Guid>(input, "ActorId"),
                 ScopeId = OptionalGuid(input, "ScopeId"),

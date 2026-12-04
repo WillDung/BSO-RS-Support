@@ -46,6 +46,14 @@ internal static partial class Program
         Reject(() => fixture.Service.Transaction(() => NewDispatcher(secondContext)
             .TryBeginProviderAttempt(new BookingProviderAttemptClaim { CandidateId = Candidate })),
             "OUTCOME_NOT_TRUSTED");
+        authorization.TrustedOutcome = true;
+        Reject(() => fixture.Service.Transaction(() => NewDispatcher(secondContext)
+            .Confirm(Guid.NewGuid(), new BookingProviderOutcome { CandidateId = Candidate })),
+            "BOOKING_TERMINAL_FENCE_UNAVAILABLE");
+        Reject(() => fixture.Service.Transaction(() => NewDispatcher(secondContext)
+            .RecordNonConfirmed(new BookingNonConfirmedOutcome { CandidateId = Candidate })),
+            "BOOKING_TERMINAL_FENCE_UNAVAILABLE");
+        authorization.TrustedOutcome = false;
         Reject(() => new BookingCommandDispatcher(fixture.Service, fixture.Service,
             firstContext, fixture.NewStore(), authorization, null!, workItems, BookingWriter),
             "BOOKING_RESERVATION_UNAVAILABLE");
@@ -234,6 +242,7 @@ internal static partial class Program
     {
         public readonly List<IPluginExecutionContext> Contexts = new();
         public bool Deny;
+        public bool TrustedOutcome;
         public void RequireCandidateAccess(IOrganizationService callerService,
             IPluginExecutionContext context, Guid candidateId)
         {
@@ -241,8 +250,10 @@ internal static partial class Program
                 throw new OperationError("BOOKING_ACCESS_DENIED");
             Contexts.Add(context);
         }
-        public void RequireTrustedProviderOutcome(IPluginExecutionContext context) =>
-            throw new OperationError("OUTCOME_NOT_TRUSTED");
+        public void RequireTrustedProviderOutcome(IPluginExecutionContext context)
+        {
+            if (!TrustedOutcome) throw new OperationError("OUTCOME_NOT_TRUSTED");
+        }
     }
 
     private sealed class Reservation : IBookingReservationComposition

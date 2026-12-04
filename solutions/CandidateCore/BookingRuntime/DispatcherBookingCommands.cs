@@ -120,16 +120,14 @@ namespace os_sr_cact.BookingRuntime
         {
             RequireContext(outcome?.CandidateId ?? Guid.Empty);
             authorization.RequireTrustedProviderOutcome(context);
-            reservation.VerifyForMutation(service, context, store, outcome!.OperationId, outcome.CandidateId);
-            store.RecordNonConfirmedOutcome(outcome!);
+            throw new OperationError("BOOKING_TERMINAL_FENCE_UNAVAILABLE");
         }
 
         internal BookingPersistenceResult Confirm(Guid correlationId, BookingProviderOutcome outcome)
         {
             RequireContext(outcome?.CandidateId ?? Guid.Empty);
             authorization.RequireTrustedProviderOutcome(context);
-            reservation.VerifyForMutation(service, context, store, outcome!.OperationId, outcome.CandidateId);
-            return store.TryCommitConfirmedOutcome(correlationId, outcome!);
+            throw new OperationError("BOOKING_TERMINAL_FENCE_UNAVAILABLE");
         }
 
         private void RequireContext(Guid candidateId)

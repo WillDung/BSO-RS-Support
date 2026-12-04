@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -210,20 +209,22 @@ namespace os_sr_avqg
         private readonly ICandidateBookingAuthorizationStore authorization;
         private readonly IBookingOperationStatusReader statusReader;
         private readonly ICalendarBookingCoordinatorFactory coordinators;
+        private readonly IBookingCapabilityGrantStore capabilityGrants;
         private readonly int waitingStatus;
         private readonly bool compositionEnabled;
         private readonly Func<DateTime> utcNow;
-        private readonly ConcurrentDictionary<Guid, CapabilityGrant> issuedCapabilities =
-            new ConcurrentDictionary<Guid, CapabilityGrant>();
 
         public CandidateBookingContractService(ICandidateBookingAuthorizationStore authorization,
             IBookingOperationStatusReader statusReader,
-            ICalendarBookingCoordinatorFactory coordinators, int waitingStatus,
+            ICalendarBookingCoordinatorFactory coordinators,
+            IBookingCapabilityGrantStore capabilityGrants, int waitingStatus,
             bool compositionEnabled, Func<DateTime>? utcNow = null)
         {
             this.authorization = authorization ?? throw new ArgumentNullException(nameof(authorization));
             this.statusReader = statusReader ?? throw new ArgumentNullException(nameof(statusReader));
             this.coordinators = coordinators ?? throw new ArgumentNullException(nameof(coordinators));
+            this.capabilityGrants = capabilityGrants ??
+                throw new ArgumentNullException(nameof(capabilityGrants));
             this.waitingStatus = waitingStatus;
             this.compositionEnabled = compositionEnabled;
             this.utcNow = utcNow ?? (() => DateTime.UtcNow);
@@ -251,19 +252,15 @@ namespace os_sr_avqg
             var now = utcNow();
             if (now.Kind != DateTimeKind.Utc)
                 throw new CandidateBookingContractException("SERVER_CLOCK_INVALID");
-            Guid token = Guid.Empty;
+            string token = "";
             DateTime? expiresAtUtc = null;
             if (enabled)
             {
-                RemoveExpiredCapabilities(now);
-                token = Guid.NewGuid();
                 expiresAtUtc = now.AddSeconds(MaximumCapabilityAgeSeconds);
-                issuedCapabilities[token] = new CapabilityGrant(caller.ActorId, candidateId,
-                    candidate.ScopeId!.Value, candidate.CandidateRowVersion,
-                    candidate.AllowedModes, candidate.AllowedDurationsMinutes, expiresAtUtc.Value);
+                token = capabilityGrants.Issue(caller, candidate, expiresAtUtc.Value, now);
             }
             return new CandidateBookingCapabilityV1(candidateId, enabled,
-                enabled ? candidate.CandidateRowVersion : "", enabled ? token.ToString("D") : "",
+                enabled ? candidate.CandidateRowVersion : "", token,
                 expiresAtUtc,
                 enabled ? modes : Array.Empty<string>(), active);
         }
@@ -299,14 +296,6 @@ namespace os_sr_avqg
             var now = utcNow();
             if (now.Kind != DateTimeKind.Utc)
                 throw new CandidateBookingContractException("SERVER_CLOCK_INVALID");
-            if (!Guid.TryParseExact(request.CapabilityToken, "D", out var capabilityToken) ||
-                !issuedCapabilities.TryGetValue(capabilityToken, out var grant) ||
-                grant.ActorId != caller.ActorId || grant.CandidateId != request.CandidateId ||
-                grant.ScopeId != candidate.ScopeId ||
-                grant.CandidateRowVersion != candidate.CandidateRowVersion ||
-                grant.ExpiresAtUtc <= now ||
-                !grant.AllowedModes.Contains(mode))
-                throw new CandidateBookingContractException("BOOKING_CAPABILITY_EXPIRED");
             var durationMinutes = (request.SelectedEndUtc - request.SelectedStartUtc).TotalMinutes;
             if (!compositionEnabled || !candidate.ScopeId.HasValue ||
                 candidate.CurrentStatus != waitingStatus ||
@@ -314,7 +303,6 @@ namespace os_sr_avqg
                     request.ExpectedCandidateRowVersion, StringComparison.Ordinal) ||
                 !candidate.AllowedModes.Contains(mode) ||
                 !candidate.AllowedDurationsMinutes.Contains((int)durationMinutes) ||
-                !grant.AllowedDurationsMinutes.Contains((int)durationMinutes) ||
                 durationMinutes != Math.Truncate(durationMinutes) ||
                 request.SelectedStartUtc.Kind != DateTimeKind.Utc ||
                 request.SelectedEndUtc.Kind != DateTimeKind.Utc ||
@@ -328,6 +316,9 @@ namespace os_sr_avqg
                 throw new CandidateBookingContractException("BOOKING_SELECTION_STALE_OR_INVALID");
             if (request.SelectedStartUtc <= now)
                 throw new CandidateBookingContractException("BOOKING_SELECTION_STALE_OR_INVALID");
+            if (!capabilityGrants.TryConsume(request.CapabilityToken, caller, candidate,
+                mode, (int)durationMinutes, request.OperationId, now))
+                throw new CandidateBookingContractException("BOOKING_CAPABILITY_EXPIRED_OR_CONSUMED");
 
             var command = new CalendarBookingCommand(request.OperationId, request.CandidateId,
                 request.ExpectedCandidateRowVersion, mode, request.SelectedStartUtc,
@@ -371,36 +362,5 @@ namespace os_sr_avqg
             value == "Online" ? InterviewMode.Online :
             value == "Onsite" ? InterviewMode.Onsite :
             throw new CandidateBookingContractException("BOOKING_MODE_INVALID");
-
-        private void RemoveExpiredCapabilities(DateTime nowUtc)
-        {
-            foreach (var capability in issuedCapabilities)
-                if (capability.Value.ExpiresAtUtc <= nowUtc)
-                    issuedCapabilities.TryRemove(capability.Key, out _);
-        }
-
-        private sealed class CapabilityGrant
-        {
-            public CapabilityGrant(Guid actorId, Guid candidateId, Guid scopeId,
-                string candidateRowVersion, IEnumerable<InterviewMode> allowedModes,
-                IEnumerable<int> allowedDurationsMinutes, DateTime expiresAtUtc)
-            {
-                ActorId = actorId;
-                CandidateId = candidateId;
-                ScopeId = scopeId;
-                CandidateRowVersion = candidateRowVersion;
-                AllowedModes = Array.AsReadOnly(allowedModes.Distinct().ToArray());
-                AllowedDurationsMinutes = Array.AsReadOnly(allowedDurationsMinutes.Distinct().ToArray());
-                ExpiresAtUtc = expiresAtUtc;
-            }
-
-            public Guid ActorId { get; }
-            public Guid CandidateId { get; }
-            public Guid ScopeId { get; }
-            public string CandidateRowVersion { get; }
-            public IReadOnlyList<InterviewMode> AllowedModes { get; }
-            public IReadOnlyList<int> AllowedDurationsMinutes { get; }
-            public DateTime ExpiresAtUtc { get; }
-        }
     }
 }

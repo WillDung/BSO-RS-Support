@@ -92,7 +92,9 @@ function New-Handoff {
         [ordered]@{ id = 'typed-api-plugin-metadata'; kind = 'custom-api-plugin-step-export' },
         [ordered]@{ id = 'worker-outbox-source'; kind = 'approved-worker-orchestration-source' },
         [ordered]@{ id = 'connector-binding-evidence'; kind = 'connector-identity-and-binding-evidence' },
-        [ordered]@{ id = 'approved-runtime-configuration'; kind = 'nonsecret-runtime-configuration' }
+        [ordered]@{ id = 'approved-runtime-configuration'; kind = 'nonsecret-runtime-configuration' },
+        [ordered]@{ id = 'integration-source-inventory'; kind = 'pinned-b02-c02-c03-source-inventory' },
+        [ordered]@{ id = 'console-offline-stage'; kind = 'pr60-css-inclusive-offline-stage' }
     ) | ForEach-Object {
         [ordered]@{
             id = $_.id
@@ -105,13 +107,71 @@ function New-Handoff {
         }
     }
     $handoff = [ordered]@{
-        handoffVersion = 1
+        handoffVersion = 2
+        mode = 'APPROVED_RELEASE'
         sourceProvenance = [ordered]@{
             pr48Commit = '3052cabcb032c3231e811e3e1fa083ebabd394e0'
             pr46Commit = 'bf0cff9dadf268cdbdd2ab8b02ed4086b2e8c3f8'
+            pr54Commit = 'c38d81bbc56f623ca04cf0ee971786c14a1d2681'
+            pr58Commit = '28a9071c8d21c537605436c1d7d74b12a2f199bf'
+            pr60Commit = 'b7e167cf60e8de3959d429e520f9873c25a2f1c5'
         }
         inputRoot = $InputRoot
         items = $items
+    }
+    Write-Json -Path $Path -Value $handoff
+}
+
+function New-SyntheticHandoff {
+    param([Parameter(Mandatory)][string]$InputRoot, [Parameter(Mandatory)][string]$Path)
+    foreach ($directory in @('source', 'console-stage')) {
+        $null = New-Item -ItemType Directory -Path (Join-Path $InputRoot $directory) -Force
+    }
+    $manifest = Get-Content -LiteralPath (Join-Path $repositoryRoot 'docs/P0_RUNTIME_RELEASE_CANDIDATE_MANIFEST.json') `
+        -Raw | ConvertFrom-Json -AsHashtable
+    $files = @($manifest.integrationSourcePins |
+        Where-Object { $_.workstream -ne 'A-02' } |
+        ForEach-Object { $_.files })
+    $sourceInventory = [ordered]@{
+        version = 1
+        sourceProvenance = [ordered]@{
+            pr54Commit = 'c38d81bbc56f623ca04cf0ee971786c14a1d2681'
+            pr58Commit = '28a9071c8d21c537605436c1d7d74b12a2f199bf'
+            pr60Commit = 'b7e167cf60e8de3959d429e520f9873c25a2f1c5'
+        }
+        files = $files
+    }
+    Write-Json -Path (Join-Path $InputRoot 'source-inventory.json') -Value $sourceInventory
+    $stageInventory = [ordered]@{
+        classification = 'OFFLINE_PROTOTYPE_NOT_IMPORTABLE'
+        resources = @($manifest.consoleStageInventory.resources)
+    }
+    Write-Json -Path (Join-Path $InputRoot 'console-stage/inventory.json') -Value $stageInventory
+    $fixture = [ordered]@{
+        classification = 'SYNTHETIC_NO_PERSONAL_DATA'
+        fixtureVersion = 1
+        recovery = [ordered]@{
+            action = 'CreateCandidate'
+            correlationId = '00000000-0000-4000-8000-000000000001'
+            receiptFormatVersion = '1'
+            requestFingerprint = 'a' * 64
+        }
+    }
+    $fixturePath = Join-Path $InputRoot 'synthetic-fixture.json'
+    Write-Json -Path $fixturePath -Value $fixture
+    $handoff = [ordered]@{
+        handoffVersion = 2
+        mode = 'SYNTHETIC_OFFLINE'
+        sourceProvenance = [ordered]@{
+            pr48Commit = '3052cabcb032c3231e811e3e1fa083ebabd394e0'
+            pr46Commit = 'bf0cff9dadf268cdbdd2ab8b02ed4086b2e8c3f8'
+            pr54Commit = 'c38d81bbc56f623ca04cf0ee971786c14a1d2681'
+            pr58Commit = '28a9071c8d21c537605436c1d7d74b12a2f199bf'
+            pr60Commit = 'b7e167cf60e8de3959d429e520f9873c25a2f1c5'
+        }
+        inputRoot = $InputRoot
+        consoleStageInventorySha256 = '14f47e81882b5c888ac09dcf84ab1c7634f717ebae7da501e418d7d9bfa9d8d8'
+        syntheticFixtureSha256 = Get-Sha256 -Path $fixturePath
     }
     Write-Json -Path $Path -Value $handoff
 }
@@ -126,6 +186,13 @@ try {
     Assert-Test ($baseline.Result.deploymentEligible -eq $false -and
         $baseline.Result.sourceBundleBuilt -eq $false) 'Blocked validation makes no package or eligibility claim.'
 
+    $syntheticMissing = Invoke-PowerShell -ScriptPath $validatorPath -Arguments @(
+        '-Mode', 'SYNTHETIC_OFFLINE',
+        '-InputManifestPath', (Join-Path $temporaryRoot 'not-present-synthetic.json')
+    )
+    Assert-Test ((Get-BlockerCodes -Invocation $syntheticMissing) -contains 'INPUT_HANDOFF_MISSING') `
+        'Synthetic validation also fails closed when its handoff is absent.'
+
     $defaultOutput = Join-Path $temporaryRoot 'blocked-candidate.zip'
     $build = Invoke-PowerShell -ScriptPath $builderPath -Arguments @('-OutputPath', $defaultOutput)
     Assert-Test ($build.ExitCode -ne 0) 'Builder refuses to package without an approved handoff.'
@@ -136,6 +203,57 @@ try {
     Assert-Test ($unsafeBuild.ExitCode -ne 0 -and
         $unsafeBuild.Error.Contains('outside the repository')) 'Builder rejects an output path inside the repository.'
     Assert-Test (-not (Test-Path -LiteralPath $unsafeOutput)) 'Unsafe output root is not created.'
+
+    $syntheticRepo = Join-Path $temporaryRoot 'synthetic-validation-repo'
+    New-TestRepository -Destination $syntheticRepo
+    $syntheticInputRoot = Join-Path $temporaryRoot 'synthetic-inputs'
+    $syntheticHandoffPath = Join-Path $temporaryRoot 'synthetic-handoff.json'
+    New-SyntheticHandoff -InputRoot $syntheticInputRoot -Path $syntheticHandoffPath
+    $syntheticPartial = Invoke-PowerShell `
+        -ScriptPath (Join-Path $syntheticRepo 'scripts/Test-BsoRsBookingRuntimeCandidate.ps1') `
+        -Arguments @('-Mode', 'SYNTHETIC_OFFLINE', '-InputManifestPath', $syntheticHandoffPath)
+    $syntheticPartialCodes = Get-BlockerCodes -Invocation $syntheticPartial
+    Assert-Test ($syntheticPartialCodes -contains 'CONSOLE_STAGE_RESOURCE_MISSING' -and
+        $syntheticPartialCodes -contains 'INTEGRATION_SOURCE_MISSING') `
+        'Synthetic mode rejects an incomplete staged inventory and missing pinned source files.'
+    Assert-Test ($syntheticPartial.Result.deploymentEligible -eq $false -and
+        $syntheticPartial.Result.sourceBundleBuilt -eq $false) `
+        'Synthetic validation cannot claim deployment eligibility or an approved source bundle.'
+
+    $extraStageItem = Join-Path $syntheticInputRoot 'console-stage/unexpected.js'
+    [IO.File]::WriteAllText($extraStageItem, 'synthetic extra')
+    $syntheticExtra = Invoke-PowerShell `
+        -ScriptPath (Join-Path $syntheticRepo 'scripts/Test-BsoRsBookingRuntimeCandidate.ps1') `
+        -Arguments @('-Mode', 'SYNTHETIC_OFFLINE', '-InputManifestPath', $syntheticHandoffPath)
+    Assert-Test ((Get-BlockerCodes -Invocation $syntheticExtra) -contains 'CONSOLE_STAGE_RESOURCE_EXTRA') `
+        'Synthetic mode rejects unexpected files added to the PR60 stage.'
+    Remove-Item -LiteralPath $extraStageItem -Force
+
+    $tamperedStageResource = Join-Path $syntheticInputRoot 'console-stage/candidate-console.css'
+    [IO.File]::WriteAllText($tamperedStageResource, 'tampered synthetic CSS')
+    $syntheticTampered = Invoke-PowerShell `
+        -ScriptPath (Join-Path $syntheticRepo 'scripts/Test-BsoRsBookingRuntimeCandidate.ps1') `
+        -Arguments @('-Mode', 'SYNTHETIC_OFFLINE', '-InputManifestPath', $syntheticHandoffPath)
+    Assert-Test ((Get-BlockerCodes -Invocation $syntheticTampered) -contains 'CONSOLE_STAGE_RESOURCE_HASH_MISMATCH') `
+        'Synthetic mode detects tampered CSS against its pinned SHA-256.'
+
+    $availabilitySourcePath = Join-Path $syntheticInputRoot 'source/solutions/CandidateCore/AsyncRound1AvailabilityProvider.cs'
+    $null = New-Item -ItemType Directory -Path (Split-Path -Parent $availabilitySourcePath) -Force
+    [IO.File]::WriteAllText($availabilitySourcePath, 'public bool IsOperational => true;')
+    $enabledSource = Invoke-PowerShell `
+        -ScriptPath (Join-Path $syntheticRepo 'scripts/Test-BsoRsBookingRuntimeCandidate.ps1') `
+        -Arguments @('-Mode', 'SYNTHETIC_OFFLINE', '-InputManifestPath', $syntheticHandoffPath)
+    Assert-Test ((Get-BlockerCodes -Invocation $enabledSource) -contains 'FAIL_CLOSED_SOURCE_CHANGED') `
+        'Synthetic validation rejects source that enables IsOperational.'
+
+    $unsafeSyntheticRoot = Join-Path $syntheticRepo 'unsafe-synthetic-inputs'
+    $unsafeSyntheticHandoff = Join-Path $temporaryRoot 'unsafe-synthetic-handoff.json'
+    New-SyntheticHandoff -InputRoot $unsafeSyntheticRoot -Path $unsafeSyntheticHandoff
+    $unsafeSynthetic = Invoke-PowerShell `
+        -ScriptPath (Join-Path $syntheticRepo 'scripts/Test-BsoRsBookingRuntimeCandidate.ps1') `
+        -Arguments @('-Mode', 'SYNTHETIC_OFFLINE', '-InputManifestPath', $unsafeSyntheticHandoff)
+    Assert-Test ((Get-BlockerCodes -Invocation $unsafeSynthetic) -contains 'UNSAFE_HANDOFF_ROOT') `
+        'Synthetic mode rejects a repository-local input root.'
 
     $tamperedRepo = Join-Path $temporaryRoot 'tampered-hash-repo'
     New-TestRepository -Destination $tamperedRepo
@@ -190,11 +308,53 @@ try {
     $enablementManifestPath = Join-Path $enablementRepo 'docs/P0_RUNTIME_RELEASE_CANDIDATE_MANIFEST.json'
     $enablementManifest = Get-Content -LiteralPath $enablementManifestPath -Raw | ConvertFrom-Json -AsHashtable
     $enablementManifest.runtimeGates.productionBookingEnabled = $true
+    $enablementManifest.runtimeGates.stage2DispatchEnabled = $true
     Write-Json -Path $enablementManifestPath -Value $enablementManifest
     $enablementResult = Invoke-PowerShell `
         -ScriptPath (Join-Path $enablementRepo 'scripts/Test-BsoRsBookingRuntimeCandidate.ps1')
     Assert-Test ((Get-BlockerCodes -Invocation $enablementResult) -contains 'FAIL_CLOSED_ENABLEMENT') `
-        'Accidental booking enablement is rejected.'
+        'Accidental booking or Stage 2 enablement is rejected.'
+
+    $provenanceRepo = Join-Path $temporaryRoot 'provenance-repo'
+    New-TestRepository -Destination $provenanceRepo
+    $provenanceManifestPath = Join-Path $provenanceRepo 'docs/P0_RUNTIME_RELEASE_CANDIDATE_MANIFEST.json'
+    $provenanceManifest = Get-Content -LiteralPath $provenanceManifestPath -Raw | ConvertFrom-Json -AsHashtable
+    $provenanceManifest.integrationSourcePins[0].commit = '0' * 40
+    Write-Json -Path $provenanceManifestPath -Value $provenanceManifest
+    $provenanceResult = Invoke-PowerShell `
+        -ScriptPath (Join-Path $provenanceRepo 'scripts/Test-BsoRsBookingRuntimeCandidate.ps1')
+    Assert-Test ((Get-BlockerCodes -Invocation $provenanceResult) -contains 'INTEGRATION_SOURCE_PIN_MISMATCH') `
+        'An altered pinned B-02 recovery source commit is rejected.'
+
+    $recoveryRepo = Join-Path $temporaryRoot 'recovery-contract-repo'
+    New-TestRepository -Destination $recoveryRepo
+    $recoverySchemaPath = Join-Path $recoveryRepo 'docs/P0_RUNTIME_SCHEMA_PROPOSAL.json'
+    $recoverySchema = Get-Content -LiteralPath $recoverySchemaPath -Raw | ConvertFrom-Json -AsHashtable
+    $recoverySchema.recoveryContract.versionCompatibility.receiptFormatVersion = '2'
+    Write-Json -Path $recoverySchemaPath -Value $recoverySchema
+    $recoveryManifestPath = Join-Path $recoveryRepo 'docs/P0_RUNTIME_RELEASE_CANDIDATE_MANIFEST.json'
+    $recoveryManifest = Get-Content -LiteralPath $recoveryManifestPath -Raw | ConvertFrom-Json -AsHashtable
+    $recoveryManifest.schemaProposal.sha256 = Get-Sha256 -Path $recoverySchemaPath
+    Write-Json -Path $recoveryManifestPath -Value $recoveryManifest
+    $recoveryResult = Invoke-PowerShell `
+        -ScriptPath (Join-Path $recoveryRepo 'scripts/Test-BsoRsBookingRuntimeCandidate.ps1')
+    Assert-Test ((Get-BlockerCodes -Invocation $recoveryResult) -contains 'RECOVERY_CONTRACT_MISMATCH') `
+        'An incompatible receipt-format version cannot silently pass recovery validation.'
+
+    $referenceRepo = Join-Path $temporaryRoot 'reference-contract-repo'
+    New-TestRepository -Destination $referenceRepo
+    $referenceSchemaPath = Join-Path $referenceRepo 'docs/P0_RUNTIME_SCHEMA_PROPOSAL.json'
+    $referenceSchema = Get-Content -LiteralPath $referenceSchemaPath -Raw | ConvertFrom-Json -AsHashtable
+    $referenceSchema.referenceProvenanceContract.cvReferenceVersion = 'candidate-bytes-v1'
+    Write-Json -Path $referenceSchemaPath -Value $referenceSchema
+    $referenceManifestPath = Join-Path $referenceRepo 'docs/P0_RUNTIME_RELEASE_CANDIDATE_MANIFEST.json'
+    $referenceManifest = Get-Content -LiteralPath $referenceManifestPath -Raw | ConvertFrom-Json -AsHashtable
+    $referenceManifest.schemaProposal.sha256 = Get-Sha256 -Path $referenceSchemaPath
+    Write-Json -Path $referenceManifestPath -Value $referenceManifest
+    $referenceResult = Invoke-PowerShell `
+        -ScriptPath (Join-Path $referenceRepo 'scripts/Test-BsoRsBookingRuntimeCandidate.ps1')
+    Assert-Test ((Get-BlockerCodes -Invocation $referenceResult) -contains 'REFERENCE_PROVENANCE_CONTRACT_MISMATCH') `
+        'An altered CV reference version cannot broaden the URL-reference-only contract.'
 
     $collisionRepo = Join-Path $temporaryRoot 'schema-collision-repo'
     New-TestRepository -Destination $collisionRepo

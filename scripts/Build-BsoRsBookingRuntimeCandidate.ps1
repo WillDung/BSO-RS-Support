@@ -2,7 +2,9 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$OutputPath,
-    [string]$InputManifestPath
+    [string]$InputManifestPath,
+    [ValidateSet('APPROVED_RELEASE', 'SYNTHETIC_OFFLINE')]
+    [string]$Mode = 'APPROVED_RELEASE'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -49,7 +51,7 @@ $startInfo = [Diagnostics.ProcessStartInfo]::new($pwshPath)
 $startInfo.UseShellExecute = $false
 $startInfo.RedirectStandardOutput = $true
 $startInfo.RedirectStandardError = $true
-$arguments = @('-NoLogo', '-NoProfile', '-File', $testScriptPath)
+$arguments = @('-NoLogo', '-NoProfile', '-File', $testScriptPath, '-Mode', $Mode)
 if (-not [string]::IsNullOrWhiteSpace($InputManifestPath)) {
     if (-not (Test-Path -LiteralPath $InputManifestPath -PathType Leaf)) {
         throw 'The external input handoff file does not exist.'
@@ -78,6 +80,7 @@ if ($validator.ExitCode -ne 0) {
 }
 
 $handoff = Get-Content -LiteralPath $InputManifestPath -Raw | ConvertFrom-Json -AsHashtable
+$validationResult = $validatorOutput | ConvertFrom-Json
 $inputRoot = [IO.Path]::GetFullPath([string]$handoff.inputRoot)
 if ($outputFullPath.StartsWith($inputRoot.TrimEnd([IO.Path]::DirectorySeparatorChar) +
     [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
@@ -133,7 +136,38 @@ try {
     }
     $payloads = [Collections.Generic.List[object]]::new()
     [long]$totalBytes = 0
-    foreach ($item in @($handoff.items | Sort-Object id)) {
+    $payloadItems = if ($Mode -eq 'SYNTHETIC_OFFLINE') {
+        @($validationResult.verifiedInputs | ForEach-Object {
+            $entryName = if ([string]$_.id -like 'source:*') {
+                "source/$([string]$_.path.Substring(7))"
+            } elseif ([string]$_.id -eq 'synthetic-fixture') {
+                'synthetic-fixture.json'
+            } else {
+                [string]$_.path
+            }
+            [ordered]@{
+                id = [string]$_.id
+                path = [string]$_.path
+                sha256 = [string]$_.sha256
+                entry = $entryName
+            }
+        } | Sort-Object entry)
+    } else {
+        @($handoff.items | ForEach-Object {
+            $extension = [IO.Path]::GetExtension([string]$_.path)
+            if ($extension -notmatch '^\.[A-Za-z0-9]{1,10}$') {
+                $extension = '.bin'
+            }
+            [ordered]@{
+                id = [string]$_.id
+                path = [string]$_.path
+                sha256 = [string]$_.sha256
+                entry = "inputs/$($_.id)/payload$($extension.ToLowerInvariant())"
+            }
+        } | Sort-Object id)
+    }
+
+    foreach ($item in $payloadItems) {
         $sourcePath = [IO.Path]::GetFullPath((Join-Path $inputRoot ([string]$item.path)))
         $sourceLength = (Get-Item -LiteralPath $sourcePath).Length
         if ($sourceLength -gt 100MB) {
@@ -143,12 +177,8 @@ try {
         if ($totalBytes -gt 500MB) {
             throw 'Inputs exceed the 500 MiB source-bundle limit.'
         }
-        $extension = [IO.Path]::GetExtension([string]$item.path)
-        if ($extension -notmatch '^\.[A-Za-z0-9]{1,10}$') {
-            $extension = '.bin'
-        }
-        $entryName = "inputs/$($item.id)/payload$($extension.ToLowerInvariant())"
-        $stagedPath = Join-Path $stagingRoot "$($item.id)$($extension.ToLowerInvariant())"
+        $stagedRelativePath = "$($payloads.Count).bin"
+        $stagedPath = Join-Path $stagingRoot $stagedRelativePath
         $inputStream = [IO.File]::OpenRead($sourcePath)
         $stagedStream = [IO.File]::Open($stagedPath, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
         try { $inputStream.CopyTo($stagedStream) } finally {
@@ -160,28 +190,46 @@ try {
             throw "Input changed after validation; candidate was not packaged: $($item.id)"
         }
         $payloads.Add([ordered]@{
-            entry = $entryName
+            entry = [string]$item.entry
             sha256 = $stagedHash
             path = $stagedPath
         })
     }
 
+    $candidateManifestPath = Join-Path $repositoryRoot 'docs/P0_RUNTIME_RELEASE_CANDIDATE_MANIFEST.json'
+    $candidateManifest = Get-Content -LiteralPath $candidateManifestPath -Raw | ConvertFrom-Json -AsHashtable
+    $productionBlockers = @($candidateManifest.requiredInputHandoffs | Where-Object {
+        [string]$_.status -cne 'APPROVED'
+    } | ForEach-Object {
+        [ordered]@{ id = [string]$_.id; status = [string]$_.status }
+    })
     $bundleManifest = [ordered]@{
         format = 'BSO-RS non-importable source-candidate bundle'
         manifestVersion = 1
+        mode = $Mode
         sourceProvenance = [ordered]@{
             pr48Commit = '3052cabcb032c3231e811e3e1fa083ebabd394e0'
             pr46Commit = 'bf0cff9dadf268cdbdd2ab8b02ed4086b2e8c3f8'
+            pr54Commit = 'c38d81bbc56f623ca04cf0ee971786c14a1d2681'
+            pr58Commit = '28a9071c8d21c537605436c1d7d74b12a2f199bf'
+            pr60Commit = 'b7e167cf60e8de3959d429e520f9873c25a2f1c5'
         }
         inputs = @($payloads | ForEach-Object {
             [ordered]@{ entry = $_.entry; sha256 = $_.sha256 }
         })
-        sourceBundleBuilt = $true
+        sourceBundleBuilt = ($Mode -eq 'APPROVED_RELEASE')
+        syntheticValidationOnlyBundleBuilt = ($Mode -eq 'SYNTHETIC_OFFLINE')
+        releaseCandidate = $false
+        productionBlockers = $productionBlockers
         dataverseSolutionExportBuilt = $false
         managedPackageBuilt = $false
         deploymentEligible = $false
         productionBookingEnabled = $false
         isOperational = $false
+        stage2DispatchEnabled = $false
+        terminalDispatchEnabled = $false
+        apiRegistrationEnabled = $false
+        recoveryEnabled = $false
         manualScheduling = 'UNCHANGED'
     }
     $manifestBytes = [Text.UTF8Encoding]::new($false).GetBytes(
@@ -201,10 +249,18 @@ try {
         } finally { $archive.Dispose() }
     } finally { $fileStream.Dispose() }
     [pscustomobject]@{
-        result = 'NON_IMPORTABLE_SOURCE_CANDIDATE_BUNDLE_BUILT'
+        result = if ($Mode -eq 'SYNTHETIC_OFFLINE') {
+            'SYNTHETIC_OFFLINE_NON_IMPORTABLE_BUNDLE_BUILT'
+        } else {
+            'NON_IMPORTABLE_SOURCE_CANDIDATE_BUNDLE_BUILT'
+        }
         outputPath = $outputFullPath
         sha256 = (Get-Sha256 -Path $outputFullPath)
         inputCount = $payloads.Count
+        mode = $Mode
+        sourceBundleBuilt = ($Mode -eq 'APPROVED_RELEASE')
+        syntheticValidationOnlyBundleBuilt = ($Mode -eq 'SYNTHETIC_OFFLINE')
+        releaseCandidate = $false
         dataverseSolutionExportBuilt = $false
         managedPackageBuilt = $false
         deploymentEligible = $false

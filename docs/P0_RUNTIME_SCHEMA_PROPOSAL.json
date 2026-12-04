@@ -358,6 +358,65 @@
       "Stage 2 atomically commits the verified terminal Candidate/Schedule/History/Receipt outcome. No transaction spans Graph I/O."
     ]
   },
+  "recoveryContract": {
+    "status": "PROPOSAL_ONLY_NOT_APPROVED",
+    "runtimeEContractVersion": "1",
+    "versionCompatibility": {
+      "runtimeEContract": "A Runtime E proposal version, not an asserted version exported by B-02.",
+      "b02SourceCommit": "c38d81bbc56f623ca04cf0ee971786c14a1d2681",
+      "b02SourcePath": "solutions/CandidateCore/BookingRuntime/OutcomeReceiptRecovery.cs",
+      "b02SourceSha256": "8baa5bc316a556932a3e39f2b54a3de0c360732738a67f94d015d2557f57c69c",
+      "b02DeclaredContractVersion": "UNVERSIONED_EXACT_SOURCE_PIN",
+      "receiptFormatVersion": "1",
+      "compatibilityRule": "Accept only receipt format 1 through the exact pinned B-02 source contract. A changed B-02 source hash or receipt version blocks recovery validation until an explicitly reviewed adapter/version mapping is supplied."
+    },
+    "observedB02Behavior": {
+      "readOutcomes": ["Unresolved", "Recovered"],
+      "requires": ["Action", "Fingerprint", "CorrelationId", "CandidateId when known", "transaction context", "Candidate read access"],
+      "receiptChecks": ["receipt format 1", "action", "fingerprint", "correlation", "Candidate match"],
+      "identityBinding": "The adapter does not independently persist or return organization, actor, or scope. The host must authenticate and bind these values before lookup.",
+      "durableRequestSnapshot": "Not supplied by the pinned B-02 adapter. No durable original-request snapshot or handle is evidenced by this dependency.",
+      "missingReceipt": "Unresolved; absence is not evidence that the transaction did not execute and must never authorize retry."
+    },
+    "proposedDurableBinding": {
+      "preference": "Use a short-lived opaque recovery handle resolving server-side to an immutable request binding; do not send or persist a browser-controlled request snapshot.",
+      "minimumBinding": [
+        "operation correlation ID",
+        "canonical action and request fingerprint",
+        "receipt format version",
+        "authenticated actor, organization, and scope identifiers",
+        "original Candidate ID when known; otherwise the eventual receipt-bound Candidate ID",
+        "expected row version and original server validation outcome",
+        "opaque handle identifier, creation/expiry times, and integrity protection"
+      ],
+      "requiredRecoveryInputs": "The trusted host must resolve the handle and bind the original action/fingerprint to authenticated organization, actor, scope, transaction context, and Candidate read authorization. It must not accept client-supplied identity or reconstruct authority from a receipt alone.",
+      "snapshotFallback": "If the pinned adapter continues to require ActionRequest values, a protected server-side snapshot may be needed. Exact payload fields and storage are unresolved; retain only fields strictly required by the approved adapter, encrypt/protect them, and do not persist a CV, raw URL, raw provider payload, bearer token, connector secret, or unnecessary personal data. If a valid binding cannot be reconstructed without disallowed data, return Unresolved and require authorized reconciliation.",
+      "metadata": "No recovery table, columns, alternate key, or retention value is named or approved by this proposal. Select storage, encryption/key ownership, and exact Dataverse names only after security and schema review."
+    },
+    "privacyAuthorizationAndAudit": {
+      "authorization": "Authenticate the initiating actor and organization; derive scope server-side; apply Candidate read authorization before and after receipt resolution. Restrict handle resolution and any snapshot access to the approved server operation and worker identity.",
+      "dataMinimization": "Keep only nonpersonal correlation identifiers and a keyed/integrity-protected fingerprint where possible. Do not copy Candidate PII into the receipt or log. URL-reference-only means an opaque reference/provenance binding, not CV bytes, downloaded content, or a raw URL.",
+      "audit": "Audit recovery lookup, exact binding result, actor/organization/scope authorization decision, and final outcome with nonpersonal IDs and allowlisted codes. Do not log request bodies, raw URLs, CV content, or secrets.",
+      "retention": "Snapshot/handle TTL, audit retention, legal hold, deletion and key rotation are unresolved approval dependencies; expiry or deletion never proves nonexecution."
+    },
+    "legacyReceiptMigration": {
+      "policy": "Do not rewrite historical or fenced os_sr_oprc receipts and do not invent missing actor, organization, scope, or request-snapshot values.",
+      "unboundReceipt": "A legacy receipt lacking a trusted durable request binding remains Unresolved; do not replay, retry, or infer permission from its existence.",
+      "migration": "No automatic backfill or migration is proposed. Any authorized reconciliation must preserve the original receipt, record a separately audited resolution, and use current authorization.",
+      "compatibilityDependency": "B-02 must specify how its ActionRequest/fingerprint requirements will obtain a trusted durable binding after restart without broadening stored personal data."
+    }
+  },
+  "referenceProvenanceContract": {
+    "status": "SOURCE_OBSERVED_PROPOSAL_ONLY_NOT_APPROVED",
+    "sourceCommit": "28a9071c8d21c537605436c1d7d74b12a2f199bf",
+    "sourcePath": "solutions/AvailabilityQuery/BookingRuntime/ReferenceProvenance.cs",
+    "sourceSha256": "c4ca59a75c87cf3174c7ae9fc5d76037d4d1538754dbe5ee08ec18c36f79535c",
+    "bindingDomain": "bso-reference-provenance-url-v3",
+    "cvReferenceVersion": "candidate-url-v1",
+    "scope": "URL_REFERENCE_ONLY",
+    "meaning": "Bind the absolute HTTPS CV URL reference and version as provenance input only. This does not read, download, copy, or authorize access to CV bytes or external content.",
+    "productionConstraint": "No CV bytes/content or raw URL in recovery snapshots, audit, diagnostic, or outbox payloads. Any storage or downstream fetch requires separate privacy/security approval."
+  },
   "securityAndOperations": {
     "productionBookingEnabled": false,
     "isOperational": false,

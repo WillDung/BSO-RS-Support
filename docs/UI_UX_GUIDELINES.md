@@ -2,6 +2,22 @@
 
 **Status:** Candidate Console WebResource source exists locally. The enterprise styling below is a source-only proposal, not evidence of publication or live acceptance; see [Current State](CURRENT_STATE.md).
 
+## Local synthetic preview
+
+From the repository root in a Windows PowerShell or VS Code terminal with Node.js 22 or newer installed, run:
+
+```powershell
+node .\tools\preview\server.cjs
+```
+
+Open `http://127.0.0.1:4178/` in a browser. Stop the server with `Ctrl+C`. If the port is occupied, set `$env:PREVIEW_PORT = "4179"` before starting and use the printed URL; remove it with `Remove-Item Env:PREVIEW_PORT`. No package install, Dataverse, PAC, credentials, or provider connection is needed. If Node is not found, install an approved Node.js runtime and restart the terminal; if the address is unavailable, check the terminal output and choose another port.
+
+The preview loads this branch's Console HTML, CSS, policy and JavaScript with a **separate local synthetic platform fixture**, not the checked-in unconfigured environment file. The banner and any internal PROD/configuration badges describe a simulation only, not a production connection. Use only synthetic names beginning `Synthetic`, reserved `.invalid` email addresses, and no real personal information; do not enter a real CV URL. The fixture keeps its data in the current frame's memory: reload the page to reset/reseed it. It is not a release package and is excluded from the Console staging allowlist.
+
+Try searching and paging the seeded list, opening a Candidate, creating or editing a synthetic profile, and recording a call. A successful Answered call can continue to manual scheduling; select Offline, the synthetic TA and Room, a future weekday, and Manual Scheduling. The displayed operation records only simulated state; it does not check real availability, book a calendar, or send an invitation. The mock provider is unavailable, and automatic booking, online writes, and external actions remain disabled. Reschedule and cancel are not implemented in the fixture; their requests are rejected. The preview does not simulate uncertain outcomes. Activity and history reflect only the in-memory simulation. Closing the preview or reloading discards those changes; preview receipts and state do not establish durable recovery or server authorization.
+
+The local server binds `127.0.0.1` and serves an explicit route allowlist. Its synthetic platform rejects unsupported requests and is not a proxy. Browser sandbox/CSP protections are defense in depth, not a general-purpose network firewall; do not use the preview with real data or treat it as tenant isolation proof. UI/UX Pro Max was not found in the tracked checkout, so its version and execution cannot be verified.
+
 ## Candidate Console design system
 
 The native HTML/CSS/JavaScript console uses Segoe UI with Arial and sans-serif fallbacks. Its light palette uses background `#F5F7FB`, surface `#FFFFFF`, alternate surface `#F8FAFC`, borders `#DBE3EF` / `#C8D4E3`, text `#0F172A`, secondary text `#475569`, muted text `#64748B`, and primary `#2563EB` (hover `#1D4ED8`, selected surface `#DBEAFE`). Semantic soft/text pairs are success `#DCFCE7` / `#166534`, warning `#FEF3C7` / `#92400E`, error `#FEE2E2` / `#991B1B`, and info `#DBEAFE` / `#1E40AF`. Text and control state, not color alone, must convey meaning.

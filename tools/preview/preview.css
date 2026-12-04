@@ -1,0 +1,6 @@
+* { box-sizing: border-box; }
+body { margin: 0; height: 100vh; display: flex; flex-direction: column; font: 14px system-ui, sans-serif; background: #fff; }
+header { flex: none; padding: .6rem 1rem; background: #713c00; color: white; }
+header strong { font-size: 1.15rem; }
+header p { margin: .25rem 0 0; }
+iframe { border: 0; width: 100%; flex: 1; min-height: 0; }

@@ -1,5 +1,9 @@
 # Current State
 
+## Local Candidate Console preview (2026-12-04)
+
+**Source-only simulation, not deployment or acceptance.** The loopback launcher and separate in-memory fixture under [tools/preview](../tools/preview) load the current Console assets for browser review with synthetic data. See [local preview instructions](UI_UX_GUIDELINES.md#local-synthetic-preview). No real availability, calendar booking, invitation, or durable receipt recovery is provided; production gates and the unconfigured environment template are unchanged.
+
 ## Phase 2.2D owner-authorized live follow-up (2026-12-02; 14:14-14:16 UTC)
 
 **Status: no deployment or live availability acceptance; fail-closed behavior remains.** This fresh read-only follow-up supersedes the earlier statement below that the official BSO session was not verified.

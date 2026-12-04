@@ -23,6 +23,20 @@ namespace BsoRs.BookingRuntime
         bool IsDispatchQuiescent(WorkItem reserved);
     }
 
+    public interface IServerCheckpointEvidenceSource
+    {
+        // Resolves previously obtained independent evidence outside a transaction.
+        string GetCheckpointHandle(WorkItem reserved, OutcomeEvidence evidence);
+    }
+
+    public interface IRecoveryStatusAuthority
+    {
+        bool MayReadStatus(Guid operatorId, Guid operationId);
+    }
+
+    public enum RecoveryStatus { Unavailable, PendingReconciliation, Terminal }
+    public enum RecoveryVerification { Unavailable, Unverified, Confirmed, Failed }
+
     public enum WorkerResult
     {
         Unauthorized, Invalid, NotFound, Contended, NotEligible, Reserved,

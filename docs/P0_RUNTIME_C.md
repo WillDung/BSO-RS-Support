@@ -30,6 +30,9 @@ explicit recovery path around abstract server-only dependencies. Its
 expired *unclaimed* lease may be reacquired with a higher fence. A successful
 durable claim must precede the single dispatch. An ambiguous dispatch, unknown
 or mismatched evidence, expiry, or failed commit requires reconciliation.
+The SDK claim now requires a host policy that enlists every required shared
+resource reservation in the same transaction. The policy contract is not a
+reservation implementation; unknown outcomes retain those reservations.
 The worker never retries dispatch after claim. Recovery handles expired
 `Claimed`, `ExternalCreated`, and `Indeterminate` states, obtains a new fenced
 lease, and performs server-side verification only; it never creates or patches
@@ -46,6 +49,17 @@ attendees, mode, time, Teams/room conditions, identity, correlation and current
 reference/mailbox bindings. A failed result must definitively establish that no
 event exists and no late write can occur, not merely that a search found none.
 A DTO or the caller's claimed flags are not proof.
+The worker requires a trusted checkpoint readiness preflight before claiming
+and again before dispatch; absent interfaces, policies or readiness fail closed.
+The SDK claim also requires the checkpoint policy and checks readiness inside
+its transaction. This preflight is a point-in-time capability check, not proof
+that a future checkpoint will remain available or commit. A confirmed event is
+checkpointed only when the authenticated event equals the worker's expected
+event, then read back before terminal commit; a checkpoint exception or
+ambiguous response is reconciled, not retried blindly. Status and verification
+readers require separate authorization and expose minimal results without
+changing state. Verification reports evidence only; it is not a terminal
+decision or a guarantee of quiescence.
 The reference fingerprint is an opaque server-derived digest; its exact
 canonical construction and keyed treatment of potentially sensitive
 low-entropy mailbox values remain an integration decision. Do not log mailbox
@@ -287,6 +301,12 @@ before enqueue, verify the proposed lease-expiry column has the intended UTC
 behavior, and independently establish durable external quiescence from a
 trusted source for recovery, not from a caller assertion; these policy
 implementations do not yet exist.
+The store resamples its server clock immediately after the potentially blocking
+reservation and evidence hooks and throws on lease expiry so the host can roll
+back all enlisted writes. This check is not atomic with the subsequent update
+or transaction commit: the clock can advance during either. Enforce and
+validate actual lease validity at commit in the integrated host, or keep these
+mutations disabled; this source alone does not establish that guarantee.
 
 The store is **transaction-scoped server source**, not a worker-side durable
 proxy. A must provide an authenticated remote command proxy implementing
@@ -310,7 +330,8 @@ transactions:
    row version and state, require expiry for takeover, preserve the original
    binding and advance a non-wrapping fence exactly once. `TryReserve(leased,
    nowUtc)` atomically checks row version, lease ID, fence and unexpired
-   server time before recording the permanent one-attempt claim.
+   server time before recording the permanent one-attempt claim and all
+   required shared resource reservations in that same transaction.
 3. `TryMarkUncertain(reserved, nowUtc)` must match that same current lease and
    never erase an external-event checkpoint. An ambiguous transaction result
    is reconciled, never retried blindly.
@@ -327,11 +348,12 @@ same-transaction policy hook; A must compose it with real intent/receipt
 creation. Its `TryCommit` deliberately returns false: this source cannot commit
 Candidate, History and receipt on A's behalf. These are requirements on A,
 not guarantees of either synthetic test store.
-`ExternalCreated` exists as a recoverable state, but no production-safe
-event-checkpoint implementation exists here. A must supply an atomic,
-authenticated checkpoint hook taking the complete work binding, current
-lease/fence, and independently verified event ID; it must retain the event
-across uncertain results and never overwrite a different event. PR48's
+`ExternalCreated` exists as a recoverable state. The SDK store now contains a
+row-version-fenced, write-once checkpoint primitive, but its trusted policy,
+evidence issuer, remote proxy, transaction host and schema remain unimplemented.
+The host must authenticate independently verified evidence for the complete
+work binding and current lease/fence; uncertain outcomes retain the event and
+reservations and cannot overwrite a different event. PR48's
 `ICandidateCoreBookingCommands.RecordExternalEvent(CalendarBookingIntent,
 string)` lacks this explicit complete binding and must not be used as proof
 without A's hardening. The PR48 coordinator's synchronous `Book` calls and
@@ -339,6 +361,61 @@ its own provider-attempt claim also require an integration adapter: it must
 not acquire a second incompatible claim or open a Dataverse transaction over
 provider I/O. There is no adapter or executable coordinator overlay in this
 change.
+
+### Current source signatures and PR58 seam
+
+These are source contracts, not registered operations or deployed resources:
+
+```csharp
+bool IWorkItemStore.TryReserve(WorkItem leased, DateTime nowUtc);
+bool IWorkItemCheckpointStore.IsCheckpointReady(WorkItem expected);
+bool IWorkItemCheckpointStore.TryCheckpoint(WorkItem expected, string evidenceHandle, string expectedEventId, DateTime nowUtc);
+void IWorkItemReservationPolicy.RequireAtomicReservations(IPluginExecutionContext context, WorkItem item);
+void IWorkItemCheckpointPolicy.RequireCheckpointReady(IPluginExecutionContext context, WorkItem item);
+string IWorkItemCheckpointPolicy.RequireVerifiedEvent(IPluginExecutionContext context, WorkItem item, string evidenceHandle);
+string IServerCheckpointEvidenceSource.GetCheckpointHandle(WorkItem reserved, OutcomeEvidence evidence);
+RecoveryStatus RecoveryStatusReader.Read(Guid operatorId, Guid operationId);
+RecoveryVerification RecoveryVerificationReader.Read(Guid operatorId, Guid operationId);
+```
+
+`RequireAtomicReservations` must validate and reserve all relevant resources
+within the claim transaction; on conflict or unavailable reservation hooks the
+claim fails, and transaction faults must propagate. The fake reservation set
+only models retention: it is not an atomic shared-resource implementation.
+`IsCheckpointReady` calls the trusted, read-only `RequireCheckpointReady`
+against the current work snapshot. The remote host must implement that
+preflight and deny unavailable checkpoint dependencies; interface presence
+alone is insufficient, and readiness does not guarantee future success.
+`RequireVerifiedEvent` resolves an already persisted, independently
+authenticated handle, validates exact work/lease/actor/intent/reference and
+event bindings and returns the event ID without provider I/O or writes in the
+transaction. The store compares the resolved event ordinally with the expected
+event before the checkpoint write; neither the handle nor the expected ID is
+itself trusted proof. The verifier and verification reader run outside that
+transaction; their host must authenticate the operator before any work or
+evidence read, and enforce least privilege. Their identities must come from
+trusted context, not client-supplied GUIDs. `TryCommit` here remains disabled.
+
+The supplied read-only review of PR58 at `a36344e7` identifies
+`CoordinatorBookingDispatch.ReadClaimedIntent(WorkItem)`,
+`IsCurrent(WorkItem, CalendarBookingIntent)` and
+`TryCheckpoint(WorkItem, CalendarBookingIntent, string)`; its `Dispatch` and
+`DispatchPrepared` are disabled. `Stage2BookingTransaction.TryClaim(WorkItem,
+BookingProviderAttemptClaim)`, `TryCheckpoint(WorkItem, BookingProviderOutcome,
+Guid proofId)`, and `TryCommit(WorkItem, Guid outcomeId, BookingProviderOutcome,
+EvidenceDisposition, Guid proofId)` also presently fail closed. These are
+review-reported signatures, not components present or tested in this checkout.
+Integration must map the current string evidence handle to the Stage2 proof ID
+only via a trusted issuer and exact transactional revalidation, and map the
+provider outcome and complete claimed intent without accepting DTOs or event
+strings as proof. A successful Stage2 transaction must atomically compose the
+work-row checkpoint/terminal writes and all associated business state; avoid
+separate commits or duplicate implementations. Unify the coordinator's
+`TryBeginProviderAttempt` with the one Stage2/work claim and shared resource
+reservation boundary before enabling dispatch; never acquire a second claim
+or introduce another dispatcher. Proving compatible lifetimes, atomicity and
+external quiescence remains a P0 integration blocker. Direct retrieval of PR58
+and the comment failed in this session; no combined build is claimed.
 
 ### Proposed A integration signatures — not implemented
 
@@ -440,8 +517,9 @@ Core source and uses synthetic in-memory dependencies:
 dotnet run --project tests/RuntimeRecovery/RuntimeRecovery.Tests.csproj
 ```
 
-Latest local result after receipt recovery: **206 assertions passed, exit 0**
-(previous run: 181; original documented baseline: 156).
+Latest local result: **266 assertions passed, exit 0**. The previously recorded
+receipt-recovery baseline was 206 assertions (previous run: 181; original
+documented baseline: 156); those receipt tests remain in the suite.
 `dotnet test tests/RuntimeRecovery/RuntimeRecovery.Tests.csproj --no-restore
 --verbosity normal` also exited 0, but this executable project has no test
 adapter and that command executed **0 tests**; the `dotnet run` command above
@@ -459,6 +537,13 @@ The suite also links the actual SDK store against Microsoft.CrmSdk.CoreAssemblie
 It exercises SDK metadata readiness, row-version requests, race, rollback
 modeling, server clock, policy denial, quiescence, stale leases and fault
 propagation. It is not a deployed Dataverse transaction or provider test.
+Additional cases cover missing hooks, checkpoint response loss and event
+retention, modeled reservation retention on ambiguous provider and checkpoint
+responses, independently verified binding mismatches, read authorization and
+read-only verification, missing checkpoint-policy readiness, exact event
+mismatch, and simulated lease expiry inside the reservation and evidence
+hooks. The synthetic rollback enlists a fake reservation set; it does not
+prove real resource reservation atomicity or lease validity at commit.
 The suite exercises lease
 contention, expiry equality, stale internal commits,
 blocked recovery during in-flight I/O, explicit authorization, unknown and
@@ -468,8 +553,8 @@ rollback simulation are not Dataverse, provider, or identity acceptance.
 The coordinator still needs A's trusted enqueue/claim/checkpoint/outcome and
 authorized terminal replay, B's shared resource reservations, and D's verified
 transport, trusted evidence, and external fencing/quiescence. The current
-work does not implement duplicate-correlation enqueue, actual checkpoint
-creation, request status/replay routing, pending-room handling, or live
+work does not implement duplicate-correlation enqueue, a production-ready
+checkpoint host, request status/replay routing, pending-room handling, or live
 reference re-resolution; it must not be activated as a complete booking
 runtime. Registration, host composition, schema, least privilege, DLP,
 operational recovery and runtime validation remain separate gates.

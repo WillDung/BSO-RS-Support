@@ -8,7 +8,7 @@ using Microsoft.Xrm.Sdk.Query;
 
 namespace BsoRs.BookingRuntime
 {
-    public enum WorkItemMutation { Read, Enqueue, Lease, Recover, Reserve, MarkUncertain }
+    public enum WorkItemMutation { Read, Enqueue, Lease, Recover, Reserve, MarkUncertain, Checkpoint }
 
     // Implemented by the trusted host, not by a client or a request payload.
     public interface IWorkItemServerPolicy
@@ -17,6 +17,21 @@ namespace BsoRs.BookingRuntime
         void RequireAuthorized(IPluginExecutionContext context, WorkItemMutation mutation, WorkItem item);
         void RequireAtomicIntentAndReceipt(IPluginExecutionContext context, WorkItem item);
         void RequireDispatchQuiescence(IPluginExecutionContext context, WorkItem item);
+    }
+
+    public interface IWorkItemCheckpointPolicy
+    {
+        // Read-only host capability preflight; not a guarantee of later availability.
+        void RequireCheckpointReady(IPluginExecutionContext context, WorkItem item);
+        // Read-only: authenticate immutable, independently verified evidence already
+        // stored outside this transaction and bind it to the complete current work/lease.
+        string RequireVerifiedEvent(IPluginExecutionContext context, WorkItem item, string evidenceHandle);
+    }
+
+    public interface IWorkItemReservationPolicy
+    {
+        // Claim and all required resource reservations enlist in this transaction.
+        void RequireAtomicReservations(IPluginExecutionContext context, WorkItem item);
     }
 
     public sealed class WorkItemStoreSettings
@@ -28,7 +43,7 @@ namespace BsoRs.BookingRuntime
 
     // Each call is a separate server transaction. Never invoke the worker inside
     // the plug-in transaction: faults must escape that transaction's entry point.
-    public sealed class WorkItemDataverseStore : IWorkItemStore
+    public sealed class WorkItemDataverseStore : IWorkItemStore, IWorkItemCheckpointStore
     {
         private const string Table = "os_sr_bkw";
         private readonly IOrganizationService service;
@@ -104,7 +119,7 @@ namespace BsoRs.BookingRuntime
                 ColumnSet = new ColumnSet("os_sr_bkw_corid", "os_sr_bkw_cand", "os_sr_bkw_usr",
                     "os_sr_bkw_scop", "os_sr_bkw_rchsh", "os_sr_bkw_inrv", "os_sr_bkw_rccorid",
                     "os_sr_bkw_qcorid", "os_sr_bkw_rfhsh", "os_sr_bkw_stat", "os_sr_bkw_fenc",
-                    "os_sr_bkw_lsid", "os_sr_bkw_lsexp", "versionnumber"),
+                    "os_sr_bkw_lsid", "os_sr_bkw_lsexp", "os_sr_bkw_evt", "versionnumber"),
                 TopCount = 2
             };
             query.Criteria.AddCondition("os_sr_bkw_corid", ConditionOperator.Equal, operationId.ToString("D"));
@@ -158,7 +173,11 @@ namespace BsoRs.BookingRuntime
             var item = new WorkItem(Id(row, "os_sr_bkw_corid"), candidate.Id, actor.Id,
                 Text(row, "os_sr_bkw_rchsh"), scope, Text(row, "os_sr_bkw_inrv"),
                 Id(row, "os_sr_bkw_rccorid"), Id(row, "os_sr_bkw_qcorid"),
-                Text(row, "os_sr_bkw_rfhsh"), row.RowVersion, state, fence, lease, expires);
+                Text(row, "os_sr_bkw_rfhsh"), row.RowVersion, state, fence, lease, expires,
+                row.Contains("os_sr_bkw_evt") ? Text(row, "os_sr_bkw_evt") : null);
+            if (item.ExternalEventId != null &&
+                (item.ExternalEventId.Length > 1024 || state == WorkState.Requested || state == WorkState.Leased))
+                throw new InvalidOperationException("WORK_ROW_INVALID");
             if (!ValidBinding(item)) throw new InvalidOperationException("WORK_ROW_INVALID");
             return item;
         }
@@ -180,7 +199,7 @@ namespace BsoRs.BookingRuntime
             a.ReceiptCorrelationId == b.ReceiptCorrelationId && a.QueryCorrelationId == b.QueryCorrelationId &&
             a.ReferenceFingerprint == b.ReferenceFingerprint && a.Version == b.Version &&
             a.State == b.State && a.Fence == b.Fence && a.LeaseId == b.LeaseId &&
-            a.LeaseUntilUtc == b.LeaseUntilUtc;
+            a.LeaseUntilUtc == b.LeaseUntilUtc && a.ExternalEventId == b.ExternalEventId;
 
         private void Update(Entity original, WorkState state, long fence, Guid lease, DateTime expiry)
         {
@@ -208,7 +227,8 @@ namespace BsoRs.BookingRuntime
         {
             RequireContext();
             if (!ValidBinding(item) || item.State != WorkState.Requested || item.Fence != 0 ||
-                item.LeaseId != Guid.Empty || item.LeaseUntilUtc != DateTime.SpecifyKind(DateTime.MinValue, DateTimeKind.Utc))
+                item.LeaseId != Guid.Empty || item.ExternalEventId != null ||
+                item.LeaseUntilUtc != DateTime.SpecifyKind(DateTime.MinValue, DateTimeKind.Utc))
                 throw new ArgumentException("WORK_REQUEST_INVALID");
             policy.RequireAuthorized(context, WorkItemMutation.Enqueue, item);
             policy.RequireAtomicIntentAndReceipt(context, item);
@@ -264,6 +284,47 @@ namespace BsoRs.BookingRuntime
             return Transition(expected, nowUtc, expected.State, WorkState.Indeterminate, WorkItemMutation.MarkUncertain);
         }
 
+        public bool IsCheckpointReady(WorkItem expected)
+        {
+            RequireContext();
+            var checkpointPolicy = policy as IWorkItemCheckpointPolicy;
+            if (checkpointPolicy == null || !ValidBinding(expected)) return false;
+            var row = Find(expected.OperationId);
+            if (row == null) return false;
+            var item = Decode(row);
+            if (!Same(item, expected)) return false;
+            policy.RequireAuthorized(context, WorkItemMutation.Read, item);
+            checkpointPolicy.RequireCheckpointReady(context, item);
+            return true;
+        }
+
+        public bool TryCheckpoint(WorkItem expected, string evidenceHandle, string expectedEventId, DateTime nowUtc)
+        {
+            RequireContext();
+            var checkpointPolicy = policy as IWorkItemCheckpointPolicy;
+            if (checkpointPolicy == null || !ValidBinding(expected) ||
+                string.IsNullOrWhiteSpace(evidenceHandle) || evidenceHandle.Length > 1024 ||
+                string.IsNullOrWhiteSpace(expectedEventId) || expectedEventId.Length > 1024 ||
+                nowUtc.Kind != DateTimeKind.Utc) return false;
+            var now = Now();
+            if (nowUtc > now) return false;
+            var row = Find(expected.OperationId);
+            if (row == null) return false;
+            var item = Decode(row);
+            if (!Same(item, expected) || (item.State != WorkState.Claimed &&
+                item.State != WorkState.Indeterminate) || item.ExternalEventId != null ||
+                item.LeaseId == Guid.Empty || item.Fence <= 0 || item.LeaseUntilUtc <= now) return false;
+            policy.RequireAuthorized(context, WorkItemMutation.Checkpoint, item);
+            var eventId = checkpointPolicy.RequireVerifiedEvent(context, item, evidenceHandle);
+            if (Now() >= item.LeaseUntilUtc) throw new InvalidOperationException("WORK_LEASE_EXPIRED");
+            if (!string.Equals(eventId, expectedEventId, StringComparison.Ordinal)) return false;
+            var update = new Entity(Table, row.Id) { RowVersion = row.RowVersion };
+            update["os_sr_bkw_stat"] = new OptionSetValue(settings.StateValues[WorkState.ExternalCreated]);
+            update["os_sr_bkw_evt"] = eventId;
+            service.Execute(new UpdateRequest { Target = update, ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches });
+            return true;
+        }
+
         private bool Transition(WorkItem expected, DateTime callerTime, WorkState from,
             WorkState to, WorkItemMutation mutation)
         {
@@ -277,6 +338,17 @@ namespace BsoRs.BookingRuntime
             if (!Same(item, expected) || item.State != from || item.LeaseId == Guid.Empty ||
                 item.Fence <= 0 || item.LeaseUntilUtc <= now) return false;
             policy.RequireAuthorized(context, mutation, item);
+            if (mutation == WorkItemMutation.Reserve)
+            {
+                var reservations = policy as IWorkItemReservationPolicy;
+                if (reservations == null) throw new InvalidOperationException("WORK_RESERVATIONS_UNAVAILABLE");
+                var checkpointPolicy = policy as IWorkItemCheckpointPolicy;
+                if (checkpointPolicy == null) throw new InvalidOperationException("WORK_CHECKPOINT_UNAVAILABLE");
+                checkpointPolicy.RequireCheckpointReady(context, item);
+                if (Now() >= item.LeaseUntilUtc) throw new InvalidOperationException("WORK_LEASE_EXPIRED");
+                reservations.RequireAtomicReservations(context, item);
+            }
+            if (Now() >= item.LeaseUntilUtc) throw new InvalidOperationException("WORK_LEASE_EXPIRED");
             Update(row, to, item.Fence, item.LeaseId, item.LeaseUntilUtc);
             return true;
         }

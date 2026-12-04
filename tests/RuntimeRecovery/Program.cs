@@ -89,7 +89,7 @@ static class Program
         f.Store.FailCommit = true;
         Check(f.Worker.Run(f.WorkerId, f.Id) == WorkerResult.ReconciliationRequired, "transaction failure");
         Check(f.Store.Commits == 0 && f.Store.CandidateTransitions == 0 &&
-            f.Store.Item.State == WorkState.Claimed, "transaction rollback");
+            f.Store.Item.State == WorkState.ExternalCreated, "transaction rollback");
 
         f = new Fixture();
         f.Dispatch.Action = () => f.Time = f.Time.AddMinutes(2);
@@ -163,6 +163,7 @@ static class Program
         Check(f.Store.Writes == 0, "invalid clock no writes");
         WorkItemStoreTests.Run(Check);
         OutcomeReceiptRecoveryTests.Run(Check);
+        CheckpointTests.Run(Check);
         Console.WriteLine($"RuntimeRecovery: {checks} assertions passed");
     }
 }
@@ -200,12 +201,14 @@ sealed class FakeDispatch : IBookingDispatch
     }
 }
 
-sealed class Verifier : IServerOutcomeVerifier
+sealed class Verifier : IServerOutcomeVerifier, IServerCheckpointEvidenceSource
 {
     public bool Forge, Unknown, Fail, WrongScope, WrongFence, WrongReceipt, WrongReferences;
     public string WrongField;
+    public string EventId = "synthetic-event";
     public bool Quiescent = true;
     public bool IsDispatchQuiescent(WorkItem item) => Quiescent;
+    public string GetCheckpointHandle(WorkItem item, OutcomeEvidence evidence) => "synthetic-handle";
     public OutcomeEvidence ReadVerified(WorkItem item) => new OutcomeEvidence(
         Forge ? Guid.NewGuid() : item.OperationId,
         WrongField == "candidate" ? Guid.NewGuid() : item.CandidateId,
@@ -219,10 +222,10 @@ sealed class Verifier : IServerOutcomeVerifier
         WrongField == "lease" ? Guid.NewGuid() : item.LeaseId,
         WrongFence ? item.Fence + 1 : item.Fence,
         Unknown ? EvidenceDisposition.Unknown : Fail ? EvidenceDisposition.Failed : EvidenceDisposition.Confirmed,
-        Fail || Unknown ? null : "synthetic-event");
+        Fail || Unknown ? null : EventId);
 }
 
-sealed class MemoryStore : IWorkItemStore
+sealed class MemoryStore : IWorkItemStore, IWorkItemCheckpointStore
 {
     readonly object gate = new object();
     long version;
@@ -235,15 +238,16 @@ sealed class MemoryStore : IWorkItemStore
             "0", WorkState.Requested, 0, Guid.Empty, DateTime.SpecifyKind(DateTime.MinValue, DateTimeKind.Utc));
     public void Seed(WorkState state, long fence, Guid lease, DateTime expiry)
     {
-        lock (gate) Set(state, fence, lease, expiry);
+        lock (gate) Set(state, fence, lease, expiry, state == WorkState.ExternalCreated ? "synthetic-event" : null);
     }
     public WorkItem Read(Guid id) { lock (gate) return Item.OperationId == id ? Item : null; }
     bool Current(WorkItem expected) => expected != null && expected.Version == Item.Version &&
         expected.OperationId == Item.OperationId;
-    void Set(WorkState state, long fence, Guid lease, DateTime expiry) =>
+    void Set(WorkState state, long fence, Guid lease, DateTime expiry, string eventId = null) =>
         Item = new WorkItem(Item.OperationId, Item.CandidateId, Item.ActorId, Item.Fingerprint,
             Item.ScopeId, Item.IntentVersion, Item.ReceiptCorrelationId, Item.QueryCorrelationId,
-            Item.ReferenceFingerprint, (++version).ToString(), state, fence, lease, expiry);
+            Item.ReferenceFingerprint, (++version).ToString(), state, fence, lease, expiry,
+            eventId ?? Item.ExternalEventId);
     public bool TryLease(WorkItem expected, Guid leaseId, DateTime now, DateTime until)
     {
         lock (gate)
@@ -280,6 +284,20 @@ sealed class MemoryStore : IWorkItemStore
             if (!IsCurrentLease(expected, now) || (Item.State != WorkState.Claimed &&
                 Item.State != WorkState.ExternalCreated && Item.State != WorkState.Indeterminate)) return false;
             Set(WorkState.Indeterminate, Item.Fence, Item.LeaseId, Item.LeaseUntilUtc);
+            Writes++;
+            return true;
+        }
+    }
+    public bool IsCheckpointReady(WorkItem expected) => true;
+    public bool TryCheckpoint(WorkItem expected, string evidenceHandle, string expectedEventId, DateTime now)
+    {
+        lock (gate)
+        {
+            if (!IsCurrentLease(expected, now) || evidenceHandle != "synthetic-handle" ||
+                expectedEventId != "synthetic-event" ||
+                (Item.State != WorkState.Claimed && Item.State != WorkState.Indeterminate) ||
+                Item.ExternalEventId != null) return false;
+            Set(WorkState.ExternalCreated, Item.Fence, Item.LeaseId, Item.LeaseUntilUtc, "synthetic-event");
             Writes++;
             return true;
         }

@@ -30,6 +30,9 @@ namespace BsoRs.BookingRuntime
             try
             {
                 if (!authority.MayRun(workerId)) return WorkerResult.Unauthorized;
+                var checkpointStore = store as IWorkItemCheckpointStore;
+                if (checkpointStore == null || !(verifier is IServerCheckpointEvidenceSource))
+                    return WorkerResult.ReconciliationRequired;
                 var item = store.Read(operationId);
                 if (item == null) return WorkerResult.NotFound;
                 var now = Now();
@@ -47,12 +50,23 @@ namespace BsoRs.BookingRuntime
                     !SameBinding(previous, item) || previous.Fence == long.MaxValue ||
                     item.Fence != previous.Fence + 1 || item.LeaseUntilUtc != until)
                     return WorkerResult.ReconciliationRequired;
+                if (!checkpointStore.IsCheckpointReady(item)) return WorkerResult.ReconciliationRequired;
+                now = Now();
+                if (!Owns(item, operationId, lease, WorkState.Leased, now))
+                    return WorkerResult.ReconciliationRequired;
                 previous = item;
                 if (!store.TryReserve(item, now)) return WorkerResult.Contended;
                 item = store.Read(operationId);
                 now = Now();
                 if (!Owns(item, operationId, lease, WorkState.Claimed, now) ||
                     !SameLease(previous, item)) return WorkerResult.ReconciliationRequired;
+                if (!checkpointStore.IsCheckpointReady(item)) return MarkUncertain(item);
+                var current = store.Read(operationId);
+                now = Now();
+                if (!Owns(current, operationId, lease, WorkState.Claimed, now) ||
+                    !SameLease(item, current) || item.Version != current.Version)
+                    return WorkerResult.ReconciliationRequired;
+                item = current;
                 try { dispatch.Dispatch(item); }
                 catch (Exception) { return MarkUncertain(item); }
                 return Finish(item);
@@ -64,12 +78,34 @@ namespace BsoRs.BookingRuntime
         {
             try
             {
+                var checkpointStore = store as IWorkItemCheckpointStore;
+                var source = verifier as IServerCheckpointEvidenceSource;
+                if (checkpointStore == null || source == null) return WorkerResult.ReconciliationRequired;
                 var evidence = verifier.ReadVerified(reserved);
                 var now = Now();
                 if (!Matches(reserved, evidence) || now >= reserved.LeaseUntilUtc ||
                     !verifier.IsDispatchQuiescent(reserved))
                     return MarkUncertain(reserved);
-                if (!store.TryCommit(reserved, evidence, now)) return WorkerResult.ReconciliationRequired;
+                if (evidence.Disposition == EvidenceDisposition.Confirmed &&
+                    reserved.ExternalEventId == null)
+                {
+                    var handle = source.GetCheckpointHandle(reserved, evidence);
+                    if (string.IsNullOrWhiteSpace(handle) ||
+                        !checkpointStore.TryCheckpoint(reserved, handle, evidence.EventId, Now()))
+                        return MarkUncertain(reserved);
+                    var checkpointed = store.Read(reserved.OperationId);
+                    now = Now();
+                    if (!Owns(checkpointed, reserved.OperationId, reserved.LeaseId,
+                            WorkState.ExternalCreated, now) ||
+                        !SameLease(reserved, checkpointed) ||
+                        checkpointed.ExternalEventId != evidence.EventId)
+                        return WorkerResult.ReconciliationRequired;
+                    reserved = checkpointed;
+                    if (!verifier.IsDispatchQuiescent(reserved)) return MarkUncertain(reserved);
+                }
+                now = Now();
+                if (now >= reserved.LeaseUntilUtc || !store.TryCommit(reserved, evidence, now))
+                    return WorkerResult.ReconciliationRequired;
                 return evidence.Disposition == EvidenceDisposition.Confirmed
                     ? WorkerResult.Confirmed : WorkerResult.Failed;
             }
@@ -103,6 +139,8 @@ namespace BsoRs.BookingRuntime
             item.ReceiptCorrelationId != Guid.Empty && item.QueryCorrelationId != Guid.Empty &&
             item.ReferenceFingerprint != null && item.ReferenceFingerprint.Length == 64 &&
             IsHex(item.ReferenceFingerprint) &&
+            (item.ExternalEventId == null || !string.IsNullOrWhiteSpace(item.ExternalEventId)) &&
+            (item.ExternalEventId == null || (item.State != WorkState.Requested && item.State != WorkState.Leased)) &&
             Enum.IsDefined(typeof(WorkState), item.State) && item.Fence >= 0 &&
             item.LeaseUntilUtc.Kind == DateTimeKind.Utc;
 
@@ -129,7 +167,7 @@ namespace BsoRs.BookingRuntime
             SameBinding(first, second) && first.LeaseId == second.LeaseId &&
             first.Fence == second.Fence && first.LeaseUntilUtc == second.LeaseUntilUtc;
 
-        private static bool Matches(WorkItem item, OutcomeEvidence evidence) =>
+        internal static bool Matches(WorkItem item, OutcomeEvidence evidence) =>
             evidence != null && evidence.OperationId == item.OperationId &&
             evidence.CandidateId == item.CandidateId && evidence.ActorId == item.ActorId &&
             evidence.ScopeId == item.ScopeId && evidence.IntentVersion == item.IntentVersion &&
@@ -139,8 +177,9 @@ namespace BsoRs.BookingRuntime
             evidence.LeaseId == item.LeaseId && evidence.Fence == item.Fence &&
             string.Equals(evidence.Fingerprint, item.Fingerprint, StringComparison.Ordinal) &&
             (evidence.Disposition == EvidenceDisposition.Confirmed &&
-             !string.IsNullOrWhiteSpace(evidence.EventId) ||
+             !string.IsNullOrWhiteSpace(evidence.EventId) &&
+             (item.ExternalEventId == null || item.ExternalEventId == evidence.EventId) ||
              evidence.Disposition == EvidenceDisposition.Failed &&
-             string.IsNullOrEmpty(evidence.EventId));
+             string.IsNullOrEmpty(evidence.EventId) && item.ExternalEventId == null);
     }
 }

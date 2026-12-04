@@ -1,7 +1,6 @@
 "use strict";
 
 // Offline browser characterization only: all platform responses are synthetic.
-// Execution was not established in the initial agent environment; see the Track A handoff.
 // NODE_PATH=/opt/hostedtoolcache/node/24.22.1/x64/lib/node_modules/@playwright/mcp/node_modules \
 //   /opt/hostedtoolcache/node/24.22.1/x64/bin/node --test tests/playwright/track-a-scheduling.test.cjs
 const assert = require("node:assert/strict");
@@ -120,11 +119,33 @@ async function openConsole(browser, handleAction) {
     });
   });
   await context.setOffline(true);
+  await context.addInitScript(() => {
+    window.consumedCoreResponses = [];
+    const fetch = window.fetch;
+    window.fetch = async (...args) => {
+      const response = await fetch(...args);
+      if (args[1]?.body && String(args[0]).endsWith("/os_sr_cact")) {
+        const correlation = JSON.parse(args[1].body).CorrelationId;
+        const text = response.text.bind(response);
+        response.text = async () => {
+          const result = await text();
+          setTimeout(() => window.consumedCoreResponses.push(correlation), 0);
+          return result;
+        };
+      }
+      return response;
+    };
+  });
   const page = await context.newPage();
   page.setDefaultTimeout(5000);
   page.on("pageerror", (error) => errors.push(error.message));
-  await page.goto(`${origin}/os_/bso/candidate-console.html`, { waitUntil: "load" });
-  await page.locator("#candidate-rows tr.candidate-row").first().waitFor();
+  try {
+    await page.goto(`${origin}/os_/bso/candidate-console.html`, { waitUntil: "load", timeout: 10000 });
+    await page.locator("#candidate-rows tr.candidate-row").first().waitFor();
+  } catch (error) {
+    await context.close();
+    throw error;
+  }
   return { context, page, requests, unexpected, pending, errors };
 }
 
@@ -146,7 +167,7 @@ function futureWeekday(offset = 7) {
 }
 
 async function fillOffline(page) {
-  await page.locator("#scheduling-interview-type-offline").check();
+  await page.locator('label:has(#scheduling-interview-type-offline)').click();
   await page.locator("#scheduling-date").fill(futureWeekday());
   await page.locator("#scheduling-ta").selectOption(ta[0]);
   await page.locator("#scheduling-location").selectOption(rooms[0]);
@@ -158,11 +179,17 @@ async function noSlots(page) {
   assert.equal(await page.locator("#scheduling-slot-grid button:not(:disabled)").count(), 0);
 }
 
-function deferred(pending) {
+function deferred(pending, correlationId) {
   return new Promise((resolve) => {
     const release = (value) => { pending.delete(release); resolve(value); };
+    release.correlationId = correlationId;
     pending.add(release);
   });
+}
+
+async function releaseResponse(page, release, response) {
+  release(response);
+  await page.waitForFunction((id) => window.consumedCoreResponses.includes(id), release.correlationId);
 }
 
 async function closeHarness(harness) {
@@ -172,11 +199,11 @@ async function closeHarness(harness) {
   assert.deepEqual(harness.errors, []);
 }
 
-test("actual scheduling Console: manual, unavailable provider and delayed responses", async (t) => {
+test("actual scheduling Console: manual, unavailable provider and delayed responses", { timeout: 90000 }, async (t) => {
   let browser;
   try {
     browser = await chromium.launch({ executablePath: "/usr/bin/chromium", headless: true,
-      args: ["--disable-background-networking", "--disable-crash-reporter"] });
+      args: ["--disable-background-networking", "--disable-crash-reporter"], timeout: 10000 });
 
     await t.test("provider unavailable, Online and Offline fail closed; manual server rejection is not success", async () => {
       const h = await openConsole(browser, async (body) => {
@@ -191,15 +218,14 @@ test("actual scheduling Console: manual, unavailable provider and delayed respon
         await openCandidate(p);
         await openSchedule(p);
         await p.waitForFunction(() => !document.querySelector("#scheduling-manual-option").disabled);
-        await p.locator("#scheduling-interview-type-online").check();
+        await p.locator('label:has(#scheduling-interview-type-online)').click();
         await p.locator("#scheduling-date").fill(futureWeekday());
         await p.locator("#scheduling-ta").selectOption(ta[0]);
         assert.equal(await p.locator("#scheduling-location-field").isHidden(), true);
         await noSlots(p);
         assert.equal(await p.locator("#save-schedule").isDisabled(), true);
         await fillOffline(p);
-        await p.waitForTimeout(500);
-        assert.match(await p.locator("#scheduling-availability-status").textContent(), /Chưa thể kiểm tra/);
+        await p.waitForFunction(() => document.querySelector("#scheduling-availability-status").textContent.includes("Chưa thể kiểm tra"));
         await noSlots(p);
         assert.equal(h.requests.filter(x => x.ActionType === "GetRound1Availability").length, 0);
         await p.locator("#scheduling-method").selectOption("manual");
@@ -225,10 +251,52 @@ test("actual scheduling Console: manual, unavailable provider and delayed respon
       } finally { await closeHarness(h); }
     });
 
+    await t.test("uncertain manual submission blocks duplicate for that Candidate", async () => {
+      const h = await openConsole(browser, async (body, pending) => {
+        if (body.ActionType === "GetRound1SchedulingCapabilities") return { json: reply(capability()) };
+        if (body.ActionType === "RecordManualRound1Schedule") return deferred(pending, body.CorrelationId);
+        throw new Error(`Unexpected action ${body.ActionType}`);
+      });
+      try {
+        const p = h.page;
+        await openCandidate(p);
+        await openSchedule(p);
+        await p.waitForFunction(() => !document.querySelector("#scheduling-manual-option").disabled);
+        await fillOffline(p);
+        await p.locator("#scheduling-method").selectOption("manual");
+        await p.locator("#scheduling-time").fill("09:10");
+        await p.locator("#scheduling-end-time").fill("09:25");
+        await p.locator("#scheduling-notes").fill("Synthetic note");
+        await p.locator("#save-schedule").click();
+        await p.waitForFunction(() => document.querySelector("#scheduling-form").getAttribute("aria-busy") === "true");
+        assert.equal(await p.locator("#save-schedule").isDisabled(), true);
+        assert.equal(h.pending.size, 1);
+        await releaseResponse(p, [...h.pending][0], { status: 503, json: { error: { code: "0x80040265" } } });
+        await p.locator("#notice").getByText(/Schedule persistence or refresh could not be confirmed/).waitFor();
+        const writes = h.requests.filter(x => x.ActionType === "RecordManualRound1Schedule");
+        assert.equal(writes.length, 1);
+        assert.equal(writes[0].CandidateId, candidates[0].os_sr_candid);
+        assert.equal(writes[0].InterviewerId, ta[0]);
+        assert.equal(writes[0].LocationId, rooms[0]);
+        assert.equal(writes[0].Notes, "Synthetic note");
+        assert.equal(writes[0].StartAt, `${futureWeekday()}T02:10:00.000Z`);
+        assert.equal(writes[0].EndAt, `${futureWeekday()}T02:25:00.000Z`);
+        assert.equal(await p.locator("#schedule-round1-button").isDisabled(), true);
+        await openCandidate(p, 1);
+        await openSchedule(p);
+        await p.waitForFunction(() => !document.querySelector("#scheduling-manual-option").disabled);
+        assert.match(await p.locator("#scheduling-candidate").inputValue(), /Candidate 2/);
+        assert.equal(await p.locator("#scheduling-notes").inputValue(), "");
+        await openCandidate(p);
+        assert.equal(await p.locator("#schedule-round1-button").isDisabled(), true);
+        assert.equal(h.requests.filter(x => x.ActionType === "RecordManualRound1Schedule").length, 1);
+      } finally { await closeHarness(h); }
+    });
+
     await t.test("late capability for prior Candidate cannot enable manual scheduling", async () => {
       const h = await openConsole(browser, async (body, pending) => {
         if (body.ActionType !== "GetRound1SchedulingCapabilities") throw new Error("Unexpected action");
-        if (body.CandidateId === candidates[0].os_sr_candid) return deferred(pending);
+        if (body.CandidateId === candidates[0].os_sr_candid) return deferred(pending, body.CorrelationId);
         return { json: reply(capability(false, false)) };
       });
       try {
@@ -239,9 +307,8 @@ test("actual scheduling Console: manual, unavailable provider and delayed respon
         await openSchedule(h.page);
         await h.page.waitForFunction(() => document.querySelector("#scheduling-availability-status").textContent.includes("Chưa thể"));
         assert.equal(h.pending.size, 1);
-        [...h.pending][0]({ json: reply(capability(false, true)) });
-        await h.page.waitForTimeout(200);
-        assert.equal(await h.page.locator("#scheduling-manual-option").isDisabled(), true);
+        await releaseResponse(h.page, [...h.pending][0], { json: reply(capability(false, true)) });
+        assert.equal(await h.page.locator("#scheduling-manual-option").evaluate((option) => option.disabled), true);
         assert.match(await h.page.locator("#scheduling-candidate").inputValue(), /Candidate 2/);
         await noSlots(h.page);
       } finally { await closeHarness(h); }
@@ -253,7 +320,7 @@ test("actual scheduling Console: manual, unavailable provider and delayed respon
           if (body.ActionType === "GetRound1SchedulingCapabilities") {
             return { json: reply(capability(body.CandidateId === candidates[0].os_sr_candid, true)) };
           }
-          if (body.ActionType === "GetRound1Availability") return deferred(pending);
+          if (body.ActionType === "GetRound1Availability") return deferred(pending, body.CorrelationId);
           throw new Error(`Unexpected action ${body.ActionType}`);
         });
         try {
@@ -273,8 +340,8 @@ test("actual scheduling Console: manual, unavailable provider and delayed respon
             await p.waitForFunction(() => document.querySelector("#scheduling-availability-status").textContent.includes("Chưa thể"));
           }
           const previous = await p.locator("#scheduling-availability-status").textContent();
-          [...h.pending][0]({ json: reply({ schemaVersion: 1, state: "Failed", errorCode: "AVAILABILITY_PROVIDER_UNAVAILABLE", slots: [] }) });
-          await p.waitForTimeout(100);
+          await releaseResponse(p, [...h.pending][0],
+            { json: reply({ schemaVersion: 1, state: "Failed", errorCode: "AVAILABILITY_PROVIDER_UNAVAILABLE", slots: [] }) });
           assert.equal(await p.locator("#scheduling-availability-status").textContent(), previous);
           assert.equal(await p.locator("#save-schedule").isDisabled(), true);
           await noSlots(p);

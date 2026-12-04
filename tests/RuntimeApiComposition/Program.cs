@@ -72,6 +72,47 @@ internal static class Program
         Reject(() => dependencies.StatusReader.ReadOperation(caller, Candidate, operation, Scope),
             "BOOKING_PERSISTENCE_MISMATCH");
         sdk.Intent["os_sr_intv_scop"] = Scope.ToString("D");
+        Reject(() => dependencies.StatusReader.ReadOperation(caller, Candidate, Guid.NewGuid(), Scope),
+            "BOOKING_PERSISTENCE_MISMATCH");
+        Reject(() => dependencies.StatusReader.ReadOperation(new AuthenticatedBookingCaller(Guid.NewGuid()),
+            Candidate, operation, Scope), "BOOKING_PERSISTENCE_MISMATCH");
+        Reject(() => dependencies.StatusReader.ReadOperation(caller, Guid.NewGuid(), operation, Scope),
+            "BOOKING_PERSISTENCE_MISMATCH");
+        sdk.MoreIntents = true;
+        Reject(() => dependencies.StatusReader.ReadOperation(caller, Candidate, operation, Scope),
+            "BOOKING_PERSISTENCE_MISMATCH");
+        sdk.MoreIntents = false;
+        sdk.Intent["os_sr_intv_bkst"] = new OptionSetValue(14);
+        Reject(() => dependencies.StatusReader.FindActiveOperation(caller, Candidate, Scope),
+            "BOOKING_PERSISTENCE_MISMATCH");
+        sdk.Intent["os_sr_intv_bkst"] = new OptionSetValue(10);
+        sdk.Intent["ownerid"] = new EntityReference("systemuser", Guid.NewGuid());
+        Reject(() => dependencies.StatusReader.ReadOperation(caller, Candidate, operation, Scope),
+            "BOOKING_PERSISTENCE_MISMATCH");
+        sdk.Intent["ownerid"] = new EntityReference("systemuser", Actor);
+        var factory = new ServiceFactory(sdk);
+        var dispatchContext = Context.New(new ParameterCollection
+        {
+            ["Method"] = "getStatus", ["CandidateId"] = Candidate, ["OperationId"] = operation
+        });
+        var dispatcher = new BookingApiDispatcher(composition, Writer);
+        var commandsBeforeStatus = sdk.CommandCalls;
+        var response = (CandidateBookingResultV1)dispatcher.Execute(dispatchContext, factory);
+        Check(response.State == "Pending" && response.OperationId == operation &&
+            factory.Identities.SequenceEqual(new Guid?[] { Actor, Writer }) &&
+            sdk.CommandCalls == commandsBeforeStatus,
+            "status dispatch uses caller and writer separately without dispatching a mutation");
+        sdk.WriteAccess = false;
+        Reject(() => dispatcher.Execute(dispatchContext, factory), "BOOKING_AUTHORIZATION_REQUIRED");
+        sdk.WriteAccess = true;
+        dispatchContext.InputParameters["OperationId"] = Guid.NewGuid();
+        Reject(() => dispatcher.Execute(dispatchContext, factory), "BOOKING_PERSISTENCE_MISMATCH");
+        sdk.Intent = null;
+        Check(dependencies.StatusReader.ReadOperation(caller, Candidate, operation, Scope) == null,
+            "missing status is unresolved, not proof of no mutation");
+        dispatchContext.InputParameters["OperationId"] = operation;
+        Reject(() => dispatcher.Execute(dispatchContext, factory), "BOOKING_OPERATION_NOT_FOUND");
+        Check(sdk.CommandCalls == commandsBeforeStatus, "missing outcome never triggers a retry");
 
         var intent = new IntentDouble();
         var auth = new AuthDouble();
@@ -135,8 +176,9 @@ internal static class Program
 
     private sealed class Sdk : IOrganizationService
     {
-        public bool WriteAccess = true, RoleAccess = true, WrongReplay;
+        public bool WriteAccess = true, RoleAccess = true, WrongReplay, MoreIntents;
         public string LastCommand = "";
+        public int CommandCalls;
         public Entity? Intent;
         public Entity Retrieve(string table, Guid id, ColumnSet columns) =>
             new Entity(table, id) { RowVersion = "v1", ["os_sr_cand_stat"] = new OptionSetValue(7) };
@@ -146,6 +188,7 @@ internal static class Program
             var rows = new EntityCollection();
             if (table == "role" && RoleAccess) rows.Entities.Add(new Entity("role", Role));
             if (table == "os_sr_intv" && Intent != null) rows.Entities.Add(Intent);
+            if (table == "os_sr_intv") rows.MoreRecords = MoreIntents;
             return rows;
         }
         public OrganizationResponse Execute(OrganizationRequest request)
@@ -156,6 +199,7 @@ internal static class Program
                 response.Results["AccessRights"] = WriteAccess ? AccessRights.WriteAccess : AccessRights.ReadAccess;
                 return response;
             }
+            CommandCalls++;
             LastCommand = (string)request["Command"];
             var result = new OrganizationResponse();
             result.Results["Replay"] = LastCommand == "Verify" && !WrongReplay;
@@ -173,14 +217,33 @@ internal static class Program
 
     private class Context : DispatchProxy
     {
-        public static IPluginExecutionContext New() => Create<IPluginExecutionContext, Context>();
+        private ParameterCollection input = new();
+        public static IPluginExecutionContext New(ParameterCollection? input = null)
+        {
+            var value = Create<IPluginExecutionContext, Context>();
+            ((Context)(object)value).input = input ?? new ParameterCollection();
+            return value;
+        }
         protected override object? Invoke(MethodInfo? method, object?[]? args) => method?.Name switch
         {
             "get_OrganizationId" => Org, "get_InitiatingUserId" => Actor, "get_UserId" => Writer,
             "get_MessageName" => "os_sr_bkapi", "get_Stage" => 30, "get_Mode" => 0,
             "get_Depth" => 1, "get_IsInTransaction" => true,
+            "get_InputParameters" => input,
             _ => throw new NotSupportedException(method?.Name)
         };
+    }
+
+    private sealed class ServiceFactory : IOrganizationServiceFactory
+    {
+        private readonly IOrganizationService service;
+        public readonly List<Guid?> Identities = new();
+        public ServiceFactory(IOrganizationService service) => this.service = service;
+        public IOrganizationService CreateOrganizationService(Guid? userId)
+        {
+            Identities.Add(userId);
+            return service;
+        }
     }
 
     private sealed class AuthDouble : ICandidateBookingAuthorizationStore

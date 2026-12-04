@@ -30,7 +30,7 @@ namespace os_sr_avqg.BookingRuntime
                 settings.StateValues["ExternalCreated"], settings.StateValues["Indeterminate"],
                 settings.StateValues["ReconciliationRequired"]
             });
-            return ReadSingle(query, caller, candidateId, scopeId);
+            return ReadSingle(query, caller, candidateId, scopeId, null, true);
         }
 
         public CandidateBookingOperationStatus? ReadOperation(
@@ -39,7 +39,9 @@ namespace os_sr_avqg.BookingRuntime
             var query = NewQuery();
             query.Criteria.AddCondition("os_sr_intv_idem", ConditionOperator.Equal,
                 operationId.ToString("D"));
-            return ReadSingle(query, caller, candidateId, scopeId);
+            if (operationId == Guid.Empty)
+                throw new CandidateBookingContractException("BOOKING_PERSISTENCE_MISMATCH");
+            return ReadSingle(query, caller, candidateId, scopeId, operationId, false);
         }
 
         private static QueryExpression NewQuery() => new QueryExpression("os_sr_intv")
@@ -49,12 +51,18 @@ namespace os_sr_avqg.BookingRuntime
         };
 
         private CandidateBookingOperationStatus? ReadSingle(QueryExpression query,
-            AuthenticatedBookingCaller caller, Guid candidateId, Guid scopeId)
+            AuthenticatedBookingCaller caller, Guid candidateId, Guid scopeId,
+            Guid? expectedOperation, bool activeOnly)
         {
-            var rows = service.RetrieveMultiple(query).Entities;
+            if (caller == null || caller.ActorId != settings.ActorId ||
+                candidateId == Guid.Empty || scopeId == Guid.Empty)
+                throw new CandidateBookingContractException("BOOKING_PERSISTENCE_MISMATCH");
+            var result = service.RetrieveMultiple(query);
+            var rows = result.Entities;
+            if (result.MoreRecords)
+                throw new CandidateBookingContractException("BOOKING_PERSISTENCE_MISMATCH");
             if (rows.Count == 0) return null;
-            if (rows.Count != 1 || caller == null || caller.ActorId != settings.ActorId ||
-                scopeId == Guid.Empty)
+            if (rows.Count != 1)
                 throw new CandidateBookingContractException("BOOKING_PERSISTENCE_MISMATCH");
             var row = rows[0];
             var actor = row.GetAttributeValue<EntityReference>("ownerid");
@@ -64,11 +72,14 @@ namespace os_sr_avqg.BookingRuntime
                 !Guid.TryParseExact(row.GetAttributeValue<string>("os_sr_intv_scop"), "D", out var scope) ||
                 scope != scopeId ||
                 !Guid.TryParseExact(row.GetAttributeValue<string>("os_sr_intv_idem"), "D", out var operation) ||
-                operation == Guid.Empty)
+                operation == Guid.Empty || (expectedOperation.HasValue && operation != expectedOperation.Value))
                 throw new CandidateBookingContractException("BOOKING_PERSISTENCE_MISMATCH");
             var stateValue = row.GetAttributeValue<OptionSetValue>("os_sr_intv_bkst")?.Value;
             var modeValue = row.GetAttributeValue<OptionSetValue>("os_sr_intv_mod")?.Value;
             var state = settings.StateValues.SingleOrDefault(pair => pair.Value == stateValue).Key;
+            if (activeOnly && state != "Requested" && state != "ProviderAttemptStarted" &&
+                state != "ExternalCreated" && state != "Indeterminate" && state != "ReconciliationRequired")
+                throw new CandidateBookingContractException("BOOKING_PERSISTENCE_MISMATCH");
             var mode = modeValue == settings.OnlineModeValue ? InterviewMode.Online :
                 modeValue == settings.OnsiteModeValue ? InterviewMode.Onsite :
                 throw new CandidateBookingContractException("BOOKING_PERSISTENCE_MISMATCH");

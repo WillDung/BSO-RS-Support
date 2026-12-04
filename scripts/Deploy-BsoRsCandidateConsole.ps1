@@ -894,7 +894,10 @@ if (-not [string]::IsNullOrWhiteSpace($CandidateConsolePr60ReleaseManifestPath))
         -InstalledBaselineSignaturePath $Pr60InstalledBaselineSignaturePath `
         -TrustedSignerThumbprint $Pr60TrustedSignerThumbprint
     $isPr60Release = $true
-    $candidateConsoleReleaseVersion = 'PR60'
+    $candidateConsoleReleaseVersion = if (
+        $pr60ReleasePlan.Manifest.profile -ceq
+        'CANDIDATE_CONSOLE_PR60_CANCEL_FIX_V2_THREE_RESOURCE_SOURCE'
+    ) { 'PR60-CANCEL-FIX' } else { 'PR60' }
     $phase22BUiRelease = $pr60ReleasePlan.Manifest
     $phase22UiRelease = $phase22BUiRelease
     $sourceAheadRelease = $phase22BUiRelease
@@ -1071,9 +1074,9 @@ if ($EnvironmentName -cne $target.EnvironmentName -or
          -not [string]::IsNullOrWhiteSpace($EnvironmentConfigurationPath) -or
          -not [string]::IsNullOrWhiteSpace($EnvironmentHtmlPath))) -or
     (-not $ResumePhase22BPublishOnly -and
-        ($candidateConsoleReleaseVersion -notin @('2.2C', 'PR60') -or -not $Apply) -and
+        ($candidateConsoleReleaseVersion -notin @('2.2C', 'PR60', 'PR60-CANCEL-FIX') -or -not $Apply) -and
         -not [string]::IsNullOrWhiteSpace($RecoveryBackupManifestPath)) -or
-    ($Apply -and $candidateConsoleReleaseVersion -in @('2.2C', 'PR60') -and
+    ($Apply -and $candidateConsoleReleaseVersion -in @('2.2C', 'PR60', 'PR60-CANCEL-FIX') -and
         -not $ResumePhase22BPublishOnly -and
         [string]::IsNullOrWhiteSpace($RecoveryBackupManifestPath)) -or
     ($ResumePhase22BPublishOnly -and
@@ -1178,7 +1181,7 @@ if (-not [string]::IsNullOrWhiteSpace($BaselineSnapshotPath)) {
             $repositoryRoot,
             $recoveryOutputFullPath
         )
-        if ($candidateConsoleReleaseVersion -notin @('2.2C', 'PR60') -or
+        if ($candidateConsoleReleaseVersion -notin @('2.2C', 'PR60', 'PR60-CANCEL-FIX') -or
             -not $DevelopmentSourceAhead -or -not $RefreshExisting -or $Apply -or $Continue -or
             $ResumePhase22BPublishOnly -or
             [string]::IsNullOrWhiteSpace($BaselineSnapshotPath) -or
@@ -2648,13 +2651,13 @@ try {
                     -AllowPublishedUniqueIdChange:($null -ne $phase22BUiRelease -and -not $isPr60Release)
                 $phase22BDraftCheck = $null
                 if ($null -ne $phase22BUiRelease -and
-                    $candidateConsoleReleaseVersion -notin @('2.2C', 'PR60')) {
+                    $candidateConsoleReleaseVersion -notin @('2.2C', 'PR60', 'PR60-CANCEL-FIX')) {
                     $phase22BDraftCheck = Test-Phase22BPublishableDraft `
                         -State $state `
                         -ExpectedCurrentSha256 ([string]$pin[0].sha256) `
                         -ExpectedPublishedSha256 ([string]$pin[0].previousSha256)
                 }
-                if (($candidateConsoleReleaseVersion -in @('2.2C', 'PR60') -and
+                if (($candidateConsoleReleaseVersion -in @('2.2C', 'PR60', 'PR60-CANCEL-FIX') -and
                         -not (Test-Phase22CReconciliationState -State $state `
                             -SourceSha256 ([string]$pin[0].sha256) `
                             -BaselineSha256 ([string]$pin[0].previousSha256) `
@@ -2663,7 +2666,7 @@ try {
                             -AllowMatchingDrafts:(($isPolishRelease -or $isPr60Release) -and
                                 $Apply -and -not $ResumePhase22BPublishOnly))) -or
                     ($null -ne $phase22BUiRelease -and
-                        $candidateConsoleReleaseVersion -notin @('2.2C', 'PR60') -and
+                        $candidateConsoleReleaseVersion -notin @('2.2C', 'PR60', 'PR60-CANCEL-FIX') -and
                         -not $phase22BDraftCheck.IsPublishable) -or
                     ($null -eq $phase22BUiRelease -and
                         (-not $state.PublishedMatchesCurrent -or
@@ -3806,7 +3809,7 @@ try {
             return
         }
 
-        if ($Apply -and $candidateConsoleReleaseVersion -in @('2.2C', 'PR60') -and
+        if ($Apply -and $candidateConsoleReleaseVersion -in @('2.2C', 'PR60', 'PR60-CANCEL-FIX') -and
             -not $ResumePhase22BPublishOnly) {
             $recoveryBackup = Test-Phase22BRecoveryBackup `
                 -ManifestPath $RecoveryBackupManifestPath `

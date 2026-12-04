@@ -1040,14 +1040,38 @@ function Assert-CandidateConsolePr60SourcePins {
     [CmdletBinding()]
     param([Parameter(Mandatory)][pscustomobject]$Manifest)
 
-    $expectedStageHashes = @{
-        'candidate-console-availability.js' = 'a34c952f01326af6cd7efb1ed021814336b75244c386f0aad0c636ae19c7806a'
-        'candidate-console-environment.js' = 'bb4ed7a4e0bc173b2388f30f8f595b16ac7a4764a4450d1b73ffe5a3f7a3f9ab'
-        'candidate-console-policy.js' = '7969ce5c27f4210780b31705c35e5e03717512ede02493daa3c8c7f8571084c4'
-        'candidate-console.css' = '28815d060d8db4037a8751b71ffc21adcd2f9248212e3ba51545860ce695e14b'
-        'candidate-console.html' = '63cce58868b7a88809339a5d84b03b5bc7e99d06dfcd854862c8b5e09fa0ca22'
-        'candidate-console.js' = '60e8224021eeee1e64b1eda1d8dd3b168c2765a96f203744d1b2cc5d24176ca2'
+    $sourceProfiles = @{
+        'CANDIDATE_CONSOLE_PR60_THREE_RESOURCE_SOURCE' = @{
+            Head = '79e32669e73135484a4b0c81bb78d195f6821bd7'
+            Inventory = '14f47e81882b5c888ac09dcf84ab1c7634f717ebae7da501e418d7d9bfa9d8d8'
+            StageHashes = @{
+                'candidate-console-availability.js' = 'a34c952f01326af6cd7efb1ed021814336b75244c386f0aad0c636ae19c7806a'
+                'candidate-console-environment.js' = 'bb4ed7a4e0bc173b2388f30f8f595b16ac7a4764a4450d1b73ffe5a3f7a3f9ab'
+                'candidate-console-policy.js' = '7969ce5c27f4210780b31705c35e5e03717512ede02493daa3c8c7f8571084c4'
+                'candidate-console.css' = '28815d060d8db4037a8751b71ffc21adcd2f9248212e3ba51545860ce695e14b'
+                'candidate-console.html' = '63cce58868b7a88809339a5d84b03b5bc7e99d06dfcd854862c8b5e09fa0ca22'
+                'candidate-console.js' = '60e8224021eeee1e64b1eda1d8dd3b168c2765a96f203744d1b2cc5d24176ca2'
+            }
+        }
+        'CANDIDATE_CONSOLE_PR60_CANCEL_FIX_V2_THREE_RESOURCE_SOURCE' = @{
+            Head = 'e75622c71884de8386ed30add8f5d0ba1f80b8bd'
+            Inventory = '91bc07651fd6800c6c4826fe974c4ae501b88bff01466be8b8b6f12e0a37cd59'
+            StageHashes = @{
+                'candidate-console-availability.js' = 'a34c952f01326af6cd7efb1ed021814336b75244c386f0aad0c636ae19c7806a'
+                'candidate-console-environment.js' = 'bb4ed7a4e0bc173b2388f30f8f595b16ac7a4764a4450d1b73ffe5a3f7a3f9ab'
+                'candidate-console-policy.js' = '7969ce5c27f4210780b31705c35e5e03717512ede02493daa3c8c7f8571084c4'
+                'candidate-console.css' = '28815d060d8db4037a8751b71ffc21adcd2f9248212e3ba51545860ce695e14b'
+                'candidate-console.html' = '24921d55fdd69a3737d115a9cdbe0ff0f0566807d70fe68728b5ffc7bb61cd08'
+                'candidate-console.js' = '01941061f1edecd3e30cee45ed7df09ca9f30cb8b429fd450c0a765354c07f9a'
+            }
+        }
     }
+    $sourceProfile = $sourceProfiles[[string]$Manifest.profile]
+    if ($null -eq $sourceProfile -or
+        [string]$Manifest.sourceHead -cne $sourceProfile.Head) {
+        throw 'CANDIDATE_CONSOLE_PR60_SOURCE_PIN_MISMATCH'
+    }
+    $expectedStageHashes = $sourceProfile.StageHashes
     $actualStageHashes = @{}
     foreach ($resource in $Manifest.stage.resources) {
         $path = [string]$resource.path
@@ -1059,8 +1083,7 @@ function Assert-CandidateConsolePr60SourcePins {
         $actualStageHashes[$path] = [string]$resource.sha256
     }
     if ($actualStageHashes.Count -ne $expectedStageHashes.Count -or
-        [string]$Manifest.stage.inventorySha256 -cne
-            '14f47e81882b5c888ac09dcf84ab1c7634f717ebae7da501e418d7d9bfa9d8d8') {
+        [string]$Manifest.stage.inventorySha256 -cne $sourceProfile.Inventory) {
         throw 'CANDIDATE_CONSOLE_PR60_SOURCE_PIN_MISMATCH'
     }
 }
@@ -1114,8 +1137,12 @@ function Get-CandidateConsolePr60ReleasePlan {
     )
 
     $failure = 'CANDIDATE_CONSOLE_PR60_RELEASE_PROFILE_INVALID'
-    $expectedPath = Join-Path $RepositoryRoot 'docs\CANDIDATE_CONSOLE_PR60_RELEASE_PROFILE.json'
-    if ([IO.Path]::GetFullPath($ManifestPath) -cne [IO.Path]::GetFullPath($expectedPath)) {
+    $expectedPaths = @(
+        Join-Path $RepositoryRoot 'docs\CANDIDATE_CONSOLE_PR60_RELEASE_PROFILE.json'
+        Join-Path $RepositoryRoot 'docs\CANDIDATE_CONSOLE_PR60_CANCEL_FIX_RELEASE_PROFILE.json'
+    ) | ForEach-Object { [IO.Path]::GetFullPath($_) }
+    $fullManifestPath = [IO.Path]::GetFullPath($ManifestPath)
+    if ($fullManifestPath -cnotin $expectedPaths) {
         throw 'CANDIDATE_CONSOLE_RELEASE_MANIFEST_FORMAT_UNSUPPORTED'
     }
     $fullRoot = [IO.Path]::GetFullPath($RepositoryRoot)
@@ -1155,10 +1182,28 @@ function Get-CandidateConsolePr60ReleasePlan {
     $historicalRows = @($baseline.publication.resources)
     $historicalNames = @($historicalRows | ForEach-Object { [string]$_.name } |
         Sort-Object -CaseSensitive)
+    $sourceContract = switch ([string]$manifest.profile) {
+        'CANDIDATE_CONSOLE_PR60_THREE_RESOURCE_SOURCE' {
+            [pscustomobject]@{
+                Path = [IO.Path]::GetFullPath((Join-Path $RepositoryRoot `
+                    'docs\CANDIDATE_CONSOLE_PR60_RELEASE_PROFILE.json'))
+                Head = '79e32669e73135484a4b0c81bb78d195f6821bd7'
+            }
+        }
+        'CANDIDATE_CONSOLE_PR60_CANCEL_FIX_V2_THREE_RESOURCE_SOURCE' {
+            [pscustomobject]@{
+                Path = [IO.Path]::GetFullPath((Join-Path $RepositoryRoot `
+                    'docs\CANDIDATE_CONSOLE_PR60_CANCEL_FIX_RELEASE_PROFILE.json'))
+                Head = 'e75622c71884de8386ed30add8f5d0ba1f80b8bd'
+            }
+        }
+        default { $null }
+    }
     if ($manifest.manifestVersion -ne 1 -or
-        $manifest.profile -cne 'CANDIDATE_CONSOLE_PR60_THREE_RESOURCE_SOURCE' -or
+        $null -eq $sourceContract -or
+        $fullManifestPath -cne $sourceContract.Path -or
         $manifest.scope -cne 'PR60_CANDIDATE_CONSOLE_MANUAL_SCHEDULING_UI_ONLY' -or
-        $manifest.sourceHead -cne '79e32669e73135484a4b0c81bb78d195f6821bd7' -or
+        $manifest.sourceHead -cne $sourceContract.Head -or
         $manifest.status -cnotin @('SOURCE_PINNED_BLOCKED', 'READY_FOR_DEPLOYMENT') -or
         $manifest.deploymentEligible -ne ($manifest.status -ceq 'READY_FOR_DEPLOYMENT') -or
         $manifest.environmentName -cne 'VN LMV IT' -or
@@ -1423,8 +1468,8 @@ function Get-CandidateConsolePr60ReleasePlan {
     $bindings = @(
         @{ Pattern = 'candidate-console\.css\?v=([0-9a-f]{12})'; Hash = $resourceMap['os_/bso/candidate-console.css'].Sha256 }
         @{ Pattern = 'candidate-console\.js\?v=([0-9a-f]{12})'; Hash = $resourceMap['os_/bso/candidate-console.js'].Sha256 }
-        @{ Pattern = 'candidate-console-environment\.js\?v=([0-9a-f]{12})'; Hash = $dependencyMap['os_/bso/candidate-console-environment.js'].Sha256 }
-        @{ Pattern = 'candidate-console-policy\.js\?v=([0-9a-f]{12})'; Hash = $dependencyMap['os_/bso/candidate-console-policy.js'].Sha256 }
+        @{ Pattern = 'candidate-console-environment\.js\?v=([0-9a-f]{12})'; Hash = $dependencyMap['os_/bso/candidate-console-environment.js'].StageSha256 }
+        @{ Pattern = 'candidate-console-policy\.js\?v=([0-9a-f]{12})'; Hash = $dependencyMap['os_/bso/candidate-console-policy.js'].StageSha256 }
     )
     foreach ($binding in $bindings) {
         $matches = [regex]::Matches($html, $binding.Pattern)

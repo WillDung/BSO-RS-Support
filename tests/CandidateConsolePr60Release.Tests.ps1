@@ -470,7 +470,7 @@ try {
         $releaseModule.Contains('CANDIDATE_CONSOLE_PR60_RELEASE_NOT_READY') -and
         $deployer.Contains('Test-Phase22BRecoveryBackup') -and
         $deployer.Contains('Read-only PR60 Candidate Console LIVE rollback capture') -and
-        $deployer.Contains("candidateConsoleReleaseVersion -notin @('2.2C', 'PR60')")) `
+        $deployer.Contains("candidateConsoleReleaseVersion -notin @('2.2C', 'PR60', 'PR60-CANCEL-FIX')")) `
         'Require verified rollback capture and fail closed on partial publish readback'
 
     Write-Output "Candidate Console PR60 tests passed: $passed"

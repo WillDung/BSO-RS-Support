@@ -1,5 +1,58 @@
 # Current State
 
+## P0 combined booking source integration (2026-12-04; offline only)
+
+**Status: executable synthetic integration source; no registered or live booking service.**
+The owner-approved offline architecture is implemented across the existing
+booking coordinator, Candidate Core persistence store, Graph transport, and
+Candidate Console contract. `CandidateCoreCalendarBookingLifecycle` maps the
+coordinator lifecycle and V2 provider-attempt claim to typed Candidate Core
+commands. The SDK-backed store validates claim bindings against persisted
+intent and current Candidate/reference context, uses row-version compare-and-
+swap before provider creation, records event identifiers write-once, and
+atomically commits confirmed schedule, Candidate, history, and receipt state.
+The external provider stage is separate from those short transactional stages.
+
+`CandidateBookingContractService` implements the Console v1 capability, submit,
+and status contract with per-request authorization, scoped version/mode/time
+checks, active-operation lookup, bounded capability expiry, and exact
+operation replay. The Console sends the server-issued capability token and
+waits for persisted readback before displaying confirmation. A line-oriented
+offline host composes the service with the SDK-backed store, coordinator,
+Graph request mapping, and synthetic conditional connector; its transaction
+assertion rejects provider I/O while an SDK transaction is active. The
+integrated harness exercises Online and Onsite success, replay, changed
+fingerprints, and capability expiry. The persistence harness also exercises
+claim races, stale Candidate/reference checks, forged outcome rejection, and
+rollback. These synthetic tests do not establish live connector or Dataverse
+behavior.
+
+**Remaining runtime gates:** production command dispatchers and API/plug-in
+registration are absent; schema, permissions, and trusted runtime identity
+bindings are not approved or enabled. Capability grants are process-local in
+this offline composition and need an approved shared runtime store before
+multi-instance use. The synthetic connector verifies request mapping and
+conditional `If-Match` behavior only; effective URL, timeout, redirect, and
+header-preservation guarantees of a real connector remain unverified. The
+Console consumer and booking composition remain disabled by default.
+`IsOperational=false`, manual scheduling, the BSO verifier, and B1/B2 gates are
+unchanged. No Graph/Outlook/Teams calls, tenant reads or writes, invitations,
+registration, role changes, deployment, or production enablement occurred.
+See [Workstream A](P0_BOOKING_WORKSTREAM_A.md),
+[Workstream B](P0_BOOKING_WORKSTREAM_B.md),
+[Workstream C](P0_BOOKING_WORKSTREAM_C.md), and
+[Workstream D](P0_BOOKING_WORKSTREAM_D.md) for related gates.
+
+**Focused local validation:** BookingPersistence passed **73 assertions**;
+Console-to-service bridge tests passed **9/9**; `CheckCalendar.Integration`
+passed **13/13**; Console scheduling and references passed **40/40**;
+AvailabilityQuery and Candidate Core package source compile targets passed;
+and `git diff --check` passed. The integrated bridge uses synthetic identities,
+records, and an intercepted provider only. The net48 SDK executable was not
+run on this Linux host. The Phase 2.2D local-only manifest and Console cache
+references match current local asset bytes; historical release manifests and
+pins remain unchanged.
+
 ## Phase 2.2D owner-authorized live follow-up (2026-12-02; 14:14-14:16 UTC)
 
 **Status: no deployment or live availability acceptance; fail-closed behavior remains.** This fresh read-only follow-up supersedes the earlier statement below that the official BSO session was not verified.

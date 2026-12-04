@@ -2,6 +2,8 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using os_sr_cact;
@@ -19,8 +21,149 @@ internal static partial class Program
     private static void IntegratedCalendarBooking()
     {
         BookingCapabilityExpiresBeforeSubmit();
+        BookingCapabilityPersistsAcrossServiceInstances();
+        BookingCapabilityConsumptionIsAtomic();
+        BookingCapabilityStoreFailsClosedWithoutApproval();
+        ActiveOperationBlocksPreviouslyIssuedCapability();
         IntegratedCalendarBooking(InterviewMode.Onsite);
         IntegratedCalendarBooking(InterviewMode.Online);
+    }
+
+    private static void BookingCapabilityPersistsAcrossServiceInstances()
+    {
+        var fixture = new Fixture(integrationWriter: BookingWriter);
+        fixture.Resolver.ScopeId = BookingScope;
+        var commands = new PersistedBookingCommands(fixture);
+        var caller = new AuthenticatedBookingCaller(Actor);
+        var authorization = commands.Resolve(caller, Candidate);
+        var firstStore = fixture.NewCapabilityGrantStore();
+        var supersededToken = firstStore.Issue(caller, authorization,
+            BookingNow.AddSeconds(120), BookingNow);
+        var token = firstStore.Issue(caller, authorization, BookingNow.AddSeconds(120), BookingNow);
+        var restartedStore = fixture.NewCapabilityGrantStore();
+        var operationId = Guid.NewGuid();
+
+        Check(!restartedStore.TryConsume(supersededToken, caller, authorization,
+            InterviewMode.Onsite, 30, Guid.NewGuid(), BookingNow),
+            "new capability issuance invalidates the prior candidate grant");
+        Check(restartedStore.TryConsume(token, caller, authorization, InterviewMode.Onsite,
+            30, operationId, BookingNow),
+            "capability grant survives service/store instance recreation");
+        Check(restartedStore.TryConsume(token, caller, authorization, InterviewMode.Onsite,
+            30, operationId, BookingNow) &&
+            !restartedStore.TryConsume(token, caller, authorization, InterviewMode.Onsite,
+                30, Guid.NewGuid(), BookingNow),
+            "consumed capability is idempotent only for its bound operation");
+
+        var revocableToken = firstStore.Issue(caller, authorization,
+            BookingNow.AddSeconds(120), BookingNow);
+        firstStore.Revoke(revocableToken, caller, authorization);
+        Check(!restartedStore.TryConsume(revocableToken, caller, authorization, InterviewMode.Onsite,
+            30, Guid.NewGuid(), BookingNow),
+            "revoked persisted capability cannot be consumed");
+    }
+
+    private static void BookingCapabilityConsumptionIsAtomic()
+    {
+        var fixture = new Fixture(integrationWriter: BookingWriter);
+        fixture.Resolver.ScopeId = BookingScope;
+        var commands = new PersistedBookingCommands(fixture);
+        var caller = new AuthenticatedBookingCaller(Actor);
+        var authorization = commands.Resolve(caller, Candidate);
+        var issuer = fixture.NewCapabilityGrantStore();
+        var token = issuer.Issue(caller, authorization, BookingNow.AddSeconds(120), BookingNow);
+        var firstStore = fixture.NewCapabilityGrantStore();
+        var secondStore = fixture.NewCapabilityGrantStore();
+        fixture.Service.CapabilityReadBarrier = new Barrier(2);
+        var firstOperation = Guid.NewGuid();
+        var secondOperation = Guid.NewGuid();
+        var first = Task.Run(() => firstStore.TryConsume(token, caller, authorization,
+            InterviewMode.Onsite, 30, firstOperation, BookingNow));
+        var second = Task.Run(() => secondStore.TryConsume(token, caller, authorization,
+            InterviewMode.Onsite, 30, secondOperation, BookingNow));
+
+        Task.WaitAll(first, second);
+        fixture.Service.CapabilityReadBarrier.Dispose();
+        fixture.Service.CapabilityReadBarrier = null;
+        Check(first.Result != second.Result,
+            "row-version guarded capability consumption permits only one competing operation");
+    }
+
+    private static void BookingCapabilityStoreFailsClosedWithoutApproval()
+    {
+        var fixture = new Fixture(integrationWriter: BookingWriter);
+        fixture.Resolver.ScopeId = BookingScope;
+        var commands = new PersistedBookingCommands(fixture);
+        var caller = new AuthenticatedBookingCaller(Actor);
+        var authorization = commands.Resolve(caller, Candidate);
+        var store = new DataverseBookingCapabilityGrantStore(
+            fixture.Service, PluginContextProxy.Create(Actor, BookingWriter, 30),
+            new BookingCapabilityGrantStoreSettings());
+        try
+        {
+            store.Issue(caller, authorization, BookingNow.AddSeconds(120), BookingNow);
+            throw new Exception("Expected disabled capability store");
+        }
+        catch (CandidateBookingContractException error)
+        {
+            Check(error.Message == "BOOKING_CAPABILITY_STORE_DISABLED" &&
+                fixture.Service.Count("os_sr_bkgr") == 0,
+                "capability store remains disabled until schema and identity gates are explicitly enabled");
+        }
+    }
+
+    private static void ActiveOperationBlocksPreviouslyIssuedCapability()
+    {
+        var fixture = new Fixture(integrationWriter: BookingWriter);
+        fixture.Resolver.ScopeId = BookingScope;
+        var commands = new PersistedBookingCommands(fixture);
+        var caller = new AuthenticatedBookingCaller(Actor);
+        var authorization = commands.Resolve(caller, Candidate);
+        var token = fixture.NewCapabilityGrantStore().Issue(caller, authorization,
+            BookingNow.AddSeconds(120), BookingNow);
+        var operationId = Guid.NewGuid();
+        var active = new CandidateBookingOperationStatus(Actor, BookingScope, Candidate,
+            Guid.NewGuid(), authorization.CandidateRowVersion, InterviewMode.Onsite,
+            "Indeterminate", false, null, null, null, "OUTCOME_UNKNOWN");
+        var api = new CandidateBookingContractService(commands,
+            new ActiveBookingStatusReader(commands, active),
+            new NeverCreateBookingCoordinatorFactory(), fixture.NewCapabilityGrantStore(),
+            ActionRequest.Waiting, true, () => BookingNow);
+
+        try
+        {
+            api.Submit(caller, new CandidateBookingSubmitV1(operationId, Candidate,
+                authorization.CandidateRowVersion, token, "Onsite",
+                new DateTime(2026, 12, 10, 2, 0, 0, DateTimeKind.Utc),
+                new DateTime(2026, 12, 10, 2, 30, 0, DateTimeKind.Utc)));
+            throw new Exception("Expected existing active booking rejection");
+        }
+        catch (CandidateBookingContractException error)
+        {
+            Check(error.Message == "BOOKING_OPERATION_ACTIVE" &&
+                fixture.Service.Count("os_sr_intv") == 0,
+                "previously issued capability cannot start a second operation while recovery is active");
+        }
+    }
+
+    private sealed class ActiveBookingStatusReader : IBookingOperationStatusReader
+    {
+        private readonly IBookingOperationStatusReader inner;
+        private readonly CandidateBookingOperationStatus active;
+
+        public ActiveBookingStatusReader(IBookingOperationStatusReader inner,
+            CandidateBookingOperationStatus active)
+        {
+            this.inner = inner;
+            this.active = active;
+        }
+
+        public CandidateBookingOperationStatus? FindActiveOperation(
+            AuthenticatedBookingCaller caller, Guid candidateId, Guid scopeId) => active;
+
+        public CandidateBookingOperationStatus? ReadOperation(
+            AuthenticatedBookingCaller caller, Guid candidateId, Guid operationId, Guid scopeId) =>
+            inner.ReadOperation(caller, candidateId, operationId, scopeId);
     }
 
     private static void BookingCapabilityExpiresBeforeSubmit()
@@ -31,7 +174,8 @@ internal static partial class Program
         var caller = new AuthenticatedBookingCaller(Actor);
         var now = DateTime.UtcNow;
         var api = new CandidateBookingContractService(commands, commands,
-            new NeverCreateBookingCoordinatorFactory(), ActionRequest.Waiting, true, () => now);
+            new NeverCreateBookingCoordinatorFactory(), fixture.NewCapabilityGrantStore(),
+            ActionRequest.Waiting, true, () => now);
         var capability = api.GetCapability(caller, Candidate);
         now = now.AddSeconds(121);
         try
@@ -45,7 +189,7 @@ internal static partial class Program
         }
         catch (CandidateBookingContractException error)
         {
-            Check(error.Message == "BOOKING_CAPABILITY_EXPIRED" &&
+            Check(error.Message == "BOOKING_CAPABILITY_EXPIRED_OR_CONSUMED" &&
                 fixture.Service.Count("os_sr_intv") == 0 &&
                 fixture.Service.Count("os_sr_oprc") == 0,
                 "expired server capability is rejected before intent creation or provider dispatch");
@@ -82,7 +226,7 @@ internal static partial class Program
         var caller = new AuthenticatedBookingCaller(Actor);
         var coordinators = new PersistedBookingCoordinatorFactory(provider, lifecycle, settings);
         var api = new CandidateBookingContractService(commands, commands, coordinators,
-            ActionRequest.Waiting, true, () => BookingNow);
+            fixture.NewCapabilityGrantStore(), ActionRequest.Waiting, true, () => BookingNow);
         var capability = api.GetCapability(caller, Candidate);
         var request = new CandidateBookingSubmitV1(
             Guid.NewGuid(), Candidate, capability.ExpectedCandidateRowVersion,

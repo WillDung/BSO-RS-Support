@@ -21,10 +21,10 @@
       "name": "os_/bso/candidate-console.html",
       "webResourceId": "d83e5079-ced1-f111-a05a-7c1e52376817",
       "previousSha256": "18916a06106b62b55669a90bb531ba3bec90e543f77ee02f160e2fd1554fabcc",
-      "sha256": "ec4e90f5a83892709e8e2133f0e39bcadbbd654db1123f4cbfe20574900b1939",
+      "sha256": "5b04b546afd835f798c6b1cd0a4b8ba876f27df97573c6c91060aeb200ce6324",
       "cacheReferences": {
         "stylesheet": "candidate-console.css?v=c6a22d22af42",
-        "javascript": "candidate-console.js?v=2399e1b74fa4"
+        "javascript": "candidate-console.js?v=de47a7659428"
       }
     },
     {
@@ -37,7 +37,7 @@
       "name": "os_/bso/candidate-console.js",
       "webResourceId": "564803aa-ced1-f111-a05c-70a8a581cbfa",
       "previousSha256": "e48fcb905870c5fd84b56d49b2c21a092a56d81c85569599d97a1e44a408b6c9",
-      "sha256": "2399e1b74fa4000fe2545abb6086124b06ad903fa64684521b2a2a538578ffe8"
+      "sha256": "de47a76594281b84ae56005fd1227d4de209a77cea903eeab1d96cbf107703a6"
     }
   ]
 }

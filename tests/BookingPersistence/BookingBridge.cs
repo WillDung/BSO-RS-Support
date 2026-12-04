@@ -66,7 +66,8 @@ internal static partial class Program
             var coordinatorFactory = new PersistedBookingCoordinatorFactory(
                 provider, lifecycle, settings);
             contract = new CandidateBookingContractService(commands, commands,
-                coordinatorFactory, ActionRequest.Waiting, true, () => BookingNow);
+                coordinatorFactory, fixture.NewCapabilityGrantStore(),
+                ActionRequest.Waiting, true, () => BookingNow);
         }
 
         public object Dispatch(JsonElement request)

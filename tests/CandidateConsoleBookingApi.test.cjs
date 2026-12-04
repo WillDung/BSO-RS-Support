@@ -28,7 +28,7 @@ function capability(id = candidateId, enabled = true) {
     CandidateId: id,
     Enabled: enabled,
     ExpectedCandidateRowVersion: enabled ? 'W/"synthetic-row-version-7"' : "",
-    CapabilityToken: enabled ? "44444444-4444-4444-8444-444444444444" : "",
+    CapabilityToken: enabled ? `${"A".repeat(42)}z` : "",
     ExpiresAtUtc: enabled ? new Date(Date.now() + 60_000).toISOString() : "",
     AllowedModes: enabled ? ["Online", "Onsite"] : [],
     ActiveOperation: null
@@ -206,7 +206,7 @@ test("actual Confirm Booking handler sends only the typed server command and con
     OperationId: operationId,
     CandidateId: candidateId,
     ExpectedCandidateRowVersion: 'W/"synthetic-row-version-7"',
-    CapabilityToken: "44444444-4444-4444-8444-444444444444",
+    CapabilityToken: `${"A".repeat(42)}z`,
     Mode: "Onsite",
     SelectedStartUtc: startUtc,
     SelectedEndUtc: endUtc

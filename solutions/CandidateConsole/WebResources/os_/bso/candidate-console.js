@@ -1973,7 +1973,7 @@
           !data.ExpectedCandidateRowVersion.trim() || data.ExpectedCandidateRowVersion.length > 256 ||
           /[\u0000-\u001f\u007f]/.test(data.ExpectedCandidateRowVersion) ||
           typeof data.CapabilityToken !== "string" ||
-          !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(data.CapabilityToken) ||
+          !/^[A-Za-z0-9_-]{43}$/.test(data.CapabilityToken) ||
           !utc(data.ExpiresAtUtc) ||
           Date.parse(data.ExpiresAtUtc) <= Date.now() ||
           Date.parse(data.ExpiresAtUtc) - Date.now() > ROUND1_BOOKING_CAPABILITY_MAX_AGE_MS ||
@@ -1985,7 +1985,7 @@
     }
     return {
       enabled: data.Enabled, candidateId, expectedCandidateRowVersion,
-      capabilityToken: data.Enabled ? data.CapabilityToken.toLowerCase() : "",
+      capabilityToken: data.Enabled ? data.CapabilityToken : "",
       expiresAtUtc, allowedModes: data.AllowedModes, activeOperation
     };
   }

@@ -293,6 +293,19 @@ namespace os_sr_avqg
                         existing.SelectedStartUtc, existing.SelectedEndUtc, existing.Code);
                 }
             }
+            if (candidate.ScopeId.HasValue)
+            {
+                var active = statusReader.FindActiveOperation(caller, request.CandidateId,
+                    candidate.ScopeId.Value);
+                if (active != null)
+                {
+                    if (active.ActorId != caller.ActorId ||
+                        active.ScopeId != candidate.ScopeId ||
+                        active.CandidateId != request.CandidateId)
+                        throw new CandidateBookingContractException("BOOKING_OPERATION_SCOPE_MISMATCH");
+                    throw new CandidateBookingContractException("BOOKING_OPERATION_ACTIVE");
+                }
+            }
             var now = utcNow();
             if (now.Kind != DateTimeKind.Utc)
                 throw new CandidateBookingContractException("SERVER_CLOCK_INVALID");
@@ -325,6 +338,15 @@ namespace os_sr_avqg
                 request.SelectedEndUtc);
             var result = coordinators.Create(caller).Book(command);
             return CandidateBookingResultV1.FromCoordinator(command, result);
+        }
+
+        public void RevokeCapability(AuthenticatedBookingCaller caller, Guid candidateId,
+            string capabilityToken)
+        {
+            var candidate = Authorize(caller, candidateId);
+            if (!candidate.ScopeId.HasValue)
+                throw new CandidateBookingContractException("BOOKING_AUTHORIZATION_REQUIRED");
+            capabilityGrants.Revoke(capabilityToken, caller, candidate);
         }
 
         public CandidateBookingResultV1 GetStatus(AuthenticatedBookingCaller caller,

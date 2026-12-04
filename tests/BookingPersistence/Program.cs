@@ -1,9 +1,11 @@
+using System.Globalization;
 using System.Reflection;
 using System.ServiceModel;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Query;
 using os_sr_cact;
+using os_sr_avqg;
 
 internal static partial class Program
 {
@@ -495,6 +497,17 @@ internal static partial class Program
                 new FakeCoreStore(Service, context), settings, Resolver);
         }
 
+        public DataverseBookingCapabilityGrantStore NewCapabilityGrantStore() =>
+            new(Service, PluginContextProxy.Create(Actor, writer, 30),
+                new BookingCapabilityGrantStoreSettings
+                {
+                    Enabled = true,
+                    SchemaApproved = true,
+                    UniqueCandidateKeyConfigured = true,
+                    ApiIdentityBound = true,
+                    AuthorizedWriterId = writer
+                });
+
         public CandidateState CandidateState() =>
             new FakeCoreStore(Service, PluginContextProxy.Create(Actor, writer)).GetCandidate(Candidate);
 
@@ -589,6 +602,7 @@ internal static partial class Program
         private readonly Dictionary<string, Dictionary<Guid, Entity>> rows = new(StringComparer.Ordinal);
         private long nextVersion;
         public Barrier? ClaimReadBarrier { get; set; }
+        public Barrier? CapabilityReadBarrier { get; set; }
         public string? FailOnReceiptAction { get; set; }
         public bool TransactionActive { get; private set; }
 
@@ -603,6 +617,15 @@ internal static partial class Program
                 if (!rows.TryGetValue(entity.LogicalName, out var table))
                     rows[entity.LogicalName] = table = new Dictionary<Guid, Entity>();
                 if (table.ContainsKey(entity.Id)) throw new InvalidOperationException("SYNTHETIC_DUPLICATE_ID");
+                if (entity.LogicalName == "os_sr_bkgr" && table.Values.Any(existing =>
+                    existing.GetAttributeValue<EntityReference>("os_sr_bkgr_cand")?.Id ==
+                    entity.GetAttributeValue<EntityReference>("os_sr_bkgr_cand")?.Id))
+                    throw new FaultException<OrganizationServiceFault>(
+                        new OrganizationServiceFault
+                        {
+                            ErrorCode = unchecked((int)0x80040237),
+                            Message = "SYNTHETIC_UNIQUE_CANDIDATE_KEY"
+                        });
                 var created = Clone(entity);
                 created.RowVersion = NextVersion();
                 table.Add(created.Id, created);
@@ -669,15 +692,31 @@ internal static partial class Program
             {
                 result = rows.GetValueOrDefault(expression.EntityName)?.Values
                     .Where(entity => expression.Criteria.Conditions.All(condition =>
-                        condition.Operator == ConditionOperator.Equal &&
-                        entity.Attributes.TryGetValue(condition.AttributeName, out var value) &&
-                        Equals(value, condition.Values[0])))
+                        Matches(entity, condition)))
                     .Take(expression.TopCount ?? int.MaxValue)
                     .Select(Clone)
                     .ToArray() ?? Array.Empty<Entity>();
             }
             if (expression.EntityName == "os_sr_intv") ClaimReadBarrier?.SignalAndWait();
+            if (expression.EntityName == "os_sr_bkgr") CapabilityReadBarrier?.SignalAndWait();
             return new EntityCollection(result);
+        }
+
+        private static bool Matches(Entity entity, ConditionExpression condition)
+        {
+            var exists = entity.Attributes.TryGetValue(condition.AttributeName, out var value);
+            return condition.Operator switch
+            {
+                ConditionOperator.Equal => exists &&
+                    (Equals(value, condition.Values[0]) ||
+                    value is EntityReference reference && condition.Values[0] is Guid id &&
+                    reference.Id == id),
+                ConditionOperator.Null => !exists || value == null,
+                ConditionOperator.GreaterThan => exists &&
+                    Convert.ToDateTime(value, CultureInfo.InvariantCulture) >
+                    Convert.ToDateTime(condition.Values[0], CultureInfo.InvariantCulture),
+                _ => false
+            };
         }
 
         public Entity Get(string logicalName, Guid id)
@@ -755,13 +794,15 @@ internal static partial class Program
     {
         private Guid actor;
         private Guid writer;
+        private int stage;
 
-        public static IPluginExecutionContext Create(Guid actor, Guid? writer = null)
+        public static IPluginExecutionContext Create(Guid actor, Guid? writer = null, int stage = 0)
         {
             var context = DispatchProxy.Create<IPluginExecutionContext, PluginContextProxy>();
             var proxy = (PluginContextProxy)(object)context;
             proxy.actor = actor;
             proxy.writer = writer ?? actor;
+            proxy.stage = stage;
             return context;
         }
 
@@ -770,6 +811,7 @@ internal static partial class Program
             if (targetMethod?.Name == "get_IsInTransaction") return true;
             if (targetMethod?.Name == "get_UserId") return writer;
             if (targetMethod?.Name == "get_InitiatingUserId") return actor;
+            if (targetMethod?.Name == "get_Stage") return stage;
             var returnType = targetMethod?.ReturnType;
             return returnType == null || !returnType.IsValueType ? null : Activator.CreateInstance(returnType);
         }

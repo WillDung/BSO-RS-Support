@@ -46,3 +46,35 @@ All 47 cumulative PR46 paths were accounted for and reviewed at the changed-sect
 ## Independent execution status
 
 The PR46 source itself was not executed as part of this review. The pending Windows workflow was not approved or bypassed. All historical release manifests remain unchanged by the source overlay; no package, export, registration, deployment, provider call, or tenant operation is claimed.
+
+## Draft-branch follow-up (2026-12-04)
+
+The review findings above remain the assessment of exact PR46 head. This
+separate draft-branch follow-up partially addresses R4: the process-local
+capability dictionary was replaced by `DataverseBookingCapabilityGrantStore`,
+which stores a SHA-256 token digest, requires a proposed unique Candidate key,
+uses row-version compare-and-swap to bind one operation, supports scoped
+revocation, and fails closed unless its schema and authorized writer settings
+are enabled. The Console validator now preserves the case-sensitive URL-safe
+token and validates its 43-character format.
+
+This is not yet a production runtime guarantee. The grant table and keys are
+proposed only; the production Custom API/plug-in dispatcher is still absent,
+and the grant store has only been exercised against a synthetic SDK fake.
+R1 (production dispatch), R2 (Candidate/Round and shared resource/time
+reservation), R3 (complete actor/receipt/event provenance), R5 (durable worker
+and recovery), R6 (verified connector binding/transport), and R7 (complete
+reference fingerprint/drift policy) remain open. R8 remains as previously
+assessed: the coordinator does a fresh exact-interval availability recheck,
+but no production composition or atomic external reservation is established.
+
+The exact local commands
+`dotnet run --project tests/BookingPersistence/BookingPersistence.Tests.csproj`,
+`node --test tests/CandidateConsoleBookingApi.test.cjs tests/CandidateConsoleBookingContext.test.cjs`,
+`node --test tests/CheckCalendar.Integration.test.cjs`, and
+`node --test tests/CandidateConsoleScheduling.test.cjs` passed with 80, 12/12,
+13/13, and 40/40 assertions/tests respectively. `pwsh -NoProfile -File
+scripts/Test-BsoRsBookingSourceCandidate.ps1`
+passed with 47 exact overlaid paths and 12 pinned incremental files. The
+separate net48 harness and production package build were not validated on this
+host; no execution, approval, or retry was made for Windows run `47250572191`.

@@ -19,15 +19,19 @@ namespace os_sr_avqg
         bool TryConsume(string token, AuthenticatedBookingCaller caller,
             CandidateBookingAuthorization authorization, InterviewMode mode, int durationMinutes,
             Guid operationId, DateTime nowUtc);
+
+        void Revoke(string token, AuthenticatedBookingCaller caller,
+            CandidateBookingAuthorization authorization);
     }
 
     public sealed class BookingCapabilityGrantStoreSettings
     {
         public bool Enabled { get; set; }
         public bool SchemaApproved { get; set; }
+        public bool UniqueCandidateKeyConfigured { get; set; }
         public bool ApiIdentityBound { get; set; }
         public Guid AuthorizedWriterId { get; set; }
-        public int MaximumOutstandingPerCandidate { get; set; } = 8;
+        public int MaximumOutstandingPerCandidate { get; set; } = 1;
     }
 
     public sealed class DataverseBookingCapabilityGrantStore : IBookingCapabilityGrantStore
@@ -65,23 +69,19 @@ namespace os_sr_avqg
                 expiresAtUtc <= nowUtc || expiresAtUtc > nowUtc.AddSeconds(120))
                 throw new CandidateBookingContractException("BOOKING_CAPABILITY_EXPIRY_INVALID");
 
-            var outstanding = new QueryExpression(Table)
+            var existingGrantQuery = new QueryExpression(Table)
             {
-                ColumnSet = new ColumnSet(false),
-                TopCount = settings.MaximumOutstandingPerCandidate
+                ColumnSet = new ColumnSet("versionnumber"),
+                TopCount = 2
             };
-            outstanding.Criteria.AddCondition(ActorColumn, ConditionOperator.Equal, caller.ActorId);
-            outstanding.Criteria.AddCondition(CandidateColumn, ConditionOperator.Equal,
+            existingGrantQuery.Criteria.AddCondition(CandidateColumn, ConditionOperator.Equal,
                 authorization.CandidateId);
-            outstanding.Criteria.AddCondition(RevokedColumn, ConditionOperator.Equal, false);
-            outstanding.Criteria.AddCondition(ExpiresColumn, ConditionOperator.GreaterThan, nowUtc);
-            outstanding.Criteria.AddCondition(OperationColumn, ConditionOperator.Null);
-            if (service.RetrieveMultiple(outstanding).Entities.Count >=
-                settings.MaximumOutstandingPerCandidate)
-                throw new CandidateBookingContractException("BOOKING_CAPABILITY_QUOTA_EXCEEDED");
+            var existingGrants = service.RetrieveMultiple(existingGrantQuery).Entities;
+            if (existingGrants.Count > 1)
+                throw new CandidateBookingContractException("BOOKING_CAPABILITY_STORE_INCONSISTENT");
 
             var token = NewToken();
-            var grant = new Entity(Table)
+            var values = new Entity(Table)
             {
                 ["os_sr_bkgr_nm"] = Guid.NewGuid().ToString("D"),
                 [TokenHashColumn] = HashToken(token),
@@ -92,9 +92,41 @@ namespace os_sr_avqg
                 [ModesColumn] = EncodeModes(authorization.AllowedModes),
                 [DurationsColumn] = EncodeDurations(authorization.AllowedDurationsMinutes),
                 [ExpiresColumn] = expiresAtUtc,
-                [RevokedColumn] = false
+                [RevokedColumn] = false,
+                [OperationColumn] = ""
             };
-            service.Create(grant);
+            if (existingGrants.Count == 0)
+            {
+                try
+                {
+                    service.Create(values);
+                }
+                catch (FaultException<OrganizationServiceFault> error)
+                    when (error.Detail.ErrorCode == unchecked((int)0x80040237))
+                {
+                    throw new CandidateBookingContractException("BOOKING_CAPABILITY_ISSUE_CONFLICT");
+                }
+            }
+            else
+            {
+                var existing = existingGrants[0];
+                var update = new Entity(Table, existing.Id) { RowVersion = existing.RowVersion };
+                foreach (var attribute in values.Attributes)
+                    update[attribute.Key] = attribute.Value;
+                try
+                {
+                    service.Execute(new UpdateRequest
+                    {
+                        Target = update,
+                        ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches
+                    });
+                }
+                catch (FaultException<OrganizationServiceFault> error)
+                    when (error.Detail.ErrorCode == unchecked((int)0x80060882))
+                {
+                    throw new CandidateBookingContractException("BOOKING_CAPABILITY_ISSUE_CONFLICT");
+                }
+            }
             return token;
         }
 
@@ -156,38 +188,54 @@ namespace os_sr_avqg
             }
         }
 
-        public void Revoke(string token, AuthenticatedBookingCaller caller)
+        public void Revoke(string token, AuthenticatedBookingCaller caller,
+            CandidateBookingAuthorization authorization)
         {
             RequireReady(caller);
+            ValidateAuthorization(caller, authorization);
             var query = new QueryExpression(Table)
             {
-                ColumnSet = new ColumnSet(ActorColumn, RevokedColumn, "versionnumber"),
+                ColumnSet = new ColumnSet(ActorColumn, CandidateColumn, ScopeColumn, RevokedColumn,
+                    OperationColumn, "versionnumber"),
                 TopCount = 2
             };
             query.Criteria.AddCondition(TokenHashColumn, ConditionOperator.Equal, HashToken(token));
             var rows = service.RetrieveMultiple(query).Entities;
             if (rows.Count != 1 ||
-                rows[0].GetAttributeValue<EntityReference>(ActorColumn)?.Id != caller.ActorId)
+                rows[0].GetAttributeValue<EntityReference>(ActorColumn)?.Id != caller.ActorId ||
+                rows[0].GetAttributeValue<EntityReference>(CandidateColumn)?.Id != authorization.CandidateId ||
+                !string.Equals(rows[0].GetAttributeValue<string>(ScopeColumn),
+                    authorization.ScopeId!.Value.ToString("D"), StringComparison.OrdinalIgnoreCase) ||
+                !string.IsNullOrEmpty(rows[0].GetAttributeValue<string>(OperationColumn)) ||
+                rows[0].GetAttributeValue<bool?>(RevokedColumn) != false)
                 return;
             var update = new Entity(Table, rows[0].Id) { RowVersion = rows[0].RowVersion };
             update[RevokedColumn] = true;
-            service.Execute(new UpdateRequest
+            try
             {
-                Target = update,
-                ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches
-            });
+                service.Execute(new UpdateRequest
+                {
+                    Target = update,
+                    ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches
+                });
+            }
+            catch (FaultException<OrganizationServiceFault> error)
+                when (error.Detail.ErrorCode == unchecked((int)0x80060882))
+            {
+                return;
+            }
         }
 
         private void RequireReady(AuthenticatedBookingCaller caller)
         {
             if (!settings.Enabled || !settings.SchemaApproved || !settings.ApiIdentityBound ||
+                !settings.UniqueCandidateKeyConfigured ||
                 settings.AuthorizedWriterId == Guid.Empty ||
                 context.UserId != settings.AuthorizedWriterId ||
                 context.InitiatingUserId == Guid.Empty ||
                 caller == null || caller.ActorId != context.InitiatingUserId ||
                 !context.IsInTransaction || context.Stage != 30 || context.Mode != 0 ||
-                settings.MaximumOutstandingPerCandidate < 1 ||
-                settings.MaximumOutstandingPerCandidate > 32)
+                settings.MaximumOutstandingPerCandidate != 1)
                 throw new CandidateBookingContractException("BOOKING_CAPABILITY_STORE_DISABLED");
         }
 

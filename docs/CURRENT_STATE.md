@@ -15,26 +15,35 @@ The external provider stage is separate from those short transactional stages.
 
 `CandidateBookingContractService` implements the Console v1 capability, submit,
 and status contract with per-request authorization, scoped version/mode/time
-checks, active-operation lookup, bounded capability expiry, and exact
-operation replay. The Console sends the server-issued capability token and
-waits for persisted readback before displaying confirmation. A line-oriented
-offline host composes the service with the SDK-backed store, coordinator,
-Graph request mapping, and synthetic conditional connector; its transaction
-assertion rejects provider I/O while an SDK transaction is active. The
-integrated harness exercises Online and Onsite success, replay, changed
-fingerprints, and capability expiry. The persistence harness also exercises
-claim races, stale Candidate/reference checks, forged outcome rejection, and
-rollback. These synthetic tests do not establish live connector or Dataverse
-behavior.
+checks, active-operation recheck, bounded capability expiry, and exact
+operation replay. The source now uses `DataverseBookingCapabilityGrantStore`:
+it stores only token hashes, requires a proposed unique Candidate key, and
+consumes grants with row-version compare-and-swap. A new capability invalidates
+the prior row for that Candidate; revocation and operation binding are
+implemented in source. The offline integration uses a synthetic SDK service
+to exercise store recreation, expiry, revocation, same-operation replay, and
+competing consumption. This synthetic store does not establish Dataverse
+alternate-key or transaction behavior.
+
+The Console sends the server-issued capability token and waits for persisted
+readback before displaying confirmation. A line-oriented offline host composes
+the service with the SDK-backed store, coordinator, Graph request mapping,
+and synthetic conditional connector; its transaction assertion rejects
+provider I/O while an SDK transaction is active. The integrated harness
+exercises Online and Onsite success, replay, changed fingerprints, and
+capability expiry. The persistence harness also exercises claim races, stale
+Candidate/reference checks, forged outcome rejection, and rollback. These
+synthetic tests do not establish live connector or Dataverse behavior.
 
 **Remaining runtime gates:** production command dispatchers and API/plug-in
-registration are absent; schema, permissions, and trusted runtime identity
-bindings are not approved or enabled. Capability grants are process-local in
-this offline composition and need an approved shared runtime store before
-multi-instance use. The synthetic connector verifies request mapping and
-conditional `If-Match` behavior only; effective URL, timeout, redirect, and
-header-preservation guarantees of a real connector remain unverified. The
-Console consumer and booking composition remain disabled by default.
+registration are absent; the proposed grant schema, unique keys, permissions,
+and trusted runtime identity bindings are not approved or enabled. The
+Candidate/Round and shared TA/room time-slot reservation is not implemented;
+check-then-create and manual-schedule races remain. The synthetic connector
+verifies request mapping and conditional `If-Match` behavior only; effective
+URL, timeout, redirect, and header-preservation guarantees of a real connector
+remain unverified. The Console consumer and booking composition remain disabled
+by default.
 `IsOperational=false`, manual scheduling, the BSO verifier, and B1/B2 gates are
 unchanged. No Graph/Outlook/Teams calls, tenant reads or writes, invitations,
 registration, role changes, deployment, or production enablement occurred.
@@ -43,15 +52,33 @@ See [Workstream A](P0_BOOKING_WORKSTREAM_A.md),
 [Workstream C](P0_BOOKING_WORKSTREAM_C.md), and
 [Workstream D](P0_BOOKING_WORKSTREAM_D.md) for related gates.
 
-**Focused local validation:** BookingPersistence passed **73 assertions**;
-Console-to-service bridge tests passed **9/9**; `CheckCalendar.Integration`
-passed **13/13**; Console scheduling and references passed **40/40**;
-AvailabilityQuery and Candidate Core package source compile targets passed;
-and `git diff --check` passed. The integrated bridge uses synthetic identities,
-records, and an intercepted provider only. The net48 SDK executable was not
-run on this Linux host. The Phase 2.2D local-only manifest and Console cache
-references match current local asset bytes; historical release manifests and
-pins remain unchanged.
+The [source-candidate manifest](P0_BOOKING_SOURCE_CANDIDATE_MANIFEST.json)
+pins the exact PR46 overlay provenance and incremental source hashes. Its local
+validator is [Test-BsoRsBookingSourceCandidate.ps1](../scripts/Test-BsoRsBookingSourceCandidate.ps1).
+It explicitly records that a package/export is unavailable and that the source
+is not eligible for deployment; it does not replace the existing solution
+builder or authorize a package, publish, or import.
+
+**Focused local validation (2026-12-04):**
+
+- `dotnet run --project tests/BookingPersistence/BookingPersistence.Tests.csproj`: **80 assertions passed**; compiles source-linked Candidate Core/AvailabilityQuery sources.
+- `node --test tests/CandidateConsoleBookingApi.test.cjs tests/CandidateConsoleBookingContext.test.cjs`: **12/12 passed**.
+- `node --test tests/CheckCalendar.Integration.test.cjs`: **13/13 passed**.
+- `node --test tests/CandidateConsoleScheduling.test.cjs`: **40/40 passed**.
+- `pwsh -NoProfile -File scripts/Test-BsoRsBookingSourceCandidate.ps1`: `SOURCE_CANDIDATE_VALIDATION_PASSED` (47 overlaid paths, 12 pinned incremental files, deployment ineligible).
+- `git diff --check`: passed.
+
+These harnesses use synthetic identities, records, and an intercepted provider
+only.
+
+The separate net48 SDK harness was not run:
+
+- `dotnet run --project tests/AvailabilityQuerySdk/AvailabilityQuerySdk.Tests.csproj` exited 1 with NU5128 treated as an error (the package declares net462 without a matching `lib/ref` assembly).
+- `dotnet build solutions/AvailabilityQuery/AvailabilityQuery.csproj --no-restore` exited 1 with MSB3644 because net462 reference assemblies are unavailable.
+
+The pending Windows workflow was not approved or bypassed. The Phase 2.2D
+local-only manifest and Console cache references match current local asset
+bytes; historical release manifests and pins remain unchanged.
 
 ## Phase 2.2D owner-authorized live follow-up (2026-12-02; 14:14-14:16 UTC)
 

@@ -58,7 +58,10 @@ namespace os_sr_cact.BookingRuntime
                         });
                     break;
                 case "Event":
-                    commands.RecordExternalEvent(Outcome(input));
+                    var eventOutcome = Outcome(input);
+                    eventOutcome.IntentId = Required<Guid>(input, "IntentId");
+                    eventOutcome.IntentRowVersion = Required<string>(input, "IntentRowVersion");
+                    commands.RecordExternalEvent(eventOutcome);
                     break;
                 case "Confirm":
                     context.OutputParameters["Committed"] = commands.Confirm(

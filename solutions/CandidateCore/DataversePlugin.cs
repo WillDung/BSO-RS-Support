@@ -1382,6 +1382,8 @@ namespace os_sr_cact
     internal sealed class BookingProviderOutcome
     {
         public Guid OperationId { get; set; }
+        public Guid IntentId { get; set; }
+        public string IntentRowVersion { get; set; } = "";
         public Guid CandidateId { get; set; }
         public Guid ActorId { get; set; }
         public Guid? ScopeId { get; set; }
@@ -1628,9 +1630,13 @@ namespace os_sr_cact
         {
             RequireReady();
             RequireTransaction();
+            RecordExternalEvent(RequireIntent(operationId), eventId);
+        }
+
+        private void RecordExternalEvent(Entity intent, string eventId)
+        {
             if (string.IsNullOrWhiteSpace(eventId) || eventId.Length > 512)
                 throw new OperationError("INVALID_EXTERNAL_EVENT");
-            var intent = RequireIntent(operationId);
             var existing = intent.GetAttributeValue<string>("os_sr_intv_evt");
             if (!string.IsNullOrEmpty(existing))
             {
@@ -1655,10 +1661,13 @@ namespace os_sr_cact
             RequireReady();
             RequireTransaction();
             if (binding == null || binding.OperationId == Guid.Empty ||
-                binding.CandidateId == Guid.Empty)
+                binding.CandidateId == Guid.Empty || binding.IntentId == Guid.Empty ||
+                string.IsNullOrWhiteSpace(binding.IntentRowVersion))
                 throw new OperationError("UNTRUSTED_BOOKING_OUTCOME");
             var intent = RequireIntent(binding.OperationId);
-            if (binding.CandidateId != intent.GetAttributeValue<EntityReference>("os_sr_intv_cand")?.Id ||
+            if (intent.Id != binding.IntentId ||
+                !string.Equals(intent.RowVersion, binding.IntentRowVersion, StringComparison.Ordinal) ||
+                binding.CandidateId != intent.GetAttributeValue<EntityReference>("os_sr_intv_cand")?.Id ||
                 !HasValidOutcomeBinding(intent, binding.ActorId, binding.ScopeId,
                     binding.RequestFingerprint, binding.RequestReceiptCorrelationId) ||
                 !string.Equals(binding.CandidateRowVersion,
@@ -1668,7 +1677,7 @@ namespace os_sr_cact
                      binding.Mode == BookingMode.Offline ? settings.OfflineModeValue : int.MinValue))
                 throw new OperationError("UNTRUSTED_BOOKING_OUTCOME");
             RequireBoundActor(binding.ActorId, binding.OperationId, binding.CandidateId);
-            RecordExternalEvent(binding.OperationId, binding.EventId);
+            RecordExternalEvent(intent, binding.EventId);
         }
 
         public void RecordNonConfirmedOutcome(BookingNonConfirmedOutcome outcome)

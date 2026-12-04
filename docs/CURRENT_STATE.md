@@ -37,9 +37,12 @@ rejection before enabling runtime.
 The worker/coordinator dispatch and Stage 2 claim, checkpoint and outcome
 entrypoints remain disabled. A source proof store can verify and consume
 preseeded synthetic MAC-bound rows, but issuance and authenticated provider
-handoff are unavailable. A review found that the proof-bound intent version
-must be the version used by the persistence CAS, and mutable Candidate and
-reference rows also need a safe transaction fence; the proposed Stage 2
+handoff are unavailable. The bound event checkpoint now requires the intended
+row identity and version and uses the validated version for its conditional
+update rather than rereading and adopting a newer version. That is not an
+authenticated proof handoff: the terminal persistence path still needs
+proof-bound version enforcement, and mutable Candidate and reference rows
+also need a safe transaction fence; the proposed Stage 2
 operations are disabled rather than claiming those races are resolved.
 There is no complete worker host or atomic
 Candidate/Schedule/history/receipt/work outcome transaction.

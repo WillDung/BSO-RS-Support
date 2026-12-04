@@ -29,6 +29,7 @@ internal static partial class Program
         StaleOutcomeAndReferenceDriftRejected();
         AmbiguousAttemptCannotRetry();
         ForgedOutcomeRejected();
+        BoundCheckpointRequiresExactIntentVersion();
         ForgedNonConfirmedOutcomeRejected();
         ConfirmedOutcomeIsAtomicAndReplayable();
         VersionedProviderClaimMatchesPersistedIntent();
@@ -44,6 +45,47 @@ internal static partial class Program
         var store = new BookingPersistenceStore(null!, null!, null!,
             new BookingPersistenceSettings(), null!);
         Reject(() => store.BeginOrRead(Request(Guid.NewGuid())), "BOOKING_PERSISTENCE_DISABLED");
+    }
+
+    private static void BoundCheckpointRequiresExactIntentVersion()
+    {
+        var fixture = new Fixture();
+        var request = Request(Guid.NewGuid());
+        fixture.Store.BeginOrRead(request);
+        fixture.Store.TryBeginProviderAttempt(ProviderClaim(fixture, request));
+        var current = fixture.Service.GetByValue("os_sr_intv", "os_sr_intv_idem",
+            request.OperationId.ToString("D"));
+        var outcome = Outcome(fixture, request);
+        outcome.IntentId = Guid.NewGuid();
+        outcome.IntentRowVersion = current.RowVersion;
+        Reject(() => fixture.Store.RecordBoundExternalEvent(outcome), "UNTRUSTED_BOOKING_OUTCOME");
+        outcome.IntentId = current.Id;
+        outcome.IntentRowVersion = "stale";
+        Reject(() => fixture.Store.RecordBoundExternalEvent(outcome), "UNTRUSTED_BOOKING_OUTCOME");
+        outcome.IntentRowVersion = current.RowVersion;
+        fixture.Service.AfterReceiptRead = () =>
+        {
+            var changed = fixture.Service.Get("os_sr_intv", current.Id);
+            changed["os_sr_intv_err"] = "SYNTHETIC_CONCURRENT_CHANGE";
+            fixture.Service.Update(changed);
+        };
+        try
+        {
+            fixture.Store.RecordBoundExternalEvent(outcome);
+            throw new Exception("Stale checkpoint accepted");
+        }
+        catch (FaultException<OrganizationServiceFault> error)
+            when (error.Detail.Message == "ROW_VERSION_CONFLICT") { }
+        var after = fixture.Service.Get("os_sr_intv", current.Id);
+        Check(string.IsNullOrEmpty(after.GetAttributeValue<string>("os_sr_intv_evt")) &&
+            after.GetAttributeValue<OptionSetValue>("os_sr_intv_bkst")?.Value ==
+                StateValue(BookingPersistenceState.ProviderAttemptStarted),
+            "checkpoint rejects intent changes between validation and CAS");
+        outcome.IntentRowVersion = after.RowVersion;
+        fixture.Store.RecordBoundExternalEvent(outcome);
+        after = fixture.Service.Get("os_sr_intv", current.Id);
+        Check(after.GetAttributeValue<string>("os_sr_intv_evt") == outcome.EventId &&
+            after.RowVersion != outcome.IntentRowVersion, "checkpoint CAS advances the validated version");
     }
 
     private static void RequestReplayAndFingerprintConflict()
@@ -366,6 +408,8 @@ internal static partial class Program
         return new BookingProviderOutcome
         {
             OperationId = request.OperationId,
+            IntentId = intent.Id,
+            IntentRowVersion = intent.RowVersion,
             CandidateId = request.CandidateId,
             ActorId = intent.GetAttributeValue<EntityReference>("ownerid")!.Id,
             ScopeId = fixture.Resolver.ScopeId,
@@ -604,6 +648,7 @@ internal static partial class Program
         public Barrier? ClaimReadBarrier { get; set; }
         public Barrier? CapabilityReadBarrier { get; set; }
         public string? FailOnReceiptAction { get; set; }
+        public Action? AfterReceiptRead { get; set; }
         public bool TransactionActive { get; private set; }
 
         public Guid Create(Entity entity)
@@ -699,6 +744,12 @@ internal static partial class Program
             }
             if (expression.EntityName == "os_sr_intv") ClaimReadBarrier?.SignalAndWait();
             if (expression.EntityName == "os_sr_bkgr") CapabilityReadBarrier?.SignalAndWait();
+            if (expression.EntityName == "os_sr_oprc" && AfterReceiptRead != null)
+            {
+                var callback = AfterReceiptRead;
+                AfterReceiptRead = null;
+                callback();
+            }
             return new EntityCollection(result);
         }
 

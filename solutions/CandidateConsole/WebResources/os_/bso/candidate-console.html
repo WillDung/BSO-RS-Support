@@ -4,11 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Candidate Management</title>
-  <link rel="stylesheet" href="candidate-console.css?v=5a70ee6e3a21">
+  <link rel="stylesheet" href="candidate-console.css?v=c6a22d22af42">
   <script src="../../ClientGlobalContext.js.aspx"></script>
   <script defer src="candidate-console-environment.js?v=21ddcd925916"></script>
-  <script defer src="candidate-console-policy.js?v=fbefadd65caa"></script>
-  <script defer src="candidate-console.js?v=22c45807a15b"></script>
+  <script defer src="candidate-console-policy.js?v=7969ce5c27f4"></script>
+  <script defer src="candidate-console.js?v=2399e1b74fa4"></script>
 </head>
 <body>
   <main class="shell">
@@ -337,8 +337,8 @@
           <div class="form-actions field-wide">
             <button id="scheduling-booking-confirm" class="button button-primary" type="button"
               aria-describedby="scheduling-booking-status" disabled>Confirm Booking</button>
-            <span id="scheduling-booking-status" class="storage-warning" role="status">
-              Booking is disabled until the Online/Offline data model and authorized booking API are approved.
+            <span id="scheduling-booking-status" class="storage-warning" role="status" aria-live="polite">
+              Booking is disabled until a server-authoritative booking capability and API are available.
             </span>
           </div>
           <p id="scheduling-manual-warning" class="storage-warning field-wide" role="status" hidden>

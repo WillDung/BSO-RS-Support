@@ -65,7 +65,9 @@ pwsh -NoProfile -File tests/RuntimeRelease/RuntimeRelease.Tests.ps1
 
 The source validator checks exact PR48 dependency and historical hashes,
 proposal schema-name collisions, fail-closed feature values, allowed path
-roots, input identities, approvals and SHA-256 values. The builder requires a
+roots, input identities, approval-evidence file integrity and SHA-256 values.
+Evidence hashes do not authenticate an approver; the responsible human
+approval process must verify identity and authority. The builder requires a
 new output path outside the repository and refuses to create any bundle when a
 required approved export/schema/API-step/worker/connector/configuration input
 is missing or inconsistent. If a complete approved handoff is later supplied,
@@ -112,12 +114,22 @@ commands all exited `0`:
 | `node --test tests/CheckCalendar.Integration.test.cjs` | 13/13 |
 | `node --test tests/CandidateConsoleScheduling.test.cjs` | 40/40 |
 
-These are synthetic offline checks, not runtime acceptance. The Windows
-combined-source CI run is approval-gated (`action_required`) with zero jobs and
-no failed-job logs; it was not waited on or bypassed. The current task branch
-must rerun the available suites against the PR48 source overlay after the
-workstream changes, and report any inability to execute separately from
-baseline failures.
+After overlaying only this workstream's owned files onto the detached PR48
+tree at the exact pinned commit, all five offline commands exited `0`:
+
+| Command | Result |
+|---|---:|
+| `dotnet run --project tests/BookingPersistence/BookingPersistence.Tests.csproj` | 80 assertions |
+| `node --test tests/CandidateConsoleBookingApi.test.cjs tests/CandidateConsoleBookingContext.test.cjs` | 12/12 |
+| `node --test tests/CheckCalendar.Integration.test.cjs` | 13/13 |
+| `node --test tests/CandidateConsoleScheduling.test.cjs` | 40/40 |
+| `pwsh -NoProfile -File tests/RuntimeRelease/RuntimeRelease.Tests.ps1` | 15 checks |
+
+These are synthetic offline checks, not runtime acceptance; the validator
+correctly remains blocked on this main-based branch because the pinned PR48
+source and approved handoff inputs are absent, and no bundle was built. The
+Windows combined-source CI run is approval-gated (`action_required`) with zero
+jobs and no failed-job logs; it was not waited on or bypassed.
 
 See [Master Production Rules](../MASTER_PRODUCTION_RULES.md),
 [Security Model](SECURITY_MODEL.md), [Dataverse Audit Policy](DATAVERSE_AUDIT_POLICY.md),

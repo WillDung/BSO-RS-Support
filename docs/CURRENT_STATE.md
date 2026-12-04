@@ -19,14 +19,21 @@ The host must supply trusted scope, writer and shared-boundary policies;
 the caller Write-access requirement is not established for the BSO role.
 
 The combined source is a draft, not an installed or registered runtime.
-The dispatcher, reservation, work-item and connector sources are not yet
-composed into a complete worker host and outcome transaction. In particular,
-the manual scheduling path is not yet enrolled in the shared reservation
-boundary, and synthetic checks must not be reported as a successful combined
-booking end-to-end test. The worker/coordinator bridge is disabled; trusted
-mailbox and CV provenance, worker identity, verified quiescence, fenced
-checkpoint and terminal outcome commit remain unimplemented. Replay after a
-released reservation also fails closed pending schedule-linked release proof.
+A gated manual reservation adapter, a transaction-scoped fenced V2 claim,
+keyed reference provenance and independent readback verification are present
+as source, with synthetic checks. The public manual path remains unchanged:
+there is no approved host binding, and the gated adapter rejects cancellation
+and rescheduling without schedule-linked release proof. Backfill, every
+competing scheduling path and live isolation still require verification.
+
+The worker/coordinator dispatch remains disabled and there is no complete
+worker host, authenticated durable proof handoff, fenced checkpoint or atomic
+Candidate/Schedule/history/receipt/work outcome transaction. The enqueue
+provenance includes an intent row version that the V2 claim changes; current
+post-claim reference validation therefore needs a reviewed binding design.
+The partial Console/SDK harness does not execute Graph or confirm a booking,
+and must not be reported as a full end-to-end success. Replay after a released
+reservation also fails closed pending schedule-linked release proof.
 Provider calls must remain outside transactions; a lease or an empty provider
 lookup cannot prove that a delayed external call is quiescent. Uncertain
 provider outcomes require reconciliation and retain reservations. Production

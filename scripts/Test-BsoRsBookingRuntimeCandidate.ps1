@@ -145,16 +145,24 @@ function Test-CombinedSourceManifest {
             'tests/RuntimeCombined',
             'tests/RuntimeDispatcher',
             'tests/RuntimeGraphConnector',
+            'tests/RuntimeManualReservation',
             'tests/RuntimeRecovery',
+            'tests/RuntimeReferenceProvenance',
             'tests/RuntimeReservation',
+            'tests/RuntimeStage2Combined',
+            'tests/RuntimeStage2Core',
             'tests/RuntimeWorkerComposition'
         )
         $extraFiles = @(
+            'docs/P0_RUNTIME_SCHEMA_PROPOSAL.json',
             'solutions/CandidateConsole/WebResources/os_/bso/candidate-console.html',
             'solutions/CandidateConsole/WebResources/os_/bso/candidate-console.js',
             'tests/AvailabilityQueryOfflineBridge/JavaScriptSerializerShim.cs',
             'tests/CandidateConsoleBookingApi.test.cjs',
-            'tests/CandidateConsoleBookingContext.test.cjs'
+            'tests/CandidateConsoleBookingContext.test.cjs',
+            'tests/RuntimeStage2Combined/README.md',
+            'tests/RuntimeStage2Console.test.cjs',
+            'tests/RuntimeWorkerComposition/README.md'
         )
         if ($Combined.manifestVersion -ne 1 -or
             $Combined.status -cne 'OFFLINE_SOURCE_ONLY_NOT_APPROVED' -or
@@ -208,6 +216,14 @@ function Test-CombinedSourceManifest {
         }
         return @($errors)
     }
+
+function Test-OfflineSchemaDrift {
+    param([Parameter(Mandatory)][hashtable]$Blocker, [AllowNull()][hashtable]$Manifest)
+    return ($Blocker.code -ceq 'SCHEMA_HASH_MISMATCH' -and
+        $null -ne $Manifest -and
+        $Manifest.schemaProposal.path -ceq 'docs/P0_RUNTIME_SCHEMA_PROPOSAL.json' -and
+        $Manifest.schemaProposal.sha256 -ceq '5d6693056f47636680b277e507b991f1683cb66a184948d1108fd13346b90820')
+}
 
 function Test-SchemaNames {
     param([Parameter(Mandatory)][hashtable]$Schema)
@@ -331,6 +347,10 @@ if ($null -ne $manifest) {
             $null -ne $handoff.approvalEvidenceSha256) {
             Add-Blocker 'HANDOFF_PLACEHOLDER_CHANGED' 'Checked-in handoff entries must remain explicit unresolved placeholders.'
         }
+    }
+    if ($manifest.schemaProposal.path -cne 'docs/P0_RUNTIME_SCHEMA_PROPOSAL.json' -or
+        $manifest.schemaProposal.sha256 -cne '5d6693056f47636680b277e507b991f1683cb66a184948d1108fd13346b90820') {
+        Add-Blocker 'SCHEMA_HISTORICAL_PIN_CHANGED' 'The historical schema proposal path or SHA-256 pin changed.'
     }
     if (Test-Path -LiteralPath $schemaProposalPath -PathType Leaf) {
         $actualSchemaHash = Get-Sha256 -Path $schemaProposalPath
@@ -525,6 +545,11 @@ if ($OfflineCombinedSource) {
     $liveBlockers = @($blockers)
     $offlineBlockers = [Collections.Generic.List[object]]::new()
     foreach ($blocker in $liveBlockers) {
+        # A newer proposal is checked against the separate offline inventory below;
+        # never treat a changed historical path or pin as ordinary source drift.
+        if (Test-OfflineSchemaDrift -Blocker $blocker -Manifest $manifest) {
+            continue
+        }
         if ($blocker.code -cnotin @('SOURCE_DEPENDENCY_HASH_MISMATCH',
                 'PR48_INCREMENTAL_SOURCE_HASH_MISMATCH', 'INPUT_HANDOFF_MISSING')) {
             $offlineBlockers.Add($blocker)

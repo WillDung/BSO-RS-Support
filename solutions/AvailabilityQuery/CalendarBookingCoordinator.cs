@@ -585,7 +585,7 @@ namespace os_sr_avqg
             return null;
         }
 
-        private static bool VerifyEvent(GraphCalendarEvent calendarEvent,
+        internal static bool VerifyEvent(GraphCalendarEvent calendarEvent,
             CalendarBookingIntent intent) =>
             string.Equals(calendarEvent.TransactionId, intent.OperationId.ToString("D"),
                 StringComparison.OrdinalIgnoreCase) &&

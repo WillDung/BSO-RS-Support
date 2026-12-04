@@ -7,6 +7,7 @@
     "pr46Dependency": "bf0cff9dadf268cdbdd2ab8b02ed4086b2e8c3f8",
     "pr54WorkItemSource": "047bc0a34ba9ef6db5fff08272fd5fac1b2f4514",
     "mainBase": "58d10c0d0c5109679bae8b5f9eb9e6faf6e8beba",
+    "stage2Snapshot": "Current source-only combined inventory is recorded separately in docs/P0_RUNTIME_COMBINED_SOURCE_MANIFEST.json. It does not change the historical PR48 pins, approve this proposal, or establish a Dataverse export or deployed runtime.",
     "evidence": [
       "docs/P0_BOOKING_PR46_REVIEW.md",
       "docs/P0_BOOKING_WORKSTREAM_A.md",
@@ -344,6 +345,21 @@
   ],
   "interfaces": {
     "status": "PROPOSAL_ONLY; source dispatcher observations and earlier alternative operation names are not approved API metadata or registration.",
+    "stage2ReferenceProvenance": {
+      "source": "solutions/AvailabilityQuery/BookingRuntime/ReferenceProvenance.cs",
+      "status": "SOURCE_ONLY; authoritative resolver, protected key source and host authorization are not supplied or deployed.",
+      "binding": "The verified detached reference snapshot binds operation and candidate, actor and scope, query, versions, interval and relevant resources; a lookup is only a selector and does not authorize the request.",
+      "versionBlocker": "The enqueue fingerprint binds the intent row version, but the V2 claim changes it. A fresh resolver of the current row cannot verify the original fingerprint after claim. Keep dispatch closed; an authorized integrity-protected immutable enqueue snapshot/version or separately approved compatible design must also provide trusted current-state validation and provider-input binding. An old version or immutable snapshot alone does not prove the current mutable reference.",
+      "keyLifecycle": "An approved host must supply protected high-entropy keys and define retention across rotation; rotation without retention invalidates older fingerprints."
+    },
+    "stage2TransactionSource": {
+      "source": "solutions/CandidateCore/BookingRuntime/Stage2BookingTransaction.cs",
+      "status": "SOURCE_ONLY; no schema additions or production registration are supplied.",
+      "claim": "V2 provider-attempt claim source uses a lease/fence compare-and-swap and the booking persistence claim under the transaction context, subject to worker policy, reference provenance and reservation checks.",
+      "checkpointAndOutcome": "Fail closed as proof unavailable; an authenticated durable proof issuer, transaction handoff and quiescence host remain unresolved. Generic work-item commit remains disabled.",
+      "providerReadback": "The source-only coordinator verifier requires explicit isCancelled=false on actual provider readback, keyed provenance and host quiescence. It does not provide durable proof; other Graph adapter paths still treat a missing isCancelled value permissively."
+    },
+    "manualReservationSource": "A conditional source-only manual reservation adapter requires trusted host policy and fails closed on unsafe cancel or reschedule. The default plug-in gate is off and the current package does not include that adapter's reservation sources; no deployment or behavior change is asserted.",
     "observedSourceDispatchers": [
       {
         "messageName": "os_sr_bkapi",
@@ -425,6 +441,12 @@
       "Stage 1 commits durable intent, exclusive reservation records, append-only receipt, and outbox handoff atomically; Candidate remains unchanged.",
       "External orchestration and provider calls occur outside Dataverse transactions. Persist claim/checkpoint before external mutation; reconcile uncertain create/update outcomes before any repeat.",
       "Stage 2 atomically commits the verified terminal Candidate/Schedule/History/Receipt outcome. No transaction spans Graph I/O."
+    ],
+    "stage2DeploymentDependencies": [
+      "Approved worker host and identity; independently trusted reference and outcome provenance.",
+      "Verified quiescence, fenced checkpoint and transactional outcome commit.",
+      "Proven safe reservation release and live Dataverse concurrency behavior.",
+      "Approved schema, API and plug-in registration, connector identity and audit policy."
     ]
   },
   "securityAndOperations": {

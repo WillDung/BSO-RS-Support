@@ -19,51 +19,93 @@ static class Program
         Check(f.Transport.Calls == 0 && f.Store.Commits == 0, "disabled bridge cannot access graph");
 
         f = new Fixture();
-        f.Source.Deny = true;
         Check(f.Worker.Run(f.WorkerId, f.Item.OperationId) == WorkerResult.ReconciliationRequired,
-            "unavailable trusted binding fails closed");
-        Check(f.Transport.Creates == 0 && f.Store.Commits == 0, "denial makes no provider write");
+            "prepared path remains disabled without durable V2 claim");
+        Check(f.Transport.Calls == 0 && f.Store.Commits == 0,
+            "prepared path cannot reach provider or commit");
         Check(f.Worker.Run(f.WorkerId, f.Item.OperationId) == WorkerResult.NotEligible,
             "reserved work is never redispatched");
-
-        f = new Fixture();
-        f.Source.WrongActor = true;
-        Check(f.Worker.Run(f.WorkerId, f.Item.OperationId) == WorkerResult.ReconciliationRequired,
-            "different actor fails binding");
-        Check(f.Transport.Calls == 0, "mismatched actor cannot reach graph");
-
-        f = new Fixture();
-        f.Transport.UnknownCreate = true;
-        Check(f.Worker.Run(f.WorkerId, f.Item.OperationId) == WorkerResult.ReconciliationRequired,
-            "unknown provider create requires reconciliation");
-        Check(f.Transport.Creates == 1 && f.Transport.Patches == 0 && f.Source.Checkpoints == 0,
-            "unknown create never continues to a checkpoint or patch");
-        Check(f.Worker.Run(f.WorkerId, f.Item.OperationId) == WorkerResult.NotEligible &&
-            f.Transport.Creates == 1, "unknown create is not retried");
-
-        f = new Fixture();
-        f.Source.AllowCheckpoint = false;
-        Check(f.Worker.Run(f.WorkerId, f.Item.OperationId) == WorkerResult.ReconciliationRequired,
-            "missing checkpoint and verifier cannot complete");
-        Check(f.Transport.Creates == 1 && f.Source.Checkpoints == 1 && f.Transport.Patches == 0,
-            "unverified checkpoint stops attendee mutation");
-        Check(f.Store.Commits == 0, "coordinator cannot commit candidate state");
-
-        f = new Fixture();
-        f.Source.AllowCheckpoint = true;
-        Check(f.Worker.Run(f.WorkerId, f.Item.OperationId) == WorkerResult.ReconciliationRequired,
-            "prepared Graph path cannot finalize without outcome bridge");
-        Check(f.Transport.Creates == 1 && f.Source.Checkpoints == 1 &&
-            f.Transport.Patches == 1 && f.Store.Commits == 0,
-            "prepared path performs one create and conditional patch but no candidate commit");
-
-        f = new Fixture();
-        f.Transport.Existing = true;
-        Check(f.Worker.Run(f.WorkerId, f.Item.OperationId) == WorkerResult.ReconciliationRequired,
-            "preexisting correlated event needs reconciliation");
-        Check(f.Transport.Creates == 0 && f.Transport.Patches == 0 && f.Source.Checkpoints == 0,
-            "preexisting event cannot bypass the claimed create");
+        VerifyReadback();
+        VerifyLeaseExpiry();
         Console.WriteLine($"RuntimeWorkerComposition: {checks} assertions passed");
+    }
+
+    static void VerifyReadback()
+    {
+        var f = new Fixture();
+        var intent = f.Source.Intent;
+        var context = new ReferenceContext {
+            OperationId = f.Item.OperationId, CandidateId = f.Item.CandidateId,
+            QueryId = f.Item.QueryCorrelationId, ActorId = f.Item.ActorId, ScopeId = f.Item.ScopeId,
+            CandidateVersion = intent.CandidateRowVersion, IntentVersion = f.Item.IntentVersion,
+            QueryVersion = "query-v1", Mode = "Online", StartUtc = intent.SelectedStartUtc,
+            EndUtc = intent.SelectedEndUtc, OrganizerMailbox = "organizer@example.invalid",
+            OrganizerMailboxVersion = "v1", CandidateMailbox = intent.CandidateEmail,
+            CandidateMailboxVersion = "v1", TaId = intent.TaReferenceId, TaVersion = "v1",
+            TaMailbox = intent.Query.TaEmail, TaMailboxVersion = "v1",
+            CareerId = intent.LinkedCareerId, CareerVersion = "v1", CvUrl = intent.CvUrl, CvVersion = "v1"
+        };
+        var resolver = new ReferenceResolver(context);
+        var provenance = new ReferenceProvenance(resolver, new ReferenceKeys());
+        var digest = provenance.Create(new ReferenceLookup(f.Item.OperationId,
+            f.Item.CandidateId, f.Item.QueryCorrelationId));
+        var item = new WorkItem(f.Item.OperationId, f.Item.CandidateId, f.Item.ActorId,
+            f.Item.Fingerprint, f.Item.ScopeId, f.Item.IntentVersion, f.Item.ReceiptCorrelationId,
+            f.Item.QueryCorrelationId, digest, "v2", WorkState.ExternalCreated, 1, Guid.NewGuid(),
+            f.Now.AddMinutes(1));
+        var quiet = new Quiescence();
+        var verifier = new CoordinatorOutcomeVerifier(f.Transport,
+            new GraphCalendarBookingConfiguration("organizer@example.invalid", FakeTransport.PropertyId),
+            f.Source, provenance, quiet);
+        f.Transport.Patches = 1;
+        var evidence = verifier.ReadVerified(item);
+        Check(evidence != null && evidence.Disposition == EvidenceDisposition.Confirmed &&
+            evidence.EventId == "event-1", "actual event readback establishes confirmed evidence");
+        Check(f.Transport.Creates == 0, "verifier only reads provider");
+        quiet.Value = false;
+        var calls = f.Transport.Calls;
+        Check(verifier.ReadVerified(item) == null && f.Transport.Calls == calls,
+            "missing quiescence prevents provider readback");
+        quiet.Value = true;
+        f.Transport.Patches = 0;
+        Check(verifier.ReadVerified(item) == null, "candidate attendee must be in provider readback");
+        f.Transport.Patches = 1;
+        f.Source.CheckpointId = "different-event";
+        Check(verifier.ReadVerified(item) == null, "checkpoint must match exact readback event");
+        f.Source.CheckpointId = "event-1";
+        f.Source.ReadAllowed = false;
+        calls = f.Transport.Calls;
+        Check(verifier.ReadVerified(item) == null && f.Transport.Calls == calls,
+            "provider I/O gate prevents a read");
+        f.Source.ReadAllowed = true;
+        f.Source.WrongActor = true;
+        Check(verifier.ReadVerified(item) == null, "actor mismatch rejects readback");
+        f.Source.WrongActor = false;
+        f.Transport.OmitCancellation = true;
+        Check(verifier.ReadVerified(item) == null, "missing cancellation state cannot prove confirmation");
+        f.Transport.OmitCancellation = false;
+        f.Transport.Cancelled = true;
+        Check(verifier.ReadVerified(item) == null, "cancelled event cannot prove confirmation");
+        f.Transport.Cancelled = false;
+        context.CandidateMailbox = "other@example.invalid";
+        Check(verifier.ReadVerified(item) == null, "changed trusted provenance fails closed");
+    }
+
+    static void VerifyLeaseExpiry()
+    {
+        var f = new Fixture();
+        var expiry = f.Now.AddMinutes(1);
+        var item = new WorkItem(f.Item.OperationId, f.Item.CandidateId, f.Item.ActorId,
+            f.Item.Fingerprint, f.Item.ScopeId, f.Item.IntentVersion, f.Item.ReceiptCorrelationId,
+            f.Item.QueryCorrelationId, f.Item.ReferenceFingerprint, "v2", WorkState.ExternalCreated,
+            1, Guid.NewGuid(), expiry);
+        var clock = f.Now;
+        var verifier = new ExpiringVerifier(item, () => clock = expiry);
+        var worker = new Worker(f.Store, f, new NeverDispatch(), verifier, () => clock,
+            TimeSpan.FromMinutes(1));
+        Check(worker.Finish(item) == WorkerResult.ReconciliationRequired && f.Store.Commits == 0,
+            "lease expiring during proof cannot commit");
+        Check(verifier.QuiescenceChecks == 2, "quiescence is checked around readback");
     }
 }
 
@@ -124,12 +166,15 @@ sealed class PreparedDispatch : IBookingDispatch
     public void Dispatch(WorkItem reserved) => dispatch.DispatchPrepared(reserved);
 }
 
-sealed class FakeSource : ICoordinatorRuntimeSource
+sealed class FakeSource : ICoordinatorVerificationSource
 {
     private readonly CalendarBookingIntent intent;
     internal bool Deny, WrongActor, AllowCheckpoint;
+    internal bool ReadAllowed = true;
+    internal string CheckpointId = "event-1";
     internal int Checkpoints;
     internal FakeSource(CalendarBookingIntent intent) => this.intent = intent;
+    internal CalendarBookingIntent Intent => intent;
     public CalendarBookingIntent ReadClaimedIntent(WorkItem claimed) =>
         WrongActor ? intent.WithActorId(Guid.NewGuid()) : intent;
     public bool IsCurrent(WorkItem claimed, CalendarBookingIntent candidate) => !Deny;
@@ -138,6 +183,50 @@ sealed class FakeSource : ICoordinatorRuntimeSource
         Checkpoints++;
         return AllowCheckpoint;
     }
+    public string ReadCheckpointEventId(WorkItem item) => CheckpointId;
+    public bool IsProviderReadAllowed() => ReadAllowed;
+}
+
+sealed class ReferenceResolver : IReferenceContextResolver
+{
+    private readonly ReferenceContext context;
+    internal ReferenceResolver(ReferenceContext context) => this.context = context;
+    public ReferenceContext Resolve(ReferenceLookup lookup) => context;
+}
+
+sealed class ReferenceKeys : IReferenceKeySource
+{
+    public byte[] GetKey() => Enumerable.Repeat((byte)42, 32).ToArray();
+}
+
+sealed class Quiescence : IDispatchQuiescence
+{
+    internal bool Value = true;
+    public bool IsQuiescent(WorkItem item) => Value;
+}
+
+sealed class NeverDispatch : IBookingDispatch
+{
+    public void Dispatch(WorkItem item) => throw new InvalidOperationException();
+}
+
+sealed class ExpiringVerifier : IServerOutcomeVerifier
+{
+    private readonly WorkItem item;
+    private readonly Action expire;
+    internal int QuiescenceChecks;
+    internal ExpiringVerifier(WorkItem item, Action expire) { this.item = item; this.expire = expire; }
+    public bool IsDispatchQuiescent(WorkItem reserved)
+    {
+        QuiescenceChecks++;
+        if (QuiescenceChecks == 2) expire();
+        return true;
+    }
+    public OutcomeEvidence ReadVerified(WorkItem reserved) =>
+        new OutcomeEvidence(item.OperationId, item.CandidateId, item.ActorId, item.Fingerprint,
+            item.ScopeId, item.IntentVersion, item.ReceiptCorrelationId, item.QueryCorrelationId,
+            item.ReferenceFingerprint, item.LeaseId, item.Fence, EvidenceDisposition.Confirmed,
+            "event-1");
 }
 
 sealed class FakeStore : IWorkItemStore
@@ -178,7 +267,7 @@ sealed class FakeTransport : IGraphCalendarConditionalUpdateTransport
     private readonly Guid operation;
     private readonly DateTime start;
     internal int Calls, Creates, Patches;
-    internal bool UnknownCreate, Existing;
+    internal bool UnknownCreate, Existing, OmitCancellation, Cancelled;
     internal FakeTransport(Guid operation, DateTime start) { this.operation = operation; this.start = start; }
     public GraphCalendarResponse Send(GraphCalendarRequest request)
     {
@@ -214,7 +303,8 @@ sealed class FakeTransport : IGraphCalendarConditionalUpdateTransport
         "\"type\":\"required\",\"status\":{\"response\":\"none\"}}") + "]," +
         "\"isOnlineMeeting\":true,\"onlineMeetingProvider\":\"teamsForBusiness\"," +
         "\"onlineMeeting\":{\"joinUrl\":\"https://teams.microsoft.com/l/meetup-join/synthetic\"}," +
-        "\"isCancelled\":false,\"@odata.etag\":\"W/\\\"synthetic\\\"\"," +
+        (OmitCancellation ? "" : "\"isCancelled\":" + (Cancelled ? "true" : "false") + ",") +
+        "\"@odata.etag\":\"W/\\\"synthetic\\\"\"," +
         "\"singleValueExtendedProperties\":[{\"id\":\"String {" +
         PropertyId.ToString("D").ToUpperInvariant() + "} Name os_sr_bookingCorrelationId\",\"value\":\"" +
         operation + "\"}]}";

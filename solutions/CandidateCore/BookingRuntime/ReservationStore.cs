@@ -148,15 +148,18 @@ internal sealed class DataverseReservationStore
     private readonly IOrganizationService service;
     private readonly IPluginExecutionContext context;
     private readonly ReservationStoreSettings settings;
+    private readonly Action<IPluginExecutionContext, Guid, Guid, Guid>? workerAuthorization;
 
     public DataverseReservationStore(
         IOrganizationService service,
         IPluginExecutionContext context,
-        ReservationStoreSettings settings)
+        ReservationStoreSettings settings,
+        Action<IPluginExecutionContext, Guid, Guid, Guid>? workerAuthorization = null)
     {
         this.service = service ?? throw new ArgumentNullException(nameof(service));
         this.context = context ?? throw new ArgumentNullException(nameof(context));
         this.settings = settings ?? throw new ArgumentNullException(nameof(settings));
+        this.workerAuthorization = workerAuthorization;
     }
 
     public ReservationStoreResult Acquire(ReservationRequest request) =>
@@ -169,7 +172,8 @@ internal sealed class DataverseReservationStore
     {
         RequireReady();
         ValidateRequest(request);
-        RequireTransaction(request.ActorId);
+        RequireTransaction(request.ActorId, requireExisting ? request.OperationId : Guid.Empty,
+            requireExisting ? request.CandidateId : Guid.Empty);
 
         LockClaims(LockKeys(request.CandidateId, request.Round,
             request.TeachingAssistantId, request.RoomId));
@@ -322,13 +326,18 @@ internal sealed class DataverseReservationStore
             throw Error("RESERVATION_STORE_DISABLED");
     }
 
-    private void RequireTransaction(Guid actorId)
+    private void RequireTransaction(Guid actorId, Guid operationId = default, Guid candidateId = default)
     {
         if (!context.IsInTransaction ||
             context.UserId != settings.AuthorizedWriterId ||
-            context.InitiatingUserId == Guid.Empty ||
-            context.InitiatingUserId != actorId)
+            context.InitiatingUserId == Guid.Empty)
             throw Error("RESERVATION_TRANSACTION_REQUIRED");
+        if (context.InitiatingUserId != actorId)
+        {
+            if (workerAuthorization == null || operationId == Guid.Empty || candidateId == Guid.Empty)
+                throw Error("RESERVATION_TRANSACTION_REQUIRED");
+            workerAuthorization(context, actorId, operationId, candidateId);
+        }
     }
 
     private void ValidateRequest(ReservationRequest request)

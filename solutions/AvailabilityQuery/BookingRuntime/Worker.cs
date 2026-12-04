@@ -56,6 +56,14 @@ namespace BsoRs.BookingRuntime
                     !SameLease(previous, item)) return WorkerResult.ReconciliationRequired;
                 try { dispatch.Dispatch(item); }
                 catch (Exception) { return MarkUncertain(item); }
+                var afterDispatch = store.Read(operationId);
+                now = Now();
+                if (!Valid(afterDispatch, operationId) || !SameLease(item, afterDispatch) ||
+                    (afterDispatch.State != WorkState.Claimed &&
+                     afterDispatch.State != WorkState.ExternalCreated) ||
+                    now >= afterDispatch.LeaseUntilUtc)
+                    return WorkerResult.ReconciliationRequired;
+                item = afterDispatch;
                 return Finish(item);
             }
             catch (Exception) { return WorkerResult.ReconciliationRequired; }
@@ -65,11 +73,13 @@ namespace BsoRs.BookingRuntime
         {
             try
             {
-                var evidence = verifier.ReadVerified(reserved);
-                var now = Now();
-                if (!Matches(reserved, evidence) || now >= reserved.LeaseUntilUtc ||
-                    !verifier.IsDispatchQuiescent(reserved))
+                if (!verifier.IsDispatchQuiescent(reserved))
                     return MarkUncertain(reserved);
+                var evidence = verifier.ReadVerified(reserved);
+                if (!Matches(reserved, evidence) || !verifier.IsDispatchQuiescent(reserved))
+                    return MarkUncertain(reserved);
+                var now = Now();
+                if (now >= reserved.LeaseUntilUtc) return MarkUncertain(reserved);
                 if (!store.TryCommit(reserved, evidence, now)) return WorkerResult.ReconciliationRequired;
                 return evidence.Disposition == EvidenceDisposition.Confirmed
                     ? WorkerResult.Confirmed : WorkerResult.Failed;

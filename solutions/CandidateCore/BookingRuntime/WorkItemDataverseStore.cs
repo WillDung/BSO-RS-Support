@@ -9,7 +9,7 @@ using Microsoft.Xrm.Sdk.Query;
 
 namespace BsoRs.BookingRuntime
 {
-    public enum WorkItemMutation { Read, Enqueue, Lease, Recover, Reserve, MarkUncertain }
+    public enum WorkItemMutation { Read, Enqueue, Lease, Recover, Reserve, MarkUncertain, ProviderClaim, Checkpoint, Commit }
 
     // Implemented by the trusted host, not by a client or a request payload.
     public interface IWorkItemServerPolicy
@@ -96,6 +96,9 @@ namespace BsoRs.BookingRuntime
             if (value.Kind != DateTimeKind.Utc) throw new InvalidOperationException("WORK_CLOCK_INVALID");
             return value;
         }
+
+        internal bool IsBoundTo(IOrganizationService candidateService, IPluginExecutionContext candidateContext) =>
+            ReferenceEquals(service, candidateService) && ReferenceEquals(context, candidateContext);
 
         private Entity Find(Guid operationId)
         {
@@ -289,5 +292,38 @@ namespace BsoRs.BookingRuntime
             // writes together. This source cannot safely implement that operation.
             return false;
         }
+
+        // The callback and the conditional work update enlist in the same SDK
+        // transaction. The caller must let any exception abort that transaction.
+        internal bool ExecuteFenced(WorkItem expected, WorkState[] allowed, WorkState next,
+            WorkItemMutation mutation, Action<WorkItem> mutationAction, bool quiescence)
+        {
+            RequireContext();
+            if (!ValidBinding(expected) || expected.LeaseId == Guid.Empty || expected.Fence <= 0 ||
+                allowed == null || mutationAction == null) return false;
+            var row = Find(expected.OperationId);
+            if (row == null) return false;
+            var current = Decode(row);
+            var now = Now();
+            if (!SameBindingAndLease(current, expected) || !allowed.Contains(current.State) ||
+                current.LeaseUntilUtc <= now) return false;
+            policy.RequireAuthorized(context, mutation, current);
+            if (quiescence) policy.RequireDispatchQuiescence(context, current);
+            Update(row, next, current.Fence, current.LeaseId, current.LeaseUntilUtc);
+            mutationAction(current);
+            var completed = Now();
+            if (completed < now || completed >= current.LeaseUntilUtc)
+                throw new InvalidOperationException("WORK_LEASE_EXPIRED");
+            return true;
+        }
+
+        private static bool SameBindingAndLease(WorkItem a, WorkItem b) =>
+            a.OperationId == b.OperationId && a.CandidateId == b.CandidateId &&
+            a.ActorId == b.ActorId && a.ScopeId == b.ScopeId &&
+            a.Fingerprint == b.Fingerprint && a.IntentVersion == b.IntentVersion &&
+            a.ReceiptCorrelationId == b.ReceiptCorrelationId &&
+            a.QueryCorrelationId == b.QueryCorrelationId &&
+            a.ReferenceFingerprint == b.ReferenceFingerprint &&
+            a.LeaseId == b.LeaseId && a.Fence == b.Fence && a.LeaseUntilUtc == b.LeaseUntilUtc;
     }
 }

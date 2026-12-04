@@ -13,6 +13,7 @@
     <Compile Include="../../solutions/AvailabilityQuery/BookingTransport/*.cs" Link="BookingTransport/%(Filename)%(Extension)" />
     <Compile Include="../../solutions/AvailabilityQuery/BookingRuntime/Worker*.cs" Link="BookingRuntime/%(Filename)%(Extension)" />
     <Compile Include="../../solutions/AvailabilityQuery/BookingRuntime/Coordinator*.cs" Link="BookingRuntime/%(Filename)%(Extension)" />
+    <Compile Include="../../solutions/AvailabilityQuery/BookingRuntime/Reference*.cs" Link="BookingRuntime/%(Filename)%(Extension)" />
     <Compile Include="../../solutions/AvailabilityQuery/BookingRuntime/WorkRecovery.cs" Link="BookingRuntime/WorkRecovery.cs" />
     <Compile Include="../../solutions/CandidateCore/BookingRuntime/WorkItem.cs" Link="CandidateCore/WorkItem.cs" />
     <Compile Include="../../solutions/CandidateCore/BookingRuntime/WorkOutcomeEvidence.cs" Link="CandidateCore/WorkOutcomeEvidence.cs" />

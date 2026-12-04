@@ -17,6 +17,13 @@ namespace os_sr_cact.BookingRuntime
         void RequireProviderDispatchDisabled(IPluginExecutionContext context);
     }
 
+    internal interface IBookingWorkReferencePolicy
+    {
+        string Create(IOrganizationService service, IPluginExecutionContext context,
+            Guid operationId, Guid candidateId, Guid queryId);
+        bool Verify(IOrganizationService service, IPluginExecutionContext context, WorkItem item);
+    }
+
     internal sealed class DataverseBookingReservationComposition : IBookingReservationComposition
     {
         private readonly ReservationStoreSettings settings;
@@ -69,15 +76,17 @@ namespace os_sr_cact.BookingRuntime
         private readonly WorkItemStoreSettings settings;
         private readonly IWorkItemServerPolicy policy;
         private readonly IBookingReservationBoundaryPolicy boundary;
+        private readonly IBookingWorkReferencePolicy? referencePolicy;
 
         internal DataverseBookingWorkItemComposition(ReservationStoreSettings reservationSettings,
             WorkItemStoreSettings settings, IWorkItemServerPolicy policy,
-            IBookingReservationBoundaryPolicy boundary)
+            IBookingReservationBoundaryPolicy boundary, IBookingWorkReferencePolicy? referencePolicy = null)
         {
             this.reservationSettings = reservationSettings ?? throw new ArgumentNullException(nameof(reservationSettings));
             this.settings = settings ?? throw new ArgumentNullException(nameof(settings));
             this.policy = policy ?? throw new ArgumentNullException(nameof(policy));
             this.boundary = boundary ?? throw new ArgumentNullException(nameof(boundary));
+            this.referencePolicy = referencePolicy;
         }
 
         public void Enqueue(IOrganizationService service, IPluginExecutionContext context,
@@ -90,10 +99,13 @@ namespace os_sr_cact.BookingRuntime
             if (intent.Replay || intent.OperationId != request.OperationId ||
                 intent.CandidateId != request.CandidateId)
                 throw new OperationError("BOOKING_BINDING_INVALID");
+            var queryId = Guid.NewGuid();
+            var reference = referencePolicy == null ? binding.ReferenceFingerprint :
+                referencePolicy.Create(service, context, request.OperationId, request.CandidateId, queryId);
             var item = new WorkItem(binding.Reservation.OperationId, binding.Reservation.CandidateId,
                 binding.Reservation.ActorId, binding.Reservation.RequestFingerprint, binding.Reservation.ScopeId,
-                binding.IntentVersion, binding.Reservation.OperationId, Guid.NewGuid(),
-                binding.ReferenceFingerprint, "", WorkState.Requested, 0, Guid.Empty,
+                binding.IntentVersion, binding.Reservation.OperationId, queryId,
+                reference, "", WorkState.Requested, 0, Guid.Empty,
                 DateTime.SpecifyKind(DateTime.MinValue, DateTimeKind.Utc));
             new WorkItemDataverseStore(service, context, policy, settings).EnqueueRequested(item);
         }
@@ -114,7 +126,8 @@ namespace os_sr_cact.BookingRuntime
                 item.ActorId != binding.Reservation.ActorId || item.ScopeId != binding.Reservation.ScopeId ||
                 item.Fingerprint != binding.Reservation.RequestFingerprint ||
                 item.ReceiptCorrelationId != binding.Reservation.OperationId ||
-                item.ReferenceFingerprint != binding.ReferenceFingerprint ||
+                (referencePolicy == null ? item.ReferenceFingerprint != binding.ReferenceFingerprint :
+                    !referencePolicy.Verify(service, context, item)) ||
                 (item.State == WorkState.Requested && item.IntentVersion != binding.IntentVersion))
                 throw new OperationError("BOOKING_WORK_BINDING_CONFLICT");
         }
@@ -128,7 +141,8 @@ namespace os_sr_cact.BookingRuntime
 
         internal static PersistedBookingBinding Load(IOrganizationService service,
             IPluginExecutionContext context, ReservationStoreSettings settings,
-            Guid operationId, Guid candidateId, Guid? scheduleId)
+            Guid operationId, Guid candidateId, Guid? scheduleId,
+            Action<IPluginExecutionContext, Guid, Guid, Guid>? workerAuthorization = null)
         {
             if (service == null || context == null || settings == null ||
                 operationId == Guid.Empty || candidateId == Guid.Empty ||
@@ -161,7 +175,7 @@ namespace os_sr_cact.BookingRuntime
             var round = row.GetAttributeValue<OptionSetValue>("os_sr_intv_rnd")?.Value;
             var status = row.GetAttributeValue<OptionSetValue>("os_sr_intv_stat")?.Value;
             if (row.Id == Guid.Empty || (scheduleId.HasValue && row.Id != scheduleId.Value) ||
-                candidate != candidateId || actor != context.InitiatingUserId || !scope.HasValue ||
+                candidate != candidateId || !scope.HasValue ||
                 string.IsNullOrWhiteSpace(row.RowVersion) ||
                 row.GetAttributeValue<string>("os_sr_intv_idem") != operationId.ToString("D") ||
                 hash == null || hash.Length != 64 || !hash.All(Uri.IsHexDigit) ||
@@ -171,6 +185,12 @@ namespace os_sr_cact.BookingRuntime
                 settings.OnlineModeValue == settings.OfflineModeValue ||
                 (mode != settings.OnlineModeValue && mode != settings.OfflineModeValue))
                 throw new OperationError("BOOKING_BINDING_INVALID");
+            if (actor != context.InitiatingUserId)
+            {
+                if (workerAuthorization == null)
+                    throw new OperationError("BOOKING_BINDING_INVALID");
+                workerAuthorization(context, actor!.Value, operationId, candidateId);
+            }
             var receiptQuery = new QueryExpression("os_sr_oprc")
             {
                 ColumnSet = new ColumnSet("os_sr_oprc_cand", "os_sr_oprc_cact", "os_sr_oprc_hash"),

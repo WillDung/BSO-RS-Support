@@ -13,7 +13,7 @@ $tokens = $null
 $parseErrors = $null
 $ast = [Management.Automation.Language.Parser]::ParseFile($validator, [ref]$tokens, [ref]$parseErrors)
 Assert-Test ($parseErrors.Count -eq 0) 'Validator parses.'
-foreach ($name in @('Get-Sha256', 'Test-ContainedPath', 'Test-NoReparsePoint', 'Test-CombinedSourceManifest')) {
+foreach ($name in @('Get-Sha256', 'Test-ContainedPath', 'Test-NoReparsePoint', 'Test-CombinedSourceManifest', 'Test-OfflineSchemaDrift')) {
     $function = $ast.Find({
         param($node)
         $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq $name
@@ -32,6 +32,20 @@ $errors = @(Test-CombinedSourceManifest -Combined $changed -Root $root)
 Assert-Test (@($errors | Where-Object code -CEQ 'COMBINED_SOURCE_HASH_MISMATCH').Count -eq 1) 'Changed source hash is rejected.'
 
 $changed = ($manifest | ConvertTo-Json -Depth 20 | ConvertFrom-Json -AsHashtable)
+($changed.files | Where-Object path -CEQ 'docs/P0_RUNTIME_SCHEMA_PROPOSAL.json').sha256 = '0' * 64
+$errors = @(Test-CombinedSourceManifest -Combined $changed -Root $root)
+Assert-Test (@($errors | Where-Object {
+    $_.code -ceq 'COMBINED_SOURCE_HASH_MISMATCH' -and $_.message.Contains('docs/P0_RUNTIME_SCHEMA_PROPOSAL.json')
+}).Count -eq 1) 'Offline inventory independently rejects a changed proposal hash.'
+
+$changed = ($manifest | ConvertTo-Json -Depth 20 | ConvertFrom-Json -AsHashtable)
+$changed.files = @($changed.files | Where-Object path -CNE 'docs/P0_RUNTIME_SCHEMA_PROPOSAL.json')
+$errors = @(Test-CombinedSourceManifest -Combined $changed -Root $root)
+Assert-Test (@($errors | Where-Object {
+    $_.code -ceq 'COMBINED_SOURCE_SET_CHANGED' -and $_.message.Contains('docs/P0_RUNTIME_SCHEMA_PROPOSAL.json')
+}).Count -eq 1) 'Offline inventory rejects an omitted proposal.'
+
+$changed = ($manifest | ConvertTo-Json -Depth 20 | ConvertFrom-Json -AsHashtable)
 $changed.files = @($changed.files | Select-Object -Skip 1)
 $errors = @(Test-CombinedSourceManifest -Combined $changed -Root $root)
 Assert-Test (@($errors | Where-Object code -CEQ 'COMBINED_SOURCE_SET_CHANGED').Count -gt 0) 'Omitted source is rejected.'
@@ -46,6 +60,18 @@ $changed = ($manifest | ConvertTo-Json -Depth 20 | ConvertFrom-Json -AsHashtable
 $changed.deploymentEligible = $true
 $errors = @(Test-CombinedSourceManifest -Combined $changed -Root $root)
 Assert-Test (@($errors | Where-Object code -CEQ 'COMBINED_MANIFEST_IDENTITY_INVALID').Count -eq 1) 'Manifest cannot claim deployment eligibility.'
+
+$candidate = Get-Content -LiteralPath (Join-Path $root 'docs/P0_RUNTIME_RELEASE_CANDIDATE_MANIFEST.json') -Raw |
+    ConvertFrom-Json -AsHashtable
+$schemaDrift = @{ code = 'SCHEMA_HASH_MISMATCH' }
+Assert-Test (Test-OfflineSchemaDrift -Blocker $schemaDrift -Manifest $candidate) 'Only historical schema drift can use the offline inventory.'
+$candidate.schemaProposal.sha256 = '0' * 64
+Assert-Test (-not (Test-OfflineSchemaDrift -Blocker $schemaDrift -Manifest $candidate)) 'A changed historical schema pin is not source drift.'
+$candidate.schemaProposal.sha256 = '5d6693056f47636680b277e507b991f1683cb66a184948d1108fd13346b90820'
+$candidate.schemaProposal.path = 'docs/other.json'
+Assert-Test (-not (Test-OfflineSchemaDrift -Blocker $schemaDrift -Manifest $candidate)) 'A changed historical schema path is not source drift.'
+$candidate.schemaProposal.path = 'docs/P0_RUNTIME_SCHEMA_PROPOSAL.json'
+Assert-Test (-not (Test-OfflineSchemaDrift -Blocker @{ code = 'INVALID_SCHEMA_NAME' } -Manifest $candidate)) 'Other schema blockers remain enforced offline.'
 
 $schema = Get-Content -LiteralPath (Join-Path $root 'docs/P0_RUNTIME_SCHEMA_PROPOSAL.json') -Raw |
     ConvertFrom-Json -AsHashtable
@@ -88,6 +114,7 @@ Assert-Test ($offline.deploymentEligible -eq $false -and $offline.sourceBundleBu
 Assert-Test (($live.blockers | ConvertTo-Json -Depth 10 -Compress) -ceq
     ($offline.liveBlockers | ConvertTo-Json -Depth 10 -Compress)) 'Offline output retains every original live blocker.'
 Assert-Test (@($offline.liveBlockers | Where-Object code -CEQ 'SOURCE_DEPENDENCY_HASH_MISMATCH').Count -gt 0) 'Original historical mismatch remains visible.'
+Assert-Test (@($offline.liveBlockers | Where-Object code -CEQ 'SCHEMA_HASH_MISMATCH').Count -eq 1) 'Historical schema mismatch remains visible to live validation.'
 $rejectedOutput = & $pwsh -NoLogo -NoProfile -File $validator -OfflineCombinedSource -InputManifestPath $validator
 $rejectedExit = $LASTEXITCODE
 $rejected = $rejectedOutput | ConvertFrom-Json -AsHashtable

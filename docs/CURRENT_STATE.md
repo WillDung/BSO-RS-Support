@@ -36,10 +36,14 @@ writes, API/schema registration, invitations, role changes, deployment, or
 production enablement occurred. `IsOperational=false`, manual scheduling, BSO
 verifier, and B1/B2 gates remain unchanged.
 
-The existing `CheckCalendar.Integration.test.cjs` regression currently reports
-3/13 passing and 10 failing: one stale policy cache-token hash and nine
-availability/handoff expectations that conflict with the current fail-closed
-policy. These failures were not modified or suppressed.
+`CheckCalendar.Integration.test.cjs` now passes **13/13** using a portable
+offline bridge that compiles the existing Availability Query guard source for
+.NET 8 on non-Windows hosts. The initial 3/13 result was caused by stale
+current Console cache tokens and the test helper requiring an unbuilt .NET
+Framework executable (and Mono on Linux); it was not evidence that the
+fail-closed policy rejected the synthetic fixture. The test assertions and
+historical release pins were preserved. The net48 SDK executable still requires
+Windows or Mono and remains separately unexecuted here.
 
 ## Phase 2.2D owner-authorized live follow-up (2026-12-02; 14:14-14:16 UTC)
 

@@ -154,12 +154,13 @@ artifacts are not test results.
 | Combined-source runner contract checks | PASS, 43 assertions |
 | Windows combined-source `--booking` and full SDK harness | **NOT EXECUTED**; no assertion count or executable exit code |
 | Integrated Candidate Core persistence + Graph + Console server E2E | **NOT IMPLEMENTED / NOT EXECUTED**; required server/API/persistence bindings remain open |
-| Existing `CheckCalendar.Integration.test.cjs` regression | 3/13 pass, 10 fail: stale policy cache-token hash and current fail-closed availability/handoff expectations; not changed or suppressed |
+| Existing `CheckCalendar.Integration.test.cjs` regression | PASS, 13/13 via the portable .NET 8 offline guard bridge; both current Console cache tokens were regenerated from source hashes |
 
 The Node and persistence checks are independent suites; they are not described
-as an end-to-end pass. The synthetic conditional-transport fixture tests request
-construction only and does not attest that Graph supports the concurrency
-precondition or that the production connector implements it.
+as an end-to-end booking pass. The portable calendar bridge compiles the
+existing Availability Query source and executes the real guard against
+synthetic in-memory SDK fixtures; it does not attest that Graph supports the
+concurrency precondition or that the production connector implements it.
 
 ### Historical PR36/PR44 runner results
 

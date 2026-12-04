@@ -1,0 +1,191 @@
+"use strict";
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
+const { webcrypto } = require("node:crypto");
+
+function fixture(storage = new Map()) {
+  const listeners = {}, nodes = {};
+  const document = { head: { appendChild() {} }, createElement: () => ({
+    appendChild() {}, append() {}, setAttribute() {}, addEventListener(name, callback) { this[name] = callback; },
+    set id(value) { nodes[value] = this; }
+  }), addEventListener(name, callback) { listeners[name] = callback; },
+    dispatchEvent() {}, querySelector: () => null };
+  const sessionStorage = { getItem: key => storage.get(key) || null,
+    setItem: (key, value) => storage.set(key, value) };
+  const context = { window: {}, document, crypto: webcrypto, URL, URLSearchParams, Response, Date, Map,
+    sessionStorage, CustomEvent: class {}, location: { origin: "http://127.0.0.1:4178", href: "http://127.0.0.1:4178/" } };
+  vm.runInNewContext(fs.readFileSync(require.resolve("./fixture.js"), "utf8"), context);
+  listeners.DOMContentLoaded();
+  context.window.setScenario = value => { nodes["preview-action-scenario"].value = value; nodes["preview-action-scenario"].change(); };
+  return context.window;
+}
+const candidate = n => `${String(n).padStart(8, "0")}-aaaa-4aaa-8aaa-aaaaaaaaaaaa`;
+const ta = "33333333-3333-4333-8333-333333333333";
+const room = "44444444-4444-4444-8444-444444444444";
+const correlation = () => webcrypto.randomUUID();
+const date = () => new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10);
+const input = () => ({ mode: "online", taId: ta, roomId: null, date: date(), duration: 30, scenario: "free" });
+async function action(win, p) {
+  const response = await win.fetch("/api/data/v9.2/os_sr_cact", { method: "POST",
+    body: JSON.stringify({ CorrelationId: correlation(), ...p }) });
+  assert.equal(response.status, 200);
+  return response.json();
+}
+async function waiting(win, id) {
+  await action(win, { ActionType: "RecordCall", CandidateId: id, ExpectedStatus: 100010000,
+    CallOutcome: 100010000, ContactedAt: new Date().toISOString() });
+  await action(win, { ActionType: "ProceedToScheduling", CandidateId: id, ExpectedStatus: 100010001 });
+}
+
+test("synthetic eligibility is candidate, version, resource and duration bound", async () => {
+  const win = fixture(), api = win.previewFixture, first = candidate(1), second = candidate(2);
+  await waiting(win, first); await waiting(win, second);
+  let selected = api.availability(first, input()).slots[0];
+  assert.throws(() => api.book(second, selected.token, correlation(), null), /STALE/);
+  const id = correlation(), booked = api.book(first, selected.token, id, null);
+  assert.equal(api.book(first, selected.token, id, null).duplicate, true);
+  assert.throws(() => api.book(first, selected.token, id, null, "different"), /CONFLICT/);
+  const snapshot = api.snapshot(first);
+  assert.equal(snapshot.candidate.os_sr_cand_stat, 100010003);
+  assert.equal(snapshot.schedules[0].os_sr_intvid, booked.scheduleId);
+  assert.equal(snapshot.histories.at(-1).os_sr_cshid, booked.historyId);
+  assert.equal(snapshot.receipts.at(-1).correlation, id);
+  const shared = await win.Xrm.WebApi.retrieveMultipleRecords("os_sr_intv",
+    `?$filter=_os_sr_intv_cand_value eq ${first}`);
+  assert.equal(shared.entities[0].os_sr_intvid, booked.scheduleId);
+  assert.equal(api.availability(second, input()).slots[0].status, "busy");
+  assert.equal(api.availability(second, { ...input(), scenario: "unknown" }).slots[2].status, "unknown");
+  assert.equal(api.availability(second, { ...input(), scenario: "room-busy" }).slots[2].status, "free");
+  assert.equal(api.availability(second, { ...input(), mode: "offline", roomId: room, scenario: "room-busy" }).slots[2].status, "busy");
+  assert.equal(api.availability(second, { ...input(), duration: 60 }).slots[31].status, "unknown");
+  assert.throws(() => api.availability(first, { ...input(), date: "2026-02-31" }), /INVALID/);
+  selected = api.availability(first, input()).slots[4];
+  assert.throws(() => api.book(first, selected.token, correlation(), "wrong", "Synthetic reason"), /STALE/);
+  assert.throws(() => api.book(first, selected.token, correlation(), booked.scheduleId), /INVALID_STATE/);
+  const moved = api.book(first, selected.token, correlation(), booked.scheduleId, "Synthetic reason");
+  const after = api.snapshot(first);
+  assert.equal(after.candidate.os_sr_cand_stat, 100010000);
+  assert.equal(after.schedules.find(row => row.os_sr_intvid === booked.scheduleId).os_sr_intv_stat, 100000003);
+  assert.equal(after.schedules.find(row => row.os_sr_intvid === moved.scheduleId).os_sr_intv_stat, 100000000);
+  assert.equal(after.histories.at(-1).os_sr_csh_rsn, "Synthetic reason");
+  assert.throws(() => api.book(second, selected.token, correlation(), null), /STALE/);
+});
+
+test("a core action invalidates previously issued synthetic eligibility", async () => {
+  const win = fixture(), api = win.previewFixture, first = candidate(1);
+  await waiting(win, first);
+  const token = api.availability(first, input()).slots[0].token;
+  await action(win, { ActionType: "UpdateCandidate", CandidateId: first, ExpectedStatus: 100010002,
+    CandidateName: "Synthetic Updated", ProfileFieldMask: "CandidateName" });
+  assert.throws(() => api.book(first, token, correlation(), null), /STALE/);
+  assert.equal(api.snapshot(first).schedules.length, 0);
+});
+
+test("uncertain Candidate Core dispatch blocks synthetic booking independently of status", async () => {
+  const win = fixture(), api = win.previewFixture, first = candidate(1), other = candidate(2);
+  await waiting(win, first);
+  const token = api.availability(first, input()).slots[0].token;
+  win.setScenario("timeout");
+  await assert.rejects(() => action(win, { ActionType: "RecordManualRound1Schedule",
+    CandidateId: first, ExpectedStatus: 100010002 }), /OFFLINE_PREVIEW_TIMEOUT/);
+  assert.equal(api.snapshot(first).coreUncertain, true);
+  assert.equal(api.snapshot(other).coreUncertain, false);
+  assert.throws(() => api.book(first, token, correlation(), null), /STALE/);
+});
+
+test("preview uncertainty blocks Core and preview writes across fixture reload", async () => {
+  for (const scenario of ["timeout", "lost-response"]) {
+    const storage = new Map(), win = fixture(storage), api = win.previewFixture, first = candidate(1), other = candidate(2);
+    await waiting(win, first);
+    const token = api.availability(first, input()).slots[0].token;
+    const operation = correlation();
+    win.setScenario(scenario);
+    assert.throws(() => api.book(first, token, operation, null), /UNCERTAIN/);
+    win.setScenario("success");
+    const response = await win.fetch("/api/data/v9.2/os_sr_cact", { method: "POST",
+      body: JSON.stringify({ ActionType: "RecordManualRound1Schedule", CandidateId: first,
+        ExpectedStatus: 100010002, CorrelationId: correlation(), InterviewerId: ta, LocationId: room,
+        StartAt: new Date(Date.now() + 14 * 86400000).toISOString(),
+        EndAt: new Date(Date.now() + 14 * 86400000 + 1800000).toISOString() }) });
+    assert.equal(response.status, 400);
+    if (scenario === "lost-response") {
+      const pass = await win.fetch("/api/data/v9.2/os_sr_cact", { method: "POST",
+        body: JSON.stringify({ ActionType: "RecordPass", CandidateId: first,
+          ExpectedStatus: 100010003, CorrelationId: correlation() }) });
+      assert.equal(pass.status, 400);
+      assert.equal(api.snapshot(first).schedules[0].os_sr_intv_res, 100000000);
+    }
+    assert.throws(() => api.book(first, token, operation, null), /STALE/);
+    await action(win, { ActionType: "RecordCall", CandidateId: other, ExpectedStatus: 100010000,
+      CallOutcome: 100010001, ContactedAt: new Date().toISOString() });
+    const reloaded = fixture(storage);
+    assert.equal(reloaded.previewFixture.snapshot(first).coreUncertain, true);
+    const retry = await reloaded.fetch("/api/data/v9.2/os_sr_cact", { method: "POST",
+      body: JSON.stringify({ ActionType: "RecordCall", CandidateId: first, ExpectedStatus: 100010000,
+        CallOutcome: 100010000, ContactedAt: new Date().toISOString(), CorrelationId: correlation() }) });
+    assert.equal(retry.status, 400);
+    assert.equal(reloaded.previewFixture.snapshot(other).coreUncertain, false);
+  }
+});
+
+test("lost Core response blocks preview and other Core writes, including after reload", async () => {
+  const storage = new Map(), win = fixture(storage), api = win.previewFixture, first = candidate(1);
+  await waiting(win, first);
+  const token = api.availability(first, input()).slots[0].token;
+  win.setScenario("lost-response");
+  await assert.rejects(() => action(win, { ActionType: "RecordManualRound1Schedule",
+    CandidateId: first, ExpectedStatus: 100010002, InterviewerId: ta, LocationId: room,
+    StartAt: `${date()}T02:00:00Z`, EndAt: `${date()}T02:30:00Z` }), /OFFLINE_PREVIEW_RESPONSE_LOST/);
+  assert.equal(api.snapshot(first).candidate.os_sr_cand_stat, 100010003);
+  win.setScenario("success");
+  assert.throws(() => api.book(first, token, correlation(), null), /STALE/);
+  const pass = await win.fetch("/api/data/v9.2/os_sr_cact", { method: "POST",
+    body: JSON.stringify({ ActionType: "RecordPass", CandidateId: first,
+      ExpectedStatus: 100010003, CorrelationId: correlation() }) });
+  assert.equal(pass.status, 400);
+  assert.equal(fixture(storage).previewFixture.snapshot(first).coreUncertain, true);
+});
+
+test("legacy Core uncertainty locks remain effective across reload", async () => {
+  const storage = new Map([["offline-preview-core-uncertain-candidates", JSON.stringify([candidate(1)])]]);
+  const win = fixture(storage);
+  assert.equal(win.previewFixture.snapshot(candidate(1)).coreUncertain, true);
+  const response = await win.fetch("/api/data/v9.2/os_sr_cact", { method: "POST",
+    body: JSON.stringify({ ActionType: "RecordCall", CandidateId: candidate(1), ExpectedStatus: 100010000,
+      CallOutcome: 100010000, ContactedAt: new Date().toISOString(), CorrelationId: correlation() }) });
+  assert.equal(response.status, 400);
+});
+
+test("unknown CreateCandidate outcomes block create retries and lock a lost-response candidate", async () => {
+  for (const scenario of ["timeout", "lost-response"]) {
+    const storage = new Map(), win = fixture(storage), first = candidate(1), operation = correlation();
+    const create = { ActionType: "CreateCandidate", CandidateName: "Synthetic Created",
+      CandidateEmail: "created@example.invalid", CorrelationId: operation };
+    const send = (target, payload) => target.fetch("/api/data/v9.2/os_sr_cact",
+      { method: "POST", body: JSON.stringify(payload) });
+    win.setScenario(scenario);
+    await assert.rejects(() => send(win, create), /OFFLINE_PREVIEW_(TIMEOUT|RESPONSE_LOST)/);
+    assert.equal(storage.get("offline-preview-uncertain-create"), "pending");
+    const rows = await (await win.fetch("https://preview.invalid/api/data/v9.2/os_sr_cands")).json();
+    const created = rows.value.find(row => row.os_sr_cand_nm === "Synthetic Created");
+    if (scenario === "lost-response") {
+      assert.ok(created);
+      assert.equal(win.previewFixture.snapshot(created.os_sr_candid).coreUncertain, true);
+      const call = await send(win, { ActionType: "RecordCall", CandidateId: created.os_sr_candid,
+        ExpectedStatus: 100010000, CallOutcome: 100010000, ContactedAt: new Date().toISOString(),
+        CorrelationId: correlation() });
+      assert.equal(call.status, 400);
+      assert.ok(JSON.parse(storage.get("offline-preview-uncertain-candidates")).includes(created.os_sr_candid));
+    } else assert.equal(created, undefined);
+    win.setScenario("success");
+    assert.equal((await send(win, create)).status, 400);
+    assert.equal((await send(win, { ...create, CorrelationId: correlation() })).status, 400);
+    await action(win, { ActionType: "RecordCall", CandidateId: first, ExpectedStatus: 100010000,
+      CallOutcome: 100010001, ContactedAt: new Date().toISOString() });
+    const reloaded = fixture(storage);
+    assert.equal((await send(reloaded, create)).status, 400);
+    if (created) assert.ok(JSON.parse(storage.get("offline-preview-uncertain-candidates")).includes(created.os_sr_candid));
+  }
+});

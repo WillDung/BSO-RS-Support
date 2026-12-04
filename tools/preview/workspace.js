@@ -1,0 +1,192 @@
+(() => {
+  "use strict";
+  function start() {
+    const detail = document.getElementById("detail-panel");
+    const rows = document.getElementById("candidate-rows");
+    if (!detail || !rows || !window.previewFixture) return;
+    const panel = document.createElement("section");
+    panel.id = "preview-workspace";
+    panel.setAttribute("aria-label", "Synthetic scheduling workspace");
+    panel.innerHTML = `
+      <h3>Synthetic scheduling workspace — simulation only</h3>
+      <p>Invented availability and in-memory records only. No calendar event, invitation, email, or provider call is made.</p>
+      <p id="preview-candidate"></p>
+      <div class="preview-fields">
+        <label>Format <select id="preview-mode"><option value="online">Online — TA</option><option value="offline">Offline — TA + room</option></select></label>
+        <label>TA <select id="preview-ta"></select></label>
+        <label id="preview-room-label" hidden>Room <select id="preview-room"></select></label>
+        <label>Date (UTC+07) <input id="preview-date" type="date"></label>
+        <label>Duration <select id="preview-duration"><option value="30">30 min</option><option value="45">45 min</option><option value="60">60 min</option></select></label>
+        <label>Invented scenario <select id="preview-availability"><option value="mixed">Mixed</option><option value="free">All free</option><option value="ta-busy">TA busy</option><option value="room-busy">Room busy</option><option value="unknown">Unknown</option></select></label>
+      </div>
+      <p>15-minute starts · UTC+07:00. Busy, unknown and incomplete intervals cannot be selected.</p>
+      <div id="preview-grid" aria-label="Synthetic available start times"></div>
+      <p id="preview-selection" aria-live="polite">Select a simulated free time.</p>
+      <label id="preview-reason-label" hidden>Reschedule reason <input id="preview-reason" maxlength="1000"></label>
+      <button id="preview-book" type="button" disabled>Simulate booking</button>
+      <p id="preview-result" role="status">No simulation submitted.</p>`;
+    document.getElementById("candidate-details").after(panel);
+    const el = id => panel.querySelector(`#preview-${id}`);
+    const controls = ["mode", "ta", "room", "date", "duration", "availability"].map(el);
+    let candidateId = null, snapshot = null, selected = null, slots = [], generation = 0, pending = false;
+    let lastResult = null;
+    const clock = index => {
+      const minutes = 540 + index * 15;
+      return `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
+    };
+    const inputs = () => ({ mode: el("mode").value, taId: el("ta").value,
+      roomId: el("mode").value === "offline" ? el("room").value : null,
+      date: el("date").value, duration: Number(el("duration").value, 10), scenario: el("availability").value });
+    function invalidate() {
+      selected = null;
+      el("book").disabled = true;
+      el("selection").textContent = "Select a simulated free time.";
+    }
+    function clearContext() {
+      generation++;
+      pending = true;
+      candidateId = null; snapshot = null;
+      el("reason").value = "";
+      invalidate();
+      panel.hidden = true;
+    }
+    function populate(select, data, id, name) {
+      const previous = select.value;
+      select.replaceChildren();
+      for (const row of data) {
+        const option = document.createElement("option");
+        option.value = row[id]; option.textContent = row[name]; select.appendChild(option);
+      }
+      if (data.some(row => row[id] === previous)) select.value = previous;
+    }
+    function render() {
+      invalidate();
+      el("grid").replaceChildren();
+      el("room-label").hidden = el("mode").value !== "offline";
+      if (!candidateId || !snapshot) return;
+      if (snapshot.coreUncertain) {
+        el("selection").textContent = "Simulation blocked: an outcome is uncertain or session safety storage is unavailable. Refresh or reload is not reconciliation; do not retry.";
+        return;
+      }
+      const canBook = snapshot.validScheduleState && (snapshot.candidate.os_sr_cand_stat === 100010002 && !snapshot.activeScheduleId ||
+        snapshot.candidate.os_sr_cand_stat === 100010003 && !!snapshot.activeScheduleId);
+      el("reason-label").hidden = !snapshot.activeScheduleId;
+      el("book").textContent = snapshot.activeScheduleId ? "Simulate reschedule" : "Simulate booking";
+      if (!canBook) {
+        el("selection").textContent = "Simulation requires Waiting Manual Scheduling or one active Round 1 schedule.";
+        return;
+      }
+      try { slots = window.previewFixture.availability(candidateId, inputs()).slots; }
+      catch {
+        el("selection").textContent = "Choose valid synthetic scheduling inputs.";
+        return;
+      }
+      for (const slot of slots) {
+        const button = document.createElement("button");
+        button.type = "button"; button.className = `preview-slot ${slot.status}`;
+        button.disabled = slot.status !== "free";
+        button.textContent = `${clock(slot.index)} ${slot.status}`;
+        button.setAttribute("aria-pressed", "false");
+        button.addEventListener("click", () => {
+          selected = { ...slot, input: JSON.stringify(inputs()) };
+          for (const child of el("grid").children) child.setAttribute("aria-pressed", String(child === button));
+          el("selection").textContent = `${clock(slot.index)} · ${inputs().duration} minutes · synthetic free`;
+          el("book").disabled = false;
+        });
+        el("grid").appendChild(button);
+      }
+    }
+    function synchronize() {
+      const selectedRow = rows.querySelector("tr.selected");
+      if (detail.hidden) { if (candidateId || !pending) clearContext(); return; }
+      const next = selectedRow?.dataset.candidateId || null;
+      if (!next) { if (candidateId || !pending) clearContext(); return; }
+      if (next === candidateId && !pending) {
+        const fresh = window.previewFixture.snapshot(next);
+        if (fresh.version !== snapshot.version || fresh.coreUncertain !== snapshot.coreUncertain) { snapshot = fresh; render(); }
+        return;
+      }
+      candidateId = next; snapshot = null; invalidate();
+      pending = false;
+      panel.hidden = false;
+      el("result").textContent = lastResult?.candidateId === next ? lastResult.message : "No simulation submitted.";
+      try {
+        snapshot = window.previewFixture.snapshot(next);
+        el("candidate").textContent = `${snapshot.candidate.os_sr_cand_cnum} · ${snapshot.candidate.os_sr_cand_nm}`;
+        populate(el("ta"), snapshot.tas, "os_sr_taid", "os_sr_ta_nm");
+        populate(el("room"), snapshot.rooms, "os_sr_locid", "os_sr_loc_nm");
+      } catch { candidateId = null; }
+      render();
+    }
+    const future = new Date(Date.now() + 14 * 86400000 + 7 * 3600000);
+    el("date").value = future.toISOString().slice(0, 10);
+    controls.forEach(control => {
+      control.addEventListener("input", invalidate);
+      control.addEventListener("change", render);
+    });
+    el("book").addEventListener("click", () => {
+      if (!selected || !snapshot || !candidateId || pending || detail.hidden ||
+          snapshot.coreUncertain) return;
+      const id = candidateId;
+      const currentGeneration = generation;
+      try {
+        const fresh = window.previewFixture.snapshot(id);
+        if (fresh.coreUncertain || fresh.version !== snapshot.version || currentGeneration !== generation ||
+            selected.input !== JSON.stringify(inputs()))
+          throw new Error("STALE_CONTEXT");
+      } catch {
+        invalidate();
+        el("result").textContent = "Nothing submitted: context changed. Select fresh simulated inputs.";
+        return;
+      }
+      let result;
+      try {
+        result = window.previewFixture.book(id, selected.token, crypto.randomUUID(),
+          snapshot.activeScheduleId, el("reason").value);
+      } catch (error) {
+        const knownRejection = ["INVALID_STATE", "STALE_OR_INVALID_ELIGIBILITY", "INVALID_CORRELATION",
+          "RECEIPT_CONFLICT", "PREVIEW_REJECTED"].includes(error.message);
+        invalidate();
+        if (knownRejection) {
+          el("result").textContent = "Simulation rejected without changes. Check the candidate state, reason, and current inputs.";
+        } else {
+          window.previewFixture.markUncertain(id);
+          snapshot = window.previewFixture.snapshot(id); render();
+          el("result").textContent = "Simulation outcome uncertain. Do not retry; refresh or reload is not reconciliation.";
+        }
+        return;
+      }
+      try {
+        const readback = window.previewFixture.snapshot(id);
+        if (readback.version !== result.version ||
+            !readback.schedules.some(row => row.os_sr_intvid === result.scheduleId) ||
+            !readback.histories.some(row => row.os_sr_cshid === result.historyId) ||
+            !readback.receipts.some(row => row.result.scheduleId === result.scheduleId) ||
+            readback.candidate.os_sr_cand_stat !== result.status) throw new Error("READBACK_FAILED");
+        snapshot = readback;
+        render();
+        lastResult = { candidateId: id, message: `Simulated ${result.operation} recorded and read back. No real event or invitation.` };
+        el("result").textContent = lastResult.message;
+        document.getElementById("refresh-button").click();
+      } catch {
+        window.previewFixture.markUncertain(id);
+        snapshot = window.previewFixture.snapshot(id); render();
+        el("result").textContent = "Simulation outcome could not be confirmed. Do not retry; refresh or reload is not reconciliation.";
+      }
+    });
+    document.addEventListener("preview-core-dispatch", event => {
+      if (event.detail.id === candidateId) clearContext();
+    });
+    document.addEventListener("click", event => {
+      if (event.target.closest("#candidate-rows tr.candidate-row, #close-detail, #refresh-button")) clearContext();
+    }, true);
+    document.addEventListener("keydown", event => {
+      if ((event.key === "Enter" || event.key === " ") && event.target.matches("#candidate-rows tr.candidate-row")) clearContext();
+    }, true);
+    new MutationObserver(synchronize).observe(rows, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
+    new MutationObserver(synchronize).observe(detail, { attributes: true, attributeFilter: ["hidden"] });
+    synchronize();
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);
+  else start();
+})();

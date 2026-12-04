@@ -9,6 +9,8 @@ const routes = new Map([
   ["/", [path.join(__dirname, "index.html"), "text/html; charset=utf-8"]],
   ["/preview.css", [path.join(__dirname, "preview.css"), "text/css; charset=utf-8"]],
   ["/illustration.js", [path.join(__dirname, "illustration.js"), "text/javascript; charset=utf-8"]],
+  ["/workspace.js", [path.join(__dirname, "workspace.js"), "text/javascript; charset=utf-8"]],
+  ["/workspace.css", [path.join(__dirname, "workspace.css"), "text/css; charset=utf-8"]],
   ["/ClientGlobalContext.js.aspx", [path.join(__dirname, "fixture.js"), "text/javascript; charset=utf-8"]],
   ...["candidate-console.html", "candidate-console.css", "candidate-console-policy.js",
     "candidate-console.js", "candidate-console-availability.js"].map((name) =>
@@ -55,7 +57,7 @@ if (require.main === module) {
   const server = createServer();
   server.listen(port, "127.0.0.1", () => {
     console.log(`OFFLINE PREVIEW SYNTHETIC DATA: http://127.0.0.1:${server.address().port}/`);
-    console.log("Memory only; no backend, availability, booking, email, or persistence. Ctrl+C to stop.");
+    console.log("Memory only; simulated availability and booking only; no backend, email, or persistence. Ctrl+C to stop.");
     console.log("Synthetic names must start with Synthetic; email and optional CV URLs must use .invalid.");
     console.log("The Console PROD badges are a local policy simulation, not a production connection.");
   });

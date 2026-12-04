@@ -34,6 +34,8 @@
     _os_sr_cand_ta_value: ids.os_sr_ta, createdon: "2026-01-01T00:00:00Z"
   }));
   const calls = [], histories = [], schedules = [], receipts = new Map(), continuations = new Map();
+  const eligibility = new Map();
+  let version = 1;
   let scenario = "success";
   const copy = value => JSON.parse(JSON.stringify(value));
   const makeId = () => crypto.randomUUID();
@@ -225,8 +227,164 @@
       result.CurrentStatus = row.os_sr_cand_stat;
     }
     receipts.set(p.CorrelationId, { payload, result: copy(result) });
+    version++;
     return json(result);
   }
+  const workspaceInputsValid = input => {
+    if (!input || !["online", "offline"].includes(input.mode) ||
+        !["mixed", "free", "ta-busy", "room-busy", "unknown"].includes(input.scenario) ||
+        ![30, 45, 60].includes(input.duration) ||
+        !find("os_sr_ta", input.taId) ||
+        (input.mode === "offline" && !find("os_sr_loc", input.roomId)) ||
+        typeof input.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(input.date)) return false;
+    const parsed = new Date(`${input.date}T00:00:00+07:00`);
+    return Number.isFinite(parsed.getTime()) &&
+      new Date(parsed.getTime() + 7 * 3600000).toISOString().slice(0, 10) === input.date;
+  };
+  const lockKeys = ["offline-preview-uncertain-candidates", "offline-preview-core-uncertain-candidates"];
+  const createLockKey = "offline-preview-uncertain-create";
+  let storageUnsafe = false;
+  try {
+    const stored = sessionStorage.getItem(lockKeys[0]) || "[]";
+    if (!Array.isArray(JSON.parse(stored))) throw new Error("INVALID_LOCK_STORAGE");
+    sessionStorage.setItem(lockKeys[0], stored);
+  } catch { storageUnsafe = true; }
+  function candidateBlocked(candidateId) {
+    if (storageUnsafe) return true;
+    try { return sessionStorage.getItem(createLockKey) === "unidentified" || lockKeys.some(key => {
+      const locks = JSON.parse(sessionStorage.getItem(key) || "[]");
+      if (!Array.isArray(locks)) throw new Error("INVALID_LOCK_STORAGE");
+      return locks.includes(candidateId);
+    }); }
+    catch { return true; }
+  }
+  function createBlocked() {
+    if (storageUnsafe) return true;
+    try { return sessionStorage.getItem(createLockKey) !== null; }
+    catch { return true; }
+  }
+  function lockCreate(unidentified = false) {
+    try { sessionStorage.setItem(createLockKey, unidentified ? "unidentified" : "pending"); }
+    catch { storageUnsafe = true; }
+  }
+  function lockCandidate(candidateId) {
+    if (!candidateId) return;
+    try {
+      const locks = new Set(JSON.parse(sessionStorage.getItem(lockKeys[0]) || "[]"));
+      locks.add(candidateId);
+      sessionStorage.setItem(lockKeys[0], JSON.stringify([...locks]));
+    } catch { storageUnsafe = true; }
+  }
+  function workspaceStatus(input, index, candidateId) {
+    const count = input.duration / 15;
+    if (index < 0 || !Number.isInteger(index) || index + count > 32) return "unknown";
+    const interval = n => {
+      if (input.scenario === "unknown") return "unknown";
+      if (input.scenario === "ta-busy" || input.scenario === "room-busy" && input.mode === "offline") return "busy";
+      if (input.scenario !== "mixed") return "free";
+      if (n >= 4 && n < 8 || n >= 20 && n < 24 || input.mode === "offline" && n >= 26 && n < 28) return "busy";
+      return n >= 12 && n < 16 ? "unknown" : "free";
+    };
+    const values = Array.from({ length: count }, (_, n) => interval(index + n));
+    const start = new Date(`${input.date}T00:00:00+07:00`).getTime() + (540 + index * 15) * 60000;
+    const end = start + input.duration * 60000;
+    if (schedules.some(row => row._os_sr_intv_cand_value !== candidateId &&
+        (row.os_sr_intv_stat == null || [100000000, 100000001].includes(row.os_sr_intv_stat)) &&
+        (row._os_sr_intv_ta_value === input.taId ||
+          input.mode === "offline" && row._os_sr_intv_loc_value === input.roomId) &&
+        Date.parse(row.os_sr_intv_strt) < end && Date.parse(row.os_sr_intv_end) > start)) return "busy";
+    return values.includes("busy") ? "busy" : values.includes("unknown") ? "unknown" : "free";
+  }
+  function workspaceSnapshot(candidateId) {
+    const candidate = find("os_sr_cand", candidateId);
+    if (!candidate) throw new Error("CANDIDATE_NOT_FOUND");
+    const state = scheduleState(candidateId);
+    return copy({ candidate, version, schedules: schedules.filter(s => s._os_sr_intv_cand_value === candidateId),
+      histories: histories.filter(h => h._os_sr_csh_cand_value === candidateId),
+      receipts: Array.from(receipts, ([correlation, value]) => ({ correlation, result: value.result }))
+        .filter(receipt => receipt.result.candidateId === candidateId),
+      coreUncertain: candidateBlocked(candidateId),
+      activeScheduleId: state?.active?.os_sr_intvid || null, validScheduleState: Boolean(state && !state.proposed),
+      tas: refs.os_sr_ta.filter(r => r.statecode === 0), rooms: refs.os_sr_loc.filter(r => r.statecode === 0) });
+  }
+  window.previewFixture = Object.freeze({
+    snapshot: workspaceSnapshot,
+    markUncertain: lockCandidate,
+    availability(candidateId, input) {
+      const snapshot = workspaceSnapshot(candidateId);
+      if (!workspaceInputsValid(input)) throw new Error("INVALID_INPUT");
+      const request = copy(input);
+      const slots = Array.from({ length: 32 }, (_, index) => {
+        const status = workspaceStatus(request, index, candidateId);
+        const start = new Date(`${request.date}T00:00:00+07:00`).getTime() + (540 + index * 15) * 60000;
+        if (start <= Date.now()) return { index, status: "unknown" };
+        if (status !== "free") return { index, status };
+        const token = makeId();
+        eligibility.set(token, { candidateId, version: snapshot.version, request, index,
+          activeScheduleId: snapshot.activeScheduleId });
+        return { index, status, token };
+      });
+      return { version: snapshot.version, slots };
+    },
+    book(candidateId, token, correlation, expectedScheduleId, reason = "") {
+      if (candidateBlocked(candidateId)) throw new Error("STALE_OR_INVALID_ELIGIBILITY");
+      const payload = JSON.stringify({ candidateId, token, correlation, expectedScheduleId, reason });
+      if (receipts.has(correlation)) {
+        const prior = receipts.get(correlation);
+        if (prior.payload !== payload) throw new Error("RECEIPT_CONFLICT");
+        return copy({ ...prior.result, duplicate: true });
+      }
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(correlation || "") ||
+          /^0{8}-0{4}-0{4}-0{4}-0{12}$/.test(correlation)) throw new Error("INVALID_CORRELATION");
+      const evidence = eligibility.get(token), candidate = find("os_sr_cand", candidateId);
+      const state = candidate && scheduleState(candidateId);
+      if (!evidence || evidence.candidateId !== candidateId || evidence.version !== version ||
+          !candidate || !state || state.proposed ||
+          evidence.activeScheduleId !== (state.active?.os_sr_intvid || null) ||
+          expectedScheduleId !== (state.active?.os_sr_intvid || null) ||
+          !workspaceInputsValid(evidence.request) || workspaceStatus(evidence.request, evidence.index, candidateId) !== "free")
+        throw new Error("STALE_OR_INVALID_ELIGIBILITY");
+      const reschedule = Boolean(state.active);
+      if (reschedule ? candidate.os_sr_cand_stat !== 100010003 ||
+          state.active.os_sr_intv_res != null && state.active.os_sr_intv_res !== 100000000 ||
+          typeof reason !== "string" || !reason.trim() || reason.trim().length > 1000 :
+          candidate.os_sr_cand_stat !== 100010002) throw new Error("INVALID_STATE");
+      const { request, index } = evidence;
+      const start = new Date(`${request.date}T00:00:00+07:00`).getTime() + (540 + index * 15) * 60000;
+      if (start <= Date.now()) throw new Error("STALE_OR_INVALID_ELIGIBILITY");
+      if (scenario === "timeout") {
+        lockCandidate(candidateId);
+        throw new Error("PREVIEW_OUTCOME_UNCERTAIN");
+      }
+      if (scenario !== "success" && scenario !== "lost-response") throw new Error("PREVIEW_REJECTED");
+      const timestamp = now(), id = makeId();
+      const schedule = { os_sr_intvid: id, _os_sr_intv_cand_value: candidateId,
+        _os_sr_intv_ta_value: request.taId, _os_sr_intv_loc_value: request.mode === "offline" ? request.roomId : null,
+        os_sr_intv_strt: new Date(start).toISOString(), os_sr_intv_end: new Date(start + request.duration * 60000).toISOString(),
+        os_sr_intv_nts: `SIMULATED ${request.mode} booking; no calendar event`,
+        os_sr_intv_rnd: 100000000, os_sr_intv_stat: reschedule ? 100000000 : 100000001,
+        os_sr_intv_res: 100000000, createdon: timestamp };
+      if (reschedule) Object.assign(state.active, { os_sr_intv_stat: 100000003,
+        os_sr_intv_rsn: reason.trim(), os_sr_intv_chg: timestamp });
+      schedules.push(schedule);
+      const historyId = transition(candidate, reschedule ? 100010000 : 100010003,
+        reschedule ? "PreviewReschedule" : "PreviewBooking", correlation, reschedule ? reason.trim() : "");
+      const result = { candidateId, scheduleId: id, historyId, status: candidate.os_sr_cand_stat,
+        operation: reschedule ? "reschedule" : "booking", version: ++version };
+      receipts.set(correlation, { payload, result: copy(result) });
+      if (scenario === "lost-response") {
+        lockCandidate(candidateId);
+        throw new Error("PREVIEW_OUTCOME_UNCERTAIN");
+      }
+      return copy(result);
+    }
+  });
+  const workspaceStyle = document.createElement("link");
+  workspaceStyle.rel = "stylesheet"; workspaceStyle.href = "/workspace.css";
+  document.head.appendChild(workspaceStyle);
+  const workspaceScript = document.createElement("script");
+  workspaceScript.src = "/workspace.js"; workspaceScript.defer = true;
+  document.head.appendChild(workspaceScript);
   function list(url) {
     const filter = url.searchParams.get("$filter") || "";
     const term = filter.match(/contains\(os_sr_cand_cnum,'((?:[^']|'')*)'\)/)?.[1]?.replace(/''/g, "'").toLowerCase() || "";
@@ -258,11 +416,34 @@
       const controlled = ["CreateCandidate", "UpdateCandidate", "RecordCall", "ProceedToScheduling",
         "RecordManualRound1Schedule", "RequestReschedule", "CancelRound1", "RecordPass", "RecordFail"]
         .includes(payload?.ActionType);
+      if (payload?.ActionType === "CreateCandidate" && createBlocked()) return error();
+      if (controlled && payload.CandidateId && candidateBlocked(payload.CandidateId)) return error();
+      if (controlled && payload.CandidateId) document.dispatchEvent(
+        new CustomEvent("preview-core-dispatch", { detail: { id: payload.CandidateId } }));
       if (controlled && scenario !== "success") {
-        if (scenario === "timeout") throw new TypeError("OFFLINE_PREVIEW_TIMEOUT");
+        if (scenario === "timeout") {
+          if (payload.ActionType === "CreateCandidate") lockCreate();
+          else lockCandidate(payload.CandidateId);
+          throw new TypeError("OFFLINE_PREVIEW_TIMEOUT");
+        }
         if (scenario === "lost-response") {
-          const response = action(payload);
+          let response;
+          try { response = action(payload); }
+          catch (error) {
+            if (payload.ActionType === "CreateCandidate") lockCreate(true);
+            else lockCandidate(payload.CandidateId);
+            throw error;
+          }
           if (!response.ok) return response;
+          if (payload.ActionType === "CreateCandidate") {
+            lockCreate(true);
+            try {
+              const result = await response.clone().json();
+              if (!result.CreatedCandidateId) throw new Error("CREATE_ID_UNAVAILABLE");
+              lockCandidate(result.CreatedCandidateId);
+              if (!storageUnsafe) lockCreate();
+            } catch { lockCreate(true); }
+          } else lockCandidate(payload.CandidateId);
           throw new TypeError("OFFLINE_PREVIEW_RESPONSE_LOST");
         }
         return scenarioError(scenario === "denied" ? 403 :
@@ -277,7 +458,7 @@
     const panel = document.createElement("section");
     panel.setAttribute("aria-label", "Offline fixture scenario controls");
     const label = document.createElement("label");
-    label.textContent = "OFFLINE SYNTHETIC action scenario (Candidate Core writes only): ";
+    label.textContent = "OFFLINE SYNTHETIC action scenario (Candidate Core and preview booking): ";
     const select = document.createElement("select");
     select.id = "preview-action-scenario";
     for (const value of ["success", "validation", "conflict", "denied", "busy", "stale",

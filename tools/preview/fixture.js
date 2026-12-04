@@ -32,12 +32,16 @@
     _os_sr_cand_ta_value: ids.os_sr_ta, createdon: "2026-01-01T00:00:00Z"
   }));
   const calls = [], histories = [], schedules = [], receipts = new Map(), continuations = new Map();
+  let scenario = "success";
   const copy = value => JSON.parse(JSON.stringify(value));
   const makeId = () => crypto.randomUUID();
   const now = () => new Date().toISOString();
   const error = () => new Response(JSON.stringify({ error: {
     code: "0x80040265", message: "DATAVERSE_OPERATION_REJECTED"
   } }), { status: 400, headers: { "Content-Type": "application/json" } });
+  const scenarioError = status => new Response(JSON.stringify({ error: {
+    code: "0x80040265", message: "DATAVERSE_OPERATION_REJECTED"
+  } }), { status, headers: { "Content-Type": "application/json" } });
   const json = body => new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
   const context = {
     getClientUrl: () => identity, organizationSettings: { organizationId: org }, userSettings: { userId: actor }
@@ -107,8 +111,43 @@
     const mask = p.ProfileFieldMask ? p.ProfileFieldMask.split(",") : Object.keys(fields);
     for (const key of mask) if (fields[key]) row[fields[key]] = p[key] || null;
   }
+  function scheduleState(candidateId) {
+    const rows = schedules.filter(s => s._os_sr_intv_cand_value === candidateId && s.os_sr_intv_rnd === 100000000);
+    if (rows.some(s => s.os_sr_intv_stat != null &&
+        ![100000000, 100000001, 100000002, 100000003].includes(s.os_sr_intv_stat))) return null;
+    const active = rows.filter(s => s.os_sr_intv_stat == null || s.os_sr_intv_stat === 100000001);
+    const proposed = rows.filter(s => s.os_sr_intv_stat === 100000000);
+    return active.length > 1 || proposed.length > 1 ? null : { active: active[0], proposed: proposed[0] };
+  }
+  function scheduleInputsValid(p, manual) {
+    const start = Date.parse(p.StartAt), end = Date.parse(p.EndAt);
+    if (p.InterviewerId !== ids.os_sr_ta || p.LocationId !== ids.os_sr_loc ||
+        typeof p.StartAt !== "string" || typeof p.EndAt !== "string" ||
+        !/Z$/.test(p.StartAt) || !/Z$/.test(p.EndAt) ||
+        !Number.isFinite(start) || !Number.isFinite(end) || start <= Date.now() || end <= start ||
+        (p.Notes != null && (typeof p.Notes !== "string" || p.Notes.length > 1000))) return false;
+    const offset = manual ? 7 * 3600000 : 0;
+    return new Date(start + offset).toISOString().slice(0, 10) === new Date(end + offset).toISOString().slice(0, 10);
+  }
+  function scheduleInputs(p) {
+    return { _os_sr_intv_ta_value: p.InterviewerId, _os_sr_intv_loc_value: p.LocationId,
+      os_sr_intv_strt: p.StartAt, os_sr_intv_end: p.EndAt, os_sr_intv_nts: p.Notes || "" };
+  }
+  function actionInputsValid(p) {
+    const common = ["ActionType", "CandidateId", "ExpectedStatus", "CorrelationId"];
+    const extras = {
+      RequestReschedule: ["Reason", "InterviewerId", "LocationId", "StartAt", "EndAt", "Notes"],
+      CancelRound1: ["Reason"], RecordPass: ["ResultNotes"], RecordFail: ["ResultNotes"]
+    };
+    if (!extras[p.ActionType]) return true;
+    if (Object.keys(p).some(key => !common.includes(key) && !extras[p.ActionType].includes(key))) return false;
+    if (["RequestReschedule", "CancelRound1"].includes(p.ActionType) &&
+        (typeof p.Reason !== "string" || !p.Reason.trim() || p.Reason.trim().length > 1000)) return false;
+    return p.ResultNotes == null || typeof p.ResultNotes === "string" && p.ResultNotes.trim().length <= 1000;
+  }
   function action(p) {
-    if (!p || typeof p.ActionType !== "string" || !/^[0-9a-f-]{36}$/i.test(p.CorrelationId || "")) return error();
+    if (!p || typeof p.ActionType !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(p.CorrelationId || "") ||
+        /^0{8}-0{4}-0{4}-0{4}-0{12}$/.test(p.CorrelationId) || !actionInputsValid(p)) return error();
     const payload = JSON.stringify(p);
     if (receipts.has(p.CorrelationId)) {
       const previous = receipts.get(p.CorrelationId);
@@ -147,22 +186,38 @@
       } else if (p.ActionType === "ProceedToScheduling" && row.os_sr_cand_stat === 100010001) {
         transition(row, 100010002, p.ActionType, p.CorrelationId);
       } else if (p.ActionType === "RecordManualRound1Schedule" && row.os_sr_cand_stat === 100010002 &&
-          p.InterviewerId === ids.os_sr_ta && p.LocationId === ids.os_sr_loc &&
-          Number.isFinite(Date.parse(p.StartAt)) && Date.parse(p.StartAt) > Date.now() &&
-          Date.parse(p.EndAt) > Date.parse(p.StartAt) &&
-          !schedules.some(s => s._os_sr_intv_cand_value === row.os_sr_candid && s.os_sr_intv_stat === 100000001)) {
-        schedules.push({ os_sr_intvid: makeId(), _os_sr_intv_cand_value: row.os_sr_candid,
-          _os_sr_intv_ta_value: p.InterviewerId, _os_sr_intv_loc_value: p.LocationId,
-          os_sr_intv_rnd: 100000000, os_sr_intv_stat: 100000001, os_sr_intv_res: 100000000,
-          os_sr_intv_strt: p.StartAt, os_sr_intv_end: p.EndAt, os_sr_intv_nts: p.Notes || "",
-          os_sr_intv_chg: now(), createdon: now() });
+          scheduleInputsValid(p, true)) {
+        const state = scheduleState(row.os_sr_candid);
+        if (!state || state.active || (state.proposed && state.proposed.os_sr_intv_res != null &&
+            state.proposed.os_sr_intv_res !== 100000000)) return error();
+        if (state.proposed) Object.assign(state.proposed, scheduleInputs(p), { os_sr_intv_stat: 100000001 });
+        else schedules.push({ os_sr_intvid: makeId(), _os_sr_intv_cand_value: row.os_sr_candid,
+          ...scheduleInputs(p), os_sr_intv_rnd: 100000000, os_sr_intv_stat: 100000001,
+          os_sr_intv_res: 100000000, createdon: now() });
         result.StatusHistoryId = transition(row, 100010003, p.ActionType, p.CorrelationId);
-      } else if (["RecordPass", "RecordFail"].includes(p.ActionType) && row.os_sr_cand_stat === 100010003) {
-        const schedule = schedules.find(s => s._os_sr_intv_cand_value === row.os_sr_candid && s.os_sr_intv_stat === 100000001 && s.os_sr_intv_res === 100000000);
-        if (!schedule) return error();
-        schedule.os_sr_intv_res = p.ActionType === "RecordPass" ? 100000001 : 100000002;
-        schedule.os_sr_intv_rnts = p.ResultNotes || ""; schedule.os_sr_intv_recat = now();
-        transition(row, p.ActionType === "RecordPass" ? 100010004 : 100010005, p.ActionType, p.CorrelationId);
+      } else if (["RecordPass", "RecordFail", "RequestReschedule", "CancelRound1"].includes(p.ActionType) &&
+          row.os_sr_cand_stat === 100010003) {
+        const state = scheduleState(row.os_sr_candid);
+        if (!state || !state.active || state.proposed ||
+            (state.active.os_sr_intv_res != null && state.active.os_sr_intv_res !== 100000000)) return error();
+        if (p.ActionType === "RequestReschedule" && !scheduleInputsValid(p, false)) return error();
+        if (p.ActionType === "RecordPass" || p.ActionType === "RecordFail") {
+          state.active.os_sr_intv_res = p.ActionType === "RecordPass" ? 100000001 : 100000002;
+          state.active.os_sr_intv_rnts = (p.ResultNotes || "").trim();
+          state.active.os_sr_intv_recat = now();
+          result.StatusHistoryId = transition(row, p.ActionType === "RecordPass" ? 100010004 : 100010005,
+            p.ActionType, p.CorrelationId);
+        } else {
+          const reason = p.Reason.trim();
+          Object.assign(state.active, { os_sr_intv_stat: p.ActionType === "CancelRound1" ? 100000002 : 100000003,
+            os_sr_intv_rsn: reason, os_sr_intv_chg: now() });
+          if (p.ActionType === "RequestReschedule") schedules.push({
+            os_sr_intvid: makeId(), _os_sr_intv_cand_value: row.os_sr_candid, ...scheduleInputs(p),
+            os_sr_intv_rnd: 100000000, os_sr_intv_stat: 100000000, os_sr_intv_res: 100000000,
+            createdon: now()
+          });
+          result.StatusHistoryId = transition(row, 100010000, p.ActionType, p.CorrelationId, reason);
+        }
       } else return error();
       result.CurrentStatus = row.os_sr_cand_stat;
     }
@@ -195,11 +250,44 @@
     const method = (options.method || "GET").toUpperCase();
     if (url.origin === identity && url.pathname === "/api/data/v9.2/os_sr_cands" && method === "GET") return list(url);
     if (url.origin === location.origin && url.pathname === "/api/data/v9.2/os_sr_cact" && method === "POST") {
-      try { return action(JSON.parse(options.body)); } catch { return error(); }
+      let payload;
+      try { payload = JSON.parse(options.body); } catch { return error(); }
+      const controlled = ["RequestReschedule", "CancelRound1", "RecordPass", "RecordFail"].includes(payload?.ActionType);
+      if (controlled && scenario !== "success") {
+        if (scenario === "timeout") throw new TypeError("OFFLINE_PREVIEW_TIMEOUT");
+        if (scenario === "lost-response") {
+          const response = action(payload);
+          if (!response.ok) return response;
+          throw new TypeError("OFFLINE_PREVIEW_RESPONSE_LOST");
+        }
+        return scenarioError(scenario === "denied" ? 403 :
+          ["busy", "unavailable", "unknown"].includes(scenario) ? 503 : 400);
+      }
+      try { return action(payload); } catch { return error(); }
     }
     return error();
   };
   window.open = () => null;
+  document.addEventListener("DOMContentLoaded", () => {
+    const panel = document.createElement("section");
+    panel.setAttribute("aria-label", "Offline fixture scenario controls");
+    const label = document.createElement("label");
+    label.textContent = "OFFLINE SYNTHETIC action scenario (result, reschedule, cancellation only): ";
+    const select = document.createElement("select");
+    select.id = "preview-action-scenario";
+    for (const value of ["success", "validation", "conflict", "denied", "busy", "stale",
+      "unavailable", "unknown", "timeout", "lost-response"]) {
+      const option = document.createElement("option"); option.value = value; option.textContent = value;
+      select.appendChild(option);
+    }
+    select.addEventListener("change", () => { scenario = select.value; });
+    label.appendChild(select);
+    const reset = document.createElement("button");
+    reset.type = "button"; reset.id = "preview-reset"; reset.textContent = "Reset synthetic fixture";
+    reset.addEventListener("click", () => location.reload());
+    panel.append(label, reset);
+    document.querySelector("main")?.prepend(panel);
+  });
   document.addEventListener("click", event => {
     const link = event.target.closest("a[href]");
     if (link) {

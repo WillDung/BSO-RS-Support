@@ -8,6 +8,7 @@ const assets = path.resolve(__dirname, "../../solutions/CandidateConsole/WebReso
 const routes = new Map([
   ["/", [path.join(__dirname, "index.html"), "text/html; charset=utf-8"]],
   ["/preview.css", [path.join(__dirname, "preview.css"), "text/css; charset=utf-8"]],
+  ["/illustration.js", [path.join(__dirname, "illustration.js"), "text/javascript; charset=utf-8"]],
   ["/ClientGlobalContext.js.aspx", [path.join(__dirname, "fixture.js"), "text/javascript; charset=utf-8"]],
   ...["candidate-console.html", "candidate-console.css", "candidate-console-policy.js",
     "candidate-console.js", "candidate-console-availability.js"].map((name) =>

@@ -200,9 +200,11 @@ fetch substitute history, alter historical pins, or mask their failures.
 The Graph transport and Candidate Core lifecycle remain unbound. The coordinator
 now has a versioned claim DTO and terminal-replay path, but no server adapter
 validates the DTO against the persisted intent; Candidate Core still exposes
-only its GUID-only claim method. The conditional attendee PATCH seam is also
-unbound: `ServerGraphCalendarTransport` does not implement the required
-conditional interface, so attendee update fails closed. No approved server API
+only its GUID-only claim method. `ServerGraphCalendarTransport` now implements
+the conditional transport interface and maps the exact `If-Match` value to the
+intercepted connector request. This path requires the invoker to attest
+conditional-header preservation and is tested only with a synthetic invoker;
+no real connector binding or guarantee is present. No approved server API
 composition connects capability/submit/status to the persistence store and
 coordinator. Verified organizer/connection identity, authorized server
 configuration, durable Dataverse intent/outcome mapping, approved API/schema

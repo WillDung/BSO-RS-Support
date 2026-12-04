@@ -9,8 +9,10 @@ in the working source. The Graph schedule default now uses the approved
 `DurableProviderAttemptClaim` contract before creating a new event, rejects an
 incomplete claim DTO, and replays a mapped terminal receipt without provider
 calls. Candidate attendee updates require an event ETag plus an `If-Match`
-conditional transport; the checked-in `ServerGraphCalendarTransport` does not
-implement that interface and therefore fails closed before attendee PATCH.
+conditional transport. `ServerGraphCalendarTransport` now maps this request
+through its intercepted connector contract, but fails closed unless the
+invoker explicitly guarantees conditional-header preservation; only a
+synthetic invoker currently exercises that path.
 
 **Critical integration seams remain open:** Candidate Core's
 `BookingPersistenceStore` exposes only the legacy operation-ID claim; no server
@@ -30,11 +32,12 @@ Exact binding decisions and dependencies are listed in
 with zero warnings/errors; the net48 executable remains **NOT EXECUTED** on this
 Linux host. Console booking/context tests passed 11/11, availability/Flow tests
 passed 39/39, the independent BookingPersistence harness passed 33 assertions,
-and runner contract checks passed 43 assertions. These are separate suites, not
-an integrated end-to-end result. No Graph/Outlook/Teams calls, tenant reads or
-writes, API/schema registration, invitations, role changes, deployment, or
-production enablement occurred. `IsOperational=false`, manual scheduling, BSO
-verifier, and B1/B2 gates remain unchanged.
+and runner contract checks passed 43 assertions. The portable .NET 8 transport
+test entry passes its intercepted conditional-request assertions. These are
+separate suites, not an integrated end-to-end result. No Graph/Outlook/Teams
+calls, tenant reads or writes, API/schema registration, invitations, role
+changes, deployment, or production enablement occurred. `IsOperational=false`,
+manual scheduling, BSO verifier, and B1/B2 gates remain unchanged.
 
 `CheckCalendar.Integration.test.cjs` now passes **13/13** using a portable
 offline bridge that compiles the existing Availability Query guard source for

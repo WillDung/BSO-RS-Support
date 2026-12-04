@@ -57,9 +57,59 @@ internal static partial class Program
             "The connector rejects attendee updates without a verified conditional transport.");
         Equal(3, invoker.InvocationCount,
             "Only correlation lookup, event readback, and create use the connector transport.");
-        Equal(false, typeof(IGraphCalendarConditionalUpdateTransport)
+        Equal(true, typeof(IGraphCalendarConditionalUpdateTransport)
             .IsAssignableFrom(typeof(ServerGraphCalendarTransport)),
-            "The server connector cannot claim conditional attendee-update support.");
+            "The connector exposes conditional updates, but still gates them on an explicit header guarantee.");
+
+        var entityTag = "W/\"event-synthetic-1\"";
+        var conditionalRequest = new GraphCalendarRequest("PATCH",
+            "/v1.0/users/organizer%40example.invalid/events/event-synthetic-1", "{}",
+            new Dictionary<string, string>(WriteHeaders(), StringComparer.OrdinalIgnoreCase)
+            {
+                ["If-Match"] = entityTag
+            });
+        transport.SendConditionalPatch(conditionalRequest, entityTag);
+        Equal(4, invoker.InvocationCount, "A conditional update is invoked exactly once.");
+        Equal(entityTag, invoker.LastRequest!.Headers["If-Match"],
+            "The exact validated entity tag is mapped to the connector request.");
+
+        ThrowsTransport(() => transport.SendConditionalPatch(conditionalRequest, "\"changed\""),
+            "GRAPH_CONDITIONAL_REQUEST_INVALID",
+            "The connector rejects an entity tag that differs from the request header.");
+        var unsafeEntityTag = new GraphCalendarRequest("PATCH",
+            "/v1.0/users/organizer%40example.invalid/events/event-synthetic-1", "{}",
+            new Dictionary<string, string>(WriteHeaders(), StringComparer.OrdinalIgnoreCase)
+            {
+                ["If-Match"] = "bad\r\nheader"
+            });
+        ThrowsTransport(() => transport.SendConditionalPatch(unsafeEntityTag, "bad\r\nheader"),
+            "GRAPH_CONDITIONAL_REQUEST_INVALID",
+            "The connector rejects an unsafe conditional entity tag before invocation.");
+        var newlineEntityTag = entityTag + "\n";
+        var trailingNewline = new GraphCalendarRequest("PATCH",
+            "/v1.0/users/organizer%40example.invalid/events/event-synthetic-1", "{}",
+            new Dictionary<string, string>(WriteHeaders(), StringComparer.OrdinalIgnoreCase)
+            {
+                ["If-Match"] = newlineEntityTag
+            });
+        ThrowsTransport(() => transport.SendConditionalPatch(trailingNewline, newlineEntityTag),
+            "GRAPH_CONDITIONAL_REQUEST_INVALID",
+            "The connector rejects a trailing newline in a conditional entity tag.");
+        Equal(4, invoker.InvocationCount,
+            "Invalid conditional requests do not reach the connector.");
+
+        var noConditionalHeaderGuarantee = new FakeHttpWithEntraIdActionInvoker
+        {
+            PreservesConditionalHeaders = false
+        };
+        var conditionalTransport = new ServerGraphCalendarTransport(configuration,
+            new BookingGraphConnectorBinding("os_sr_bookingGraph", true),
+            noConditionalHeaderGuarantee);
+        ThrowsTransport(() => conditionalTransport.SendConditionalPatch(conditionalRequest, entityTag),
+            "CONNECTOR_CONDITIONAL_HEADER_POLICY_UNAVAILABLE",
+            "Conditional updates fail closed without an explicit connector header guarantee.");
+        Equal(0, noConditionalHeaderGuarantee.InvocationCount,
+            "A connector without the conditional-header guarantee is not invoked.");
 
         var paginatedLookup = new GraphCalendarRequest("GET",
             lookupPath + "&$skiptoken=untrusted", null, ReadHeaders());
@@ -235,6 +285,7 @@ internal static partial class Program
         public bool SupportsNoRedirects { get; set; } = true;
         public bool SupportsBoundedTimeout { get; set; } = true;
         public bool SupportsResponseSizeLimit { get; set; } = true;
+        public bool PreservesConditionalHeaders { get; set; } = true;
         public bool ThrowOnInvoke { get; set; }
         public int InvocationCount { get; private set; }
         public GraphConnectorActionRequest? LastRequest { get; private set; }

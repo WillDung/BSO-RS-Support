@@ -63,6 +63,7 @@ namespace os_sr_avqg.BookingTransport
         bool SupportsNoRedirects { get; }
         bool SupportsBoundedTimeout { get; }
         bool SupportsResponseSizeLimit { get; }
+        bool PreservesConditionalHeaders { get; }
         GraphConnectorActionResponse Invoke(GraphConnectorActionRequest request);
     }
 
@@ -81,7 +82,7 @@ namespace os_sr_avqg.BookingTransport
         public int TimeoutSeconds { get; }
     }
 
-    public sealed class ServerGraphCalendarTransport : IGraphCalendarTransport
+    public sealed class ServerGraphCalendarTransport : IGraphCalendarConditionalUpdateTransport
     {
         public const int MaximumResponseBytes = 1048576;
         public const string GraphHost = "graph.microsoft.com";
@@ -90,6 +91,8 @@ namespace os_sr_avqg.BookingTransport
         private const string ImmutableIdPreference = "IdType=\"ImmutableId\"";
         private static readonly Regex LogicalName = new Regex(
             "^[A-Za-z][A-Za-z0-9_]{0,99}$", RegexOptions.CultureInvariant);
+        private static readonly Regex SafeEntityTag = new Regex(
+            "\\A(?:W/)?\\\"[!#-~]{1,240}\\\"\\z", RegexOptions.CultureInvariant);
         private readonly GraphCalendarBookingConfiguration bookingConfiguration;
         private readonly BookingGraphConnectorBinding binding;
         private readonly IHttpWithEntraIdActionInvoker invoker;
@@ -105,13 +108,30 @@ namespace os_sr_avqg.BookingTransport
 
         public GraphCalendarResponse Send(GraphCalendarRequest request)
         {
+            return SendRequest(request, conditionalPatch: false);
+        }
+
+        public GraphCalendarResponse SendConditionalPatch(GraphCalendarRequest request, string entityTag)
+        {
+            if (request == null || request.Method != "PATCH" ||
+                !SafeEntityTag.IsMatch(entityTag ?? "") ||
+                !request.Headers.TryGetValue("If-Match", out var requestTag) ||
+                !string.Equals(requestTag, entityTag, StringComparison.Ordinal))
+                throw new InvalidOperationException("GRAPH_CONDITIONAL_REQUEST_INVALID");
+            return SendRequest(request, conditionalPatch: true);
+        }
+
+        private GraphCalendarResponse SendRequest(GraphCalendarRequest request, bool conditionalPatch)
+        {
             if (request == null) throw new ArgumentNullException(nameof(request));
             RequireBinding();
-            ValidateRequest(request);
+            ValidateRequest(request, conditionalPatch);
             if (!invoker.SupportsNoRedirects || !invoker.SupportsBoundedTimeout ||
                 !invoker.SupportsResponseSizeLimit ||
                 !string.Equals(invoker.ConfiguredHost, GraphHost, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("CONNECTOR_TRANSPORT_POLICY_UNAVAILABLE");
+            if (conditionalPatch && !invoker.PreservesConditionalHeaders)
+                throw new InvalidOperationException("CONNECTOR_CONDITIONAL_HEADER_POLICY_UNAVAILABLE");
 
             var actionRequest = new GraphConnectorActionRequest(
                 binding.ConnectionReferenceLogicalName, request, binding.TimeoutSeconds);
@@ -136,7 +156,7 @@ namespace os_sr_avqg.BookingTransport
                 throw new InvalidOperationException("BOOKING_CONNECTOR_UNBOUND");
         }
 
-        private void ValidateRequest(GraphCalendarRequest request)
+        private void ValidateRequest(GraphCalendarRequest request, bool conditionalPatch)
         {
             if (request.Path.Length == 0 || request.Path[0] != '/' ||
                 request.Path.StartsWith("//", StringComparison.Ordinal) ||
@@ -158,9 +178,12 @@ namespace os_sr_avqg.BookingTransport
                 allowed = IsCorrelationLookup(suffix.Substring("/events?".Length));
             else if (request.Method == "GET" && suffix.StartsWith("/events/", StringComparison.Ordinal))
                 allowed = IsEventRead(suffix.Substring("/events/".Length));
+            else if (conditionalPatch && request.Method == "PATCH" &&
+                suffix.StartsWith("/events/", StringComparison.Ordinal))
+                allowed = IsEventUpdate(suffix.Substring("/events/".Length));
 
             if (!allowed) throw new InvalidOperationException("GRAPH_METHOD_OR_PATH_NOT_ALLOWED");
-            ValidateHeaders(request);
+            ValidateHeaders(request, conditionalPatch);
             if ((request.Method == "POST" || request.Method == "PATCH") &&
                 (request.Body == null || Encoding.UTF8.GetByteCount(request.Body) > MaximumResponseBytes))
                 throw new InvalidOperationException("GRAPH_REQUEST_SIZE_INVALID");
@@ -203,6 +226,9 @@ namespace os_sr_avqg.BookingTransport
                     bookingConfiguration.CorrelationPropertyId + "')";
         }
 
+        private static bool IsEventUpdate(string remainder) =>
+            remainder.IndexOf('?') < 0 && ValidEventSegment(remainder);
+
         private static bool ValidEventSegment(string segment)
         {
             if (segment.Length == 0 || segment.IndexOfAny(new[] { '/', '\\', '#', '\r', '\n', '\0' }) >= 0)
@@ -239,12 +265,13 @@ namespace os_sr_avqg.BookingTransport
             return values;
         }
 
-        private void ValidateHeaders(GraphCalendarRequest request)
+        private void ValidateHeaders(GraphCalendarRequest request, bool conditionalPatch)
         {
             var allowedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
             {
                 "Content-Type", "Prefer"
             };
+            if (conditionalPatch && request.Method == "PATCH") allowedNames.Add("If-Match");
             foreach (var header in request.Headers)
             {
                 if (!allowedNames.Contains(header.Key) ||
@@ -261,6 +288,10 @@ namespace os_sr_avqg.BookingTransport
             var hasContentType = request.Headers.TryGetValue("Content-Type", out var contentType);
             if ((request.Method == "POST" || request.Method == "PATCH") != hasContentType ||
                 hasContentType && contentType != "application/json")
+                throw new InvalidOperationException("GRAPH_HEADER_NOT_ALLOWED");
+            if (conditionalPatch &&
+                (!request.Headers.TryGetValue("If-Match", out var entityTag) ||
+                 !SafeEntityTag.IsMatch(entityTag)))
                 throw new InvalidOperationException("GRAPH_HEADER_NOT_ALLOWED");
         }
 

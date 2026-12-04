@@ -12,8 +12,15 @@ internal static partial class Program
 
     private static int Main(string[] args)
     {
-        if (args.Length != 1 || args[0] != "--calendar-bridge") return 2;
-        return RunCalendarBridge();
+        if (args.Length != 1) return 2;
+        if (args[0] == "--calendar-bridge") return RunCalendarBridge();
+        if (args[0] == "--transport-test")
+        {
+            TestBookingTransport();
+            Console.WriteLine("Booking transport assertions passed.");
+            return 0;
+        }
+        return 2;
     }
 
     private static Dictionary<string, string> ConfigurationSource() => new()

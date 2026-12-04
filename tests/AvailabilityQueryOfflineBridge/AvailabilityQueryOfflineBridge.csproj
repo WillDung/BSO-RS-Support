@@ -13,6 +13,7 @@
     <Compile Include="..\..\solutions\AvailabilityQuery\*.cs" Link="AvailabilityQuery\%(Filename)%(Extension)" />
     <Compile Include="..\..\solutions\AvailabilityQuery\BookingTransport\*.cs" Link="AvailabilityQuery\BookingTransport\%(Filename)%(Extension)" />
     <Compile Include="..\AvailabilityQuerySdk\CalendarBridge.cs" Link="CalendarBridge.cs" />
+    <Compile Include="..\BookingTransport\ServerGraphCalendarTransportTests.cs" Link="ServerGraphCalendarTransportTests.cs" />
     <PackageReference Include="Microsoft.CrmSdk.CoreAssemblies" Version="9.0.2.60" />
   </ItemGroup>
 </Project>

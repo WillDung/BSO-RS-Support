@@ -2209,40 +2209,53 @@ namespace os_sr_cact
 
         private static string OutcomeFingerprint(BookingProviderOutcome outcome)
         {
+            if (outcome.ReferenceVersions != null)
+                return FencedOutcomeFingerprint(outcome.OperationId.ToString("D"), outcome.CandidateId.ToString("D"),
+                    outcome.IntentId.ToString("D"), outcome.IntentRowVersion, outcome.ActorId.ToString("D"),
+                    outcome.ScopeId?.ToString("D") ?? "", outcome.RequestFingerprint,
+                    outcome.RequestReceiptCorrelationId.ToString("D"), outcome.EventId, outcome.CandidateRowVersion,
+                    outcome.Mode.ToString(), outcome.ReferenceVersions.CvContract, outcome.ReferenceVersions.CvUrl,
+                    outcome.ReferenceVersions.TaId.ToString("D"), outcome.ReferenceVersions.TaVersion,
+                    outcome.ReferenceVersions.CareerId.ToString("D"), outcome.ReferenceVersions.CareerVersion,
+                    outcome.ReferenceVersions.RoomId?.ToString("D"), outcome.ReferenceVersions.RoomVersion);
             var value = string.Join("|", outcome.OperationId.ToString("D"), outcome.CandidateId.ToString("D"),
                 outcome.IntentId.ToString("D"), outcome.IntentRowVersion,
                 outcome.ActorId.ToString("D"), outcome.ScopeId?.ToString("D") ?? "",
                 outcome.RequestFingerprint, outcome.RequestReceiptCorrelationId.ToString("D"),
                 outcome.EventId, outcome.CandidateRowVersion, outcome.Mode.ToString());
-            if (outcome.ReferenceVersions != null)
-                value += string.Join("|", "|reference-fence-v1",
-                    outcome.ReferenceVersions.CvContract,
-                    Convert.ToBase64String(Encoding.UTF8.GetBytes(outcome.ReferenceVersions.CvUrl ?? "")),
-                    outcome.ReferenceVersions.TaId.ToString("D"), outcome.ReferenceVersions.TaVersion,
-                    outcome.ReferenceVersions.CareerId.ToString("D"), outcome.ReferenceVersions.CareerVersion,
-                    outcome.ReferenceVersions.RoomId?.ToString("D") ?? "", outcome.ReferenceVersions.RoomVersion ?? "");
             using (var sha = SHA256.Create())
                 return BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(value))).Replace("-", "");
         }
 
         private static string NonConfirmedFingerprint(BookingNonConfirmedOutcome outcome)
         {
+            if (outcome.ReferenceVersions != null)
+                return FencedOutcomeFingerprint(outcome.OperationId.ToString("D"), outcome.IntentId.ToString("D"),
+                    outcome.IntentRowVersion, outcome.CandidateId.ToString("D"), outcome.ActorId.ToString("D"),
+                    outcome.ScopeId?.ToString("D") ?? "", outcome.RequestFingerprint,
+                    outcome.RequestReceiptCorrelationId.ToString("D"), outcome.EventId, outcome.State.ToString(),
+                    outcome.Code, outcome.Mode.ToString(), outcome.ReferenceVersions.CvContract,
+                    outcome.ReferenceVersions.CvUrl, outcome.CandidateRowVersion,
+                    outcome.ReferenceVersions.TaId.ToString("D"), outcome.ReferenceVersions.TaVersion,
+                    outcome.ReferenceVersions.CareerId.ToString("D"), outcome.ReferenceVersions.CareerVersion,
+                    outcome.ReferenceVersions.RoomId?.ToString("D"), outcome.ReferenceVersions.RoomVersion);
             var value = string.Join("|", outcome.OperationId.ToString("D"),
                 outcome.IntentId.ToString("D"), outcome.IntentRowVersion,
                 outcome.CandidateId.ToString("D"), outcome.ActorId.ToString("D"),
                 outcome.ScopeId?.ToString("D") ?? "", outcome.RequestFingerprint,
                 outcome.RequestReceiptCorrelationId.ToString("D"), outcome.EventId ?? "",
                 outcome.State.ToString(), outcome.Code);
-            if (outcome.ReferenceVersions != null)
-                value += string.Join("|", "|reference-fence-v1", outcome.Mode.ToString(),
-                    outcome.ReferenceVersions.CvContract,
-                    Convert.ToBase64String(Encoding.UTF8.GetBytes(outcome.ReferenceVersions.CvUrl ?? "")),
-                    outcome.CandidateRowVersion, outcome.ReferenceVersions.TaId.ToString("D"),
-                    outcome.ReferenceVersions.TaVersion, outcome.ReferenceVersions.CareerId.ToString("D"),
-                    outcome.ReferenceVersions.CareerVersion, outcome.ReferenceVersions.RoomId?.ToString("D") ?? "",
-                    outcome.ReferenceVersions.RoomVersion ?? "");
             using (var sha = SHA256.Create())
                 return BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(value))).Replace("-", "");
+        }
+
+        private static string FencedOutcomeFingerprint(params string?[] fields)
+        {
+            var value = string.Concat(fields.Select(field => field == null
+                ? "-1:" : field.Length.ToString(CultureInfo.InvariantCulture) + ":" + field));
+            using (var sha = SHA256.Create())
+                return BitConverter.ToString(sha.ComputeHash(new UTF8Encoding(false, true).GetBytes(value)))
+                    .Replace("-", "");
         }
 
         private static bool IsAsciiAlphaNumeric(char value) =>

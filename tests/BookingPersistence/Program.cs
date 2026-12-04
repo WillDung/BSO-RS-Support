@@ -498,6 +498,13 @@ internal static partial class Program
                     mode + " competing updates are serialized in deterministic fence order");
                 Check(fixture.Store.TryCommitConfirmedOutcome(outcomeId, outcome).Replay,
                     mode + " exact fenced receipt replays");
+                if (mode == BookingMode.Online)
+                {
+                    outcome.ReferenceVersions!.RoomVersion = "";
+                    Reject(() => fixture.Store.TryCommitConfirmedOutcome(outcomeId, outcome),
+                        "CORRELATION_CONFLICT");
+                    outcome.ReferenceVersions.RoomVersion = null;
+                }
                 outcome.ReferenceVersions!.CvUrl = "https://example.invalid/other";
                 Reject(() => fixture.Store.TryCommitConfirmedOutcome(outcomeId, outcome),
                     "CORRELATION_CONFLICT");
@@ -680,6 +687,11 @@ internal static partial class Program
                 var id = table == "os_sr_cand" ? Candidate : table == "os_sr_lgcar" ? Career :
                     table == "os_sr_loc" ? Room : Ta;
                 var original = fixture.Service.Get(table, id).RowVersion;
+                var dependencies = (mode == BookingMode.Online
+                    ? new[] { ("os_sr_cand", Candidate), ("os_sr_lgcar", Career), ("os_sr_ta", Ta) }
+                    : new[] { ("os_sr_cand", Candidate), ("os_sr_lgcar", Career), ("os_sr_loc", Room), ("os_sr_ta", Ta) });
+                var originalVersions = dependencies.ToDictionary(item => item.Item1,
+                    item => fixture.Service.Get(item.Item1, item.Item2).RowVersion);
                 string? fenced = null;
                 string? statusVersion = null;
                 var fired = false;
@@ -724,6 +736,13 @@ internal static partial class Program
                         ? row.GetAttributeValue<string>("os_sr_cand_cvurl") == "https://example.invalid/changed-cv"
                         : row.GetAttributeValue<string>("synthetic_external") == "changed") &&
                     row.Contains(table + "_bkfenc") == committed &&
+                    dependencies.All(item =>
+                    {
+                        var dependency = fixture.Service.Get(item.Item1, item.Item2);
+                        return dependency.Contains(item.Item1 + "_bkfenc") == committed &&
+                            (committed || item.Item1 == table ||
+                                dependency.RowVersion == originalVersions[item.Item1]);
+                    }) &&
                     (timing == "before" || (fenced != original &&
                         (!committed || (confirmed && table == "os_sr_cand") ||
                             fixture.Service.LastIndependentBeforeVersion == fenced) &&

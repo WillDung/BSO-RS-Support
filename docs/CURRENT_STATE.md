@@ -55,7 +55,9 @@ runtime path. The owner approved URL-reference-only scope for CP1.1-A.2 on
 contract and the exact Candidate-owned URL, alongside the expected Candidate
 identity and row version. Bound provenance uses a separate keyed URL-v3 domain;
 prior v1/v2 evidence is not silently converted and old bound work must fail
-closed pending an approved migration. External file identity and content
+closed pending an approved migration. Earlier fenced terminal receipt
+fingerprints likewise do not replay under the new contract; legacy unfenced
+test fingerprints are unchanged. External file identity and content
 verification are deferred, not satisfied: unchanged URL does not establish
 unchanged bytes, and no external content is locked. Synthetic Online and
 Offline tests exercise the source path and modeled waiting writers after commit

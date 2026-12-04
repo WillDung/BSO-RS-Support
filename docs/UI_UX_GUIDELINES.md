@@ -1,6 +1,16 @@
 # UI/UX Guidelines
 
-**Status:** Proposed interaction direction for a future Power Apps implementation; no UI is implemented.
+**Status:** Candidate Console WebResource source exists locally. The enterprise styling below is a source-only proposal, not evidence of publication or live acceptance; see [Current State](CURRENT_STATE.md).
+
+## Candidate Console design system
+
+The native HTML/CSS/JavaScript console uses Segoe UI with Arial and sans-serif fallbacks. Its light palette uses background `#F5F7FB`, surface `#FFFFFF`, alternate surface `#F8FAFC`, borders `#DBE3EF` / `#C8D4E3`, text `#0F172A`, secondary text `#475569`, muted text `#64748B`, and primary `#2563EB` (hover `#1D4ED8`, selected surface `#DBEAFE`). Semantic soft/text pairs are success `#DCFCE7` / `#166534`, warning `#FEF3C7` / `#92400E`, error `#FEE2E2` / `#991B1B`, and info `#DBEAFE` / `#1E40AF`. Text and control state, not color alone, must convey meaning.
+
+Use 14px base text, 24px page titles, 18px section titles and 16px card titles at weight 600; secondary text is 13px and captions 12px. Prefer 4/8/12/16/24/32px spacing, 24px workspace padding, 16–24px card padding, 8–12px card radii, 36–40px controls, and a visible 2px focus ring. Respect reduced-motion preferences.
+
+The existing model-driven shell supplies navigation. On wide screens the candidate list and selected detail share the workspace; at smaller iframe widths they stack and the table scrolls within its own container. Forms retain their existing contract, reference gating and validation. Scheduling must continue to distinguish manual entry from provider-backed availability, and must not depict unverified results as available or imply that automatic booking is enabled. Preserve uncertainty and reconciliation messages rather than retrying writes.
+
+This source-only styling does not change authorized projections, business operations, provider trust or deployment scope. Concurrent Console runtime changes require integration and cache-token verification before any separately approved release.
 
 ## Operating experience
 

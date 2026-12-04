@@ -4,11 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Candidate Management</title>
-  <link rel="stylesheet" href="candidate-console.css?v=5a70ee6e3a21">
+  <link rel="stylesheet" href="candidate-console.css?v=46bdb4d204b8">
   <script src="../../ClientGlobalContext.js.aspx"></script>
-  <script defer src="candidate-console-environment.js?v=21ddcd925916"></script>
-  <script defer src="candidate-console-policy.js?v=fbefadd65caa"></script>
-  <script defer src="candidate-console.js?v=22c45807a15b"></script>
+  <script defer src="candidate-console-environment.js?v=bb4ed7a4e0bc"></script>
+  <script defer src="candidate-console-policy.js?v=7969ce5c27f4"></script>
+  <script defer src="candidate-console.js?v=e1bf085d82f8"></script>
 </head>
 <body>
   <main class="shell">
@@ -23,7 +23,7 @@
         </div>
       </div>
       <button id="open-create-candidate" class="button button-primary" type="button" data-action
-        aria-controls="candidate-create-panel" style="align-self: flex-start; white-space: nowrap" disabled>Create Candidate</button>
+        aria-controls="candidate-create-panel" disabled>Create Candidate</button>
     </header>
     <p id="notice" class="notice" role="status" aria-live="polite" hidden></p>
 
@@ -34,6 +34,7 @@
           <h2 id="create-heading">New Candidate</h2>
         </div>
       </div>
+      <p class="form-intro">Name and email are required. The candidate number is generated when the candidate is saved.</p>
       <form id="candidate-form" class="form-grid">
         <label class="field field-wide">
           <span>Candidate Name <b aria-hidden="true">*</b></span>

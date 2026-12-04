@@ -167,6 +167,10 @@ h3 { font-size: 16px; font-weight: 600; }
 .section-heading { flex-wrap: wrap; gap: 12px; }
 .section-heading > div:not(:first-child) { display: flex; flex-wrap: wrap; gap: 8px; }
 .form-intro { margin: 0 0 16px; color: var(--secondary); font-size: 13px; }
+.field-error { color: var(--error-text); font-size: 12px; font-weight: 400; }
+.field-error:empty { display: none; }
+input[aria-invalid="true"], select[aria-invalid="true"] { border-color: var(--error-text); }
+.selection-summary { margin: 0; padding: 12px; border: 1px solid var(--border); border-radius: 8px; color: var(--secondary); background: var(--surface-alt); font-size: 13px; overflow-wrap: anywhere; }
 .form-section-title { margin: 4px 0 0; padding-bottom: 8px; border-bottom: 1px solid var(--border); }
 .call-entry-panel { border-color: var(--border); }
 .history-grid { margin-top: 24px; }

@@ -4,11 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Candidate Management</title>
-  <link rel="stylesheet" href="candidate-console.css?v=68e64acd811a">
+  <link rel="stylesheet" href="candidate-console.css?v=28815d060d8d">
   <script src="../../ClientGlobalContext.js.aspx"></script>
   <script defer src="candidate-console-environment.js?v=bb4ed7a4e0bc"></script>
   <script defer src="candidate-console-policy.js?v=7969ce5c27f4"></script>
-  <script defer src="candidate-console.js?v=835cfd60f72f"></script>
+  <script defer src="candidate-console.js?v=bacf06f6bf59"></script>
 </head>
 <body>
   <main class="shell">
@@ -39,11 +39,13 @@
         <h3 class="form-section-title field-wide">Contact information</h3>
         <label class="field field-wide">
           <span>Candidate Name <b aria-hidden="true">*</b></span>
-          <input id="candidate-name" name="candidateName" maxlength="200" required autocomplete="off" placeholder="[SYNTHETIC-E2E] Demo Candidate">
+          <input id="candidate-name" name="candidateName" maxlength="200" required autocomplete="off" aria-describedby="candidate-name-error" placeholder="[SYNTHETIC-E2E] Demo Candidate">
+          <span id="candidate-name-error" class="field-error" aria-live="polite"></span>
         </label>
         <label class="field">
           <span>Email <b aria-hidden="true">*</b></span>
-          <input id="candidate-email" name="candidateEmail" type="email" maxlength="254" required autocomplete="off" placeholder="demo@example.invalid">
+          <input id="candidate-email" name="candidateEmail" type="email" maxlength="254" required autocomplete="off" aria-describedby="candidate-email-error" placeholder="demo@example.invalid">
+          <span id="candidate-email-error" class="field-error" aria-live="polite"></span>
         </label>
         <label class="field">
           <span>Phone</span>
@@ -51,7 +53,8 @@
         </label>
         <label class="field field-wide">
           <span>Candidate CV URL</span>
-          <input id="candidate-cv-url" name="candidateCvUrl" type="url" maxlength="2000" autocomplete="off">
+          <input id="candidate-cv-url" name="candidateCvUrl" type="url" maxlength="2000" autocomplete="off" aria-describedby="candidate-cv-url-error">
+          <span id="candidate-cv-url-error" class="field-error" aria-live="polite"></span>
         </label>
         <h3 class="form-section-title field-wide">Recruitment information</h3>
         <label class="field">
@@ -240,11 +243,12 @@
         <form id="call-form" class="form-grid">
           <label class="field">
             <span>Call Outcome <b aria-hidden="true">*</b></span>
-            <select id="call-outcome" required>
+            <select id="call-outcome" required aria-describedby="call-outcome-error">
               <option value="100010001">No Answer</option>
               <option value="100010000">Answered</option>
               <option value="100010002">Call Back Requested</option>
             </select>
+            <span id="call-outcome-error" class="field-error" aria-live="polite"></span>
           </label>
           <label class="field">
             <span>Notes <span class="muted">(optional, up to 4,000 characters)</span></span>
@@ -362,6 +366,7 @@
             <span>Notes</span>
             <textarea id="scheduling-notes" maxlength="1000" rows="3"></textarea>
           </label>
+          <p id="scheduling-selection-summary" class="selection-summary field-wide" role="status" aria-live="polite">Selection incomplete. Times are shown in UTC+07:00.</p>
           <label id="scheduling-reason-field" class="field field-wide" hidden>
             <span>Reschedule Reason <b aria-hidden="true">*</b></span>
             <textarea id="scheduling-reason" maxlength="1000" rows="3"></textarea>

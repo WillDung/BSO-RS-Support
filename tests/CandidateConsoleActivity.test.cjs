@@ -45,12 +45,15 @@ function harness() {
     if (!elements.has(id)) elements.set(id, new Element());
     return elements.get(id);
   };
+  $("call-form").reset = () => { $("call-outcome").value = ""; $("call-notes").value = ""; };
   $("candidate-details").parentNode = new Element("section");
   const context = {
     $, document: { createElement: (tag) => new Element(tag), querySelectorAll: () => [] },
     activitySection: null, activityGeneration: 0, selectedCandidate: null,
+    candidateDetailTargetId: null, callDraftCandidateId: null,
     currentRows: [], busy: false, selectedSchedule: null, proposedSchedule: null,
     scheduleRows: [], referenceMode: "NORMAL", environmentPolicy: { allowed: true, syntheticDataOnly: false },
+    callRetryBlockedCandidates: new Set(),
     hideNotice() {}, showNotice() {}, logSafeFailure() {}, invalidateRound1Availability() {},
     isCandidateAllowedByDataMode: () => true, isCandidateCoreEnabled: () => true,
     canRecordCall: (status) => status === 100010000, showCallPanel() {},
@@ -67,11 +70,18 @@ function harness() {
     ...["formatDate", "formatted", "choiceLabel", "appendCell", "candidateStatusBadge",
       "setCandidateListMessage", "setHistoryMessage", "renderCandidateRows", "addDetailItem", "addDetailLink",
       "activityContainer", "renderActivityTimeline", "isActiveSchedule", "isKnownScheduleState",
-      "scheduleStatusLabel"].map((name) => extract(`  function ${name}(`)),
+      "scheduleStatusLabel", "updateCandidateScheduleActions", "clearCandidateDetail"]
+      .map((name) => extract(`  function ${name}(`)),
     ...["renderCandidateDetails", "renderCallHistory", "renderStatusHistory", "renderSchedulingDetails",
       "openCandidate"].map((name) => extract(`  async function ${name}(`))
   ].join("\n"), context);
   return { context, $ };
+}
+
+function deferred() {
+  let resolve, reject;
+  const promise = new Promise((ok, fail) => { resolve = ok; reject = fail; });
+  return { promise, resolve, reject };
 }
 
 test("candidate badges show text and explicit semantic classes, including unknown values", async () => {
@@ -155,6 +165,19 @@ test("late candidate reads cannot replace the newer timeline; failures remain ex
   c.renderCallHistory = async () => { throw new Error("synthetic failure"); };
   assert.equal(await c.openCandidate("second"), false);
   assert.equal(c.activityContainer().textContent, "Activity could not be loaded.");
+});
+
+test("late Candidate lookup cannot replace a newer completed selection", async () => {
+  const { context: c, $ } = harness();
+  const pending = deferred();
+  c.currentRows = [{ os_sr_candid: "second", os_sr_cand_nm: "Second", os_sr_cand_stat: 100010000 }];
+  c.retrieveCandidateRecord = () => pending.promise;
+  const first = c.openCandidate("first");
+  assert.equal(await c.openCandidate("second"), true);
+  pending.resolve({ os_sr_candid: "first", os_sr_cand_nm: "First", os_sr_cand_stat: 100010000 });
+  assert.equal(await first, false);
+  assert.equal(c.selectedCandidate.os_sr_candid, "second");
+  assert.equal($("detail-heading").textContent, "Second");
 });
 
 test("late history and schedule reads cannot replace the current candidate's tables or gates", async () => {
@@ -260,4 +283,434 @@ test("close detail restores focus to the selected rendered candidate row", () =>
   assert.equal($("detail-panel").hidden, true);
   assert.equal(c.selectedCandidate, null);
   assert.equal($("candidate-rows").children[0].focused, true);
+});
+
+test("switch clears all candidate context immediately and keeps stale actions closed until complete", async () => {
+  const { context: c, $ } = harness();
+  c.currentRows = [
+    { os_sr_candid: "first", os_sr_cand_nm: "First", os_sr_cand_stat: 100010003 },
+    { os_sr_candid: "second", os_sr_cand_nm: "Second", os_sr_cand_stat: 100010002 }
+  ];
+  c.relatedCandidateFilter = (_, id) => id;
+  const schedule = { os_sr_intv_stat: 100000001, createdon: "2026-01-01T00:00:00Z" };
+  const delayed = deferred();
+  c.retrieveAll = (table, query) => query.includes("second") && table === "os_sr_intv"
+    ? delayed.promise : Promise.resolve(query.includes("first") && table === "os_sr_intv" ? [schedule] : []);
+  await c.openCandidate("first");
+  assert.ok(c.selectedSchedule);
+  assert.equal($("cancel-round1-button").hidden, false);
+  const next = c.openCandidate("second");
+  assert.equal(c.selectedCandidate, null);
+  assert.equal(c.selectedSchedule, null);
+  assert.equal(c.proposedSchedule, null);
+  assert.equal(c.scheduleRows.length, 0);
+  for (const id of ["schedule-round1-button", "record-interview-result-button",
+    "cancel-round1-button", "reschedule-round1-button", "edit-candidate-button"]) {
+    assert.equal($(id).hidden, true, id);
+  }
+  vm.runInContext(extract("  function showSchedulingPanel("), c);
+  c.showSchedulingPanel();
+  assert.notEqual($("scheduling-panel").hidden, false);
+  await Promise.resolve();
+  assert.equal(c.selectedCandidate, null);
+  delayed.resolve([]);
+  assert.equal(await next, true);
+  assert.equal(c.selectedCandidate.os_sr_candid, "second");
+  assert.equal($("schedule-round1-button").hidden, false);
+  assert.equal($("schedule-round1-button").disabled, false);
+});
+
+test("candidate retrieval, lookup and partial history failures clear state and allow recovery", async () => {
+  for (const failure of ["candidate", "lookup", "history"]) {
+    const { context: c, $ } = harness();
+    c.currentRows = [{ os_sr_candid: "first", os_sr_cand_nm: "First", os_sr_cand_stat: 100010003 }];
+    c.retrieveAll = async (table) => table === "os_sr_intv"
+      ? [{ os_sr_intv_stat: 100000001 }] : [];
+    assert.equal(await c.openCandidate("first"), true);
+    c.currentRows.push({ os_sr_candid: "second", os_sr_cand_nm: "Second", os_sr_cand_stat: 100010002 });
+    const late = deferred();
+    if (failure === "candidate") {
+      c.currentRows.pop();
+      c.retrieveCandidateRecord = async () => { throw new Error("synthetic read failure"); };
+    } else if (failure === "lookup") {
+      c.getLookupName = async () => { throw new Error("synthetic lookup failure"); };
+      c.retrieveAll = () => late.promise;
+    } else {
+      c.retrieveAll = (table) => table === "os_sr_csh"
+        ? Promise.reject(new Error("synthetic history failure")) : late.promise;
+    }
+    assert.equal(await c.openCandidate("second"), false, failure);
+    late.resolve([{ os_sr_intv_stat: 100000001 }]);
+    await Promise.resolve();
+    assert.equal(c.selectedCandidate, null, failure);
+    assert.equal(c.selectedSchedule, null, failure);
+    assert.equal(c.proposedSchedule, null, failure);
+    assert.equal(c.scheduleRows.length, 0, failure);
+    assert.equal($("candidate-details").textContent, "", failure);
+    assert.equal($("detail-heading").textContent, "Candidate", failure);
+    assert.equal($("schedule-round1-button").hidden, true, failure);
+    assert.equal($("cancel-round1-button").hidden, true, failure);
+    assert.equal($("call-history-rows").textContent, "History could not be loaded.", failure);
+    c.currentRows = [{ os_sr_candid: "second", os_sr_cand_stat: 100010002 }];
+    c.getLookupName = async () => "";
+    c.retrieveAll = async () => [];
+    assert.equal(await c.openCandidate("second"), true, failure);
+    assert.equal($("schedule-round1-button").hidden, false, failure);
+  }
+});
+
+test("closing during a candidate load invalidates all late reads and scheduling state", async () => {
+  const { context: c, $ } = harness();
+  const pending = deferred();
+  c.currentRows = [{ os_sr_candid: "first", os_sr_cand_stat: 100010002 }];
+  c.retrieveAll = (table) => table === "os_sr_intv" ? pending.promise : Promise.resolve([]);
+  vm.runInContext(extract('    $("close-detail").addEventListener("click", () => {', "\n    });"), c);
+  const load = c.openCandidate("first");
+  $("close-detail").listeners.click();
+  pending.resolve([{ os_sr_intv_stat: 100000001 }]);
+  assert.equal(await load, false);
+  assert.equal($("detail-panel").hidden, true);
+  assert.equal(c.selectedCandidate, null);
+  assert.equal(c.selectedSchedule, null);
+  assert.equal(c.proposedSchedule, null);
+  assert.equal(c.scheduleRows.length, 0);
+  assert.equal(c.activityContainer().textContent, "");
+  assert.equal($("schedule-round1-button").hidden, true);
+});
+
+test("refresh invalidates old details immediately, cannot reopen after switch and fails closed", async () => {
+  const { context: c, $ } = harness();
+  c.currentRows = [
+    { os_sr_candid: "first", os_sr_cand_stat: 100010002 },
+    { os_sr_candid: "second", os_sr_cand_stat: 100010000 }
+  ];
+  await c.openCandidate("first");
+  vm.runInContext(extract('    $("refresh-button").addEventListener("click", async () => {', "\n    });"), c);
+  const pending = deferred();
+  c.refreshCandidates = () => pending.promise;
+  const refreshing = $("refresh-button").listeners.click();
+  assert.equal(c.selectedCandidate, null);
+  assert.equal($("schedule-round1-button").hidden, true);
+  assert.equal(await c.openCandidate("second"), true);
+  pending.resolve();
+  await refreshing;
+  assert.equal(c.selectedCandidate.os_sr_candid, "second");
+  c.refreshCandidates = async () => { throw new Error("synthetic refresh failure"); };
+  await $("refresh-button").listeners.click();
+  assert.equal(c.selectedCandidate, null);
+  assert.equal($("candidate-details").textContent, "");
+  assert.equal($("call-history-rows").textContent, "History could not be loaded.");
+});
+
+test("call drafts stay with the same candidate but are erased on switch and close", async () => {
+  const { context: c, $ } = harness();
+  c.currentRows = [{ os_sr_candid: "first", os_sr_cand_stat: 100010000 },
+    { os_sr_candid: "second", os_sr_cand_stat: 100010000 }];
+  await c.openCandidate("first");
+  $("call-outcome").value = "100010001";
+  $("call-notes").value = "Synthetic unsent note";
+  await c.openCandidate("first");
+  assert.equal($("call-notes").value, "Synthetic unsent note");
+  await c.openCandidate("second");
+  assert.equal($("call-notes").value, "");
+  assert.equal($("call-outcome").value, "");
+  $("call-notes").value = "Other synthetic note";
+  vm.runInContext(extract('    $("close-detail").addEventListener("click", () => {', "\n    });"), c);
+  $("close-detail").listeners.click();
+  assert.equal($("call-notes").value, "");
+});
+
+test("busy write prevents close and refresh from reopening a different detail context", async () => {
+  const { context: c, $ } = harness();
+  c.currentRows = [{ os_sr_candid: "first", os_sr_cand_stat: 100010000 }];
+  await c.openCandidate("first");
+  vm.runInContext([
+    extract('    $("close-detail").addEventListener("click", () => {', "\n    });"),
+    extract('    $("refresh-button").addEventListener("click", async () => {', "\n    });")
+  ].join("\n"), c);
+  c.busy = true;
+  $("close-detail").listeners.click();
+  await $("refresh-button").listeners.click();
+  assert.equal(c.selectedCandidate.os_sr_candid, "first");
+  assert.notEqual($("detail-panel").hidden, true);
+});
+
+test("failed Candidate Core detail reconciliation never reports a successful refresh", async () => {
+  const { context: c } = harness();
+  const notices = [];
+  c.refreshCandidates = async () => {};
+  c.openCandidate = async () => false;
+  c.showNotice = (...args) => notices.push(args);
+  vm.runInContext(extract("  async function reportCandidateCoreFailure("), c);
+  await c.reportCandidateCoreFailure("RecordCall", "first", new Error("synthetic"));
+  assert.match(notices.at(-1)[0], /could not be fully refreshed/);
+  assert.doesNotMatch(notices.at(-1)[0], /state was refreshed/);
+});
+
+test("superseded list failure does not block the active synthetic session", async () => {
+  const { context: c, $ } = harness();
+  const pending = deferred();
+  let blocked = false;
+  c.candidateListRequestId = 0;
+  c.candidatePageNumber = 1;
+  c.candidatePageRequests = [null];
+  c.environmentPolicy = { allowed: true, syntheticDataOnly: true, candidateOperationMode: "SingleUserDev" };
+  c.readSingleUserDevCandidatePage = () => pending.promise;
+  c.updateCandidatePagination = () => {};
+  c.blockSyntheticQuery = () => { blocked = true; };
+  $("candidate-search").value = "";
+  $("candidate-status-filter").value = "";
+  vm.runInContext(extract("  async function refreshCandidates("), c);
+  const refresh = c.refreshCandidates();
+  c.candidateListRequestId++;
+  pending.reject(new Error("synthetic old request failed"));
+  assert.equal(await refresh, false);
+  assert.equal(blocked, false);
+});
+
+test("a superseded list refresh never reopens an old row after search, including read failure", async () => {
+  for (const fail of [false, true]) {
+    const { context: c, $ } = harness();
+    const pending = deferred();
+    c.currentRows = [{ os_sr_candid: "first", os_sr_cand_stat: 100010000 }];
+    await c.openCandidate("first");
+    $("call-outcome").value = "100010001";
+    $("call-notes").value = "Synthetic unsent draft";
+    c.candidateListRequestId = 0;
+    c.candidatePageNumber = 1;
+    c.candidatePageRequests = [null];
+    c.environmentPolicy = { allowed: true, syntheticDataOnly: true, candidateOperationMode: "SingleUserDev" };
+    c.readSingleUserDevCandidatePage = () => pending.promise;
+    c.updateCandidatePagination = () => {};
+    c.blockSyntheticQuery = () => { throw new Error("stale request must not block"); };
+    $("candidate-search").value = "";
+    $("candidate-status-filter").value = "";
+    vm.runInContext([
+      extract("  async function refreshCandidates("),
+      extract('    $("refresh-button").addEventListener("click", async () => {', "\n    });")
+    ].join("\n"), c);
+    const refresh = $("refresh-button").listeners.click();
+    $("candidate-search").value = "new search";
+    c.candidateListRequestId++;
+    if (fail) pending.reject(new Error("synthetic stale read"));
+    else pending.resolve({ rows: c.currentRows, hasNextPage: false, totalCount: 1 });
+    await refresh;
+    assert.equal(c.selectedCandidate, null);
+    assert.equal(c.candidateDetailTargetId, null);
+    assert.equal($("detail-panel").hidden, true);
+    assert.equal(c.activityContainer().textContent, "Select a candidate.");
+    assert.equal($("call-history-rows").textContent, "Select a candidate.");
+    assert.equal($("call-notes").value, "Synthetic unsent draft");
+    assert.equal(await c.openCandidate("first"), true);
+    assert.equal($("call-notes").value, "Synthetic unsent draft");
+    c.currentRows.push({ os_sr_candid: "second", os_sr_cand_stat: 100010000 });
+    assert.equal(await c.openCandidate("second"), true);
+    assert.equal($("call-notes").value, "");
+    assert.equal($("call-outcome").value, "");
+  }
+});
+
+test("repeated refresh and refresh during initial load recover the intended candidate", async () => {
+  for (const initialLoad of [false, true]) {
+    const { context: c, $ } = harness();
+    const originalLoad = deferred(), firstRefresh = deferred(), secondRefresh = deferred();
+    c.currentRows = [{ os_sr_candid: "first", os_sr_cand_stat: 100010000 }];
+    if (initialLoad) c.retrieveAll = (table) => table === "os_sr_intv" ? originalLoad.promise : Promise.resolve([]);
+    const opened = c.openCandidate("first");
+    if (!initialLoad) await opened;
+    let count = 0;
+    c.refreshCandidates = () => ++count === 1 ? firstRefresh.promise : secondRefresh.promise;
+    vm.runInContext(extract('    $("refresh-button").addEventListener("click", async () => {', "\n    });"), c);
+    const first = $("refresh-button").listeners.click();
+    const second = $("refresh-button").listeners.click();
+    c.retrieveAll = async () => [];
+    secondRefresh.resolve(true);
+    await second;
+    firstRefresh.resolve(false);
+    await first;
+    if (initialLoad) { originalLoad.resolve([]); assert.equal(await opened, false); }
+    assert.equal(c.selectedCandidate.os_sr_candid, "first");
+    assert.equal(c.activityContainer().textContent, "No dated activity available.");
+    assert.equal($("call-history-rows").textContent, "No call history.");
+  }
+});
+
+test("fresh availability check cannot write after a candidate switch or input change", async () => {
+  for (const change of ["switch", "input"]) {
+    const { context: c } = harness();
+    const pending = deferred();
+    const selection = { candidateId: "first", actorId: "actor", roomId: "room",
+      taId: "ta", date: "2030-01-02", interviewType: "offline" };
+    const slot = { startUtc: "2030-01-02T02:00:00Z", endUtc: "2030-01-02T02:30:00Z" };
+    let writes = 0;
+    c.selectedCandidate = { os_sr_candid: "first", os_sr_cand_stat: 100010002 };
+    c.scheduleMode = "new";
+    c.workspaceReady = c.referencesReady = true;
+    c.isManualRound1Scheduling = () => false;
+    c.selectedVerifiedRound1Slot = () => slot;
+    c.round1Selection = () => ({ ...selection });
+    c.checkRound1Availability = () => pending.promise;
+    c.invokeCandidateCore = async () => { writes++; };
+    vm.runInContext(extract("  async function saveNormalRound1Schedule("), c);
+    const save = c.saveNormalRound1Schedule();
+    if (change === "switch") { c.activityGeneration++; c.selectedCandidate = null; }
+    else selection.roomId = "different-room";
+    pending.resolve({ slots: [slot] });
+    await save;
+    assert.equal(writes, 0, change);
+  }
+});
+
+test("ambiguous schedule state hides and blocks forced scheduling actions", async () => {
+  const { context: c, $ } = harness();
+  c.currentRows = [{ os_sr_candid: "first", os_sr_cand_stat: 100010002 }];
+  c.retrieveAll = async (table) => table === "os_sr_intv" ? [{ os_sr_intv_stat: 999 }] : [];
+  assert.equal(await c.openCandidate("first"), true);
+  assert.equal($("schedule-round1-button").hidden, true);
+  c.canManageSchedule = () => false;
+  c.scheduleMode = "new";
+  vm.runInContext(extract("  function showSchedulingPanel("), c);
+  c.showSchedulingPanel();
+  assert.notEqual($("scheduling-panel").hidden, false);
+  let notices = 0;
+  c.showNotice = () => { notices++; };
+  vm.runInContext(extract("  async function createSchedule("), c);
+  await c.createSchedule({ preventDefault() {} });
+  assert.equal(notices, 0);
+});
+
+test("inline errors handle native invalid events, focus, corrections and reset", () => {
+  const { context: c, $ } = harness();
+  c.URL = URL;
+  for (const id of ["candidate-name", "candidate-email", "candidate-cv-url", "call-outcome"]) {
+    $(id).value = "";
+    $(id).validity = { valid: true, typeMismatch: false };
+  }
+  vm.runInContext([
+    extract("  const OUTCOME = {", "\n  };"),
+    extract("  function isValidCandidateCvUrl("),
+    extract("  function bindInlineValidation(")
+  ].join("\n"), c);
+  c.bindInlineValidation();
+  $("candidate-name").listeners.invalid();
+  assert.match($("candidate-name-error").textContent, /required/);
+  assert.equal($("candidate-name")["aria-invalid"], "true");
+  $("candidate-name").value = "Synthetic";
+  $("candidate-name").listeners.input();
+  assert.equal($("candidate-name-error").textContent, "");
+  $("candidate-email").value = "bad";
+  $("candidate-email").validity.typeMismatch = true;
+  let stopped = false;
+  $("candidate-form").listeners.submit({ preventDefault() {}, stopImmediatePropagation() { stopped = true; } });
+  assert.equal(stopped, true);
+  assert.equal($("candidate-email").focused, true);
+  assert.match($("candidate-email-error").textContent, /valid email/);
+  $("candidate-email").validity.typeMismatch = false;
+  $("candidate-email").value = "test@example.invalid";
+  $("candidate-email").listeners.input();
+  $("candidate-cv-url").value = "http://example.invalid/";
+  $("candidate-cv-url").listeners.input();
+  $("candidate-form").listeners.submit({ preventDefault() {}, stopImmediatePropagation() {} });
+  assert.equal($("candidate-cv-url").focused, true);
+  assert.match($("candidate-cv-url-error").textContent, /HTTPS/);
+  $("candidate-cv-url").value = "https://example.invalid/";
+  $("candidate-cv-url").listeners.input();
+  assert.equal($("candidate-cv-url-error").textContent, "");
+  $("call-outcome").listeners.invalid();
+  assert.match($("call-outcome-error").textContent, /outcome/);
+  $("call-outcome").value = String(vm.runInContext("OUTCOME.answered", c));
+  $("call-outcome").listeners.change();
+  assert.equal($("call-outcome-error").textContent, "");
+  $("candidate-name").value = "";
+  $("candidate-name").listeners.invalid();
+  $("candidate-form").listeners.reset();
+  assert.equal($("candidate-name-error").textContent, "");
+});
+
+test("selection summary uses only chosen fields and current verified evidence", () => {
+  const { context: c, $ } = harness();
+  let manual = false, verified = null;
+  c.requiresTrustedScheduleAvailability = () => true;
+  c.isManualRound1Scheduling = () => manual;
+  c.selectedRound1InterviewType = () => "offline";
+  c.selectedVerifiedRound1Slot = () => verified;
+  c.workspaceReady = c.referencesReady = true;
+  c.round1Availability = { manualSchedulingOperational: true, evidence: null, checking: false };
+  c.round1Selection = () => ({});
+  c.manualRound1Selection = () => ({});
+  c.renderRound1SlotGrid = () => {};
+  c.scheduleMode = "new";
+  $("scheduling-date").value = "2030-01-02";
+  $("scheduling-location").value = "room";
+  $("scheduling-location").options = [{ value: "room", textContent: "Synthetic Room" }];
+  $("scheduling-ta").value = "ta";
+  $("scheduling-ta").options = [{ value: "ta", textContent: "Synthetic TA" }];
+  $("scheduling-time").value = "09:00";
+  $("scheduling-end-time").value = "09:30";
+  vm.runInContext(extract("  function updateRound1AvailabilityControls("), c);
+  c.updateRound1AvailabilityControls();
+  assert.match($("scheduling-selection-summary").textContent, /incomplete/);
+  verified = { startUtc: "2030-01-02T02:00:00Z", endUtc: "2030-01-02T02:30:00Z" };
+  c.updateRound1AvailabilityControls();
+  assert.match($("scheduling-selection-summary").textContent, /Verified selected slot.*09:00–09:30.*UTC\+07:00/);
+  assert.match($("scheduling-selection-summary").textContent, /Duration: 30 minutes/);
+  verified = { startUtc: "2030-01-02T02:00:00Z", endUtc: "2030-01-02T01:30:00Z" };
+  c.updateRound1AvailabilityControls();
+  assert.match($("scheduling-selection-summary").textContent, /Selection invalid/);
+  assert.doesNotMatch($("scheduling-selection-summary").textContent, /Duration:/);
+  manual = true;
+  $("scheduling-end-time").value = "10:30";
+  c.updateRound1AvailabilityControls();
+  assert.match($("scheduling-selection-summary").textContent, /Manual scheduling — availability not checked/);
+  assert.match($("scheduling-selection-summary").textContent, /Duration: 90 minutes/);
+  $("scheduling-end-time").value = "09:00";
+  c.updateRound1AvailabilityControls();
+  assert.match($("scheduling-selection-summary").textContent, /Selection invalid/);
+  assert.doesNotMatch($("scheduling-selection-summary").textContent, /Duration:/);
+  $("scheduling-end-time").value = "08:59";
+  c.updateRound1AvailabilityControls();
+  assert.match($("scheduling-selection-summary").textContent, /Selection invalid/);
+  $("scheduling-end-time").value = "";
+  c.updateRound1AvailabilityControls();
+  assert.match($("scheduling-selection-summary").textContent, /Selection incomplete/);
+  $("scheduling-end-time").value = "10:30";
+  $("scheduling-ta").value = "";
+  c.updateRound1AvailabilityControls();
+  assert.match($("scheduling-selection-summary").textContent, /incomplete/);
+});
+
+test("SingleUserDev summary uses browser local time and actual DST elapsed duration", () => {
+  const { context: c, $ } = harness();
+  const oldTz = process.env.TZ;
+  try {
+    process.env.TZ = "America/New_York";
+    c.requiresTrustedScheduleAvailability = () => false;
+    c.selectedRound1InterviewType = () => "offline";
+    c.workspaceReady = c.referencesReady = true;
+    c.renderRound1SlotGrid = () => {};
+    c.scheduleMode = "new";
+    $("scheduling-date").value = "2030-03-10";
+    $("scheduling-location").value = "room";
+    $("scheduling-location").options = [{ value: "room", textContent: "Synthetic Room" }];
+    $("scheduling-ta").value = "ta";
+    $("scheduling-ta").options = [{ value: "ta", textContent: "Synthetic TA" }];
+    $("scheduling-time").value = "01:30";
+    $("scheduling-end-time").value = "03:30";
+    vm.runInContext(extract("  function updateRound1AvailabilityControls("), c);
+    c.updateRound1AvailabilityControls();
+    assert.match($("scheduling-selection-summary").textContent, /browser local time/);
+    assert.match($("scheduling-selection-summary").textContent, /Duration: 60 minutes/);
+    assert.doesNotMatch($("scheduling-selection-summary").textContent, /UTC\+07:00/);
+    $("scheduling-time").value = "02:30";
+    $("scheduling-end-time").value = "04:00";
+    c.updateRound1AvailabilityControls();
+    assert.match($("scheduling-selection-summary").textContent, /03:30–04:00.*entered 02:30–04:00.*adjusted/);
+    assert.match($("scheduling-selection-summary").textContent, /Duration: 30 minutes/);
+    $("scheduling-end-time").value = "";
+    c.updateRound1AvailabilityControls();
+    assert.match($("scheduling-selection-summary").textContent, /incomplete.*browser local time/);
+  } finally {
+    if (oldTz === undefined) delete process.env.TZ;
+    else process.env.TZ = oldTz;
+  }
 });

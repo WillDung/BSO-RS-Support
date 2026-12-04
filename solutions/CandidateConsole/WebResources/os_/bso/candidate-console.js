@@ -127,6 +127,8 @@
   };
 
   let selectedCandidate = null;
+  let candidateDetailTargetId = null;
+  let callDraftCandidateId = null;
   let activityGeneration = 0;
   let activitySection = null;
   let selectedSchedule = null;
@@ -378,11 +380,15 @@
 
   function setBusy(value) {
     busy = value;
+    for (const id of ["candidate-form", "call-form", "scheduling-form"]) {
+      $(id).ariaBusy = value ? "true" : "false";
+    }
     $("refresh-button").disabled = value || !isCandidateCoreEnabled();
     $("candidate-search").disabled = value;
     $("candidate-status-filter").disabled = value;
     $("refresh-references").disabled = value || environmentPolicy.allowed !== true;
     $("close-create-candidate").disabled = value;
+    $("close-detail").disabled = value;
     document.querySelectorAll("button[data-action]").forEach((button) => {
       button.disabled = value || !referencesReady || !workspaceReady || !isCandidateCoreEnabled() ||
         (button.id === "submit-call" &&
@@ -634,7 +640,7 @@
   }
 
   async function refreshCoreCandidate(candidateId) {
-    await refreshCandidates();
+    if (await refreshCandidates() === false) throw new Error("CANDIDATE_LIST_REFRESH_SUPERSEDED");
     if (!(await openCandidate(candidateId))) {
       throw new Error("CANDIDATE_CORE_DETAIL_REFRESH_FAILED");
     }
@@ -655,8 +661,10 @@
     }
     const diagnostic = details.length ? ` (${details.join("; ")})` : "";
     try {
-      await refreshCandidates();
-      if (candidateId) await openCandidate(candidateId);
+      if (await refreshCandidates() === false) throw new Error("CANDIDATE_LIST_REFRESH_SUPERSEDED");
+      if (candidateId && !(await openCandidate(candidateId))) {
+        throw new Error("CANDIDATE_CORE_DETAIL_RECONCILIATION_FAILED");
+      }
     } catch (reconcileError) {
       logSafeFailure("CANDIDATE_CORE_RECONCILIATION_FAILED", reconcileError);
       showNotice(`${action} failed or its outcome is uncertain. Current server state could not be fully refreshed; do not retry until it is reconciled.${diagnostic}`, true);
@@ -1102,12 +1110,13 @@
         ? await readSingleUserDevCandidatePage(searchText, statusFilter, candidatePageNumber)
         : await readNormalCandidatePage(searchText, statusFilter, pageRequest);
     } catch (error) {
+      if (requestId !== candidateListRequestId) return false;
       if (environmentPolicy.allowed === true && environmentPolicy.syntheticDataOnly) {
         blockSyntheticQuery();
       }
       throw error;
     }
-    if (requestId !== candidateListRequestId) return;
+    if (requestId !== candidateListRequestId) return false;
     requireSyntheticCandidates(page.rows);
     candidateHasNextPage = page.hasNextPage;
     if (page.totalCount !== null) candidateTotalCount = page.totalCount;
@@ -1117,6 +1126,7 @@
     }
     renderCandidateRows(page.rows.filter(isCandidateAllowedByDataMode));
     updateCandidatePagination();
+    return true;
   }
 
   function addDetailItem(container, label, value) {
@@ -1300,6 +1310,14 @@
         body.appendChild(warning);
       }
     }
+    return rows;
+  }
+
+  function updateCandidateScheduleActions(candidateId) {
+    const interview = TABLES.interview;
+    const activeSchedules = scheduleRows.filter(isActiveSchedule);
+    const proposedSchedules = scheduleRows.filter((row) => row[interview.status] === SCHEDULE_STATUS.proposed);
+    const unknownScheduleStates = scheduleRows.some((row) => !isKnownScheduleState(row));
     const canSchedule = selectedCandidate &&
       selectedCandidate[TABLES.candidate.status] === STATUS.waitingManualScheduling &&
       isCandidateAllowedByDataMode(selectedCandidate) &&
@@ -1344,7 +1362,6 @@
     $("cancel-round1-button").hidden = !canManage;
     $("reschedule-round1-button").disabled = busy || !canManage;
     $("cancel-round1-button").disabled = busy || !canManage;
-    return rows;
   }
 
   function activityContainer() {
@@ -1442,11 +1459,40 @@
       isPendingInterviewResult(selectedSchedule));
   }
 
+  function clearCandidateDetail(preserveCallDraft = false) {
+    if (!preserveCallDraft) {
+      $("call-form").reset();
+      callDraftCandidateId = null;
+    }
+    selectedCandidate = null;
+    selectedSchedule = null;
+    proposedSchedule = null;
+    scheduleRows = [];
+    invalidateRound1Availability(true);
+    $("candidate-details").replaceChildren();
+    $("detail-heading").textContent = "Candidate";
+    $("call-candidate-label").textContent = "";
+    $("booking-context-details").replaceChildren();
+    if ($("booking-context").open) $("booking-context").close();
+    for (const id of ["open-booking-context", "edit-candidate-button", "call-entry-panel",
+      "waiting-status-button", "schedule-round1-button", "record-interview-result-button",
+      "reschedule-round1-button", "cancel-round1-button", "scheduling-panel",
+      "edit-candidate-panel", "interview-result-panel", "cancellation-panel"]) {
+      $(id).hidden = true;
+    }
+    for (const id of ["submit-call", "waiting-status-button", "schedule-round1-button",
+      "record-interview-result-button", "reschedule-round1-button", "cancel-round1-button",
+      "save-schedule", "save-interview-result", "confirm-cancellation"]) {
+      $(id).disabled = true;
+    }
+  }
+
   async function openCandidate(candidateId) {
     const generation = ++activityGeneration;
+    candidateDetailTargetId = candidateId;
     hideNotice();
-    invalidateRound1Availability(true);
-    $("open-booking-context").hidden = true;
+    clearCandidateDetail(callDraftCandidateId === candidateId);
+    callDraftCandidateId = candidateId;
     setHistoryMessage("Loading history…");
     activityContainer().textContent = "Loading activity…";
     try {
@@ -1454,35 +1500,8 @@
         await retrieveCandidateRecord(candidateId);
       if (generation !== activityGeneration) return false;
       if (!isCandidateAllowedByDataMode(candidate)) throw new Error("CONSOLE_CANDIDATE_NOT_AVAILABLE");
-      selectedCandidate = candidate;
-      selectedSchedule = null;
-      proposedSchedule = null;
-      scheduleRows = [];
-      $("scheduling-panel").hidden = true;
-      $("edit-candidate-panel").hidden = true;
-      $("edit-candidate-button").hidden = !isCandidateAllowedByDataMode(candidate);
-      $("interview-result-panel").hidden = true;
-      $("cancellation-panel").hidden = true;
-      $("schedule-round1-button").hidden = true;
-      $("record-interview-result-button").hidden = true;
-      $("reschedule-round1-button").hidden = true;
-      $("cancel-round1-button").hidden = true;
       $("detail-heading").textContent = candidate[TABLES.candidate.name] || "Candidate";
       $("detail-panel").hidden = false;
-      const callAllowed = canRecordCall(candidate[TABLES.candidate.status]);
-      $("call-entry-panel").hidden = !callAllowed;
-      $("call-candidate-label").textContent =
-        `${candidate[TABLES.candidate.number] || ""} ${candidate[TABLES.candidate.name] || ""}`.trim();
-      $("submit-call").disabled = busy || !callAllowed;
-      const canMoveToWaiting = candidate[TABLES.candidate.status] === STATUS.answered;
-      const canSchedule = candidate[TABLES.candidate.status] === STATUS.waitingManualScheduling &&
-        isCandidateAllowedByDataMode(candidate);
-      $("waiting-status-button").hidden = !canMoveToWaiting;
-      $("waiting-status-button").disabled = busy || !canMoveToWaiting;
-      $("schedule-round1-button").hidden = !canSchedule;
-      $("schedule-round1-button").disabled = busy || !canSchedule;
-      $("record-interview-result-button").hidden = true;
-      $("interview-result-panel").hidden = true;
       renderCandidateRows(currentRows);
       const [, calls, history, schedules] = await Promise.all([
         renderCandidateDetails(candidate, generation),
@@ -1491,6 +1510,19 @@
         renderSchedulingDetails(candidateId, generation)
       ]);
       if (generation !== activityGeneration) return false;
+      selectedCandidate = candidate;
+      $("edit-candidate-button").hidden = false;
+      const callAllowed = canRecordCall(candidate[TABLES.candidate.status]);
+      $("call-entry-panel").hidden = !callAllowed;
+      $("call-candidate-label").textContent =
+        `${candidate[TABLES.candidate.number] || ""} ${candidate[TABLES.candidate.name] || ""}`.trim();
+      $("submit-call").disabled = busy || !callAllowed ||
+        callRetryBlockedCandidates.has(candidateId.toLowerCase());
+      const canMoveToWaiting = candidate[TABLES.candidate.status] === STATUS.answered;
+      $("waiting-status-button").hidden = !canMoveToWaiting;
+      $("waiting-status-button").disabled = busy || !canMoveToWaiting;
+      updateCandidateScheduleActions(candidateId);
+      renderCandidateRows(currentRows);
       renderActivityTimeline(calls, history, schedules);
       $("open-booking-context").hidden = referenceMode !== "NORMAL" || environmentPolicy.syntheticDataOnly;
       $("interview-result-panel").hidden = true;
@@ -1499,6 +1531,7 @@
     } catch {
       if (generation !== activityGeneration) return false;
       activityGeneration++;
+      clearCandidateDetail(true);
       setHistoryMessage("History could not be loaded.");
       activityContainer().textContent = "Activity could not be loaded.";
       logSafeFailure("DEV_DIRECT_WRITE_CANDIDATE_DETAIL_READ_FAILED");
@@ -1510,13 +1543,13 @@
   async function reconcileAfterFailure(candidateId) {
     let reconciled = true;
     try {
-      await refreshCandidates();
+      if (await refreshCandidates() === false) throw new Error("CANDIDATE_LIST_REFRESH_SUPERSEDED");
     } catch (error) {
       reconciled = false;
       logSafeFailure("DEV_DIRECT_WRITE_RECONCILIATION_FAILED", error);
     }
     const id = candidateId || (selectedCandidate && selectedCandidate[TABLES.candidate.id]);
-    if (id && !(await openCandidate(id))) reconciled = false;
+    if (reconciled && id && !(await openCandidate(id))) reconciled = false;
     return reconciled;
   }
 
@@ -1928,6 +1961,52 @@
   }
 
   function updateRound1AvailabilityControls() {
+    const type = selectedRound1InterviewType();
+    const trustedSummary = requiresTrustedScheduleAvailability();
+    const manualSummary = !trustedSummary || isManualRound1Scheduling();
+    const date = $("scheduling-date").value;
+    const selectedLabel = (id) => {
+      const field = $(id);
+      if (!field.value) return "";
+      const option = Array.from(field.options || []).find((item) => item.value === field.value);
+      return option ? option.textContent : "";
+    };
+    const room = type === "offline" ? selectedLabel("scheduling-location") : "";
+    const interviewer = selectedLabel("scheduling-ta");
+    const verified = manualSummary ? null : selectedVerifiedRound1Slot();
+    const localTime = (value) => Number.isFinite(Date.parse(value))
+      ? new Date(Date.parse(value) + 7 * 3600000).toISOString().slice(11, 16) : "";
+    const start = manualSummary ? $("scheduling-time").value : verified ? localTime(verified.startUtc) : "";
+    const end = manualSummary ? $("scheduling-end-time").value : verified ? localTime(verified.endUtc) : "";
+    const summary = $("scheduling-selection-summary");
+    const minutes = (time) => {
+      const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(time);
+      return match ? Number(match[1]) * 60 + Number(match[2]) : NaN;
+    };
+    const localStart = !trustedSummary ? new Date(`${date}T${start}:00`) : null;
+    const localEnd = !trustedSummary ? new Date(`${date}T${end}:00`) : null;
+    const duration = manualSummary ? trustedSummary ? minutes(end) - minutes(start) :
+      (localEnd.getTime() - localStart.getTime()) / 60000 :
+      verified ? (Date.parse(verified.endUtc) - Date.parse(verified.startUtc)) / 60000 : NaN;
+    const timeZone = trustedSummary ? "UTC+07:00" : "browser local time";
+    if (!type || !date || !interviewer || (type === "offline" && !room) ||
+        (!verified && !manualSummary) || (manualSummary && (!start || !end))) {
+      summary.textContent = `Selection incomplete. Times are interpreted in ${timeZone}.`;
+    } else if (!Number.isFinite(minutes(start)) || !Number.isFinite(minutes(end)) ||
+        !Number.isFinite(duration) || duration <= 0 ||
+        (!trustedSummary && [localStart, localEnd].some((value) =>
+          value.getFullYear() !== Number(date.slice(0, 4)) ||
+          value.getMonth() !== Number(date.slice(5, 7)) - 1 ||
+          value.getDate() !== Number(date.slice(8, 10))))) {
+      summary.textContent = `Selection invalid. End time must be after start time. Times are interpreted in ${timeZone}.`;
+    } else {
+      const localClock = (value) => `${String(value.getHours()).padStart(2, "0")}:${String(value.getMinutes()).padStart(2, "0")}`;
+      const actualStart = trustedSummary ? start : localClock(localStart);
+      const actualEnd = trustedSummary ? end : localClock(localEnd);
+      const adjusted = actualStart !== start || actualEnd !== end
+        ? `; entered ${start}–${end}, adjusted for local clock transition` : "";
+      summary.textContent = `${manualSummary ? "Manual scheduling — availability not checked" : "Verified selected slot"}: ${type === "offline" ? `Offline, ${room}` : "Online"}, ${interviewer}, ${date} ${actualStart}–${actualEnd} (${timeZone}${adjusted}). Duration: ${duration} ${duration === 1 ? "minute" : "minutes"}.`;
+    }
     if (!requiresTrustedScheduleAvailability()) {
       const selected = selectedCandidate;
       const workflowBlocked = !selected || !isCandidateCoreEnabled() || !workspaceReady || !referencesReady ||
@@ -2201,7 +2280,10 @@
   }
 
   function round1SelectionChanged() {
-    if (!requiresTrustedScheduleAvailability()) return;
+    if (!requiresTrustedScheduleAvailability()) {
+      updateRound1AvailabilityControls();
+      return;
+    }
     invalidateRound1Availability(false, isManualRound1Scheduling());
     if (!isManualRound1Scheduling()) scheduleRound1Availability();
     updateRound1AvailabilityControls();
@@ -2356,6 +2438,7 @@
   function showSchedulingPanel(mode = "new") {
     if (busy || !selectedCandidate) return;
     if (mode === "reschedule" ? !canManageSchedule() :
+        $("schedule-round1-button").hidden ||
         selectedCandidate[TABLES.candidate.status] !== STATUS.waitingManualScheduling ||
         !isCandidateAllowedByDataMode(selectedCandidate) ||
         scheduleRows.filter(isActiveSchedule).length > 0) {
@@ -2638,7 +2721,7 @@
       category = "INTERVIEW_RESULT_REFRESH_FAILED";
       $("interview-result-form").reset();
       $("interview-result-panel").hidden = true;
-      await refreshCandidates();
+      if (await refreshCandidates() === false) throw new Error("CANDIDATE_LIST_REFRESH_SUPERSEDED");
       if (!(await openCandidate(candidateId))) {
         throw new Error("DEV_DIRECT_WRITE_INTERVIEW_RESULT_DETAIL_REFRESH_FAILED");
       }
@@ -2668,6 +2751,7 @@
   }
 
   async function saveNormalRound1Schedule() {
+    if ($("schedule-round1-button").hidden) return;
     const manual = isManualRound1Scheduling();
     let slot = manual ? null : selectedVerifiedRound1Slot();
     let selection;
@@ -2690,8 +2774,21 @@
     }
     const action = manual ? "RecordManualRound1Schedule" : "MarkRound1Scheduled";
     if (!manual) {
+      const candidate = selectedCandidate;
+      const generation = typeof activityGeneration === "undefined" ? null : activityGeneration;
       const selectedStart = slot.startUtc;
       const refreshedEvidence = await checkRound1Availability();
+      if (busy || selectedCandidate !== candidate ||
+          (generation !== null && generation !== activityGeneration) ||
+          isManualRound1Scheduling() || !isCandidateCoreEnabled() || !workspaceReady || !referencesReady ||
+          !isCandidateAllowedByDataMode(candidate) ||
+          candidate[TABLES.candidate.status] !== STATUS.waitingManualScheduling ||
+          selectedSchedule || scheduleMode === "reschedule" ||
+          scheduleRetryBlockedCandidateId === candidate[TABLES.candidate.id]) return;
+      let current;
+      try { current = round1Selection(); } catch { return; }
+      if (["candidateId", "actorId", "roomId", "taId", "date", "interviewType"]
+          .some((key) => current[key] !== selection[key])) return;
       slot = refreshedEvidence?.slots.find((candidate) => candidate.startUtc === selectedStart) || null;
       if (!slot) {
         showNotice("Schedule not saved. The selected slot is no longer available; select a current verified slot.", true);
@@ -2836,6 +2933,10 @@
   }
 
   async function createSchedule(event) {
+    if (scheduleMode !== "reschedule" && $("schedule-round1-button").hidden) {
+      event.preventDefault();
+      return;
+    }
     if (selectedRound1InterviewType() !== "offline") {
       event.preventDefault();
       showNotice("Schedule not saved. Online scheduling is disabled until its data-model and authorized booking contracts are approved.", true);
@@ -3001,7 +3102,7 @@
       category = "SCHEDULE_REFRESH_FAILED";
       $("scheduling-form").reset();
       $("scheduling-panel").hidden = true;
-      await refreshCandidates();
+      if (await refreshCandidates() === false) throw new Error("CANDIDATE_LIST_REFRESH_SUPERSEDED");
       if (!(await openCandidate(candidateId))) {
         throw new Error("DEV_DIRECT_WRITE_SCHEDULE_DETAIL_REFRESH_FAILED");
       }
@@ -3188,7 +3289,7 @@
       $("scheduling-form").reset();
       $("scheduling-panel").hidden = true;
       scheduleMode = "new";
-      await refreshCandidates();
+      if (await refreshCandidates() === false) throw new Error("CANDIDATE_LIST_REFRESH_SUPERSEDED");
       if (!(await openCandidate(candidateId))) {
         throw new Error("DEV_DIRECT_WRITE_RESCHEDULE_DETAIL_REFRESH_FAILED");
       }
@@ -3361,7 +3462,7 @@
       category = "CANCELLATION_REFRESH_FAILED";
       $("cancellation-form").reset();
       $("cancellation-panel").hidden = true;
-      await refreshCandidates();
+      if (await refreshCandidates() === false) throw new Error("CANDIDATE_LIST_REFRESH_SUPERSEDED");
       if (!(await openCandidate(candidateId))) {
         throw new Error("DEV_DIRECT_WRITE_CANCELLATION_DETAIL_REFRESH_FAILED");
       }
@@ -3404,7 +3505,8 @@
       showNotice("Record Call is available only when the Candidate status is Need Call Candidate.", true);
       return;
     }
-    if (await openCandidate(candidate[TABLES.candidate.id])) {
+    if (await openCandidate(candidate[TABLES.candidate.id]) &&
+        selectedCandidate && selectedCandidate[TABLES.candidate.id] === candidate[TABLES.candidate.id]) {
       $("call-entry-panel").scrollIntoView({ behavior: "smooth", block: "center" });
       $("call-outcome").focus();
     }
@@ -3504,6 +3606,7 @@
       updateBookingContextControls();
       $("booking-context").showModal();
     } catch (error) {
+      if (selected !== selectedCandidate) return;
       logSafeFailure("BOOKING_CONTEXT_READ_FAILED", error);
       showNotice("Booking context could not be verified. Reload the Candidate details and check that Assigned TA and the current schedule are accessible.", true);
     } finally {
@@ -3689,7 +3792,7 @@
       $("candidate-search").value = "";
       $("candidate-status-filter").value = "";
       category = "CANDIDATE_LIST_REFRESH_FAILED";
-      await refreshCandidates();
+      if (await refreshCandidates() === false) throw new Error("CANDIDATE_LIST_REFRESH_SUPERSEDED");
       category = "CANDIDATE_DETAIL_READ_FAILED";
       if (!(await openCandidate(candidate[c.id]))) {
         throw new Error("DEV_DIRECT_WRITE_CANDIDATE_DETAIL_READ_FAILED");
@@ -4064,7 +4167,7 @@
       }
       $("call-notes").value = "";
       category = "CANDIDATE_LIST_REFRESH_FAILED";
-      await refreshCandidates();
+      if (await refreshCandidates() === false) throw new Error("CANDIDATE_LIST_REFRESH_SUPERSEDED");
       category = "CANDIDATE_DETAIL_READ_FAILED";
       if (!(await openCandidate(candidateId))) {
         throw new Error("DEV_DIRECT_WRITE_CANDIDATE_DETAIL_READ_FAILED");
@@ -4181,7 +4284,7 @@
       });
 
       category = "CANDIDATE_LIST_REFRESH_FAILED";
-      await refreshCandidates();
+      if (await refreshCandidates() === false) throw new Error("CANDIDATE_LIST_REFRESH_SUPERSEDED");
       category = "CANDIDATE_DETAIL_READ_FAILED";
       if (!(await openCandidate(candidateId))) {
         throw new Error("DEV_DIRECT_WRITE_CANDIDATE_DETAIL_READ_FAILED");
@@ -4198,7 +4301,59 @@
     }
   }
 
+  function bindInlineValidation() {
+    const fields = ["candidate-name", "candidate-email", "candidate-cv-url", "call-outcome"];
+    const message = (id) => {
+      const field = $(id);
+      const value = field.value.trim();
+      if (id === "candidate-name" && !value) return "Candidate Name is required.";
+      if (id === "candidate-email" && !value) return "Candidate Email is required.";
+      if (id === "candidate-email" && field.validity && field.validity.typeMismatch) return "Enter a valid email address.";
+      if (id === "candidate-cv-url" && !isValidCandidateCvUrl(value))
+        return "Enter an HTTPS URL without embedded credentials.";
+      if (id === "call-outcome" &&
+          ![OUTCOME.noAnswer, OUTCOME.answered, OUTCOME.callBackRequested].includes(Number(value)))
+        return "Choose a supported call outcome.";
+      if (field.validity && !field.validity.valid) return field.validationMessage || "Check this field.";
+      return "";
+    };
+    const display = (id) => {
+      const text = message(id);
+      $(`${id}-error`).textContent = text;
+      if (text) $(id).setAttribute("aria-invalid", "true");
+      else $(id).removeAttribute("aria-invalid");
+      return !text;
+    };
+    for (const id of fields) {
+      $(id).addEventListener("invalid", () => display(id));
+      for (const event of ["input", "change"]) {
+        $(id).addEventListener(event, () => {
+          if ($(`${id}-error`).textContent) display(id);
+        });
+      }
+    }
+    for (const [formId, ids] of [
+      ["candidate-form", fields.slice(0, 3)], ["call-form", ["call-outcome"]]
+    ]) {
+      $(formId).addEventListener("submit", (event) => {
+        const invalid = ids.filter((id) => !display(id));
+        if (invalid.length) {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          $(invalid[0]).focus();
+        }
+      });
+      $(formId).addEventListener("reset", () => {
+        for (const id of ids) {
+          $(`${id}-error`).textContent = "";
+          $(id).removeAttribute("aria-invalid");
+        }
+      });
+    }
+  }
+
   function bindEvents() {
+    bindInlineValidation();
     $("open-booking-context").addEventListener("click", showBookingContext);
     $("close-booking-context").addEventListener("click", () => $("booking-context").close());
     $("booking-context").addEventListener("close", () => {
@@ -4310,30 +4465,45 @@
     $("candidate-previous-page").addEventListener("click", () => changeCandidatePage(-1));
     $("candidate-next-page").addEventListener("click", () => changeCandidatePage(1));
     $("refresh-button").addEventListener("click", async () => {
+      if (busy) return;
       hideNotice();
+      const candidateId = selectedCandidate && selectedCandidate[TABLES.candidate.id] || candidateDetailTargetId;
+      const generation = ++activityGeneration;
+      clearCandidateDetail(true);
+      setHistoryMessage("Loading history…");
+      activityContainer().textContent = "Loading activity…";
       try {
-        await refreshCandidates();
-        if (selectedCandidate) await openCandidate(selectedCandidate[TABLES.candidate.id]);
+        const refreshed = await refreshCandidates();
+        if (generation !== activityGeneration) return;
+        if (refreshed === false) {
+          candidateDetailTargetId = null;
+          clearCandidateDetail(true);
+          $("detail-panel").hidden = true;
+          setHistoryMessage("Select a candidate.");
+          activityContainer().textContent = "Select a candidate.";
+        } else if (candidateId) {
+          await openCandidate(candidateId);
+        } else {
+          setHistoryMessage("Select a candidate.");
+          activityContainer().textContent = "Select a candidate.";
+        }
       } catch {
-        showNotice("Candidate list could not be refreshed.", true);
+        if (generation === activityGeneration) {
+          setHistoryMessage("History could not be loaded.");
+          activityContainer().textContent = "Activity could not be loaded.";
+          showNotice("Candidate list could not be refreshed.", true);
+        }
       }
     });
     $("close-detail").addEventListener("click", () => {
+      if (busy) return;
       const candidateId = selectedCandidate && selectedCandidate[TABLES.candidate.id];
       activityGeneration++;
+      candidateDetailTargetId = null;
+      clearCandidateDetail();
       $("detail-panel").hidden = true;
-      $("call-entry-panel").hidden = true;
-      $("edit-candidate-panel").hidden = true;
-      $("waiting-status-button").hidden = true;
-      $("schedule-round1-button").hidden = true;
-      $("record-interview-result-button").hidden = true;
-      $("reschedule-round1-button").hidden = true;
-      $("cancel-round1-button").hidden = true;
-      $("scheduling-panel").hidden = true;
-      $("cancellation-panel").hidden = true;
-      $("interview-result-panel").hidden = true;
-      selectedCandidate = null;
-      selectedSchedule = null;
+      setHistoryMessage("");
+      activityContainer().replaceChildren();
       renderCandidateRows(currentRows);
       const row = Array.from($("candidate-rows").children)
         .find((item) => item.dataset.candidateId === candidateId);

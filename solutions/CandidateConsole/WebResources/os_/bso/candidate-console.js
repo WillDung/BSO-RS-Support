@@ -358,9 +358,9 @@
 
   function failureMessage(category, partial = false) {
     const messages = {
-      CANDIDATE_CREATE_FAILED: "Candidate create failed or its outcome is uncertain. The list was refreshed; verify before trying again.",
-      CANDIDATE_READBACK_FAILED: "Candidate was created, but readback failed. Refresh to reconcile before trying again.",
-      CALL_LOG_CREATE_FAILED: "Call Log create failed or its outcome is uncertain. Current data was refreshed; verify before trying again.",
+      CANDIDATE_CREATE_FAILED: "Candidate create failed or its outcome is uncertain. Authoritatively reconcile the outcome before retrying; a list refresh or reload alone does not confirm it.",
+      CANDIDATE_READBACK_FAILED: "Candidate was created, but readback failed. Authoritatively reconcile the outcome before retrying; a refresh or reload alone does not confirm it.",
+      CALL_LOG_CREATE_FAILED: "Call Log create failed or its outcome is uncertain. Authoritatively reconcile the outcome before retrying; a refresh or reload alone does not confirm it.",
       CANDIDATE_STATUS_UPDATE_FAILED: "Candidate status update failed after the Call Log write. Partial DEV data may exist; current data was refreshed.",
       STATUS_HISTORY_CREATE_FAILED: "Status History create failed after the Candidate status update. Partial DEV data exists; current data was refreshed.",
       CANDIDATE_READ_FAILED: "Candidate could not be read before the call. Current data was refreshed.",
@@ -690,9 +690,9 @@
       return;
     }
     const message = (action === "CreateCandidate" && candidateCreateRetryBlocked
-      ? "Candidate creation may have been submitted. Creation is blocked for this session; reconcile the outcome before starting a new session."
+      ? "Candidate creation may have been submitted. Creation is blocked for this session; authoritatively reconcile the outcome before retrying. Reload alone does not confirm it."
       : partialFailureMessage) ||
-      `${action} failed or its outcome is uncertain. Current server state was refreshed; verify it before retrying.`;
+      `${action} failed or its outcome is uncertain. Authoritatively reconcile the outcome before retrying; a refresh or reload alone does not confirm it.`;
     showNotice(`${message}${diagnostic}`, true);
   }
 
@@ -1359,14 +1359,14 @@
     if (canRecord) {
       $("record-interview-result-button").removeAttribute("title");
     } else if (resultRetryBlockedCandidates.has(candidateId.toLowerCase())) {
-      $("record-interview-result-button").title = "A previous submission needs reconciliation. Reload and verify the persisted result before another action.";
+      $("record-interview-result-button").title = "A previous submission needs authoritative reconciliation before another action; reload alone does not confirm the outcome.";
     } else {
       $("record-interview-result-button").removeAttribute("title");
     }
     if (selectedSchedule) {
       $("schedule-round1-button").title = "An active Round 1 schedule already exists.";
     } else if (scheduleRetryBlockedCandidates.has(candidateId.toLowerCase())) {
-      $("schedule-round1-button").title = "A previous submission needs reconciliation. Reload before trying again.";
+      $("schedule-round1-button").title = "A previous submission needs authoritative reconciliation before retrying; reload alone does not confirm the outcome.";
     } else {
       $("schedule-round1-button").removeAttribute("title");
     }
@@ -2475,7 +2475,7 @@
       return;
     }
     if (scheduleRetryBlockedCandidates.has(selectedCandidate[TABLES.candidate.id].toLowerCase())) {
-      showNotice("A previous Round 1 schedule submission needs reconciliation. Refresh or reload before trying again.", true);
+      showNotice("A previous Round 1 schedule submission needs authoritative reconciliation before retrying; refresh or reload alone does not confirm the outcome.", true);
       return;
     }
     scheduleMode = mode === "reschedule"
@@ -3009,7 +3009,7 @@
       return;
     }
     if (selectedSchedule || scheduleRetryBlockedCandidates.has(candidateId.toLowerCase())) {
-      showNotice("A previous Round 1 schedule submission needs reconciliation. Refresh or reload before trying again.", true);
+      showNotice("An active Round 1 schedule exists or a previous submission needs authoritative reconciliation. Do not retry based on refresh or reload alone.", true);
       return;
     }
 
@@ -3844,12 +3844,12 @@
       logSafeFailure(`DEV_DIRECT_WRITE_${category}`, error);
       const reconciled = await reconcileAfterFailure(candidateId);
       const message = candidateCreated && category === "CANDIDATE_READBACK_FAILED"
-        ? "Candidate was created, but readback failed. Refresh to reconcile before trying again."
+        ? "Candidate was created, but readback failed. Authoritatively reconcile the outcome before retrying; a refresh or reload alone does not confirm it."
         : failureMessage(category, candidateCreated);
       const blocked = candidateCreateRetryBlocked
-        ? " Creation is blocked for this session; reconcile the outcome before starting a new session."
+        ? " Creation is blocked for this session; authoritatively reconcile the outcome before retrying. Reload alone does not confirm it."
         : "";
-      showNotice(`${message}${reconciled ? "" : " Reconciliation did not fully complete."}${blocked}`, true);
+      showNotice(`${message}${reconciled ? "" : " Server-state refresh was incomplete."}${blocked}`, true);
     } finally {
       setBusy(false);
     }
@@ -4226,7 +4226,7 @@
       const reconciled = await reconcileAfterFailure(candidateId);
       const partial = callCreated || statusUpdated;
       const message = failureMessage(category, partial);
-      showNotice(reconciled ? message : `${message} Reconciliation did not fully complete.`, true);
+      showNotice(reconciled ? message : `${message} Server-state refresh was incomplete.`, true);
     } finally {
       setBusy(false);
     }

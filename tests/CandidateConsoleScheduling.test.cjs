@@ -875,6 +875,20 @@ test("uncertain schedule submissions remain blocked separately for both candidat
   ui.context.selectedCandidate.os_sr_candid = firstId;
   await ui.context.createSchedule({ preventDefault() {} });
   assert.equal(dispatches, 2);
+  ui.context.showSchedulingPanel();
+  assert.match(ui.notices.at(-1)[0], /authoritative reconciliation/i);
+  assert.match(ui.notices.at(-1)[0], /refresh or reload alone/i);
+  assert.equal(dispatches, 2);
+});
+
+test("uncertain Create and Call failure messages do not treat reload as reconciliation", () => {
+  const ui = harness();
+  vm.runInContext(extract("  function failureMessage("), ui.context);
+  for (const category of ["CANDIDATE_CREATE_FAILED", "CANDIDATE_READBACK_FAILED", "CALL_LOG_CREATE_FAILED"]) {
+    const message = ui.context.failureMessage(category);
+    assert.match(message, /authoritatively reconcile/i);
+    assert.match(message, /refresh or reload alone does not confirm/i);
+  }
 });
 
 test("forced NORMAL Core or DEV-fallback form submission cannot bypass unavailable evidence", async () => {
@@ -1043,6 +1057,17 @@ async function manualTransportHarness(response) {
   return { ...ui, selection };
 }
 
+test("failure reporting requires authoritative reconciliation after a successful refresh", async () => {
+  const ui = await manualTransportHarness();
+  await ui.context.reportCandidateCoreFailure("RecordCall", ui.selection.candidateId, new Error("uncertain"));
+  assert.match(ui.notices.at(-1)[0], /authoritatively reconcile/i);
+  assert.match(ui.notices.at(-1)[0], /refresh or reload alone does not confirm/i);
+  ui.context.candidateCreateRetryBlocked = true;
+  await ui.context.reportCandidateCoreFailure("CreateCandidate", "", new Error("uncertain"));
+  assert.match(ui.notices.at(-1)[0], /authoritatively reconcile/i);
+  assert.match(ui.notices.at(-1)[0], /reload alone does not confirm/i);
+});
+
 test("real manual transport retains HTTP, safe schedule stage and correlation without retrying", async () => {
   const ui = await manualTransportHarness({
     ok: false, status: 400,
@@ -1063,6 +1088,7 @@ test("real manual transport retains HTTP, safe schedule stage and correlation wi
   assert.match(message, /HTTP 400/);
   assert.match(message, /CC_CREATE_INTERVIEW_SCHEDULE:0x80040265/);
   assert.ok(message.includes(ui.requests[0].CorrelationId));
+  assert.match(message, /reconcile/i);
   assert.equal(ui.dialogs.length, 0);
   assert.equal(ui.context.scheduleRetryBlockedCandidates.has(ui.selection.candidateId), true);
   await ui.context.createSchedule({ preventDefault() {} });

@@ -11,7 +11,7 @@ const code = source.slice(source.indexOf("  function updateBookingContextControl
 const candidateId = "11111111-1111-4111-8111-111111111111";
 const scheduleId = "22222222-2222-4222-8222-222222222222";
 
-function harness({ manage = false, foreign = false, denyTA = false } = {}) {
+function harness({ manage = false, foreign = false, denyTA = false, beforeCandidateReturn, beforeReferenceReturn } = {}) {
   const elements = new Map();
   const reads = [];
   const notices = [];
@@ -41,12 +41,19 @@ function harness({ manage = false, foreign = false, denyTA = false } = {}) {
     STATUS: { waitingManualScheduling: 1, round1Scheduled: 2 },
     SCHEDULE_STATUS: { proposed: 0 },
     normalizeGuid: (id) => { if (!id) throw new Error("Missing ID"); return id; },
-    retrieveCandidateRecord: async (id, query) => { reads.push([id, query]); return candidate; },
+    retrieveCandidateRecord: async (id, query) => {
+      reads.push([id, query]);
+      if (beforeCandidateReturn) await beforeCandidateReturn();
+      return candidate;
+    },
     retrieveAll: async (table, query) => { reads.push([table, decodeURIComponent(query)]); return schedules; },
     relatedCandidateFilter: (_, id, tail) => `candidate eq ${id} and ${tail}`,
     isCandidateAllowedByDataMode: () => true, isKnownScheduleState: () => true,
     isActiveSchedule: (s) => s.status === 1, isPendingInterviewResult: () => true,
-    getActiveReference: async () => { if (denyTA) throw new Error("Denied"); },
+    getActiveReference: async () => {
+      if (beforeReferenceReturn) await beforeReferenceReturn();
+      if (denyTA) throw new Error("Denied");
+    },
     getLookupName: async (table) => table === "os_sr_ta" ? "Assigned TA label" : "Existing Room label",
     scheduleStatusLabel: () => "Scheduled", formatDate: (date) => date,
     addOption: (select, value) => { if (!select.children.length) select.value = value; select.append(value); },
@@ -96,4 +103,32 @@ test("existing schedule identifies Reschedule/Cancel context and denies foreign 
     assert.equal(denied.$("booking-context").open, false);
     assert.match(denied.notices[0], /could not be verified/);
   }
+});
+
+test("superseded booking reads cannot open or report errors on a newly selected Candidate", async () => {
+  for (const phase of ["candidate", "reference"]) {
+    for (const reject of [false, true]) {
+      let start;
+      let finish;
+      let fail;
+      const started = new Promise((resolve) => { start = resolve; });
+      const pending = new Promise((resolve, rejectPromise) => { finish = resolve; fail = rejectPromise; });
+      const wait = () => { start(); return pending; };
+      const stale = harness(phase === "candidate"
+        ? { beforeCandidateReturn: wait }
+        : { beforeReferenceReturn: wait });
+      const opening = stale.context.showBookingContext();
+      await started;
+      stale.context.selectedCandidate = { id: "33333333-3333-4333-8333-333333333333" };
+      if (reject) fail(new Error("Synthetic read failure"));
+      else finish();
+      await opening;
+      assert.equal(stale.$("booking-context").open, false, `${phase}, reject=${reject}`);
+      assert.equal(stale.$("booking-context-details").children.length, 0, `${phase}, reject=${reject}`);
+      assert.deepEqual(stale.notices, [], `${phase}, reject=${reject}`);
+      assert.equal(stale.context.busy, false, `${phase}, reject=${reject}`);
+    }
+  }
+  assert.match(html, /id="booking-check"[^>]+ disabled>/);
+  assert.match(html, /id="booking-confirm"[^>]+ disabled>/);
 });

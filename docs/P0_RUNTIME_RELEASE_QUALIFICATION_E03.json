@@ -1,0 +1,273 @@
+{
+  "manifestVersion": 1,
+  "qualificationId": "P0_RUNTIME_E03",
+  "createdFrom": {
+    "pr57Head": "8be1e6c179ebac7d6e0fa07c709a6d011b512ba2",
+    "pr48Baseline": "3052cabcb032c3231e811e3e1fa083ebabd394e0",
+    "pr46Dependency": "bf0cff9dadf268cdbdd2ab8b02ed4086b2e8c3f8",
+    "pr54Head": "225b1388d48f0e1a5c0e8809b6901cb34f255e6d",
+    "pr58Head": "a36344e7deeee0c3e9a3c8135db2afdfe298ad84",
+    "pr60Head": "ba24276ca551d12daeb8058140b091a7a892a251",
+    "mainBaseline": "58d10c0d0c5109679bae8b5f9eb9e6faf6e8beba"
+  },
+  "status": "OFFLINE_CANDIDATE_PLAN_ONLY",
+  "deploymentEligible": false,
+  "sourceComposition": {
+    "peerHeadsIntegrated": false,
+    "historicalPinsRewritten": false,
+    "note": "The peer heads are independent source inputs, not an integrated or release-approved tree. Reconcile contracts and regenerate a new versioned manifest after integration."
+  },
+  "signingPolicy": {
+    "source": "docs/RELEASE_UPDATER_CONTRACT.json",
+    "dispatchSigningAllowed": false,
+    "signingKeyPathAllowed": false,
+    "approvedBuildSigningPath": false,
+    "releaseBlocker": "SIGNING_PATH_NOT_APPROVED"
+  },
+  "sourceEvidence": {
+    "pr60ConsoleStageScriptSha256": "cc6044cc6b89e456ec248d17c842fee901936c2b0bfb59cd23d2bd0298ab99da",
+    "pr60ConsoleResources": [
+      {
+        "path": "candidate-console-availability.js",
+        "sourcePath": "solutions/CandidateConsole/WebResources/os_/bso/candidate-console-availability.js",
+        "sha256": "a34c952f01326af6cd7efb1ed021814336b75244c386f0aad0c636ae19c7806a"
+      },
+      {
+        "path": "candidate-console-environment.js",
+        "sourcePath": "solutions/CandidateConsole/WebResources/os_/bso/candidate-console-environment.js",
+        "sha256": "bb4ed7a4e0bc173b2388f30f8f595b16ac7a4764a4450d1b73ffe5a3f7a3f9ab"
+      },
+      {
+        "path": "candidate-console-policy.js",
+        "sourcePath": "solutions/CandidateConsole/WebResources/os_/bso/candidate-console-policy.js",
+        "sha256": "7969ce5c27f4210780b31705c35e5e03717512ede02493daa3c8c7f8571084c4"
+      },
+      {
+        "path": "candidate-console.css",
+        "sourcePath": "solutions/CandidateConsole/WebResources/os_/bso/candidate-console.css",
+        "sha256": "28815d060d8db4037a8751b71ffc21adcd2f9248212e3ba51545860ce695e14b"
+      },
+      {
+        "path": "candidate-console.html",
+        "sourcePath": "solutions/CandidateConsole/WebResources/os_/bso/candidate-console.html",
+        "sha256": "63cce58868b7a88809339a5d84b03b5bc7e99d06dfcd854862c8b5e09fa0ca22"
+      },
+      {
+        "path": "candidate-console.js",
+        "sourcePath": "solutions/CandidateConsole/WebResources/os_/bso/candidate-console.js",
+        "sha256": "60e8224021eeee1e64b1eda1d8dd3b168c2765a96f203744d1b2cc5d24176ca2"
+      }
+    ],
+    "pr58ReadOnlyFreeBusySources": [
+      {
+        "path": "solutions/AvailabilityQuery/AvailabilityQuery.csproj",
+        "sha256": "98a9b29ca440da3adda7502566a7a334255aac1d7617c482f4c072355222a78a"
+      },
+      {
+        "path": "solutions/AvailabilityQuery/AvailabilityQueryPlugin.cs",
+        "sha256": "a7391f1a8aea1350f92765f2ed033315db48219dc406825fe97d6c4f51f46b71"
+      },
+      {
+        "path": "solutions/AvailabilityQuery/AvailabilityRules.cs",
+        "sha256": "02c725c3289d7583320268ec66f7fab13a82bf2d8e764c4f2a18966ce5720e20"
+      },
+      {
+        "path": "solutions/AvailabilityQuery/AvailabilityRequestSecurity.cs",
+        "sha256": "221108cec12d7d9176699bbc2b99ae3e67ace04902f1cc720fa482eb68a2db91"
+      },
+      {
+        "path": "solutions/AvailabilityQuery/availability-flow.contract.json",
+        "sha256": "54be9f8a98605b791f16f26f68ac9ceb7ac1bfaca40cf5f1d9c53a11f04f741d"
+      },
+      {
+        "path": "solutions/AvailabilityQuery/os_sr_avchk.clientdata.json",
+        "sha256": "2471157c91505579fd143e3713b18d60d43b7ec8d98fc27296a9b565b0155bf2"
+      }
+    ],
+    "pr54RecoverySources": [
+      {
+        "path": "solutions/CandidateCore/BookingRuntime/OutcomeReceiptRecovery.cs",
+        "sha256": "5abb425e2432e35e908d0cabe7ab91e20342d2a778ba20be54eb4468364365cb"
+      },
+      {
+        "path": "solutions/CandidateCore/BookingRuntime/WorkItem.cs",
+        "sha256": "486a4791a9c9ec34e3a632820ca56272cef66bd812e22fbf80da211ef3a3336e"
+      },
+      {
+        "path": "solutions/CandidateCore/BookingRuntime/WorkItemDataverseStore.cs",
+        "sha256": "56d369e2db682b26abb3a1b79373bf0ff2abc83c4b6d13712be5f5ce144c0662"
+      },
+      {
+        "path": "solutions/AvailabilityQuery/BookingRuntime/Recovery.cs",
+        "sha256": "540a07a0e48f45f9afc3a01d925f18d73dd5c0529fe6ea1aac194c4aac010877"
+      },
+      {
+        "path": "solutions/AvailabilityQuery/BookingRuntime/Worker.cs",
+        "sha256": "37b039f37588e29e20b85331283da263550f6583c655a656c288548612045e4e"
+      },
+      {
+        "path": "solutions/AvailabilityQuery/BookingRuntime/WorkerContracts.cs",
+        "sha256": "f8c6e54094fa57e2a040a6f952121e91eca6e2f9857e3851262dcf8c488b8c1a"
+      }
+    ],
+    "pr58Stage2SourceSha256": "c7e9edc0078611c45e301e2a7d2c4544d91f77b3ef0f9f61cad1fd44ccd1dfab",
+    "pr58CombinedManifestSha256": "954335e93c834f7ded5e1f917a7cb9597c76ecce1af1f909187bd55e833d528e"
+  },
+  "tracks": [
+    {
+      "id": "manual-scheduling-console",
+      "sourceHeads": ["pr60Head"],
+      "status": "SOURCE_DELTA_IDENTIFIED_ARTIFACT_AND_TARGET_BLOCKED",
+      "components": [
+        "os_/bso/candidate-console.html",
+        "os_/bso/candidate-console.css",
+        "os_/bso/candidate-console.js"
+      ],
+      "stagedInventory": [
+        "candidate-console-availability.js",
+        "candidate-console-environment.js",
+        "candidate-console-policy.js",
+        "candidate-console.css",
+        "candidate-console.html",
+        "candidate-console.js"
+      ],
+      "componentDelta": [
+        {
+          "component": "os_/bso/candidate-console.html",
+          "sourcePath": "solutions/CandidateConsole/WebResources/os_/bso/candidate-console.html",
+          "mainSha256": "0c6e464911e4475160ca7b3a913f3a59d669c398a120f6efe8a3b194d3b6f5b3",
+          "candidateSha256": "63cce58868b7a88809339a5d84b03b5bc7e99d06dfcd854862c8b5e09fa0ca22"
+        },
+        {
+          "component": "os_/bso/candidate-console.css",
+          "sourcePath": "solutions/CandidateConsole/WebResources/os_/bso/candidate-console.css",
+          "mainSha256": "c6a22d22af4213cc1a50ec9deb0546603feb4c4eb5be9a501d70b25c98c7c0aa",
+          "candidateSha256": "28815d060d8db4037a8751b71ffc21adcd2f9248212e3ba51545860ce695e14b"
+        },
+        {
+          "component": "os_/bso/candidate-console.js",
+          "sourcePath": "solutions/CandidateConsole/WebResources/os_/bso/candidate-console.js",
+          "mainSha256": "e1bf085d82f8eb82d8154658af597242a0d28b8a749c1d6350fdcbbddb5167c6",
+          "candidateSha256": "60e8224021eeee1e64b1eda1d8dd3b168c2765a96f203744d1b2cc5d24176ca2"
+        }
+      ],
+      "noSchemaOrRoleDelta": true,
+      "currentLimitations": [
+        "PR60 staging output is explicitly non-importable.",
+        "No approved importable Console artifact builder or signing route is recorded.",
+        "The installed target baseline and current resource IDs/hashes must be captured externally; historical release manifests are not current target evidence."
+      ],
+      "smokeBoundary": {
+        "syntheticDataOnly": true,
+        "manualSchedulingOnly": true,
+        "automaticScheduling": false,
+        "confirmBooking": false,
+        "emailOrInvitations": false,
+        "providerCalls": false
+      }
+    },
+    {
+      "id": "readonly-freebusy",
+      "sourceHeads": ["pr58Head"],
+      "status": "SOURCE_DELTA_IDENTIFIED_TRUST_AND_SIGNING_BLOCKED",
+      "components": [
+        "Flow/os_sr_avchk",
+        "CustomApi/os_sr_avq_complete",
+        "PluginPackage/os_sr_avqg_pkg@1.0.3"
+      ],
+      "stagedInventory": [
+        "Flow/os_sr_avchk",
+        "CustomApi/os_sr_avq_complete",
+        "PluginPackage/os_sr_avqg_pkg@1.0.3"
+      ],
+      "interfaceDifferences": [
+        "Custom API os_sr_avq_complete adds optional String request parameter ProviderResponse to the existing nine-parameter contract.",
+        "Flow os_sr_avchk uses the InvokeHttp transport definition; the legacy FindMeetingTimes_V2 action is not the candidate transport."
+      ],
+      "dependencies": [
+        "Exact installed Flow/API/plugin identities and current connection-reference binding",
+        "Signed Availability Query package and importable two-root solution artifact",
+        "Verified trusted-result handoff and actor-versus-connector identity separation",
+        "Read-only smoke evidence proving no candidate/schedule mutation, invitation, or booking"
+      ],
+      "currentLimitations": [
+        "IsOperational remains false and the trusted-result handoff is not verified.",
+        "Existing Phase 2.2D builder requires a fresh unpacked baseline, package, and PAC; it was not run and is not a signing process."
+      ],
+      "smokeBoundary": {
+        "syntheticDataOnly": true,
+        "availabilityReadOnly": true,
+        "candidateOrScheduleWrites": false,
+        "emailOrInvitations": false,
+        "booking": false
+      }
+    },
+    {
+      "id": "booking-runtime",
+      "sourceHeads": ["pr48Baseline", "pr54Head", "pr58Head"],
+      "status": "BLOCKED_UNAPPROVED_SCHEMA_IDENTITY_AND_INTEGRATION",
+      "components": [
+        "ProposedTable/os_sr_bkrs",
+        "ProposedTable/os_sr_bkow",
+        "ProposedCustomApi/os_sr_bkreq",
+        "ProposedCustomApi/os_sr_bkout",
+        "PluginPackage/os_sr_cact_pkg",
+        "WorkerAndOutbox"
+      ],
+      "stagedInventory": [
+        "ProposedTable/os_sr_bkrs",
+        "ProposedTable/os_sr_bkow",
+        "ProposedCustomApi/os_sr_bkreq",
+        "ProposedCustomApi/os_sr_bkout",
+        "PluginPackage/os_sr_cact_pkg",
+        "WorkerAndOutbox"
+      ],
+      "proposedDifferences": [
+        "Reservation and outbox metadata are proposals only; names, columns, keys, ownership, retention, and migration are not approved.",
+        "Typed request/outcome APIs os_sr_bkreq and os_sr_bkout are proposed; exact parameters, plug-in steps, worker identity, and privileges remain unresolved.",
+        "PR54 recovery and PR58 runtime heads are separate and do not establish an integrated compatible release tree."
+      ],
+      "dependencyOrder": [
+        "Reconcile PR48/PR54/PR58 source and receipt-contract versions; freeze a new integrated source manifest.",
+        "Approve schema, key, API, identity, authorization, audit, retention, and migration decisions.",
+        "Establish an approved signed plugin/solution build path and verify exact target baseline.",
+        "Create and validate additive metadata and registration in an authorized test environment with all dispatch gates off.",
+        "Only after separate approval, run bounded synthetic Stage 1/Stage 2 and recovery smoke; keep production disabled until independent release approval."
+      ],
+      "currentLimitations": [
+        "IsOperational, Stage 2, terminal dispatch, key activation, and booking registration remain disabled/unapproved.",
+        "The E-02 synthetic builder output is not an importable solution or runtime package."
+      ],
+      "smokeBoundary": {
+        "syntheticDataOnly": true,
+        "stage2Enabled": false,
+        "terminalDispatchEnabled": false,
+        "providerCalls": false,
+        "candidateOrScheduleWrites": false,
+        "emailOrInvitations": false
+      }
+    }
+  ],
+  "requiredEvidenceKinds": [
+    "installedBaseline",
+    "componentInventory",
+    "targetPreflight",
+    "signedArtifact",
+    "rollback",
+    "businessSmoke"
+  ],
+  "runtimeGates": {
+    "isOperational": false,
+    "stage2Enabled": false,
+    "terminalDispatchEnabled": false,
+    "bookingApiRegistered": false,
+    "bookingKeysActive": false,
+    "bookingFlowActive": false
+  },
+  "qualificationPolicy": {
+    "qualificationCanAuthorizeDeployment": false,
+    "sourceOnlyOrSyntheticEvidenceCanSatisfyInstalledBaseline": false,
+    "unsignedArtifactAccepted": false,
+    "historicalManifestMayBeRewritten": false
+  }
+}

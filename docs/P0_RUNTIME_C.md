@@ -60,21 +60,62 @@ authorization inside the relevant Dataverse transactions.
 
 ## Candidate Core receipt recovery — source-only handoff for #58 / #57 / #60
 
-`OutcomeReceiptRecovery` is a separate, read-only Candidate Core receipt
-adapter; it does not recover the worker's provider outcome or modify booking.
-Its exact source signatures are:
+`OutcomeReceiptRecovery` extends the existing Candidate Core receipt adapter;
+it uses the existing operation and receipt engine, not a second receipt engine.
+Capture executes the operation; recovery is read-only. Neither recovers the
+worker's provider outcome or establishes booking quiescence. Exact source
+signatures for #58:
 
 ```csharp
-bool IOutcomeReceiptRecoveryHost.TryBind(
-    Guid correlation, out ActionRequest? request, out IOperationStore? store);
-ReceiptRecoveryResult OutcomeReceiptRecovery.Read(Guid correlation);
+public interface IOutcomeReceiptRecoveryHost {
+    bool TryBind(Guid correlation, out ActionRequest? request, out IOperationStore? store);
+}
+public interface IOutcomeReceiptRecoveryAttemptProofHost : IOutcomeReceiptRecoveryHost {
+    bool ProvesReceiptForCurrentAttempt(Guid correlation, ActionRequest request, Receipt receipt);
+}
+public interface IOutcomeReceiptRecoveryDurableHost : IOutcomeReceiptRecoveryHost {
+    bool TryOpen(out IOutcomeReceiptRecoverySession? session);
+}
+public interface IOutcomeReceiptRecoverySession {
+    Guid OrganizationId { get; }
+    Guid ActorId { get; }
+    Guid? ScopeId { get; }
+    IOperationStore Store { get; }
+    ActionRequest? GetValidatedRequest();
+    Guid GetAttemptKey();
+    bool VerifyPreboundAttempt(Guid attemptKey, ActionRequest request);
+    bool VerifyOutcomePrebinding(OutcomeRequestBinding binding);
+    bool AuthorizeCapture(ActionRequest request);
+    bool AuthorizeRecovery(OutcomeRequestBinding binding);
+    bool TryCapture(Guid handle, OutcomeRequestBinding binding);
+    OutcomeRequestBinding? FindBinding(Guid handle);
+}
+public OutcomeReceiptRecovery(IOutcomeReceiptRecoveryHost? host = null);
+public OutcomeCaptureResult CaptureAndExecute();
+public ReceiptRecoveryResult Read(Guid correlation);
+public ReceiptRecoveryResult ReadHandle(Guid attemptKey);
+public static ReceiptRecoveryResult ReadExternal(Func<ReceiptRecoveryResult> completedTransaction);
+public enum ReceiptRecoveryStatus { Unresolved, Recovered }
+// OutcomeCaptureResult: Guid Handle; ActionResult Result
 // ReceiptRecoveryResult: ReceiptRecoveryStatus Status; Guid? CandidateId
-// ReceiptRecoveryStatus: Unresolved, Recovered
+public OutcomeRequestBinding(Guid handle, Guid organizationId, Guid actorId, Guid? scopeId,
+    string action, Guid correlation, string fingerprint, string legacyFingerprint,
+    Guid? requestCandidateId, Guid resultCandidateId);
+// OutcomeRequestBinding exposes corresponding get-only properties.
 ```
 
-The adapter uses the existing `IOperationStore.RequireTransaction`,
+The adapter uses the existing `CandidateOperation.Execute`, `IOperationStore.RequireTransaction`,
 `FindReceipt(Guid)` and `GetCandidate(Guid)` methods and the actual
-`ActionRequest`, `Receipt`, and Candidate Core replay fingerprints. It checks
+validated `ActionRequest`, `Receipt`, and Candidate Core replay fingerprints.
+Before submission the host securely issues a distinct opaque attempt key; this
+is the handle returned on successful capture. Before mutation, a trusted
+server must independently commit an immutable binding of that key to the exact
+validated request and attempt. Capture verifies that prebinding, then snapshots
+the outcome binding in the same transaction as the mutation and receipt.
+An exact engine replay with the same attempt key may
+reuse its existing verified handle; an existing receipt without that binding
+returns the successful replay with `Guid.Empty` (no recovery handle).
+No new handle is issued for a mismatching request. Recovery checks
 receipt action, version `"1"`, fingerprint (including the existing legacy
 `UpdateCandidate` alternative), and Candidate match before the authorized
 Candidate read. Create has no request Candidate: it uses the receipt's
@@ -93,33 +134,134 @@ binding depends on the trusted host and the service/context it chooses.
 does not independently implement either check. Raw correlation and a
 client-supplied fingerprint are never authorization or proof.
 
-**Required host contract, not implemented:** `TryBind` must derive authenticated
-actor and organization from the server execution context, authorize the exact
-operation and scope before any receipt lookup, ensure the store uses that same
-organization, initiating actor, isolation and transaction, and supply the
-actual validated request using trusted server-controlled inputs. It must not
-trust client identity, hash, validation time, receipt handle, or a mutable
-request object. It must prevent mutable/concurrent changes to the request and
-its values throughout binding and recovery. No production host, trusted
-receipt-handle issuer, durable original-request snapshot or authentication
-implementation is supplied by this change. A missing host fails closed.
+The original `IOutcomeReceiptRecoveryHost.TryBind` and
+`OutcomeReceiptRecovery.Read(Guid correlation)` remain source-compatible.
+However, a legacy host implementing only `TryBind` now returns unresolved:
+correlation plus a previously committed request is not proof of the **current
+attempt**, which may have conflicted after its response was lost. To enable
+the compatibility path, a trusted host must additionally implement
+`IOutcomeReceiptRecoveryAttemptProofHost` and independently prove in the same
+transaction that the exact current attempt, with authenticated actor,
+organization, scope and authorization, is linked to **this committed receipt**.
+That requires trusted immutable linkage created atomically with the original
+receipt, not merely matching payload, action, actor, correlation or receipt
+fields: a different attempt can have identical fields. Merely looking up the
+earlier request by correlation, trusting client hashes, or asserting a flag is
+not proof. Existing receipts without such linkage remain unresolved. The host
+must establish receipt identity from its authenticated same-transaction store;
+the projected `Receipt` has no attempt ID. With valid proof, the original receipt/fingerprint/access checks still
+apply. This is an intentional fail-closed behavioral change for unupgraded
+hosts; existing implementations compile unchanged, but must be upgraded before
+their correlation read can recover an outcome.
+
+**Required host contract, not implemented:** `TryOpen` authenticates the
+current server execution context and authorizes its organization/scope
+namespace before any binding lookup. It derives actor and organization from
+that context, not client identifiers, and uses the same organization,
+initiating actor, isolation and transaction for both stores. `GetValidatedRequest`
+returns the actual server-validated request owned exclusively by the host;
+the host must freeze its mutable values from validation through transaction
+completion, including concurrent callers. It must not accept client hashes,
+identities, timestamps, or binding objects as proof. `AuthorizeCapture` and
+`AuthorizeRecovery` enforce current access and action-specific restrictions;
+recovery authorization precedes receipt lookup, and Candidate read access is
+checked again. A handle is only an untrusted lookup key, never authorization.
+The host must authenticate and integrity-protect the exact handle and fields
+in a server-controlled, organization-scoped store; a public binding constructor
+is for trusted rehydration only, not client input.
+
+The host must issue each high-entropy key before submission, to the
+authenticated actor and organization/scope, and protect issuance and transport.
+A key is unique to one submission attempt; never permit a client to select,
+replace or adopt a key belonging to another attempt, even with the same
+correlation. After receiving the request, the trusted server validates it and
+**independently commits** a write-once prebinding of the key to that exact
+server-owned validated request and attempt, before starting the mutation
+transaction. This must use server-derived current and legacy fingerprints and
+authenticated org/actor/scope, action, correlation and request Candidate as
+needed; never accept a browser hash, timestamp or identity as proof and never
+persist the raw payload, personal contact attributes or validation time in the
+prebinding. Identifiers and fingerprints remain sensitive and need protection. It is an
+independent durable insert-if-absent with integrity protection and isolation,
+not part of the mutation transaction. Preserve it across mutation failure and
+rollback; reject any attempted reassignment, including after failure. Protect
+keys and sensitive linkable fingerprints, prevent reuse after retention expiry,
+and define retention, tombstoning and cleanup under approved policy.
+
+`GetAttemptKey` returns only the server-verified issuance for this invocation.
+`VerifyPreboundAttempt` checks the already committed trusted binding against
+the frozen server-owned request and current context, and must fail closed if
+absent, uncommitted, altered, revoked or mismatched; it must not insert, update,
+or reconstruct a binding inside the mutation transaction.
+`VerifyOutcomePrebinding` separately verifies that the outcome binding still
+matches the committed, unrevoked prebinding before returning a replay or
+reading the receipt. An exact retry is
+allowed only for that same attempt. The host must carry the actual validated
+request securely through the independent prebinding commit and execution,
+without concurrent mutation. If that cannot be done after an interruption,
+execution is unavailable until an approved safe revalidation path; recovery
+never reconstructs an `ActionRequest`.
+
+Separately, `TryCapture` is immutable insert-if-absent, uniquely indexed by
+handle and appropriately scoped operation/correlation, and enlisted in the
+**same** transaction as mutation and receipt; failure or collision rolls those
+writes back, but not the independently committed prebinding. `FindBinding`
+reads the trusted outcome store and returns only the binding authenticated
+for the exact key. The frontend already has the pre-issued key, but it does not
+prove a commit; release the operation result only after commit. The issuer,
+independent prebinding transaction, immutable storage, proof host and their
+orchestration are all **unimplemented production dependencies**, not proof of
+durable persistence or transaction guarantees. Null host and absent binding
+fail closed.
+
+`ReadHandle` uses the attempt key and current authorization, never correlation
+alone, and never re-executes. A new key for a changed-payload attempt with the
+same correlation has no committed binding when the operation conflicts, so a
+lost conflict response cannot recover the earlier success. A pre-existing
+receipt or an exact replay with a different key also cannot create an
+after-the-fact binding. The host must prevent enumeration using scoped access,
+high-entropy keys, rate limiting and uniform responses, including
+non-disclosing logs and timing/error handling.
 To prevent enumeration, the external endpoint must map all denial, missing,
 conflict, inaccessible-Candidate and internal-fault cases to the same
-unresolved response; it must not expose exception details. Store/policy
+unresolved response; it must not expose exception details. `ReadExternal`
+is executable translation only when its delegate completes or rolls back and
+disposes the entire transaction before returning or throwing. Store/policy
 exceptions deliberately propagate out of the transaction so it aborts; perform
-that sanitizing translation only outside the transaction. A generic unresolved
+that sanitizing translation only outside the transaction, never inside its
+callback. A generic unresolved
 result cannot distinguish pending, rollback, missing or unavailable storage.
 
 `ActionRequest` performs time-sensitive validation. For example, a manual
-schedule whose start has passed cannot be reconstructed with the current
-clock. An earlier client-provided timestamp does not fix that safely. Recovery
-after restart requires sufficient authenticated original payload plus a
-trustworthy server-side means of reconstructing the original validated
-request, or an independently authenticated and authorized server-side receipt
-handle with an approved contract. Neither is currently implemented or stored
-by the existing receipt. Without it, report unresolved rather than claiming
-recovery; no backdating or unverified payload/hash acceptance is authorized.
-The host must also retain the existing action-specific scope restrictions.
+schedule whose start has passed cannot be reconstructed with the current clock.
+Recovery uses the persisted binding, never reconstructs or revalidates the
+request, and stores neither payload nor validation time. No client-supplied
+timestamp or fingerprint is accepted. Fingerprints are sensitive and linkable:
+protect them and the binding with least privilege, encryption and audit under
+approved policies; determine retention and deletion together with receipt and
+recovery requirements. Do not log handles, fingerprints, personal data or raw
+payloads.
+
+For #57, **proposed metadata only**, not a tenant schema: a separately committed,
+protected immutable prebinding contains attempt key, organization, actor,
+optional scope, action, correlation, current and legacy fingerprints and
+optional request Candidate. A distinct transactionally committed outcome
+binding additionally includes the result Candidate. Enforce authenticated
+exact-key lookup, scoped correlation uniqueness, integrity, separate prebinding
+and atomic outcome insert, and retention controls as above. Physical table/column names, publisher, storage choice, keys, access,
+retention, migration and deployment remain approval and implementation
+dependencies; no resources are provisioned.
+
+Frontend: obtain and retain the issued attempt key securely **before** sending
+the exact operation, and pass it only to the authenticated host for that
+attempt. If its response is lost, use that same key with the authenticated
+`ReadHandle` integration; show unresolved as pending/unknown rather than
+success or failure. A changed payload requires a newly issued key, even when
+reusing a correlation; never use the prior key to infer the new attempt's
+outcome. An issuance/submit protocol, endpoint and secure client integration
+remain unimplemented. Never invent a key or send a hash as proof.
+Do not replay a mutation merely because recovery is unresolved; follow the
+existing idempotent retry contract and preserve the original correlation.
 
 For #58, #57 and #60: consume only the signatures above, not the illustrative
 booking terminal-receipt proposal below. This adapter does not provide a
@@ -298,14 +440,18 @@ Core source and uses synthetic in-memory dependencies:
 dotnet run --project tests/RuntimeRecovery/RuntimeRecovery.Tests.csproj
 ```
 
-Latest local result after receipt recovery: **156 assertions passed, exit 0**.
+Latest local result after receipt recovery: **206 assertions passed, exit 0**
+(previous run: 181; original documented baseline: 156).
 `dotnet test tests/RuntimeRecovery/RuntimeRecovery.Tests.csproj --no-restore
 --verbosity normal` also exited 0, but this executable project has no test
 adapter and that command executed **0 tests**; the `dotnet run` command above
 executes the assertions. The receipt cases exercise the actual
 `CandidateOperation` and `IOperationStore` types across all ten mutation
-actions with synthetic storage, including a simulated rollback, pending read
-then commit, authorization denials and expired manual-schedule revalidation.
+actions with synthetic storage, including pre-issued-key lost-response
+recovery, changed-payload conflict, legacy-host compatibility, exact replay,
+independently committed prebinding across rollback, refused reassignment,
+identical old receipts from another attempt, competing capture, simulated rollback, handle substitution,
+authorization denials and recovery after manual-schedule time has passed.
 The fake host and rollback are not proof of production authentication,
 Dataverse transaction behavior, or deployment.
 The suite also links the actual SDK store against Microsoft.CrmSdk.CoreAssemblies

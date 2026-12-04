@@ -1227,10 +1227,29 @@ namespace os_sr_cact
         public bool SchemaApproved { get; set; }
         public bool ApiIdentityBound { get; set; }
         public bool OutcomeProvenanceBound { get; set; }
+        public Guid AuthorizedIntegrationWriterId { get; set; }
         public int OnlineModeValue { get; set; }
         public int OfflineModeValue { get; set; }
         public IReadOnlyDictionary<BookingPersistenceState, int> StateValues { get; set; } =
             new Dictionary<BookingPersistenceState, int>();
+    }
+
+    internal sealed class BookingProviderAttemptClaim
+    {
+        public Guid OperationId { get; set; }
+        public Guid CandidateId { get; set; }
+        public Guid ActorId { get; set; }
+        public Guid? ScopeId { get; set; }
+        public string CandidateRowVersion { get; set; } = "";
+        public string IntentRowVersion { get; set; } = "";
+        public string RequestFingerprint { get; set; } = "";
+        public Guid RequestReceiptCorrelationId { get; set; }
+        public Guid CareerId { get; set; }
+        public Guid TaReferenceId { get; set; }
+        public Guid? RoomReferenceId { get; set; }
+        public BookingMode Mode { get; set; }
+        public DateTime SelectedStartUtc { get; set; }
+        public DateTime SelectedEndUtc { get; set; }
     }
 
     internal sealed class BookingIntentRequest
@@ -1399,11 +1418,80 @@ namespace os_sr_cact
 
         public bool TryBeginProviderAttempt(Guid operationId)
         {
+            throw new OperationError("PROVIDER_ATTEMPT_V2_CLAIM_REQUIRED");
+        }
+
+        public bool TryBeginProviderAttempt(BookingProviderAttemptClaim claim)
+        {
             RequireReady();
             RequireTransaction();
-            var intent = RequireIntent(operationId);
-            if (StateValue(intent) != settings.StateValues[BookingPersistenceState.Requested])
-                return false;
+            if (claim == null || claim.OperationId == Guid.Empty ||
+                claim.CandidateId == Guid.Empty || claim.ActorId == Guid.Empty ||
+                claim.RequestReceiptCorrelationId != claim.OperationId ||
+                claim.CareerId == Guid.Empty || claim.TaReferenceId == Guid.Empty ||
+                string.IsNullOrWhiteSpace(claim.CandidateRowVersion) ||
+                string.IsNullOrWhiteSpace(claim.IntentRowVersion) ||
+                string.IsNullOrEmpty(claim.RequestFingerprint) ||
+                claim.RequestFingerprint.Length != 64 ||
+                !claim.RequestFingerprint.All(Uri.IsHexDigit) ||
+                claim.SelectedStartUtc.Kind != DateTimeKind.Utc ||
+                claim.SelectedEndUtc.Kind != DateTimeKind.Utc ||
+                claim.SelectedEndUtc <= claim.SelectedStartUtc ||
+                claim.Mode == BookingMode.Online && claim.RoomReferenceId.HasValue ||
+                claim.Mode == BookingMode.Offline &&
+                    (!claim.RoomReferenceId.HasValue || claim.RoomReferenceId.Value == Guid.Empty) ||
+                claim.Mode != BookingMode.Online && claim.Mode != BookingMode.Offline)
+                throw new OperationError("PROVIDER_ATTEMPT_BINDING_INVALID");
+
+            var intent = RequireIntent(claim.OperationId);
+            var candidateId = intent.GetAttributeValue<EntityReference>("os_sr_intv_cand")?.Id;
+            var actorId = intent.GetAttributeValue<EntityReference>("ownerid")?.Id;
+            var scopeId = Guid.TryParseExact(intent.GetAttributeValue<string>("os_sr_intv_scop"),
+                "D", out var persistedScope) ? persistedScope : (Guid?)null;
+            var modeValue = intent.GetAttributeValue<OptionSetValue>("os_sr_intv_mod")?.Value;
+            var expectedModeValue = claim.Mode == BookingMode.Online
+                ? settings.OnlineModeValue
+                : settings.OfflineModeValue;
+            var persistedStart = intent.GetAttributeValue<DateTime?>("os_sr_intv_strt");
+            var persistedEnd = intent.GetAttributeValue<DateTime?>("os_sr_intv_end");
+            var persistedCandidateRowVersion = intent.GetAttributeValue<string>("os_sr_intv_cvrv");
+            var receipt = FindReceipt(claim.RequestReceiptCorrelationId);
+            var candidate = coreStore.GetCandidate(claim.CandidateId);
+            var resolved = contextResolver.Resolve(service, claim.CandidateId, claim.Mode);
+            ValidateResolvedContext(new BookingIntentRequest
+            {
+                CandidateId = claim.CandidateId,
+                Mode = claim.Mode
+            }, resolved);
+
+            if (claim.ActorId != context.InitiatingUserId ||
+                claim.ActorId != actorId ||
+                claim.CandidateId != candidateId ||
+                !string.Equals(claim.CandidateRowVersion, candidate.RowVersion, StringComparison.Ordinal) ||
+                !string.Equals(claim.CandidateRowVersion, persistedCandidateRowVersion, StringComparison.Ordinal) ||
+                !string.Equals(claim.IntentRowVersion, intent.RowVersion, StringComparison.Ordinal) ||
+                !string.Equals(claim.RequestFingerprint,
+                    intent.GetAttributeValue<string>("os_sr_intv_bkhsh"), StringComparison.Ordinal) ||
+                receipt == null ||
+                receipt.GetAttributeValue<string>("os_sr_oprc_cact") != "RequestRound1Booking" ||
+                receipt.GetAttributeValue<string>("os_sr_oprc_hash") != claim.RequestFingerprint ||
+                receipt.GetAttributeValue<EntityReference>("os_sr_oprc_cand")?.Id != claim.CandidateId ||
+                scopeId != claim.ScopeId ||
+                modeValue != expectedModeValue ||
+                !persistedStart.HasValue || persistedStart.Value.ToUniversalTime() != claim.SelectedStartUtc ||
+                !persistedEnd.HasValue || persistedEnd.Value.ToUniversalTime() != claim.SelectedEndUtc ||
+                resolved.CareerId != claim.CareerId ||
+                resolved.TaId != claim.TaReferenceId ||
+                resolved.RoomId != claim.RoomReferenceId ||
+                resolved.ScopeId != claim.ScopeId ||
+                !string.Equals(intent.GetAttributeValue<string>("os_sr_intv_careid"),
+                    claim.CareerId.ToString("D"), StringComparison.OrdinalIgnoreCase) ||
+                StateValue(intent) != settings.StateValues[BookingPersistenceState.Requested] ||
+                candidate.Status != ActionRequest.Waiting ||
+                !string.Equals(intent.GetAttributeValue<string>("os_sr_intv_idem"),
+                    claim.OperationId.ToString("D"), StringComparison.OrdinalIgnoreCase))
+                throw new OperationError("PROVIDER_ATTEMPT_BINDING_INVALID");
+
             var update = new Entity(IntentTable, intent.Id) { RowVersion = intent.RowVersion };
             update["os_sr_intv_bkst"] = State(BookingPersistenceState.ProviderAttemptStarted);
             update["os_sr_intv_lsync"] = DateTime.UtcNow;
@@ -1608,6 +1696,7 @@ namespace os_sr_cact
         {
             if (!settings.Enabled || !settings.SchemaApproved || !settings.ApiIdentityBound ||
                 !settings.OutcomeProvenanceBound ||
+                settings.AuthorizedIntegrationWriterId == Guid.Empty ||
                 settings.StateValues == null || !Enum.GetValues(typeof(BookingPersistenceState))
                     .Cast<BookingPersistenceState>().All(settings.StateValues.ContainsKey) ||
                 settings.StateValues.Values.Distinct().Count() != Enum.GetValues(typeof(BookingPersistenceState)).Length ||
@@ -1617,8 +1706,9 @@ namespace os_sr_cact
 
         private void RequireTransaction()
         {
-            coreStore.RequireTransaction();
-            if (!context.IsInTransaction || context.UserId != context.InitiatingUserId)
+            if (!context.IsInTransaction || settings.AuthorizedIntegrationWriterId == Guid.Empty ||
+                context.UserId != settings.AuthorizedIntegrationWriterId ||
+                context.InitiatingUserId == Guid.Empty)
                 throw new OperationError("UNSUPPORTED_EXECUTION_CONTEXT");
         }
 

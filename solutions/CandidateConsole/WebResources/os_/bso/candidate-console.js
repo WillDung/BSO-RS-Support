@@ -2508,6 +2508,7 @@
     $("cancellation-form").reset();
     $("cancellation-panel").hidden = false;
     $("scheduling-panel").hidden = true;
+    setBusy(false);
     $("cancellation-panel").scrollIntoView({ behavior: "smooth", block: "center" });
     $("cancellation-reason").focus();
   }

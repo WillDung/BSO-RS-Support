@@ -2591,6 +2591,8 @@
     hideNotice();
     const c = TABLES.candidate;
     const candidateId = normalizeGuid(selectedCandidate[c.id]);
+    const interview = TABLES.interview;
+    const scheduleId = normalizeGuid(selectedSchedule[interview.id]);
     const result = Number($("interview-result-choice").value);
     if (!isCandidateCoreEnabled() || !isCandidateAllowedByDataMode(selectedCandidate)) {
       showNotice("Interview results are unavailable for this candidate under the configured data mode.", true);
@@ -2605,21 +2607,32 @@
     const expectedStatus = result === INTERVIEW_RESULT.pass
       ? STATUS.offerExtended
       : STATUS.candidateFailed;
+    const notes = $("interview-result-notes").value.trim();
     setBusy(true);
+    let submitted = false;
     try {
       const { result: response } = await invokeCandidateCore(action, {
         CandidateId: candidateId,
         ExpectedStatus: STATUS.round1Scheduled,
-        ResultNotes: $("interview-result-notes").value.trim() || undefined
-      });
+        ResultNotes: notes || undefined
+      }, newCorrelationId(), () => { submitted = true; });
       assertCandidateCoreStatus(response, expectedStatus);
+      await refreshCoreCandidate(candidateId);
+      if (!selectedCandidate || normalizeGuid(selectedCandidate[c.id]) !== candidateId ||
+          selectedCandidate[c.status] !== expectedStatus || !selectedSchedule ||
+          normalizeGuid(selectedSchedule[interview.id]) !== scheduleId ||
+          selectedSchedule[interview.result] !== result ||
+          String(selectedSchedule[interview.resultNotes] ?? "").replace(/\r\n/g, "\n") !==
+            notes.replace(/\r\n/g, "\n")) {
+        throw new Error("INTERVIEW_RESULT_READBACK_MISMATCH");
+      }
       $("interview-result-form").reset();
       $("interview-result-panel").hidden = true;
-      await refreshCoreCandidate(candidateId);
       showNotice(result === INTERVIEW_RESULT.pass
         ? "Round 1 result saved: Pass. Candidate moved to Offer Extended."
         : "Round 1 result saved: Fail. Candidate moved to Candidate Failed.");
     } catch (error) {
+      if (submitted) resultRetryBlockedCandidates.add(candidateId.toLowerCase());
       await reportCandidateCoreFailure(action, candidateId, error);
     } finally {
       setBusy(false);

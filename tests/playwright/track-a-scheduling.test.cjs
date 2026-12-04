@@ -1,0 +1,288 @@
+"use strict";
+
+// Offline browser characterization only: all platform responses are synthetic.
+// Execution was not established in the initial agent environment; see the Track A handoff.
+// NODE_PATH=/opt/hostedtoolcache/node/24.22.1/x64/lib/node_modules/@playwright/mcp/node_modules \
+//   /opt/hostedtoolcache/node/24.22.1/x64/bin/node --test tests/playwright/track-a-scheduling.test.cjs
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const test = require("node:test");
+const { chromium } = require("playwright");
+
+const resources = path.join(__dirname, "../../solutions/CandidateConsole/WebResources/os_/bso");
+const origin = "https://console.example.invalid";
+const actor = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+const org = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+const ta = ["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"];
+const rooms = ["33333333-3333-4333-8333-333333333333", "44444444-4444-4444-8444-444444444444"];
+const candidates = ["aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "dddddddd-dddd-4ddd-8ddd-dddddddddddd"].map((id, i) => ({
+  os_sr_candid: id, os_sr_cand_cnum: `CAND-SYNTHETIC-${i + 1}`,
+  os_sr_cand_nm: `Synthetic Candidate ${i + 1}`, os_sr_cand_eml: `candidate${i + 1}@example.invalid`,
+  os_sr_cand_stat: 100010002, _os_sr_cand_ta_value: ta[0], createdon: "2026-01-01T00:00:00Z"
+}));
+const metadata = {
+  os_sr_cand: ["os_sr_candid", "os_sr_cand_nm", "os_sr_cands"],
+  os_sr_call: ["os_sr_callid", "os_sr_call_ref", "os_sr_calls"],
+  os_sr_csh: ["os_sr_cshid", "os_sr_csh_cact", "os_sr_cshs"],
+  os_sr_intv: ["os_sr_intvid", "os_sr_intv_rnd", "os_sr_intvs"],
+  os_sr_pos: ["os_sr_posid", "os_sr_pos_ttl", "os_sr_poses"],
+  os_sr_csrc: ["os_sr_csrcid", "os_sr_csrc_nm", "os_sr_csrcs"],
+  os_sr_ta: ["os_sr_taid", "os_sr_ta_nm", "os_sr_tas"],
+  os_sr_loc: ["os_sr_locid", "os_sr_loc_nm", "os_sr_locs"]
+};
+const refs = {
+  os_sr_ta: ta.map((id, i) => ({ os_sr_taid: id, os_sr_ta_nm: `Synthetic TA ${i + 1}`, statecode: 0 })),
+  os_sr_loc: rooms.map((id, i) => ({ os_sr_locid: id, os_sr_loc_nm: `Synthetic Room ${i + 1}`, statecode: 0 }))
+};
+const capability = (requestEnabled = false, manual = true) => ({
+  schemaVersion: 1, providerOperational: false, availabilityRequestEnabled: requestEnabled,
+  manualSchedulingOperational: manual
+});
+const reply = (data) => ({ ResultCode: "AvailabilityRead", ScopedData: JSON.stringify(data) });
+
+function platformScript() {
+  return `
+    const metadata = ${JSON.stringify(metadata)}, candidates = ${JSON.stringify(candidates)}, refs = ${JSON.stringify(refs)};
+    const globalContext = { getClientUrl: () => ${JSON.stringify(origin)},
+      organizationSettings: { organizationId: ${JSON.stringify(org)} },
+      userSettings: { userId: ${JSON.stringify(actor)} } };
+    window.GetGlobalContext = () => globalContext;
+    window.Xrm = {
+      Utility: { getGlobalContext: () => globalContext, getEntityMetadata: async (name) => {
+        if (!metadata[name]) throw new Error("UNEXPECTED_METADATA");
+        const [PrimaryIdAttribute, PrimaryNameAttribute, EntitySetName] = metadata[name];
+        return { PrimaryIdAttribute, PrimaryNameAttribute, EntitySetName };
+      } },
+      WebApi: {
+        retrieveRecord: async (name, id) => {
+          const row = name === "os_sr_cand" ? candidates.find(x => x.os_sr_candid === id) :
+            (refs[name] || []).find(x => x[metadata[name][0]] === id);
+          if (!row) throw new Error("UNEXPECTED_RECORD_READ");
+          return { ...row };
+        },
+        retrieveMultipleRecords: async (name) => {
+          if (!metadata[name] || name === "os_sr_cand") throw new Error("UNEXPECTED_LIST_READ");
+          return { entities: refs[name] || [] };
+        }
+      },
+      Navigation: { openAlertDialog: async () => { throw new Error("UNEXPECTED_SUCCESS_DIALOG"); } }
+    };`;
+}
+
+function environmentScript() {
+  return `Object.defineProperty(window, "BsoRsCandidateConsoleConfiguration", { value: Object.freeze(${JSON.stringify({
+    mode: "PROD", environmentId: actor, organizationId: org, organizationUrl: origin,
+    candidateCoreEnabled: true, syntheticDataOnly: false, candidateOperationMode: "BsoSynthetic",
+    normalModeEnabled: false, devDirectWriteFallbackEnabled: false, diagnosticsMode: "OFF"
+  })}) });`;
+}
+
+async function openConsole(browser, handleAction) {
+  const context = await browser.newContext({ serviceWorkers: "block", reducedMotion: "reduce" });
+  const requests = [], unexpected = [], pending = new Set(), errors = [];
+  await context.route("**/*", async (route) => {
+    const request = route.request(), url = new URL(request.url());
+    if (url.origin !== origin) {
+      unexpected.push(`${request.method()} ${url.origin}${url.pathname}`);
+      return route.abort();
+    }
+    if (request.method() === "POST" && url.pathname === "/api/data/v9.2/os_sr_cact") {
+      const body = request.postDataJSON();
+      requests.push(body);
+      try {
+        return await route.fulfill(await handleAction(body, pending));
+      } catch {
+        unexpected.push(`UNEXPECTED_ACTION ${body.ActionType}`);
+        return route.abort();
+      }
+    }
+    if (request.method() !== "GET") {
+      unexpected.push(`${request.method()} ${url.pathname}`);
+      return route.abort();
+    }
+    if (url.pathname === "/api/data/v9.2/os_sr_cands") {
+      return route.fulfill({ json: { value: candidates, "@odata.count": candidates.length } });
+    }
+    if (url.pathname === "/ClientGlobalContext.js.aspx") {
+      return route.fulfill({ contentType: "application/javascript", body: platformScript() });
+    }
+    const filename = path.posix.basename(url.pathname);
+    const allowed = new Set(["candidate-console.html", "candidate-console.css",
+      "candidate-console-environment.js", "candidate-console-policy.js", "candidate-console.js"]);
+    if (!url.pathname.startsWith("/os_/bso/") || !allowed.has(filename)) {
+      unexpected.push(`${request.method()} ${url.pathname}`);
+      return route.abort();
+    }
+    return route.fulfill({
+      contentType: filename.endsWith(".html") ? "text/html" : filename.endsWith(".css") ? "text/css" : "application/javascript",
+      body: filename === "candidate-console-environment.js" ? environmentScript() : fs.readFileSync(path.join(resources, filename))
+    });
+  });
+  await context.setOffline(true);
+  const page = await context.newPage();
+  page.setDefaultTimeout(5000);
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto(`${origin}/os_/bso/candidate-console.html`, { waitUntil: "load" });
+  await page.locator("#candidate-rows tr.candidate-row").first().waitFor();
+  return { context, page, requests, unexpected, pending, errors };
+}
+
+async function openCandidate(page, index = 0) {
+  await page.locator("#candidate-rows tr.candidate-row").nth(index).focus();
+  await page.keyboard.press("Enter");
+  await page.locator("#schedule-round1-button").waitFor({ state: "visible" });
+}
+
+async function openSchedule(page) {
+  await page.locator("#schedule-round1-button").click();
+  await page.locator("#scheduling-panel").waitFor({ state: "visible" });
+}
+
+function futureWeekday(offset = 7) {
+  const date = new Date(Date.now() + offset * 86400000);
+  while ([0, 6].includes(date.getUTCDay())) date.setUTCDate(date.getUTCDate() + 1);
+  return date.toISOString().slice(0, 10);
+}
+
+async function fillOffline(page) {
+  await page.locator("#scheduling-interview-type-offline").check();
+  await page.locator("#scheduling-date").fill(futureWeekday());
+  await page.locator("#scheduling-ta").selectOption(ta[0]);
+  await page.locator("#scheduling-location").selectOption(rooms[0]);
+}
+
+async function noSlots(page) {
+  assert.equal(await page.locator("#scheduling-booking-confirm").isDisabled(), true);
+  assert.equal(await page.locator("#scheduling-slot").isDisabled(), true);
+  assert.equal(await page.locator("#scheduling-slot-grid button:not(:disabled)").count(), 0);
+}
+
+function deferred(pending) {
+  return new Promise((resolve) => {
+    const release = (value) => { pending.delete(release); resolve(value); };
+    pending.add(release);
+  });
+}
+
+async function closeHarness(harness) {
+  for (const release of harness.pending) release({ status: 503, json: { error: { code: "0x80040265" } } });
+  await harness.context.close();
+  assert.deepEqual(harness.unexpected, []);
+  assert.deepEqual(harness.errors, []);
+}
+
+test("actual scheduling Console: manual, unavailable provider and delayed responses", async (t) => {
+  let browser;
+  try {
+    browser = await chromium.launch({ executablePath: "/usr/bin/chromium", headless: true,
+      args: ["--disable-background-networking", "--disable-crash-reporter"] });
+
+    await t.test("provider unavailable, Online and Offline fail closed; manual server rejection is not success", async () => {
+      const h = await openConsole(browser, async (body) => {
+        if (body.ActionType === "GetRound1SchedulingCapabilities") return { json: reply(capability()) };
+        if (body.ActionType === "RecordManualRound1Schedule") return {
+          status: 400, json: { error: { code: "0x80040265", message: "DATAVERSE_OPERATION_REJECTED" } }
+        };
+        throw new Error(`Unexpected action ${body.ActionType}`);
+      });
+      try {
+        const p = h.page;
+        await openCandidate(p);
+        await openSchedule(p);
+        await p.waitForFunction(() => !document.querySelector("#scheduling-manual-option").disabled);
+        await p.locator("#scheduling-interview-type-online").check();
+        await p.locator("#scheduling-date").fill(futureWeekday());
+        await p.locator("#scheduling-ta").selectOption(ta[0]);
+        assert.equal(await p.locator("#scheduling-location-field").isHidden(), true);
+        await noSlots(p);
+        assert.equal(await p.locator("#save-schedule").isDisabled(), true);
+        await fillOffline(p);
+        await p.waitForTimeout(500);
+        assert.match(await p.locator("#scheduling-availability-status").textContent(), /Chưa thể kiểm tra/);
+        await noSlots(p);
+        assert.equal(h.requests.filter(x => x.ActionType === "GetRound1Availability").length, 0);
+        await p.locator("#scheduling-method").selectOption("manual");
+        await p.locator("#scheduling-time").fill("09:10");
+        await p.locator("#scheduling-end-time").fill("09:00");
+        assert.equal(await p.locator("#save-schedule").isDisabled(), true);
+        await p.locator("#scheduling-time").fill("09:10");
+        await p.locator("#scheduling-end-time").fill("09:25");
+        assert.equal(await p.locator("#save-schedule").isEnabled(), true);
+        assert.match(await p.locator("#scheduling-manual-warning").textContent(), /availability not checked/i);
+        await p.locator("#save-schedule").click();
+        await p.locator("#notice").getByText(/Schedule persistence or refresh could not be confirmed/).waitFor();
+        const mutations = h.requests.filter(x => x.ActionType === "RecordManualRound1Schedule");
+        assert.equal(mutations.length, 1);
+        assert.equal(mutations[0].CandidateId, candidates[0].os_sr_candid);
+        assert.equal(mutations[0].InterviewerId, ta[0]);
+        assert.equal(mutations[0].LocationId, rooms[0]);
+        assert.equal(mutations[0].StartAt, `${futureWeekday()}T02:10:00.000Z`);
+        assert.equal(mutations[0].EndAt, `${futureWeekday()}T02:25:00.000Z`);
+        assert.equal(h.requests.some(x => x.ActionType === "MarkRound1Scheduled"), false);
+        assert.equal(await p.locator("#schedule-round1-button").isDisabled(), true);
+        await noSlots(p);
+      } finally { await closeHarness(h); }
+    });
+
+    await t.test("late capability for prior Candidate cannot enable manual scheduling", async () => {
+      const h = await openConsole(browser, async (body, pending) => {
+        if (body.ActionType !== "GetRound1SchedulingCapabilities") throw new Error("Unexpected action");
+        if (body.CandidateId === candidates[0].os_sr_candid) return deferred(pending);
+        return { json: reply(capability(false, false)) };
+      });
+      try {
+        await openCandidate(h.page);
+        await openSchedule(h.page);
+        await h.page.waitForFunction(() => document.querySelector("#scheduling-availability-status").textContent.includes("Checking"));
+        await openCandidate(h.page, 1);
+        await openSchedule(h.page);
+        await h.page.waitForFunction(() => document.querySelector("#scheduling-availability-status").textContent.includes("Chưa thể"));
+        assert.equal(h.pending.size, 1);
+        [...h.pending][0]({ json: reply(capability(false, true)) });
+        await h.page.waitForTimeout(200);
+        assert.equal(await h.page.locator("#scheduling-manual-option").isDisabled(), true);
+        assert.match(await h.page.locator("#scheduling-candidate").inputValue(), /Candidate 2/);
+        await noSlots(h.page);
+      } finally { await closeHarness(h); }
+    });
+
+    for (const changed of ["date", "ta", "room", "candidate"]) {
+      await t.test(`late failed availability cannot overwrite changed ${changed}`, async () => {
+        const h = await openConsole(browser, async (body, pending) => {
+          if (body.ActionType === "GetRound1SchedulingCapabilities") {
+            return { json: reply(capability(body.CandidateId === candidates[0].os_sr_candid, true)) };
+          }
+          if (body.ActionType === "GetRound1Availability") return deferred(pending);
+          throw new Error(`Unexpected action ${body.ActionType}`);
+        });
+        try {
+          const p = h.page;
+          await openCandidate(p);
+          await openSchedule(p);
+          await p.waitForFunction(() => !document.querySelector("#scheduling-manual-option").disabled);
+          await fillOffline(p);
+          await p.waitForFunction(() => document.querySelector("#scheduling-availability-status").textContent.includes("Checking availability"));
+          assert.equal(h.pending.size, 1);
+          if (changed === "date") await p.locator("#scheduling-date").fill(futureWeekday(14));
+          if (changed === "ta") await p.locator("#scheduling-ta").selectOption(ta[1]);
+          if (changed === "room") await p.locator("#scheduling-location").selectOption(rooms[1]);
+          if (changed === "candidate") {
+            await openCandidate(p, 1);
+            await openSchedule(p);
+            await p.waitForFunction(() => document.querySelector("#scheduling-availability-status").textContent.includes("Chưa thể"));
+          }
+          const previous = await p.locator("#scheduling-availability-status").textContent();
+          [...h.pending][0]({ json: reply({ schemaVersion: 1, state: "Failed", errorCode: "AVAILABILITY_PROVIDER_UNAVAILABLE", slots: [] }) });
+          await p.waitForTimeout(100);
+          assert.equal(await p.locator("#scheduling-availability-status").textContent(), previous);
+          assert.equal(await p.locator("#save-schedule").isDisabled(), true);
+          await noSlots(p);
+          assert.equal(h.requests.some(x => ["MarkRound1Scheduled", "RecordManualRound1Schedule"].includes(x.ActionType)), false);
+        } finally { await closeHarness(h); }
+      });
+    }
+  } finally {
+    if (browser) await browser.close();
+  }
+});

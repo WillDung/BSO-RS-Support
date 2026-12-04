@@ -156,6 +156,72 @@ function harness(singleUserDev = false) {
     clearedTimers, fireTimer, taId };
 }
 
+test("uncertain Core interview results block only the dispatched candidate", async () => {
+  const ui = harness();
+  const c = ui.context;
+  vm.runInContext([
+    extract("  const INTERVIEW_RESULT = {", "\n  };"),
+    extract("  function isPendingInterviewResult("),
+    extract("  function canRecordInterviewResult("),
+    extract("  async function recordInterviewResultThroughCore(")
+  ].join("\n"), c);
+  const first = c.selectedCandidate.os_sr_candid;
+  const second = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+  vm.runInContext('TABLES.interview.id = "os_sr_intvid"', c);
+  c.selectedCandidate.os_sr_cand_stat = vm.runInContext("STATUS.round1Scheduled", c);
+  c.selectedSchedule = { os_sr_intvid: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb" };
+  ui.element("interview-result-choice").value = "100000001";
+  ui.element("interview-result-notes").value = "Synthetic notes";
+  let dispatches = 0;
+  c.invokeCandidateCore = async (action, values, correlation, onDispatch) => {
+    assert.equal(action, "RecordPass");
+    assert.equal(values.CandidateId, first);
+    assert.equal(values.ResultNotes, "Synthetic notes");
+    onDispatch();
+    dispatches++;
+    throw new Error("Synthetic lost response");
+  };
+  await c.recordInterviewResultThroughCore({ preventDefault() {} });
+  assert.equal(c.resultRetryBlockedCandidates.has(first), true);
+  assert.equal(c.canRecordInterviewResult(), false);
+  await c.recordInterviewResultThroughCore({ preventDefault() {} });
+  assert.equal(dispatches, 1);
+  c.selectedCandidate.os_sr_candid = second;
+  assert.equal(c.canRecordInterviewResult(), true);
+  c.invokeCandidateCore = async () => { throw new Error("Synthetic pre-dispatch failure"); };
+  await c.recordInterviewResultThroughCore({ preventDefault() {} });
+  assert.equal(c.resultRetryBlockedCandidates.has(second), false);
+  let resets = 0;
+  ui.element("interview-result-form").reset = () => { resets++; };
+  c.invokeCandidateCore = async (action, values, correlation, onDispatch) => {
+    onDispatch();
+    return { result: { CurrentStatus: vm.runInContext("STATUS.offerExtended", c) } };
+  };
+  c.assertCandidateCoreStatus = () => {};
+  c.refreshCoreCandidate = async () => { throw new Error("Synthetic readback failure"); };
+  await c.recordInterviewResultThroughCore({ preventDefault() {} });
+  assert.equal(c.resultRetryBlockedCandidates.has(second), true);
+  assert.equal(resets, 0);
+  assert.equal(ui.element("interview-result-notes").value, "Synthetic notes");
+  const third = "ffffffff-ffff-4fff-8fff-ffffffffffff";
+  c.selectedCandidate.os_sr_candid = third;
+  c.refreshCoreCandidate = async () => {};
+  await c.recordInterviewResultThroughCore({ preventDefault() {} });
+  assert.equal(c.resultRetryBlockedCandidates.has(third), true);
+  assert.equal(resets, 0);
+  const fourth = "11111111-1111-4111-8111-111111111111";
+  c.selectedCandidate.os_sr_candid = fourth;
+  c.refreshCoreCandidate = async () => {
+    c.selectedCandidate.os_sr_cand_stat = vm.runInContext("STATUS.offerExtended", c);
+    c.selectedSchedule.os_sr_intv_res = 100000001;
+    c.selectedSchedule.os_sr_intv_rnts = "Synthetic notes";
+  };
+  await c.recordInterviewResultThroughCore({ preventDefault() {} });
+  assert.equal(c.resultRetryBlockedCandidates.has(fourth), false);
+  assert.equal(resets, 1);
+  assert.equal(ui.element("interview-result-panel").hidden, true);
+});
+
 test("scheduling controls follow the unified order with one date and disabled booking confirmation", () => {
   const positions = [
     'id="scheduling-method-field"', 'id="scheduling-candidate"', 'id="scheduling-interview-type"',

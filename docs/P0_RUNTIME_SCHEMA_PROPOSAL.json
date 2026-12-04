@@ -1,0 +1,453 @@
+{
+  "schemaVersion": 1,
+  "proposal": "P0 Runtime E booking schema and interfaces",
+  "status": "PROPOSAL_ONLY_NOT_APPROVED_NOT_PROVISIONED",
+  "sourceBasis": {
+    "pr48Commit": "3052cabcb032c3231e811e3e1fa083ebabd394e0",
+    "pr46Dependency": "bf0cff9dadf268cdbdd2ab8b02ed4086b2e8c3f8",
+    "pr54WorkItemSource": "047bc0a34ba9ef6db5fff08272fd5fac1b2f4514",
+    "mainBase": "58d10c0d0c5109679bae8b5f9eb9e6faf6e8beba",
+    "evidence": [
+      "docs/P0_BOOKING_PR46_REVIEW.md",
+      "docs/P0_BOOKING_WORKSTREAM_A.md",
+      "docs/P0_BOOKING_WORKSTREAM_B.md",
+      "docs/P0_BOOKING_WORKSTREAM_C.md",
+      "docs/P0_BOOKING_WORKSTREAM_D.md",
+      "docs/P0_BOOKING_SOURCE_CANDIDATE_MANIFEST.json"
+    ]
+  },
+  "naming": {
+    "publisherPrefix": "os",
+    "projectNamespaceSegment": "sr_",
+    "finalNamePrefix": "os_sr_",
+    "makerStem": "sr_<abbreviation>",
+    "status": "PROPOSED_PENDING_SHARED_DICTIONARY_REVIEW",
+    "newAbbreviations": {
+      "bkrs": "booking reservation",
+      "bklk": "booking lock",
+      "bkw": "booking work item (PR54 source)"
+    }
+  },
+  "existingComponents": [
+    {
+      "logicalName": "os_sr_cand",
+      "kind": "table",
+      "status": "EXISTING_COMPONENT",
+      "change": "No schema change proposed by this file."
+    },
+    {
+      "logicalName": "os_sr_intv",
+      "kind": "table",
+      "status": "EXISTING_COMPONENT",
+      "change": "Additive booking fields only; preserve existing manual and legacy rows."
+    },
+    {
+      "logicalName": "os_sr_oprc",
+      "kind": "table",
+      "status": "EXISTING_COMPONENT",
+      "change": "Reuse append-only operation receipts; no receipt schema change is proposed."
+    },
+    {
+      "logicalName": "os_sr_cact",
+      "kind": "customApi",
+      "status": "EXISTING_COMPONENT",
+      "change": "No new booking action or registration is included in this proposal."
+    },
+    {
+      "logicalName": "os_sr_bkgr",
+      "kind": "table",
+      "status": "EXISTING_PR48_PROPOSAL_ONLY",
+      "change": "Reuse the PR48 capability-grant proposal; it is not provisioned or approved."
+    },
+    {
+      "logicalName": "os_sr_avchk",
+      "kind": "cloudFlow",
+      "status": "EXISTING_UNRELATED_FLOW_OFF",
+      "change": "Excluded; do not change or activate."
+    }
+  ],
+  "tables": [
+    {
+      "logicalName": "os_sr_intv",
+      "displayName": "Interview Schedule",
+      "status": "EXISTING_TABLE_PROPOSED_ADDITIONS",
+      "ownership": {
+        "value": "UserOwned",
+        "basis": "Existing schema description; exact release export reconciliation required.",
+        "approval": "EXISTING_COMPONENT_NOT_NEWLY_APPROVED_FOR_BOOKING"
+      },
+      "audit": {
+        "tableAuditMetadata": "Existing requirement/metadata; verify in approved export before any release.",
+        "organizationAudit": "OFF_IN_LAST_READ; retention and policy remain unresolved.",
+        "columnAudit": "UNRESOLVED; minimize sensitive snapshots."
+      },
+      "columns": [
+        {
+          "logicalName": "os_sr_intv_mod",
+          "type": "Choice",
+          "required": true,
+          "values": ["Online", "Offline"],
+          "integerValues": null,
+          "status": "PROPOSAL_REUSES_PR48_MODE_CONTRACT"
+        },
+        {
+          "logicalName": "os_sr_intv_bkst",
+          "type": "Choice",
+          "required": false,
+          "values": [
+            "Requested",
+            "ProviderAttemptStarted",
+            "ExternalCreated",
+            "Confirmed",
+            "Failed",
+            "Indeterminate",
+            "ReconciliationRequired"
+          ],
+          "integerValues": null,
+          "status": "PROPOSAL_REUSES_PR48_SOURCE_ENUM; INTEGER_VALUES_UNRESOLVED",
+          "notes": "Blank remains the legacy/manual value. Do not use this field to authorize the existing manual scheduling path."
+        },
+        {
+          "logicalName": "os_sr_intv_idem",
+          "type": "String",
+          "maxLength": 36,
+          "required": true,
+          "key": "os_sr_intv_ak_idem",
+          "status": "PROPOSED_UNIQUE_ALTERNATE_KEY"
+        },
+        {
+          "logicalName": "os_sr_intv_evt",
+          "type": "String",
+          "maxLength": 512,
+          "required": false,
+          "writePolicy": "Write-once external event reference; never use as authorization.",
+          "status": "PROPOSED"
+        },
+        {
+          "logicalName": "os_sr_intv_err",
+          "type": "String",
+          "maxLength": 40,
+          "required": false,
+          "writePolicy": "Allowlisted sanitized code only; no provider payload or PII.",
+          "status": "PROPOSED"
+        },
+        {
+          "logicalName": "os_sr_intv_lsync",
+          "type": "DateTime",
+          "behavior": "UserLocal",
+          "required": false,
+          "status": "PROPOSED"
+        },
+        {
+          "logicalName": "os_sr_intv_bkat",
+          "type": "DateTime",
+          "behavior": "UserLocal",
+          "required": false,
+          "status": "PROPOSED"
+        },
+        {
+          "logicalName": "os_sr_intv_bkhsh",
+          "type": "String",
+          "maxLength": 64,
+          "required": true,
+          "use": "Canonical request fingerprint, not a credential.",
+          "status": "PR48_WORKSTREAM_A_PROPOSAL_ONLY"
+        },
+        {
+          "logicalName": "os_sr_intv_cvrv",
+          "type": "String",
+          "maxLength": 100,
+          "required": true,
+          "use": "Candidate row-version binding at intent creation.",
+          "status": "PR48_WORKSTREAM_A_PROPOSAL_ONLY"
+        },
+        {
+          "logicalName": "os_sr_intv_careid",
+          "type": "String",
+          "maxLength": 36,
+          "required": true,
+          "use": "Server-resolved Career correlation identifier; not a Candidate relationship.",
+          "status": "PR48_WORKSTREAM_A_PROPOSAL_ONLY"
+        },
+        {
+          "logicalName": "os_sr_intv_scop",
+          "type": "String",
+          "maxLength": 36,
+          "required": false,
+          "use": "Server-derived scope correlation; never accepted as caller authorization.",
+          "status": "PR48_WORKSTREAM_A_PROPOSAL_ONLY"
+        },
+        {
+          "logicalName": "os_sr_intv_orgeml",
+          "type": "Email",
+          "maxLength": 254,
+          "required": false,
+          "use": "Organizer snapshot.",
+          "status": "BROADER_DATA_MODEL_PROPOSAL_ONLY; PRIVACY_AND_RETENTION_REVIEW_REQUIRED"
+        },
+        {
+          "logicalName": "os_sr_intv_ical",
+          "type": "String",
+          "maxLength": 512,
+          "required": false,
+          "use": "External calendar correlation.",
+          "status": "BROADER_DATA_MODEL_PROPOSAL_ONLY"
+        },
+        {
+          "logicalName": "os_sr_intv_atsn",
+          "type": "Memo",
+          "required": false,
+          "use": "Attendee snapshot.",
+          "status": "BROADER_DATA_MODEL_PROPOSAL_ONLY; DO_NOT_ADD_WITHOUT_DATA_MINIMIZATION_REVIEW"
+        },
+        {
+          "logicalName": "os_sr_intv_join",
+          "type": "URL",
+          "required": false,
+          "use": "Teams join URL, credential-like.",
+          "status": "FUTURE_2C_ONLY; RESTRICT_OR_OMIT"
+        }
+      ],
+      "keys": [
+        {
+          "logicalName": "os_sr_intv_ak_idem",
+          "columns": ["os_sr_intv_idem"],
+          "purpose": "One stable booking operation per intent.",
+          "activation": "NOT_APPROVED; validate existing rows and platform support before activation."
+        }
+      ]
+    },
+    {
+      "logicalName": "os_sr_bkgr",
+      "displayName": "Booking Capability Grant",
+      "status": "PR48_PROPOSAL_REUSED_NOT_APPROVED_OR_PROVISIONED",
+      "ownership": "OrganizationOwned (proposed)",
+      "audit": "Table auditing proposed; no environment audit/retention policy is inferred.",
+      "columns": [
+        {"logicalName":"os_sr_bkgr_nm","type":"String","maxLength":36,"required":true,"use":"Nonpersonal primary name."},
+        {"logicalName":"os_sr_bkgr_cand","type":"Lookup(os_sr_cand)","required":true,"use":"Candidate binding."},
+        {"logicalName":"os_sr_bkgr_actor","type":"Lookup(systemuser)","required":true,"use":"Interactive initiating actor; not connector/worker identity."},
+        {"logicalName":"os_sr_bkgr_scop","type":"String","maxLength":36,"required":true,"use":"Server-derived scope binding."},
+        {"logicalName":"os_sr_bkgr_hash","type":"String","maxLength":64,"required":true,"use":"SHA-256 bearer-token digest; raw token is never persisted."},
+        {"logicalName":"os_sr_bkgr_cvrv","type":"String","maxLength":100,"required":true,"use":"Candidate row-version binding."},
+        {"logicalName":"os_sr_bkgr_mods","type":"String","maxLength":32,"required":true,"use":"Bounded serialized allowed modes."},
+        {"logicalName":"os_sr_bkgr_durs","type":"String","maxLength":64,"required":true,"use":"Bounded serialized allowed durations."},
+        {"logicalName":"os_sr_bkgr_expat","type":"DateTime","behavior":"UserLocal","required":true,"use":"Server expiry; PR48 proposes at most 120 seconds."},
+        {"logicalName":"os_sr_bkgr_revok","type":"Boolean","required":true,"use":"Revocation flag."},
+        {"logicalName":"os_sr_bkgr_opid","type":"String","maxLength":36,"required":false,"use":"One-operation binding set with row-version compare-and-swap."}
+      ],
+      "keys": [
+        {"logicalName":"os_sr_bkgr_ak_cand","columns":["os_sr_bkgr_cand"],"activation":"PROPOSED; requires platform support and duplicate reconciliation."},
+        {"logicalName":"os_sr_bkgr_ak_hash","columns":["os_sr_bkgr_hash"],"activation":"PROPOSED; requires platform support and duplicate reconciliation."}
+      ],
+      "privileges": "No user/team table grants, UI, direct connector access, or data export. Exact API execution identity and privilege names are unresolved."
+    },
+    {
+      "logicalName": "os_sr_bkrs",
+      "displayName": "Booking Reservation",
+      "status": "NEW_PROPOSAL_ONLY",
+      "ownership": "OrganizationOwned (proposed; API/worker only)",
+      "audit": "Table audit proposed; reservation history/retention and organization audit policy unresolved.",
+      "purpose": "Durable Candidate/Round and shared TA/room exact-interval reservations, separate from Graph availability.",
+      "reservationModel": {
+        "candidateRound": "A Candidate claim excludes an unreleased claim for the same Candidate and Round; a separate persistent os_sr_bklk Candidate/Round row is conditionally updated before the conflict query.",
+        "resourceSlots": "Store the exact requested half-open UTC interval [start,end) on each TA or room claim, without bucket rounding. Source currently requires booking endpoints to be 15-minute aligned; manual claims are not subject to that alignment check. Conditionally update the separate os_sr_bklk resource rows in deterministic order, then reject every overlapping unreleased interval (existing start < requested end and existing end > requested start), and create claims in the same intent transaction. Online claims TA; Offline claims TA and room.",
+        "keyMaterial": "Source uses OP-{operation:D}-{CANDIDATE|TA|ROOM} as each active claim key and REL-{operation:D}-{originalKey} on release; origkey retains the original claim key. These keys do not enforce overlap exclusion: mutex updates and conflict queries are required.",
+        "release": "Retain unreleased claims through uncertain outcomes; retain confirmed claims until an authorized cancellation. Source release requires either confirmed cancellation or proven absence of an external event, associated receipt and conditional update. Rescheduling integration remains unresolved. Expiry alone never proves non-creation.",
+        "externalLimit": "The intended local exclusion depends on every applicable writer using this boundary and on live verification of transactional mutex and overlap-query semantics. It cannot atomically reserve Microsoft Graph calendars or block unrelated external actors."
+      },
+      "columns": [
+        {"logicalName":"os_sr_bkrs_nm","type":"String","maxLength":36,"required":true,"use":"Nonpersonal primary name."},
+        {"logicalName":"os_sr_bkrs_key","type":"String","maxLength":128,"required":true,"use":"Unique active or released claim key; length proposed."},
+        {"logicalName":"os_sr_bkrs_origkey","type":"String","maxLength":128,"required":true,"use":"Original OP claim key; length proposed."},
+        {"logicalName":"os_sr_bkrs_opid","type":"String","maxLength":36,"required":true,"use":"Operation GUID."},
+        {"logicalName":"os_sr_bkrs_sch","type":"Lookup(os_sr_intv)","required":true,"use":"Schedule binding."},
+        {"logicalName":"os_sr_bkrs_cand","type":"Lookup(os_sr_cand)","required":true,"use":"Candidate binding."},
+        {"logicalName":"os_sr_bkrs_actor","type":"Lookup(systemuser)","required":true,"use":"Initiating actor binding."},
+        {"logicalName":"os_sr_bkrs_scop","type":"String","maxLength":36,"required":false,"use":"Optional scope GUID."},
+        {"logicalName":"os_sr_bkrs_hash","type":"String","maxLength":64,"required":true,"use":"Request fingerprint digest."},
+        {"logicalName":"os_sr_bkrs_src","type":"String","maxLength":32,"required":true,"values":["Booking","ManualSchedule"],"use":"Source labels; length proposed."},
+        {"logicalName":"os_sr_bkrs_kind","type":"String","maxLength":16,"required":true,"values":["Candidate","TA","Room"],"use":"Claim kind labels; length proposed."},
+        {"logicalName":"os_sr_bkrs_mod","type":"String","maxLength":16,"required":true,"values":["Online","Offline"],"use":"Mode labels; length proposed."},
+        {"logicalName":"os_sr_bkrs_rnd","type":"WholeNumber","required":true,"use":"Round number."},
+        {"logicalName":"os_sr_bkrs_ta","type":"Lookup(os_sr_ta)","required":false,"use":"TA claim only."},
+        {"logicalName":"os_sr_bkrs_loc","type":"Lookup(os_sr_loc)","required":false,"use":"Room claim only."},
+        {"logicalName":"os_sr_bkrs_strt","type":"DateTime","behavior":"UTC","required":true,"use":"Exact inclusive interval start; Dataverse behavior requires validation."},
+        {"logicalName":"os_sr_bkrs_end","type":"DateTime","behavior":"UTC","required":true,"use":"Exact exclusive interval end; Dataverse behavior requires validation."},
+        {"logicalName":"os_sr_bkrs_relat","type":"DateTime","behavior":"UTC","required":false,"use":"Release time; null means unreleased."},
+        {"logicalName":"os_sr_bkrs_relrsn","type":"String","maxLength":32,"required":false,"values":["ConfirmedCancellation","ProvenNoExternalEvent"],"use":"Release proof label; length proposed."},
+        {"logicalName":"os_sr_bkrs_relcor","type":"String","maxLength":36,"required":false,"use":"Release proof receipt correlation GUID."},
+        {"logicalName":"os_sr_bkrs_relby","type":"Lookup(systemuser)","required":false,"use":"Release actor."}
+      ],
+      "keys": [
+        {"logicalName":"os_sr_bkrs_ak_key","columns":["os_sr_bkrs_key"],"activation":"PROPOSED key name; source requires unique claim keys, activation and optimistic concurrency must be verified."}
+      ],
+      "openCompatibility": [
+        "Verify Dataverse alternate-key activation, transactional conditional-update serialization, overlap-query visibility and rollback with concurrent writers before claiming exclusion.",
+        "Integrate the existing manual MarkRound1Scheduled operation with the same Candidate/Round reservation boundary before claiming race protection.",
+        "Schema, proposed lengths, key activation, access controls and purge/retention policy require review; source does not prove deployment."
+      ]
+    },
+    {
+      "logicalName": "os_sr_bklk",
+      "displayName": "Booking Lock",
+      "status": "NEW_PROPOSAL_ONLY",
+      "ownership": "OrganizationOwned (proposed; server only)",
+      "audit": "Table audit proposed; organization audit and retention policy unresolved.",
+      "purpose": "Persistent pre-existing Candidate/Round, TA and room serialization rows, conditionally updated by the reservation store.",
+      "columns": [
+        {"logicalName":"os_sr_bklk_nm","type":"String","maxLength":64,"required":true,"use":"Proposed nonpersonal primary name; not referenced by the store."},
+        {"logicalName":"os_sr_bklk_key","type":"String","maxLength":64,"required":true,"use":"Unique CAND-{candidate:D}-R01, TA-{id:D} or ROOM-{id:D} key; length proposed."},
+        {"logicalName":"os_sr_bklk_tok","type":"String","maxLength":36,"required":false,"use":"Fresh GUID token set by each conditional lock update."}
+      ],
+      "keys": [
+        {"logicalName":"os_sr_bklk_ak_key","columns":["os_sr_bklk_key"],"activation":"PROPOSED key name; unique key and optimistic concurrency require activation and live verification."}
+      ],
+      "openCompatibility": [
+        "Lock row creation, lifecycle, unique-key activation, optimistic concurrency and transaction/overlap visibility require separate approval and live verification.",
+        "All local booking and manual scheduling writers must participate; the current source alone does not establish integration."
+      ]
+    },
+    {
+      "logicalName": "os_sr_bkw",
+      "displayName": "Booking Outbox Work Item",
+      "status": "NEW_PROPOSAL_ONLY",
+      "ownership": "OrganizationOwned (proposed; worker/API only)",
+      "audit": "Table audit proposed; retention, legal hold, and operational review policy unresolved.",
+      "purpose": "Proposed schema matching the exact PR54 work-item store, for a durable handoff created with the booking intent and receipt.",
+      "columns": [
+        {"logicalName":"os_sr_bkw_nm","type":"String","maxLength":36,"required":true,"use":"Operation GUID as nonpersonal primary name."},
+        {"logicalName":"os_sr_bkw_corid","type":"String","maxLength":36,"required":true,"use":"Unique operation GUID in canonical D format."},
+        {"logicalName":"os_sr_bkw_cand","type":"Lookup(os_sr_cand)","required":true,"use":"Candidate binding."},
+        {"logicalName":"os_sr_bkw_usr","type":"Lookup(systemuser)","required":true,"use":"Initiating actor binding."},
+        {"logicalName":"os_sr_bkw_scop","type":"String","maxLength":36,"required":false,"use":"Optional synthetic scope GUID."},
+        {"logicalName":"os_sr_bkw_rchsh","type":"String","maxLength":64,"required":true,"use":"Request fingerprint digest."},
+        {"logicalName":"os_sr_bkw_inrv","type":"String","maxLength":128,"required":true,"use":"Intent row-version binding."},
+        {"logicalName":"os_sr_bkw_rccorid","type":"String","maxLength":36,"required":true,"use":"Request receipt correlation GUID."},
+        {"logicalName":"os_sr_bkw_qcorid","type":"String","maxLength":36,"required":true,"use":"Availability query correlation GUID."},
+        {"logicalName":"os_sr_bkw_rfhsh","type":"String","maxLength":64,"required":true,"use":"Reference fingerprint digest."},
+        {"logicalName":"os_sr_bkw_stat","type":"Choice","required":true,"values":["Requested","Leased","Claimed","ExternalCreated","Indeterminate","Confirmed","Failed"],"integerValues":null,"use":"PR54 states; integer mapping unresolved."},
+        {"logicalName":"os_sr_bkw_fenc","type":"BigInt","required":true,"use":"Monotonic worker fence."},
+        {"logicalName":"os_sr_bkw_lsid","type":"String","maxLength":36,"required":false,"use":"Lease GUID, absent while Requested."},
+        {"logicalName":"os_sr_bkw_lsexp","type":"DateTime","behavior":"UTC","required":false,"use":"Lease expiry; Dataverse behavior requires validation. Expiry does not authorize blind provider replay."}
+      ],
+      "keys": [
+        {"logicalName":"os_sr_bkw_ak_corid","columns":["os_sr_bkw_corid"],"activation":"PROPOSED; PR54 requires an Active key and optimistic concurrency."}
+      ],
+      "openDecisions": [
+        "Worker host, scheduler, lease ownership, retention and operational alert ownership.",
+        "Whether a Cloud Flow or another approved host performs the orchestration.",
+        "No fixed Flow-owner connection may impersonate the initiating BSO."
+      ]
+    }
+  ],
+  "interfaces": {
+    "status": "PROPOSAL_ONLY; final parameter/DTO mapping and registration metadata are unresolved.",
+    "existingConsoleContract": {
+      "version": 1,
+      "operations": ["getCapability", "submit", "getStatus"],
+      "source": "PR48 Workstream C; disabled by default and not a registered API."
+    },
+    "proposedTypedOperations": [
+      {
+        "name": "os_sr_bkcap",
+        "operation": "GetRound1BookingCapability",
+        "effect": "Read-only; server derives actor/scope and issues a short-lived hashed grant.",
+        "registration": "NOT_REGISTERED"
+      },
+      {
+        "name": "os_sr_bkreq",
+        "operation": "RequestRound1Booking",
+        "effect": "Transactional stage 1: consume grant; validate current Candidate and references; acquire locks; create Proposed intent, request receipt, and outbox work; Candidate state remains unchanged.",
+        "registration": "NOT_REGISTERED"
+      },
+      {
+        "name": "os_sr_bksta",
+        "operation": "GetRound1BookingStatus",
+        "effect": "Read-only status for the authenticated Candidate scope and same operation ID.",
+        "registration": "NOT_REGISTERED"
+      },
+      {
+        "name": "os_sr_bkout",
+        "operation": "RecordBookingOutcome",
+        "effect": "Transactional stage 2: accept only server-verified external outcome provenance; update schedule/Candidate/History/Receipt. Retain confirmed interval reservations as committed; free failed reservations only after a verified safe outcome.",
+        "registration": "NOT_REGISTERED"
+      }
+    ],
+    "proposedPluginSteps": [
+      {"name":"os_sr_bkcap_stp","api":"os_sr_bkcap","stage":"Synchronous read; no business writes.","executionIdentity":"UNRESOLVED","registration":"NOT_REGISTERED"},
+      {"name":"os_sr_bkreq_stp","api":"os_sr_bkreq","stage":"Synchronous Dataverse transaction; no external I/O.","executionIdentity":"UNRESOLVED","registration":"NOT_REGISTERED"},
+      {"name":"os_sr_bksta_stp","api":"os_sr_bksta","stage":"Synchronous scoped read; no business writes.","executionIdentity":"UNRESOLVED","registration":"NOT_REGISTERED"},
+      {"name":"os_sr_bkout_stp","api":"os_sr_bkout","stage":"Synchronous Dataverse transaction; verified result writer only.","executionIdentity":"UNRESOLVED","registration":"NOT_REGISTERED"}
+    ],
+    "requestShape": {
+      "observedConsoleV1Fields": ["OperationId", "CandidateId", "ExpectedCandidateRowVersion", "CapabilityToken", "Mode", "SelectedStartUtc", "SelectedEndUtc"],
+      "serverDerivedOnly": ["ActorId", "ScopeId", "TA", "Location", "Career", "CandidateEmail", "CVUrl", "ConnectorIdentity"],
+      "status": "Source-observed DTO names are not final API metadata approval."
+    },
+    "outcomeProvenance": {
+      "requiredBindings": ["operation ID", "intent fingerprint", "request receipt", "authenticated initiating actor", "server-derived scope", "claim version", "provider event correlation", "verified readback", "distinct integration writer"],
+      "rules": ["Never accept browser-supplied actor or writer IDs.", "Do not trust receipt existence alone.", "Exact terminal replay must revalidate full binding.", "Do not store raw provider payload, bearer token, unnecessary email, or CV URL."],
+      "evidence": "Reuse existing append-only os_sr_oprc semantics; any additional evidence fields require schema/security review."
+    },
+    "transactionBoundary": [
+      "Stage 1 commits durable intent, exclusive reservation records, append-only receipt, and outbox handoff atomically; Candidate remains unchanged.",
+      "External orchestration and provider calls occur outside Dataverse transactions. Persist claim/checkpoint before external mutation; reconcile uncertain create/update outcomes before any repeat.",
+      "Stage 2 atomically commits the verified terminal Candidate/Schedule/History/Receipt outcome. No transaction spans Graph I/O."
+    ]
+  },
+  "securityAndOperations": {
+    "productionBookingEnabled": false,
+    "isOperational": false,
+    "manualScheduling": "UNCHANGED",
+    "b1Gate": "UNRESOLVED",
+    "b2Gate": "UNRESOLVED",
+    "interactiveUser": "Single intended BSO only under the existing decision; no extra role or identity is inferred.",
+    "dataverseCaller": "Authenticated initiating user for business authorization; exact system-service use and API privilege mapping require security review.",
+    "workerIdentity": "Distinct server-controlled integration writer; exact identity and least-privilege role are unresolved.",
+    "connectorIdentity": "Separate, verified Microsoft 365 connection; no fixed Flow-owner impersonation.",
+    "privileges": {
+      "interactiveBso": "No new native protected-table Create/Write, grant-table, outbox, or reservation-table privileges are proposed.",
+      "serverApis": "Proposed narrow execute/read/write boundary only; exact privilege names and identity binding are not supplied.",
+      "directTableAccess": "No user-facing CRUD, broad export, or connector access to grant/reservation/outbox tables.",
+      "roleChanges": "NONE"
+    },
+    "auditAndRetention": {
+      "businessReceipts": "Existing append-only os_sr_oprc remains required.",
+      "tableAudit": "New table audit is a proposal, not configured.",
+      "organizationAudit": "Current assessment reports OFF; no environment-wide change is authorized.",
+      "retention": "UNRESOLVED; observed environment setting is not an approved policy. Do not infer the unrelated 30-day availability retention decision.",
+      "privacy": "No raw token, raw provider payload, CV URL, candidate email, or full attendee content in diagnostic/outbox fields."
+    },
+    "keyActivation": {
+      "status": "NOT_APPROVED_NOT_ACTIVATED",
+      "preconditions": ["Fresh full export and schema reconciliation", "Duplicate/key-collision read-only check", "Supported Dataverse key/transaction behavior review", "Owner and security approval", "Rollback plan"],
+      "rule": "Do not activate a proposed alternate key or migrate rows from this proposal."
+    },
+    "configuration": {
+      "default": "UNCONFIGURED",
+      "bookingEnabled": false,
+      "connectorReference": null,
+      "workerBinding": null,
+      "environmentIds": null,
+      "secrets": null,
+      "status": "No tenant-specific configuration or bindings are present or claimed."
+    }
+  },
+  "migrationAndRollback": {
+    "migration": [
+      "No live schema mutation or data backfill is authorized by this proposal.",
+      "Reconcile the existing os_sr_intv schema and all rows read-only before additive metadata changes.",
+      "Keep blank booking state on existing manual/legacy rows; do not infer or fabricate external events.",
+      "Create proposed metadata only after explicit approval and in an approved Solution; activate unique keys only after duplicate checks.",
+      "Preserve Candidate Core status/history/receipt and all existing names; no rename/recreate or destructive migration."
+    ],
+    "rollback": [
+      "Disable the booking feature gate and stop the worker before any component rollback.",
+      "Reconcile uncertain Graph/Outlook event outcomes; never blindly retry, auto-cancel, or delete business evidence.",
+      "Use only a fresh verified pre-change export/backup and approved exact-component rollback; the existing shared rollback plan is not a booking-specific rehearsal.",
+      "Retain intent, reservation, receipt, and audit evidence; preserve confirmed interval reservations until an authorized cancellation or reschedule and release failed reservations only after a verified safe outcome."
+    ],
+    "rollbackReadiness": "NOT_READY_NO_BOOKING_EXPORT_OR_REHEARSAL"
+  }
+}

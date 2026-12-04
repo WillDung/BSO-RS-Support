@@ -45,11 +45,18 @@ version for their conditional update, and include both in the receipt
 fingerprint. Direct confirmed persistence optionally uses conditional technical
 field writes on Candidate, Career, Location and TA in deterministic order,
 followed by reference readback; CV URL is Candidate-owned. The Candidate status
-CAS then uses the version read after its own fence write. The legacy direct
+CAS then uses the version read after its own fence write. Failed, indeterminate
+and reconciliation-required outcomes can use the same source fence without a
+Candidate status transition; if references or Candidate have drifted, that
+outcome is rejected and reconciliation remains necessary. The legacy direct
 test path without reference versions remains unfenced and is not an approved
-runtime path; non-confirmed outcomes are not fenced. Synthetic Online and
-Offline tests exercise the opt-in path and a modeled contention boundary, not
-Dataverse isolation or an authenticated snapshot. Terminal dispatcher commands
+runtime path. Neither fenced terminal path accepts URL-only CV evidence unless
+an explicit synthetic-test-only setting is enabled. The existing source
+accepts a user-provided URL but does not supply an authoritative immutable
+external document ID and version resolver; a Candidate row fence cannot protect
+the content behind it. Synthetic Online and Offline tests exercise the opt-in
+path and a modeled waiting-writer boundary, not Dataverse isolation or an
+authenticated snapshot. Terminal dispatcher commands
 remain disabled: the expected versions and full immutable snapshot are not yet
 authenticated, and live fence metadata, write privileges, auditing and locking
 semantics have not been verified. External CV content behind the URL is not

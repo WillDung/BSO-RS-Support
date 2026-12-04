@@ -35,7 +35,7 @@
     "tests/RuntimeWorkerComposition/README.md"
   ],
   "files": [
-    {"path":"docs/P0_RUNTIME_SCHEMA_PROPOSAL.json","sha256":"b278c2b723e007f5e3042f5be4190ea82ba7a2e685f6070d216e6e0ebc909535"},
+    {"path":"docs/P0_RUNTIME_SCHEMA_PROPOSAL.json","sha256":"5526166592de2f9021af05e4b98f12f9de5a0eeb490bf938fc79b165b2b6bb25"},
     {"path":"solutions/AvailabilityQuery/AssemblyInfo.cs","sha256":"6f2d046ff2c51415f5098d7eba52288b524540730c52bf70619ce52b346c10d7"},
     {"path":"solutions/AvailabilityQuery/AvailabilityConfigurationRenderer.cs","sha256":"c33b4ffb16b6d7b474dfe940c0b22596f8002c7481200a21b2a7b2e3964a4db7"},
     {"path":"solutions/AvailabilityQuery/AvailabilityQuery.csproj","sha256":"98a9b29ca440da3adda7502566a7a334255aac1d7617c482f4c072355222a78a"},
@@ -76,7 +76,7 @@
     {"path":"solutions/CandidateCore/BookingRuntime/WorkItemDataverseStore.cs","sha256":"9ef728609bb922695294cc503bfd8ab57dc937e52e82fb63f32ab1870563f95c"},
     {"path":"solutions/CandidateCore/BookingRuntime/WorkOutcomeEvidence.cs","sha256":"513703351e6a09d26f7b0c81aafe772b9345519b4572562a0eef2a272df9d9ec"},
     {"path":"solutions/CandidateCore/CandidateCore.csproj","sha256":"ec2480ca484a552b0c8ba5289956d918e89fd55d361d60341e626e19144b387d"},
-    {"path":"solutions/CandidateCore/DataversePlugin.cs","sha256":"b91f6fa406021c1a4d3441cd5610ac0a36b1da07d1acde97a0fd1a8b293d831d"},
+    {"path":"solutions/CandidateCore/DataversePlugin.cs","sha256":"fb565b3984c2d77d49b2ede1f2abbff2272f082fadc08625b7c871e3df52a63d"},
     {"path":"solutions/CandidateCore/NormalCreateAuthorization.cs","sha256":"0f40d143392ba5913241ccdcf815c0ae4261ad4fe46c32e45c9e7d93a4fcdde4"},
     {"path":"solutions/CandidateCore/Operation.cs","sha256":"34f81e137115ce5316b074fc1994e59222b51eeabe93bc2e37e3585f9774f38a"},
     {"path":"solutions/CandidateCore/Round1Availability.cs","sha256":"10ec72fd00fc0cf170c446c3ccf281d0cf995e9fc6f3ff237d0bc2c61420960f"},
@@ -85,7 +85,7 @@
     {"path":"tests/BookingPersistence/BookingBridge.cs","sha256":"c5a76570613c7563a802838e01b81ccba841e2dd01824bc7f5ac6103162b0b3a"},
     {"path":"tests/BookingPersistence/BookingPersistence.Tests.csproj","sha256":"8dcadee422101a8ced5aa04b1e4424740fce5ce80af8a6d497a5279f5dde8fba"},
     {"path":"tests/BookingPersistence/IntegratedCalendarBooking.cs","sha256":"0290d9dd197b8676dbfeb2cdfee371d1eaa5e00d5d429606403d9469460cbbae"},
-    {"path":"tests/BookingPersistence/Program.cs","sha256":"cb79ecbe60dcf22e6779e92fecf3919cd13e2786ef4d87da105587eb11605b7d"},
+    {"path":"tests/BookingPersistence/Program.cs","sha256":"db0a13285aaa75928d7373b2e9fc866b5514e3166e7a9056356f976feed79c4c"},
     {"path":"tests/BookingTransport/ServerGraphCalendarTransportTests.cs","sha256":"fc7adf90c862168c9583847e2009a9eeec794206e23475a2142ee17e582ff1aa"},
     {"path":"tests/CandidateConsoleBookingApi.test.cjs","sha256":"24a3e0e31080046ac0c08c49276ae4efad400ddbd5d3faa363044ccff1181ecd"},
     {"path":"tests/CandidateConsoleBookingContext.test.cjs","sha256":"051b4289e1a1e3eb9e999d65ba08c30660d29cdd24b2c9ef379851d0200d72fd"},

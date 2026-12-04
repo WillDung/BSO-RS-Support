@@ -1322,6 +1322,7 @@ namespace os_sr_cact
     {
         public bool Enabled { get; set; }
         public bool AllowLegacyUnfencedOutcomes { get; set; }
+        public bool AllowSyntheticUrlOnlyReferenceFence { get; set; }
         public bool SchemaApproved { get; set; }
         public bool ApiIdentityBound { get; set; }
         public Guid AuthorizedIntegrationWriterId { get; set; }
@@ -1421,6 +1422,9 @@ namespace os_sr_cact
         public string? EventId { get; set; }
         public BookingPersistenceState State { get; set; }
         public string Code { get; set; } = "";
+        public BookingMode Mode { get; set; }
+        public string CandidateRowVersion { get; set; } = "";
+        public BookingReferenceVersions? ReferenceVersions { get; set; }
     }
 
     internal sealed class BookingPersistenceResult
@@ -1721,8 +1725,10 @@ namespace os_sr_cact
                     intent.GetAttributeValue<string>("os_sr_intv_evt"), StringComparison.Ordinal))
                 throw new OperationError("UNTRUSTED_BOOKING_OUTCOME");
             RequireBoundActor(outcome.ActorId, outcome.OperationId, outcome.CandidateId);
-            if (!settings.AllowLegacyUnfencedOutcomes)
+            if (outcome.ReferenceVersions == null && !settings.AllowLegacyUnfencedOutcomes)
                 throw new OperationError("BOOKING_TERMINAL_FENCE_UNAVAILABLE");
+            if (outcome.ReferenceVersions != null && !settings.AllowSyntheticUrlOnlyReferenceFence)
+                throw new OperationError("BOOKING_CV_IMMUTABLE_IDENTITY_UNAVAILABLE");
             var fingerprint = NonConfirmedFingerprint(outcome);
             var receipt = FindReceipt(outcome.OutcomeCorrelationId);
             if (receipt != null)
@@ -1755,6 +1761,33 @@ namespace os_sr_cact
                 currentState != settings.StateValues[BookingPersistenceState.ProviderAttemptStarted] &&
                 currentState != settings.StateValues[BookingPersistenceState.ExternalCreated])
                 throw new OperationError("BOOKING_STATE_CONFLICT");
+            if (outcome.ReferenceVersions != null)
+            {
+                var modeValue = outcome.Mode == BookingMode.Online ? settings.OnlineModeValue :
+                    outcome.Mode == BookingMode.Offline ? settings.OfflineModeValue : int.MinValue;
+                var persisted = ContextFromIntent(intent);
+                var resolved = contextResolver.Resolve(service, outcome.CandidateId, outcome.Mode);
+                ValidateResolvedContext(new BookingIntentRequest
+                {
+                    CandidateId = outcome.CandidateId, Mode = outcome.Mode
+                }, resolved);
+                var candidate = coreStore.GetCandidate(outcome.CandidateId);
+                if (intent.GetAttributeValue<OptionSetValue>("os_sr_intv_mod")?.Value != modeValue ||
+                    resolved.TaId != persisted.TaId || resolved.RoomId != persisted.RoomId ||
+                    resolved.CareerId != persisted.CareerId || resolved.ScopeId != persisted.ScopeId ||
+                    candidate.Status != ActionRequest.Waiting ||
+                    string.IsNullOrWhiteSpace(outcome.CandidateRowVersion) ||
+                    candidate.RowVersion != outcome.CandidateRowVersion ||
+                    intent.GetAttributeValue<string>("os_sr_intv_cvrv") != outcome.CandidateRowVersion)
+                    throw new OperationError("BOOKING_REFERENCE_CHANGED");
+                FenceReferences(new BookingProviderOutcome
+                {
+                    CandidateId = outcome.CandidateId,
+                    CandidateRowVersion = outcome.CandidateRowVersion,
+                    Mode = outcome.Mode,
+                    ReferenceVersions = outcome.ReferenceVersions
+                }, resolved);
+            }
             var update = new Entity(IntentTable, outcome.IntentId) { RowVersion = outcome.IntentRowVersion };
             update["os_sr_intv_bkst"] = State(outcome.State);
             update["os_sr_intv_err"] = outcome.Code;
@@ -1796,6 +1829,8 @@ namespace os_sr_cact
             RequireBoundActor(outcome.ActorId, outcome.OperationId, outcome.CandidateId);
             if (outcome.ReferenceVersions == null && !settings.AllowLegacyUnfencedOutcomes)
                 throw new OperationError("BOOKING_TERMINAL_FENCE_UNAVAILABLE");
+            if (outcome.ReferenceVersions != null && !settings.AllowSyntheticUrlOnlyReferenceFence)
+                throw new OperationError("BOOKING_CV_IMMUTABLE_IDENTITY_UNAVAILABLE");
             var priorReceipt = FindReceipt(outcomeCorrelationId);
             if (priorReceipt != null)
             {
@@ -1898,6 +1933,8 @@ namespace os_sr_cact
 
         private string FenceReferences(BookingProviderOutcome outcome, BookingContext before)
         {
+            if (!settings.AllowSyntheticUrlOnlyReferenceFence)
+                throw new OperationError("BOOKING_CV_IMMUTABLE_IDENTITY_UNAVAILABLE");
             var versions = outcome.ReferenceVersions!;
             if (versions.TaId != before.TaId || versions.CareerId != before.CareerId ||
                 versions.RoomId != before.RoomId ||
@@ -2197,6 +2234,12 @@ namespace os_sr_cact
                 outcome.ScopeId?.ToString("D") ?? "", outcome.RequestFingerprint,
                 outcome.RequestReceiptCorrelationId.ToString("D"), outcome.EventId ?? "",
                 outcome.State.ToString(), outcome.Code);
+            if (outcome.ReferenceVersions != null)
+                value += string.Join("|", "|reference-fence-v1", outcome.Mode.ToString(),
+                    outcome.CandidateRowVersion, outcome.ReferenceVersions.TaId.ToString("D"),
+                    outcome.ReferenceVersions.TaVersion, outcome.ReferenceVersions.CareerId.ToString("D"),
+                    outcome.ReferenceVersions.CareerVersion, outcome.ReferenceVersions.RoomId?.ToString("D") ?? "",
+                    outcome.ReferenceVersions.RoomVersion ?? "");
             using (var sha = SHA256.Create())
                 return BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(value))).Replace("-", "");
         }

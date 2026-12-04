@@ -1,5 +1,6 @@
 using System;
 using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
 
 namespace os_sr_cact.BookingRuntime
 {
@@ -75,6 +76,27 @@ namespace os_sr_cact.BookingRuntime
                 reservation.Acquire(service, context, store, request!, result);
                 workItems.Enqueue(service, context, store, request!, result);
             }
+            return result;
+        }
+
+        internal BookingPersistenceResult VerifyExisting(BookingIntentRequest request)
+        {
+            RequireContext(request?.CandidateId ?? Guid.Empty);
+            if (request == null || request.OperationId == Guid.Empty)
+                throw new OperationError("BOOKING_COMMAND_INVALID");
+            var query = new QueryExpression("os_sr_intv")
+            {
+                ColumnSet = new ColumnSet(false),
+                TopCount = 2
+            };
+            query.Criteria.AddCondition("os_sr_intv_idem", ConditionOperator.Equal,
+                request.OperationId.ToString("D"));
+            var matches = service.RetrieveMultiple(query);
+            if (matches.MoreRecords || matches.Entities.Count != 1)
+                throw new OperationError("BOOKING_REPLAY_NOT_FOUND");
+            var result = BeginOrRead(request);
+            if (!result.Replay)
+                throw new OperationError("BOOKING_REPLAY_NOT_FOUND");
             return result;
         }
 

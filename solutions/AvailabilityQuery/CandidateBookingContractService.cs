@@ -99,6 +99,11 @@ namespace os_sr_avqg
         void CreateOrRead(AuthenticatedBookingCaller caller, CalendarBookingCommand command);
     }
 
+    public interface IBookingTransactionalIntentVerifier
+    {
+        void VerifyExisting(AuthenticatedBookingCaller caller, CalendarBookingCommand command);
+    }
+
     public sealed class CandidateBookingCapabilityV1
     {
         internal CandidateBookingCapabilityV1(Guid candidateId, bool enabled,
@@ -292,6 +297,9 @@ namespace os_sr_avqg
                 throw new CandidateBookingContractException("BOOKING_REQUEST_INVALID");
             var candidate = Authorize(caller, request.CandidateId);
             var mode = ParseMode(request.Mode);
+            var command = new CalendarBookingCommand(request.OperationId, request.CandidateId,
+                request.ExpectedCandidateRowVersion, mode, request.SelectedStartUtc,
+                request.SelectedEndUtc);
             if (candidate.ScopeId.HasValue)
             {
                 var existing = statusReader.ReadOperation(caller, request.CandidateId,
@@ -307,6 +315,12 @@ namespace os_sr_avqg
                         existing.SelectedStartUtc != request.SelectedStartUtc ||
                         existing.SelectedEndUtc != request.SelectedEndUtc)
                         throw new CandidateBookingContractException("BOOKING_IDEMPOTENCY_CONFLICT");
+                    if (transactionalIntents != null)
+                    {
+                        if (!(transactionalIntents is IBookingTransactionalIntentVerifier verifier))
+                            throw new CandidateBookingContractException("BOOKING_REPLAY_VERIFICATION_UNAVAILABLE");
+                        verifier.VerifyExisting(caller, command);
+                    }
                     return new CandidateBookingResultV1(existing.CandidateId, existing.OperationId,
                         existing.State, existing.CandidateTransitionCommitted, existing.EventId,
                         existing.SelectedStartUtc, existing.SelectedEndUtc, existing.Code);
@@ -352,14 +366,23 @@ namespace os_sr_avqg
                 mode, (int)durationMinutes, request.OperationId, now))
                 throw new CandidateBookingContractException("BOOKING_CAPABILITY_EXPIRED_OR_CONSUMED");
 
-            var command = new CalendarBookingCommand(request.OperationId, request.CandidateId,
-                request.ExpectedCandidateRowVersion, mode, request.SelectedStartUtc,
-                request.SelectedEndUtc);
             if (transactionalIntents != null)
             {
                 transactionalIntents.CreateOrRead(caller, command);
-                return new CandidateBookingResultV1(request.CandidateId, request.OperationId,
-                    "Pending", false, null, request.SelectedStartUtc, request.SelectedEndUtc, null);
+                var persisted = statusReader.ReadOperation(caller, request.CandidateId,
+                    request.OperationId, candidate.ScopeId!.Value);
+                if (persisted == null || persisted.ActorId != caller.ActorId ||
+                    persisted.ScopeId != candidate.ScopeId || persisted.CandidateId != request.CandidateId ||
+                    persisted.OperationId != request.OperationId ||
+                    persisted.ExpectedCandidateRowVersion != request.ExpectedCandidateRowVersion ||
+                    persisted.Mode != mode || persisted.SelectedStartUtc != request.SelectedStartUtc ||
+                    persisted.SelectedEndUtc != request.SelectedEndUtc ||
+                    persisted.State != "Pending" || persisted.CandidateTransitionCommitted ||
+                    !string.IsNullOrEmpty(persisted.EventId))
+                    throw new CandidateBookingContractException("BOOKING_PERSISTENCE_MISMATCH");
+                return new CandidateBookingResultV1(persisted.CandidateId, persisted.OperationId,
+                    persisted.State, persisted.CandidateTransitionCommitted, persisted.EventId,
+                    persisted.SelectedStartUtc, persisted.SelectedEndUtc, persisted.Code);
             }
             var result = coordinators.Create(caller).Book(command);
             return CandidateBookingResultV1.FromCoordinator(command, result);

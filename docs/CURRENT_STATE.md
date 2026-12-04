@@ -9,12 +9,24 @@ backfill, key activation and transaction isolation require explicit live
 verification before enabling this design. Adjacent intervals do not overlap.
 The existing manual path remains in force while the runtime gate is off.
 
+**Offline composition update:** Source adapters now compose the v1 API,
+capability grant, Core intent and receipt, exact-interval reservations and
+work-item enqueue within a transaction-scoped SDK invocation. An offline
+synthetic SDK harness exercises Online and Onsite submission, rollback and
+replay through those source components. It does not execute the worker or
+provider or confirm a booking, and does not establish Dataverse isolation.
+The host must supply trusted scope, writer and shared-boundary policies;
+the caller Write-access requirement is not established for the BSO role.
+
 The combined source is a draft, not an installed or registered runtime.
 The dispatcher, reservation, work-item and connector sources are not yet
-composed into a complete production transaction or worker host. In particular,
+composed into a complete worker host and outcome transaction. In particular,
 the manual scheduling path is not yet enrolled in the shared reservation
 boundary, and synthetic checks must not be reported as a successful combined
-booking end-to-end test.
+booking end-to-end test. The worker/coordinator bridge is disabled; trusted
+mailbox and CV provenance, worker identity, verified quiescence, fenced
+checkpoint and terminal outcome commit remain unimplemented. Replay after a
+released reservation also fails closed pending schedule-linked release proof.
 Provider calls must remain outside transactions; a lease or an empty provider
 lookup cannot prove that a delayed external call is quiescent. Uncertain
 provider outcomes require reconciliation and retain reservations. Production

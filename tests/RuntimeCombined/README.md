@@ -1,24 +1,34 @@
 # Combined runtime boundary tests
 
 Run `dotnet run --project tests/RuntimeCombined/RuntimeCombined.Tests.csproj`.
-This source-links the actual API and command dispatchers, capability grant,
-booking persistence, reservation store, and worker/store. The SDK service,
-authorization, context, and transaction rollback are synthetic. One request
-crosses API dispatch, persisted grant consumption, and intent persistence to
-the disabled real reservation store; it verifies rollback and re-entry with
-the same grant. A separate command-dispatcher path uses the enabled real
-reservation store, synthetic lock rows, and persisted schedule bindings to
-create three claims and verify replay. A failing synthetic work hook checks
-rollback after claim creation. The disabled work store separately prevents
-worker dispatch.
+The harness source-links the actual API composition and dispatcher, capability
+grant store, command dispatcher, intent and receipt persistence, reservation
+composition/store, and work-item composition/store. A synthetic SDK boundary
+routes the nested command in the same simulated transaction and models identity,
+metadata and rollback. Synthetic settings and policy assume that competing
+manual paths and provider dispatch are disabled; they are not a trusted host
+or evidence that those guarantees hold in an environment.
 
-**This is not a successful combined runtime E2E.** The API intent adapter is
-test-only and deliberately fails at the reservation boundary; the positive
-command path uses a no-op synthetic work hook, not a work item. No work-item
-enqueue, atomic reservation/work/provider claim, worker-to-coordinator
-dispatch, trusted outcome/quiescence, or real connector invocation is tested.
-The existing synchronous booking harness is source-linked only for fixtures;
-its standalone tests are not run or counted here. Synthetic rollback does not
-prove Dataverse transactional behavior or reservation concurrency; the
-synthetic service is not a complete Dataverse query implementation. Production entrypoints remain
-disabled and this harness does not authorize activation or tenant access.
+Online and Onsite submissions each exercise grant consumption, persisted intent
+and receipt, two or three reservation claims, and one real work row. Exact
+replay verifies existing claims and work without recreating them; changed
+requests and missing work or claims fail closed. A work-row creation fault,
+inactive work key, disabled reservation, and missing boundary guarantees test
+rollback; the same grant and operation can be retried after rollback. Invalid
+transaction context, missing caller write access, and an unconfigured worker
+store are also rejected. The work query correlation is reserved for a future
+query, not proof of availability. Its identifier-only reference digest does not
+establish mailbox, address or CV provenance.
+
+**This is not a successful combined booking E2E.** Candidate state remains
+waiting and no provider call, verified outcome, Candidate transition, or
+worker-to-coordinator execution is tested here. The public coordinator bridge
+and provider mutations remain disabled. A trusted scope resolver, shared manual
+reservation boundary, worker identity, complete keyed reference provenance,
+independent outcome verification, quiescence and commit bridge remain
+dependencies. The caller-write-access requirement is not proven compatible with
+the documented BSO role. Synthetic SDK metadata and rollback do not establish
+live Dataverse keys, permissions, transaction isolation, or concurrency.
+The standalone booking-persistence harness is source-linked for fixtures; its
+own tests are not run or counted here. No tenant access, registration,
+deployment, or activation is implied.

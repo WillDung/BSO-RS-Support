@@ -1,6 +1,7 @@
 using System.Reflection;
 using BsoRs.BookingRuntime;
 using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
 using os_sr_avqg;
 using os_sr_avqg.BookingRuntime;
 using os_sr_cact;
@@ -13,324 +14,479 @@ internal static class CombinedMain
 
 internal static partial class Program
 {
+    private static readonly Guid Organization = Guid.Parse("10000000-0000-0000-0000-000000000010");
+    private static readonly Guid Role = Guid.Parse("10000000-0000-0000-0000-000000000011");
+
     internal static void CombinedBoundaryTests()
     {
-        var fixture = new Fixture(integrationWriter: BookingWriter);
-        fixture.Resolver.ScopeId = BookingScope;
-        var commands = new PersistedBookingCommands(fixture);
-        var writer = new MissingReservationIntentWriter(fixture);
-        var composition = new CombinedComposition(fixture, commands, writer);
-        var dispatcher = new BookingApiDispatcher(composition, BookingWriter);
-        var factory = new ServiceFactory(fixture.Service);
-        var capability = (CandidateBookingCapabilityV1)dispatcher.Execute(
-            CombinedContext.Create("getCapability"), factory);
-        Check(capability.Enabled && fixture.Service.Count("os_sr_bkgr") == 1,
-            "dispatcher issues a persisted scoped capability");
+        CombinedSubmit("Online", 2);
+        CombinedSubmit("Onsite", 3);
+        RollbackAndRetry();
+        DisabledReservationRollsBack();
+        MissingWorkMetadataRollsBack();
+        MissingBoundaryGuaranteesRollBack();
+        ReplayRejectsMissingEvidence();
+        InvalidContextAndAccessAreRejected();
+        DisabledWorkerDoesNotDispatch();
+        Console.WriteLine($"PASS: {assertions} combined source transaction assertions; worker/provider E2E unavailable");
+    }
 
-        var operation = Guid.NewGuid();
-        var input = new ParameterCollection
+    private static void CombinedSubmit(string mode, int claimCount)
+    {
+        var host = new CombinedHost();
+        var capability = host.Capability();
+        Check(capability.Enabled && host.Fixture.Service.Count("os_sr_bkgr") == 1,
+            mode + " capability grant is persisted");
+        var input = SubmitInput(capability, mode);
+        var result = host.Submit(input);
+        Check(result.State == "Pending" && !result.CandidateTransitionCommitted &&
+            host.Grant().GetAttributeValue<string>("os_sr_bkgr_opid") == ((Guid)input["OperationId"]).ToString("D") &&
+            host.Fixture.Service.Count("os_sr_intv") == 1 &&
+            host.Fixture.Service.Count("os_sr_oprc") == 1 &&
+            host.Fixture.Service.Count("os_sr_bkrs") == claimCount &&
+            host.Fixture.Service.Count("os_sr_bkw") == 1 &&
+            host.Fixture.CandidateState().Status == ActionRequest.Waiting,
+            mode + " grant consumption, intent, receipt, reservations and work commit together");
+        var work = host.Fixture.Service.GetByValue("os_sr_bkw", "os_sr_bkw_corid",
+            ((Guid)input["OperationId"]).ToString("D"));
+        var intent = host.Fixture.Service.GetByValue("os_sr_intv", "os_sr_intv_idem",
+            ((Guid)input["OperationId"]).ToString("D"));
+        var originalQuery = work.GetAttributeValue<string>("os_sr_bkw_qcorid");
+        var originalReference = work.GetAttributeValue<string>("os_sr_bkw_rfhsh");
+        Check(work.GetAttributeValue<EntityReference>("os_sr_bkw_cand")?.Id == Candidate &&
+            work.GetAttributeValue<EntityReference>("os_sr_bkw_usr")?.Id == Actor &&
+            work.GetAttributeValue<string>("os_sr_bkw_scop") == BookingScope.ToString("D") &&
+            work.GetAttributeValue<string>("os_sr_bkw_rccorid") == ((Guid)input["OperationId"]).ToString("D") &&
+            work.GetAttributeValue<string>("os_sr_bkw_inrv") == intent.RowVersion &&
+            work.GetAttributeValue<string>("os_sr_bkw_rchsh") == intent.GetAttributeValue<string>("os_sr_intv_bkhsh") &&
+            Guid.TryParse(originalQuery, out var queryId) && queryId != Guid.Empty &&
+            originalReference?.Length == 64,
+            mode + " work binds persisted intent and a future query correlation");
+        result = host.Submit(input);
+        var replay = host.Fixture.Service.GetByValue("os_sr_bkw", "os_sr_bkw_corid",
+            ((Guid)input["OperationId"]).ToString("D"));
+        Check(result.State == "Pending" && host.Fixture.Service.Count("os_sr_bkw") == 1 &&
+            host.Fixture.Service.Count("os_sr_intv") == 1 &&
+            host.Fixture.Service.Count("os_sr_oprc") == 1 &&
+            host.Fixture.Service.Count("os_sr_bkrs") == claimCount &&
+            replay.GetAttributeValue<string>("os_sr_bkw_qcorid") == originalQuery &&
+            replay.GetAttributeValue<string>("os_sr_bkw_rfhsh") == originalReference,
+            mode + " exact replay verifies persisted claims and work without new writes");
+        var changed = new ParameterCollection();
+        foreach (var pair in input) changed[pair.Key] = pair.Value;
+        changed["SelectedStartUtc"] = ((DateTime)changed["SelectedStartUtc"]).AddMinutes(15);
+        changed["SelectedEndUtc"] = ((DateTime)changed["SelectedEndUtc"]).AddMinutes(15);
+        try
         {
-            ["Method"] = "submit",
-            ["CandidateId"] = Candidate,
-            ["OperationId"] = operation,
-            ["ExpectedCandidateRowVersion"] = capability.ExpectedCandidateRowVersion,
-            ["CapabilityToken"] = capability.CapabilityToken,
-            ["Mode"] = "Onsite",
-            ["SelectedStartUtc"] = DateTime.UtcNow.Date.AddDays(10).AddHours(2),
-            ["SelectedEndUtc"] = DateTime.UtcNow.Date.AddDays(10).AddHours(2).AddMinutes(30)
-        };
+            host.Submit(changed);
+            throw new Exception("FAIL: changed request replay accepted");
+        }
+        catch (CandidateBookingContractException error)
+        {
+            Check(error.Message == "BOOKING_IDEMPOTENCY_CONFLICT" &&
+                host.Fixture.Service.Count("os_sr_bkw") == 1 &&
+                host.Fixture.Service.Count("os_sr_bkrs") == claimCount,
+                mode + " changed request is rejected without new work or claims");
+        }
+    }
+
+    private static void RollbackAndRetry()
+    {
+        var host = new CombinedHost();
+        var capability = host.Capability();
+        var input = SubmitInput(capability, "Onsite");
+        host.Service.FailCreateTable = "os_sr_bkw";
+        try
+        {
+            host.Submit(input);
+            throw new Exception("FAIL: work creation fault was accepted");
+        }
+        catch (InvalidOperationException error) when (error.Message == "SYNTHETIC_CREATE_FAULT")
+        {
+            Check(host.WorkCreateAttempts == 1, "synthetic SDK fault occurs at real work-row creation");
+        }
+        Check(host.Fixture.Service.Count("os_sr_bkgr") == 1 &&
+            string.IsNullOrEmpty(host.Grant().GetAttributeValue<string>("os_sr_bkgr_opid")) &&
+            host.Fixture.Service.Count("os_sr_intv") == 0 &&
+            host.Fixture.Service.Count("os_sr_oprc") == 0 &&
+            host.Fixture.Service.Count("os_sr_bkrs") == 0 &&
+            host.Fixture.Service.Count("os_sr_bkw") == 0 &&
+            !host.Fixture.Service.GetByValue("os_sr_bklk", "os_sr_bklk_key", $"TA-{Ta:D}")
+                .Contains("os_sr_bklk_tok") &&
+            host.Fixture.CandidateState().Status == ActionRequest.Waiting,
+            "work-row fault rolls back grant consumption, intent, receipt, locks and claims");
+        host.Service.FailCreateTable = null;
+        var result = host.Submit(input);
+        Check(result.State == "Pending" && host.Fixture.Service.Count("os_sr_bkw") == 1 &&
+            host.Fixture.Service.Count("os_sr_bkrs") == 3,
+            "same grant and operation succeed after synthetic rollback");
+    }
+
+    private static void DisabledReservationRollsBack()
+    {
+        var host = new CombinedHost(reservationEnabled: false);
+        var input = SubmitInput(host.Capability(), "Onsite");
         for (var attempt = 0; attempt < 2; attempt++)
         {
             try
             {
-                fixture.Service.Transaction(() => dispatcher.Execute(
-                    CombinedContext.Create(input), factory));
-                throw new Exception("FAIL: missing reservation accepted");
+                host.Submit(input);
+                throw new Exception("FAIL: disabled reservation accepted");
             }
             catch (ReservationStoreException error)
             {
-                Check(error.Code == "RESERVATION_STORE_DISABLED", "reservation is fail-closed");
+                Check(error.Code == "RESERVATION_STORE_DISABLED", "disabled reservation rejects submit");
             }
-            Check(fixture.Service.Count("os_sr_intv") == 0 &&
-                fixture.Service.Count("os_sr_oprc") == 0 &&
-                fixture.Service.Count("os_sr_bkrs") == 0 &&
-                fixture.CandidateState().Status == ActionRequest.Waiting,
-                "reservation rejection rolls back intent, receipt and candidate changes");
+            Check(string.IsNullOrEmpty(host.Grant().GetAttributeValue<string>("os_sr_bkgr_opid")) &&
+                host.Fixture.Service.Count("os_sr_intv") == 0 &&
+                host.Fixture.Service.Count("os_sr_oprc") == 0 &&
+                host.Fixture.Service.Count("os_sr_bkrs") == 0 &&
+                host.Fixture.Service.Count("os_sr_bkw") == 0 &&
+                host.Fixture.CandidateState().Status == ActionRequest.Waiting,
+                "disabled reservation rolls back grant and all business rows");
         }
-        Check(writer.Attempts == 2, "rolled-back grant permits the same request to reach the real reservation again");
+    }
 
+    private static void MissingWorkMetadataRollsBack()
+    {
+        var host = new CombinedHost();
+        var input = SubmitInput(host.Capability(), "Onsite");
+        host.Service.WorkKeyActive = false;
         try
         {
-            dispatcher.Execute(CombinedContext.Create(input, transaction: false), factory);
-            throw new Exception("FAIL: invalid transaction accepted");
+            host.Submit(input);
+            throw new Exception("FAIL: inactive work key accepted");
+        }
+        catch (InvalidOperationException error) when (error.Message == "WORK_KEY_UNAVAILABLE")
+        {
+            Check(string.IsNullOrEmpty(host.Grant().GetAttributeValue<string>("os_sr_bkgr_opid")) &&
+                host.Fixture.Service.Count("os_sr_intv") == 0 &&
+                host.Fixture.Service.Count("os_sr_oprc") == 0 &&
+                host.Fixture.Service.Count("os_sr_bkrs") == 0 &&
+                host.Fixture.Service.Count("os_sr_bkw") == 0,
+                "inactive key rejects work and rolls back earlier writes");
+        }
+        host.Service.WorkKeyActive = true;
+        Check(host.Submit(input).State == "Pending", "same grant works after synthetic metadata is restored");
+    }
+
+    private static void MissingBoundaryGuaranteesRollBack()
+    {
+        foreach (var providerDisabled in new[] { false, true })
+        {
+            var host = new CombinedHost();
+            var input = SubmitInput(host.Capability(), "Onsite");
+            host.Policy.SharedBoundaryAvailable = !providerDisabled;
+            host.Policy.ProviderDisabled = providerDisabled;
+            try
+            {
+                host.Submit(input);
+                throw new Exception("FAIL: missing boundary guarantee accepted");
+            }
+            catch (InvalidOperationException error) when (error.Message == "SYNTHETIC_BOUNDARY_UNAVAILABLE")
+            {
+                Check(string.IsNullOrEmpty(host.Grant().GetAttributeValue<string>("os_sr_bkgr_opid")) &&
+                    host.Fixture.Service.Count("os_sr_intv") == 0 &&
+                    host.Fixture.Service.Count("os_sr_oprc") == 0 &&
+                    host.Fixture.Service.Count("os_sr_bkrs") == 0 &&
+                    host.Fixture.Service.Count("os_sr_bkw") == 0,
+                    "missing shared boundary or disabled-provider guarantee rolls back");
+            }
+        }
+    }
+
+    private static void InvalidContextAndAccessAreRejected()
+    {
+        var host = new CombinedHost();
+        var input = SubmitInput(host.Capability(), "Onsite");
+        try
+        {
+            host.InvalidContextSubmit(input);
+            throw new Exception("FAIL: nontransactional API context accepted");
         }
         catch (CandidateBookingContractException error)
         {
-            Check(error.Message == "BOOKING_API_CONTEXT_INVALID" && writer.Attempts == 2,
-                "dispatcher rejects invalid context before mutation");
+            Check(error.Message == "BOOKING_API_CONTEXT_INVALID" &&
+                string.IsNullOrEmpty(host.Grant().GetAttributeValue<string>("os_sr_bkgr_opid")) &&
+                host.Fixture.Service.Count("os_sr_intv") == 0,
+                "invalid context rejected before mutation");
         }
-
-        var dispatch = new NoDispatch();
-        var worker = new Worker(new WorkItemDataverseStore(fixture.Service,
-            CombinedContext.Create(input), new DenyWorkPolicy(), new WorkItemStoreSettings()),
-            new AllowWorker(), dispatch, new NoEvidence(), () => DateTime.UtcNow,
-            TimeSpan.FromMinutes(1));
-        Check(worker.Run(Guid.NewGuid(), operation) == WorkerResult.ReconciliationRequired &&
-            dispatch.Calls == 0 && fixture.Service.Count("os_sr_bkw") == 0,
-            "unconfigured real work store blocks dispatch");
-
-        PositiveReservationBoundary();
-        Console.WriteLine($"PASS: {assertions} combined boundary assertions; full runtime E2E unavailable");
-    }
-
-    private static void PositiveReservationBoundary()
-    {
-        var fixture = new Fixture(integrationWriter: BookingWriter);
-        fixture.Resolver.ScopeId = BookingScope;
-        foreach (var key in new[] { $"CAND-{Candidate:D}-R01", $"TA-{Ta:D}", $"ROOM-{Room:D}" })
-            fixture.Service.Create(new Entity("os_sr_bklk") { ["os_sr_bklk_key"] = key });
-        var reservation = new EnabledReservation();
-        var work = new SyntheticWorkHook();
-        var context = CombinedContext.Create(new ParameterCollection());
-        var commandDispatcher = new BookingCommandDispatcher(fixture.Service, fixture.Service,
-            context, fixture.Store, new SyntheticAuthorization(), reservation, work, BookingWriter);
-        var request = new BookingIntentRequest
-        {
-            OperationId = Guid.NewGuid(), CandidateId = Candidate,
-            ExpectedCandidateRowVersion = fixture.CandidateState().RowVersion,
-            ExpectedCandidateStatus = ActionRequest.Waiting, Mode = BookingMode.Offline,
-            StartUtc = DateTime.UtcNow.Date.AddDays(10).AddHours(2),
-            EndUtc = DateTime.UtcNow.Date.AddDays(10).AddHours(2).AddMinutes(30)
-        };
-        BookingPersistenceResult result = null!;
-        fixture.Service.Transaction(() => result = commandDispatcher.BeginOrRead(request));
-        Check(!result.Replay && fixture.Service.Count("os_sr_intv") == 1 &&
-            fixture.Service.Count("os_sr_oprc") == 1 && fixture.Service.Count("os_sr_bkrs") == 3 &&
-            fixture.CandidateState().Status == ActionRequest.Waiting,
-            "real command dispatcher persists intent, receipt and three real reservation claims");
-        fixture.Service.Transaction(() => result = commandDispatcher.BeginOrRead(request));
-        Check(result.Replay && fixture.Service.Count("os_sr_bkrs") == 3 &&
-            fixture.Service.Count("os_sr_intv") == 1 && fixture.Service.Count("os_sr_oprc") == 1 &&
-            work.Enqueues == 1 && work.Verifications == 1,
-            "command replay verifies existing reservations rather than recreating them");
-        Check(fixture.Service.Count("os_sr_bkw") == 0,
-            "synthetic work hook did not enqueue a work item");
-
-        var rollback = new Fixture(integrationWriter: BookingWriter);
-        rollback.Resolver.ScopeId = BookingScope;
-        foreach (var key in new[] { $"CAND-{Candidate:D}-R01", $"TA-{Ta:D}", $"ROOM-{Room:D}" })
-            rollback.Service.Create(new Entity("os_sr_bklk") { ["os_sr_bklk_key"] = key });
-        var failingWork = new SyntheticWorkHook { FailEnqueue = true };
-        var rollbackDispatcher = new BookingCommandDispatcher(rollback.Service, rollback.Service,
-            context, rollback.Store, new SyntheticAuthorization(), reservation, failingWork, BookingWriter);
-        request.OperationId = Guid.NewGuid();
-        request.ExpectedCandidateRowVersion = rollback.CandidateState().RowVersion;
+        host.Service.CandidateWriteAccess = false;
         try
         {
-            rollback.Service.Transaction(() => rollbackDispatcher.BeginOrRead(request));
-            throw new Exception("FAIL: missing work composition accepted");
+            host.Submit(input);
+            throw new Exception("FAIL: missing Candidate write access accepted");
         }
-        catch (InvalidOperationException error) when (error.Message == "SYNTHETIC_WORK_UNAVAILABLE")
+        catch (CandidateBookingContractException error)
         {
-            Check(failingWork.Enqueues == 1, "work failure follows successful reservation acquisition");
+            Check(error.Message == "BOOKING_AUTHORIZATION_REQUIRED" &&
+                string.IsNullOrEmpty(host.Grant().GetAttributeValue<string>("os_sr_bkgr_opid")) &&
+                host.Fixture.Service.Count("os_sr_intv") == 0,
+                "missing caller write access rejects before mutation");
         }
-        Check(rollback.Service.Count("os_sr_intv") == 0 &&
-            rollback.Service.Count("os_sr_oprc") == 0 && rollback.Service.Count("os_sr_bkrs") == 0 &&
-            !rollback.Service.GetByValue("os_sr_bklk", "os_sr_bklk_key", $"TA-{Ta:D}")
-                .Contains("os_sr_bklk_tok") &&
-            rollback.CandidateState().Status == ActionRequest.Waiting,
-            "work failure rolls back intent, receipt, reservations and lock changes");
     }
 
-    private sealed class CombinedComposition : IBookingApiComposition
+    private static void ReplayRejectsMissingEvidence()
     {
-        private readonly Fixture fixture;
-        private readonly PersistedBookingCommands commands;
-        private readonly IBookingTransactionalIntentWriter writer;
-        internal CombinedComposition(Fixture fixture, PersistedBookingCommands commands,
-            IBookingTransactionalIntentWriter writer) =>
-            (this.fixture, this.commands, this.writer) = (fixture, commands, writer);
-        public BookingApiDependencies Create(IOrganizationService callerService,
-            IOrganizationService writerService, IPluginExecutionContext context) => new()
+        var noWork = new CombinedHost();
+        var input = SubmitInput(noWork.Capability(), "Onsite");
+        noWork.Submit(input);
+        var row = noWork.Fixture.Service.GetByValue("os_sr_bkw", "os_sr_bkw_corid",
+            ((Guid)input["OperationId"]).ToString("D"));
+        noWork.Fixture.Service.Delete("os_sr_bkw", row.Id);
+        try
         {
-            Authorization = commands,
-            StatusReader = commands,
-            Grants = fixture.NewCapabilityGrantStore(),
-            Intents = writer,
-            WaitingStatus = ActionRequest.Waiting
+            noWork.Submit(input);
+            throw new Exception("FAIL: missing work accepted on replay");
+        }
+        catch (OperationError error) when (error.Message == "BOOKING_WORK_BINDING_CONFLICT")
+        {
+            Check(noWork.Fixture.Service.Count("os_sr_bkw") == 0 &&
+                noWork.Fixture.Service.Count("os_sr_intv") == 1 &&
+                noWork.Fixture.Service.Count("os_sr_bkrs") == 3,
+                "replay rejects missing work rather than recreating it");
+        }
+
+        var noClaim = new CombinedHost();
+        input = SubmitInput(noClaim.Capability(), "Onsite");
+        noClaim.Submit(input);
+        var claims = noClaim.Fixture.Service.RetrieveMultiple(
+            new QueryExpression("os_sr_bkrs") { ColumnSet = new ColumnSet(true) }).Entities;
+        noClaim.Fixture.Service.Delete("os_sr_bkrs", claims[0].Id);
+        try
+        {
+            noClaim.Submit(input);
+            throw new Exception("FAIL: incomplete reservations accepted on replay");
+        }
+        catch (ReservationStoreException error) when (error.Code == "RESERVATION_REPLAY_CONFLICT")
+        {
+            Check(noClaim.Fixture.Service.Count("os_sr_bkrs") == 2 &&
+                noClaim.Fixture.Service.Count("os_sr_bkw") == 1,
+                "replay rejects incomplete reservations without replacing them");
+        }
+    }
+
+    private static void DisabledWorkerDoesNotDispatch()
+    {
+        var fixture = new Fixture(integrationWriter: BookingWriter);
+        var context = CombinedContext.Create(new ParameterCollection());
+        var dispatch = new NoDispatch();
+        var worker = new Worker(new WorkItemDataverseStore(fixture.Service, context,
+            new SyntheticPolicy(fixture), new WorkItemStoreSettings()),
+            new AllowWorker(), dispatch, new NoEvidence(), () => DateTime.UtcNow, TimeSpan.FromMinutes(1));
+        Check(worker.Run(Guid.NewGuid(), Guid.NewGuid()) == WorkerResult.ReconciliationRequired &&
+            dispatch.Calls == 0 && fixture.Service.Count("os_sr_bkw") == 0,
+            "disabled work store prevents worker dispatch");
+    }
+
+    private static ParameterCollection SubmitInput(CandidateBookingCapabilityV1 capability, string mode)
+    {
+        var start = DateTime.UtcNow.Date.AddDays(10).AddHours(2);
+        return new ParameterCollection
+        {
+            ["Method"] = "submit", ["CandidateId"] = Candidate, ["OperationId"] = Guid.NewGuid(),
+            ["ExpectedCandidateRowVersion"] = capability.ExpectedCandidateRowVersion,
+            ["CapabilityToken"] = capability.CapabilityToken, ["Mode"] = mode,
+            ["SelectedStartUtc"] = start, ["SelectedEndUtc"] = start.AddMinutes(30)
         };
     }
 
-    private sealed class MissingReservationIntentWriter : IBookingTransactionalIntentWriter
+    private sealed class CombinedHost
     {
-        private readonly Fixture fixture;
-        internal int Attempts;
-        internal MissingReservationIntentWriter(Fixture fixture) => this.fixture = fixture;
-        public void CreateOrRead(AuthenticatedBookingCaller caller, CalendarBookingCommand command)
+        internal readonly Fixture Fixture = new(integrationWriter: BookingWriter);
+        internal readonly SyntheticSdkBoundary Service;
+        internal readonly SyntheticPolicy Policy;
+        private readonly BookingApiDispatcher api;
+        private readonly ServiceFactory factory;
+        internal int WorkCreateAttempts;
+
+        internal CombinedHost(bool reservationEnabled = true)
         {
-            Attempts++;
-            var context = CombinedContext.Create(new ParameterCollection());
-            var dispatcher = new BookingCommandDispatcher(fixture.Service, fixture.Service,
-                context, fixture.Store, new SyntheticAuthorization(),
-                new DisabledReservation(), new DisabledWorkItem(), BookingWriter);
-            dispatcher.BeginOrRead(new BookingIntentRequest
+            Fixture.Resolver.ScopeId = BookingScope;
+            foreach (var key in new[] { $"CAND-{Candidate:D}-R01", $"TA-{Ta:D}", $"ROOM-{Room:D}" })
+                Fixture.Service.Create(new Entity("os_sr_bklk") { ["os_sr_bklk_key"] = key });
+            Service = new SyntheticSdkBoundary(Fixture.Service)
+                { ActorId = Actor, RoleId = Role, CandidateId = Candidate };
+            factory = new ServiceFactory(Service);
+            var settings = ReservationSettings();
+            settings.Enabled = reservationEnabled;
+            var workSettings = new WorkItemStoreSettings
             {
-                OperationId = command.OperationId,
-                CandidateId = command.CandidateId,
-                ExpectedCandidateRowVersion = command.ExpectedCandidateRowVersion,
-                ExpectedCandidateStatus = ActionRequest.Waiting,
-                Mode = command.Mode == InterviewMode.Online ? BookingMode.Online : BookingMode.Offline,
-                StartUtc = command.SelectedStartUtc,
-                EndUtc = command.SelectedEndUtc
-            });
+                Enabled = true, AuthorizedWriterId = BookingWriter,
+                StateValues = Enum.GetValues<WorkState>().ToDictionary(state => state, state => (int)state + 100)
+            };
+            var boundary = Policy = new SyntheticPolicy(Fixture);
+            Service.Dispatch = request =>
+            {
+                if (request.RequestName != BookingSdkDispatcher.MessageName) return null;
+                if (!Fixture.Service.TransactionActive) throw new InvalidOperationException("SYNTHETIC_TRANSACTION_REQUIRED");
+                var context = CombinedContext.Create(request.Parameters, BookingSdkDispatcher.MessageName, 2);
+                var commands = new BookingCommandDispatcher(Service, Service, context, Fixture.Store,
+                    boundary, new DataverseBookingReservationComposition(settings, boundary),
+                    new DataverseBookingWorkItemComposition(settings, workSettings, boundary, boundary), BookingWriter);
+                new BookingSdkDispatcher(commands).Execute(context);
+                var response = new OrganizationResponse();
+                foreach (var pair in context.OutputParameters) response.Results[pair.Key] = pair.Value;
+                return response;
+            };
+            Service.OnCreate = entity => { if (entity.LogicalName == "os_sr_bkw") WorkCreateAttempts++; };
+            api = new BookingApiDispatcher(new DataverseBookingApiComposition(new BookingApiSettings
+            {
+                Enabled = true, SchemaApproved = true, IdentityBound = true, UniqueGrantKeyConfigured = true,
+                OrganizationId = Organization, ActorId = Actor, WriterId = BookingWriter, RoleId = Role,
+                ScopeResolver = new SyntheticScopeResolver(), WaitingStatus = ActionRequest.Waiting,
+                ScheduledStatus = ActionRequest.Scheduled, OnlineModeValue = 1, OnsiteModeValue = 2,
+                ActiveScheduleStatus = ActionRequest.ScheduleActive,
+                AllowedModes = new[] { InterviewMode.Online, InterviewMode.Onsite },
+                AllowedDurations = new[] { 30, 60 },
+                StateValues = Enum.GetValues<BookingPersistenceState>()
+                    .ToDictionary(state => state.ToString(), StateValue)
+            }), BookingWriter);
         }
+
+        internal CandidateBookingCapabilityV1 Capability()
+        {
+            object? result = null;
+            Fixture.Service.Transaction(() => result = api.Execute(CombinedContext.Create(
+                new ParameterCollection { ["Method"] = "getCapability", ["CandidateId"] = Candidate }), factory));
+            return (CandidateBookingCapabilityV1)result!;
+        }
+
+        internal CandidateBookingResultV1 Submit(ParameterCollection input)
+        {
+            object? result = null;
+            Fixture.Service.Transaction(() => result = api.Execute(CombinedContext.Create(input), factory));
+            return (CandidateBookingResultV1)result!;
+        }
+
+        internal Entity Grant()
+        {
+            var query = new QueryExpression("os_sr_bkgr") { ColumnSet = new ColumnSet(true) };
+            return Fixture.Service.RetrieveMultiple(query).Entities.Single();
+        }
+
+        internal void InvalidContextSubmit(ParameterCollection input) =>
+            api.Execute(CombinedContext.Create(input, transaction: false), factory);
     }
 
-    private sealed class SyntheticAuthorization : IBookingDispatchAuthorization
+    private static ReservationStoreSettings ReservationSettings() => new()
     {
-        public void RequireCandidateAccess(IOrganizationService service,
-            IPluginExecutionContext context, Guid candidateId)
+        Enabled = true, SchemaApproved = true, LockSchemaApproved = true,
+        AuthorizedWriterId = BookingWriter, OnlineModeValue = 1, OfflineModeValue = 2,
+        Round1OptionValue = ActionRequest.Round1, ProposedScheduleStatusValue = ActionRequest.ScheduleProposed,
+        ActiveScheduleStatusValue = ActionRequest.ScheduleActive,
+        CancelledScheduleStatusValue = ActionRequest.ScheduleCancelled, WithdrawnScheduleStatusValue = 100000003,
+        RequestedStateValue = StateValue(BookingPersistenceState.Requested),
+        ProviderAttemptStartedStateValue = StateValue(BookingPersistenceState.ProviderAttemptStarted),
+        ExternalCreatedStateValue = StateValue(BookingPersistenceState.ExternalCreated),
+        ConfirmedStateValue = StateValue(BookingPersistenceState.Confirmed),
+        FailedStateValue = StateValue(BookingPersistenceState.Failed),
+        IndeterminateStateValue = StateValue(BookingPersistenceState.Indeterminate),
+        ReconciliationRequiredStateValue = StateValue(BookingPersistenceState.ReconciliationRequired),
+        MaximumIntervalMinutes = 120
+    };
+
+    // Test-only identity/transaction boundary. It models no concurrent manual path;
+    // it does not establish a trusted deployment policy or authorize activation.
+    private sealed class SyntheticPolicy : IBookingDispatchAuthorization,
+        IBookingReservationBoundaryPolicy, IWorkItemServerPolicy
+    {
+        private readonly Fixture fixture;
+        internal bool SharedBoundaryAvailable = true;
+        internal bool ProviderDisabled = true;
+        internal SyntheticPolicy(Fixture fixture) => this.fixture = fixture;
+        public void RequireCandidateAccess(IOrganizationService service, IPluginExecutionContext context, Guid candidateId)
         {
             if (context.InitiatingUserId != Actor || candidateId != Candidate)
                 throw new InvalidOperationException("SYNTHETIC_ACCESS_DENIED");
         }
         public void RequireTrustedProviderOutcome(IPluginExecutionContext context) =>
             throw new InvalidOperationException("SYNTHETIC_OUTCOME_UNAVAILABLE");
-    }
-
-    private sealed class DisabledReservation : IBookingReservationComposition
-    {
-        public void Acquire(IOrganizationService service, IPluginExecutionContext context,
-            BookingPersistenceStore store, BookingIntentRequest request, BookingPersistenceResult intent) =>
-            new DataverseReservationStore(service, context, new ReservationStoreSettings())
-                .Acquire(new ReservationRequest());
-        public void VerifyExisting(IOrganizationService service, IPluginExecutionContext context,
-            BookingPersistenceStore store, BookingIntentRequest request, BookingPersistenceResult intent) =>
-            throw new InvalidOperationException("RESERVATION_UNAVAILABLE");
-        public void VerifyForMutation(IOrganizationService service, IPluginExecutionContext context,
-            BookingPersistenceStore store, Guid operationId, Guid candidateId) =>
-            throw new InvalidOperationException("RESERVATION_UNAVAILABLE");
-    }
-
-    private sealed class DisabledWorkItem : IBookingWorkItemComposition
-    {
-        public void Enqueue(IOrganizationService service, IPluginExecutionContext context,
-            BookingPersistenceStore store, BookingIntentRequest request, BookingPersistenceResult intent) =>
-            throw new InvalidOperationException("WORK_ITEM_UNAVAILABLE");
-        public void VerifyExisting(IOrganizationService service, IPluginExecutionContext context,
-            BookingPersistenceStore store, BookingIntentRequest request, BookingPersistenceResult intent) =>
-            throw new InvalidOperationException("WORK_ITEM_UNAVAILABLE");
-    }
-
-    private sealed class SyntheticWorkHook : IBookingWorkItemComposition
-    {
-        internal int Enqueues, Verifications;
-        internal bool FailEnqueue;
-        public void Enqueue(IOrganizationService service, IPluginExecutionContext context,
-            BookingPersistenceStore store, BookingIntentRequest request, BookingPersistenceResult intent)
+        public void RequireSharedBoundary(IPluginExecutionContext context)
         {
-            Enqueues++;
-            if (FailEnqueue) throw new InvalidOperationException("SYNTHETIC_WORK_UNAVAILABLE");
+            RequireReady(context);
+            if (!SharedBoundaryAvailable) throw new InvalidOperationException("SYNTHETIC_BOUNDARY_UNAVAILABLE");
         }
-        public void VerifyExisting(IOrganizationService service, IPluginExecutionContext context,
-            BookingPersistenceStore store, BookingIntentRequest request, BookingPersistenceResult intent) => Verifications++;
+        public void RequireProviderDispatchDisabled(IPluginExecutionContext context)
+        {
+            RequireReady(context);
+            if (!ProviderDisabled) throw new InvalidOperationException("SYNTHETIC_BOUNDARY_UNAVAILABLE");
+        }
+        public void RequireReady(IPluginExecutionContext context)
+        {
+            if (!fixture.Service.TransactionActive || !context.IsInTransaction ||
+                context.UserId != BookingWriter || context.InitiatingUserId != Actor)
+                throw new InvalidOperationException("SYNTHETIC_CONTEXT_INVALID");
+        }
+        public void RequireAuthorized(IPluginExecutionContext context, WorkItemMutation mutation, WorkItem item)
+        {
+            RequireReady(context);
+            if (item.ActorId != Actor || item.CandidateId != Candidate || item.ScopeId != BookingScope)
+                throw new InvalidOperationException("SYNTHETIC_ACCESS_DENIED");
+        }
+        public void RequireAtomicIntentAndReceipt(IPluginExecutionContext context, WorkItem item)
+        {
+            RequireReady(context);
+            fixture.Service.GetByValue("os_sr_intv", "os_sr_intv_idem", item.OperationId.ToString("D"));
+            fixture.Service.GetByValue("os_sr_oprc", "os_sr_oprc_corid", item.OperationId.ToString("D"));
+        }
+        public void RequireDispatchQuiescence(IPluginExecutionContext context, WorkItem item) =>
+            throw new InvalidOperationException("SYNTHETIC_OUTCOME_UNAVAILABLE");
     }
 
-    private sealed class EnabledReservation : IBookingReservationComposition
+    private sealed class SyntheticScopeResolver : IBookingApiScopeResolver
     {
-        private static DataverseReservationStore Store(IOrganizationService service,
-            IPluginExecutionContext context) => new(service, context, new ReservationStoreSettings
+        public Guid Resolve(IOrganizationService callerService, IPluginExecutionContext context, Entity candidate)
         {
-            Enabled = true, SchemaApproved = true, LockSchemaApproved = true,
-            AuthorizedWriterId = BookingWriter, OnlineModeValue = 1, OfflineModeValue = 2,
-            Round1OptionValue = ActionRequest.Round1, ProposedScheduleStatusValue = ActionRequest.ScheduleProposed,
-            ActiveScheduleStatusValue = ActionRequest.ScheduleActive,
-            CancelledScheduleStatusValue = ActionRequest.ScheduleCancelled,
-            WithdrawnScheduleStatusValue = 100000003,
-            RequestedStateValue = StateValue(BookingPersistenceState.Requested),
-            ProviderAttemptStartedStateValue = StateValue(BookingPersistenceState.ProviderAttemptStarted),
-            ExternalCreatedStateValue = StateValue(BookingPersistenceState.ExternalCreated),
-            ConfirmedStateValue = StateValue(BookingPersistenceState.Confirmed),
-            FailedStateValue = StateValue(BookingPersistenceState.Failed),
-            IndeterminateStateValue = StateValue(BookingPersistenceState.Indeterminate),
-            ReconciliationRequiredStateValue = 99999, MaximumIntervalMinutes = 120
-        });
-
-        private static ReservationRequest Bind(IOrganizationService service,
-            BookingIntentRequest request, BookingPersistenceResult intent)
-        {
-            var schedule = service.Retrieve("os_sr_intv", intent.ScheduleId,
-                new Microsoft.Xrm.Sdk.Query.ColumnSet(true));
-            return new ReservationRequest
-            {
-                OperationId = request.OperationId, ScheduleId = intent.ScheduleId,
-                CandidateId = request.CandidateId, ActorId = Actor, ScopeId = BookingScope,
-                OperationKind = ReservationOperationKind.Booking, Mode = ReservationMode.Offline,
-                Round = 1, ExpectedScheduleStatusValue = ActionRequest.ScheduleProposed,
-                TeachingAssistantId = schedule.GetAttributeValue<EntityReference>("os_sr_intv_ta").Id,
-                RoomId = schedule.GetAttributeValue<EntityReference>("os_sr_intv_loc").Id,
-                StartUtc = request.StartUtc, EndUtc = request.EndUtc,
-                RequestFingerprint = schedule.GetAttributeValue<string>("os_sr_intv_bkhsh")
-            };
+            if (candidate.Id != Candidate || context.InitiatingUserId != Actor)
+                throw new InvalidOperationException("SYNTHETIC_SCOPE_DENIED");
+            return BookingScope;
         }
-        public void Acquire(IOrganizationService service, IPluginExecutionContext context,
-            BookingPersistenceStore store, BookingIntentRequest request, BookingPersistenceResult intent) =>
-            Store(service, context).Acquire(Bind(service, request, intent));
-        public void VerifyExisting(IOrganizationService service, IPluginExecutionContext context,
-            BookingPersistenceStore store, BookingIntentRequest request, BookingPersistenceResult intent) =>
-            Store(service, context).Verify(Bind(service, request, intent));
-        public void VerifyForMutation(IOrganizationService service, IPluginExecutionContext context,
-            BookingPersistenceStore store, Guid operationId, Guid candidateId) =>
-            throw new InvalidOperationException("RESERVATION_MUTATION_UNAVAILABLE");
     }
 
     private sealed class ServiceFactory : IOrganizationServiceFactory
     {
         private readonly IOrganizationService service;
         internal ServiceFactory(IOrganizationService service) => this.service = service;
-        public IOrganizationService CreateOrganizationService(Guid? userId)
-        {
-            if (userId != Actor && userId != BookingWriter)
-                throw new InvalidOperationException("SYNTHETIC_IDENTITY_DENIED");
-            return service;
-        }
+        public IOrganizationService CreateOrganizationService(Guid? userId) =>
+            userId == Actor || userId == BookingWriter ? service :
+            throw new InvalidOperationException("SYNTHETIC_IDENTITY_DENIED");
     }
 
     private class CombinedContext : DispatchProxy
     {
         private ParameterCollection inputs = null!;
+        private readonly ParameterCollection outputs = new();
+        private string message = null!;
+        private int depth;
         private bool transaction;
-        internal static IPluginExecutionContext Create(string method) =>
-            Create(new ParameterCollection { ["Method"] = method, ["CandidateId"] = Candidate });
-        internal static IPluginExecutionContext Create(ParameterCollection inputs, bool transaction = true)
+        internal static IPluginExecutionContext Create(ParameterCollection inputs,
+            string message = BookingApiDispatcher.MessageName, int depth = 1, bool transaction = true)
         {
             var context = Create<IPluginExecutionContext, CombinedContext>();
             var proxy = (CombinedContext)(object)context;
             proxy.inputs = inputs;
+            proxy.message = message;
+            proxy.depth = depth;
             proxy.transaction = transaction;
             return context;
         }
         protected override object? Invoke(MethodInfo? method, object?[]? args) => method?.Name switch
         {
-            "get_MessageName" => BookingApiDispatcher.MessageName,
+            "get_MessageName" => message,
             "get_InputParameters" => inputs,
+            "get_OutputParameters" => outputs,
             "get_UserId" => BookingWriter,
             "get_InitiatingUserId" => Actor,
+            "get_OrganizationId" => Organization,
             "get_Stage" => 30,
             "get_Mode" => 0,
-            "get_Depth" => 1,
+            "get_Depth" => depth,
             "get_IsInTransaction" => transaction,
             _ => method?.ReturnType.IsValueType == true ? Activator.CreateInstance(method.ReturnType) : null
         };
     }
 
-    private sealed class DenyWorkPolicy : IWorkItemServerPolicy
-    {
-        public void RequireReady(IPluginExecutionContext context) => throw new InvalidOperationException();
-        public void RequireAuthorized(IPluginExecutionContext context, WorkItemMutation mutation, WorkItem item) => throw new InvalidOperationException();
-        public void RequireAtomicIntentAndReceipt(IPluginExecutionContext context, WorkItem item) => throw new InvalidOperationException();
-        public void RequireDispatchQuiescence(IPluginExecutionContext context, WorkItem item) => throw new InvalidOperationException();
-    }
     private sealed class AllowWorker : IRuntimeAuthority
     {
         public bool MayRun(Guid workerId) => true;

@@ -72,6 +72,7 @@ internal static partial class Program
             "outbox failure rolls back intent and receipt");
 
         TypedSdkDispatch();
+        DataverseCompositionTests();
         ApiTransactionAndAuthorization();
         ApiIntentFailureRollsBackGrant();
         Console.WriteLine($"PASS: {assertions} runtime-dispatcher assertions");
@@ -112,6 +113,17 @@ internal static partial class Program
         var bad = NewContext();
         bad.InputParameters["CandidateId"] = "not-a-guid";
         Reject(() => Dispatch(bad), "BOOKING_COMMAND_INVALID");
+        var verify = NewContext();
+        verify.InputParameters["Command"] = "Verify";
+        Dispatch(verify);
+        Check(verify.OutputParameters["Replay"] is true && reservation.Count == 1 && work.Count == 1,
+            "verify checks existing booking without creating reservation or work");
+        var missing = NewContext();
+        missing.InputParameters["Command"] = "Verify";
+        missing.InputParameters["OperationId"] = Guid.NewGuid();
+        Reject(() => Dispatch(missing), "BOOKING_REPLAY_NOT_FOUND");
+        Check(fixture.Service.Count("os_sr_intv") == 1 && fixture.Service.Count("os_sr_oprc") == 1,
+            "missing verify creates no intent or receipt");
     }
 
     private static void ApiIntentFailureRollsBackGrant()
@@ -257,7 +269,8 @@ internal static partial class Program
         }
     }
 
-    private sealed class ApiComposition : IBookingApiComposition, IBookingTransactionalIntentWriter
+    private sealed class ApiComposition : IBookingApiComposition, IBookingTransactionalIntentWriter,
+        IBookingTransactionalIntentVerifier
     {
         private readonly Fixture fixture;
         public readonly List<IPluginExecutionContext> Contexts = new();
@@ -294,6 +307,20 @@ internal static partial class Program
                 StartUtc = command.SelectedStartUtc,
                 EndUtc = command.SelectedEndUtc
             });
+        }
+        public void VerifyExisting(AuthenticatedBookingCaller caller, CalendarBookingCommand command)
+        {
+            var result = fixture.Store.BeginOrRead(new BookingIntentRequest
+            {
+                OperationId = command.OperationId,
+                CandidateId = command.CandidateId,
+                ExpectedCandidateRowVersion = command.ExpectedCandidateRowVersion,
+                ExpectedCandidateStatus = ActionRequest.Waiting,
+                Mode = command.Mode == InterviewMode.Online ? BookingMode.Online : BookingMode.Offline,
+                StartUtc = command.SelectedStartUtc,
+                EndUtc = command.SelectedEndUtc
+            });
+            if (!result.Replay) throw new CandidateBookingContractException("BOOKING_REPLAY_NOT_FOUND");
         }
     }
 

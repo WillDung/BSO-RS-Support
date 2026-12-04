@@ -16,8 +16,13 @@
   },
   "schemaProposal": {
     "path": "docs/P0_RUNTIME_SCHEMA_PROPOSAL.json",
-    "sha256": "84e1f571bbb2f52b4c3717e5b8f12af71450720167e5a16f82a18e17d59954f1",
+    "sha256": "5d6693056f47636680b277e507b991f1683cb66a184948d1108fd13346b90820",
     "status": "PROPOSAL_ONLY_NOT_APPROVED_NOT_EXPORTED"
+  },
+  "combinedSourceProvenance": {
+    "path": "docs/P0_RUNTIME_COMBINED_SOURCE_MANIFEST.json",
+    "status": "OFFLINE_SOURCE_ONLY_NOT_APPROVED",
+    "validation": "Run scripts/Test-BsoRsBookingRuntimeCandidate.ps1 -OfflineCombinedSource. This compares a separate current-source inventory and reports all original live blockers. It is not signed provenance and does not replace PR48 pins or approve a handoff, package, registration, or deployment."
   },
   "sourceDependencies": [
     {

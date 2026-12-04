@@ -1,7 +1,8 @@
 #requires -Version 7.4
 [CmdletBinding()]
 param(
-    [string]$InputManifestPath
+    [string]$InputManifestPath,
+    [switch]$OfflineCombinedSource
 )
 
 $ErrorActionPreference = 'Stop'
@@ -131,6 +132,82 @@ function Read-JsonFile {
         return $null
     }
 }
+
+function Test-CombinedSourceManifest {
+        param([Parameter(Mandatory)][hashtable]$Combined, [Parameter(Mandatory)][string]$Root)
+        $errors = [Collections.Generic.List[object]]::new()
+        $roots = @(
+            'solutions/AvailabilityQuery',
+            'solutions/CandidateCore',
+            'tests/BookingPersistence',
+            'tests/BookingTransport',
+            'tests/RuntimeApiComposition',
+            'tests/RuntimeCombined',
+            'tests/RuntimeDispatcher',
+            'tests/RuntimeGraphConnector',
+            'tests/RuntimeRecovery',
+            'tests/RuntimeReservation',
+            'tests/RuntimeWorkerComposition'
+        )
+        $extraFiles = @(
+            'solutions/CandidateConsole/WebResources/os_/bso/candidate-console.html',
+            'solutions/CandidateConsole/WebResources/os_/bso/candidate-console.js',
+            'tests/AvailabilityQueryOfflineBridge/JavaScriptSerializerShim.cs',
+            'tests/CandidateConsoleBookingApi.test.cjs',
+            'tests/CandidateConsoleBookingContext.test.cjs'
+        )
+        if ($Combined.manifestVersion -ne 1 -or
+            $Combined.status -cne 'OFFLINE_SOURCE_ONLY_NOT_APPROVED' -or
+            $Combined.deploymentEligible -ne $false -or
+            $Combined.pr48Baseline -cne '3052cabcb032c3231e811e3e1fa083ebabd394e0' -or
+            $Combined.pr46Dependency -cne 'bf0cff9dadf268cdbdd2ab8b02ed4086b2e8c3f8' -or
+            [string]::Join('|', @($Combined.sourceRoots)) -cne [string]::Join('|', $roots) -or
+            [string]::Join('|', @($Combined.extraFiles)) -cne [string]::Join('|', $extraFiles)) {
+            $errors.Add(@{ code = 'COMBINED_MANIFEST_IDENTITY_INVALID'; message = 'Combined source identity, status, scope or historical baseline changed.' })
+        }
+        $expectedPaths = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        foreach ($path in $extraFiles) { $null = $expectedPaths.Add($path) }
+        foreach ($rootPath in $roots) {
+            $directory = Join-Path $Root $rootPath
+            if (-not (Test-Path -LiteralPath $directory -PathType Container) -or
+                -not (Test-NoReparsePoint -FullPath $directory)) {
+                $errors.Add(@{ code = 'COMBINED_SOURCE_ROOT_MISSING'; message = "Combined source root missing or unsafe: $rootPath" })
+                continue
+            }
+            foreach ($file in @(Get-ChildItem -LiteralPath $directory -File -Recurse)) {
+                $relative = [IO.Path]::GetRelativePath($Root, $file.FullName).Replace('\', '/')
+                if ($relative -match '(^|/)(bin|obj)/' -or $relative -notmatch '\.(cs|csproj)$') { continue }
+                if (-not (Test-NoReparsePoint -FullPath $file.FullName)) {
+                    $errors.Add(@{ code = 'COMBINED_SOURCE_UNSAFE'; message = "Combined source path is unsafe: $relative" })
+                    continue
+                }
+                $null = $expectedPaths.Add($relative)
+            }
+        }
+        $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        foreach ($file in @($Combined.files)) {
+            $path = [string]$file.path
+            if (-not $seen.Add($path) -or -not $expectedPaths.Contains($path) -or
+                -not (Test-ContainedPath -Root $Root -RelativePath $path)) {
+                $errors.Add(@{ code = 'COMBINED_SOURCE_SET_CHANGED'; message = "Unexpected, duplicate or unsafe combined source path: $path" })
+                continue
+            }
+            $fullPath = Join-Path $Root $path
+            if (-not (Test-Path -LiteralPath $fullPath -PathType Leaf) -or
+                -not (Test-NoReparsePoint -FullPath $fullPath)) {
+                $errors.Add(@{ code = 'COMBINED_SOURCE_MISSING'; message = "Combined source missing or unsafe: $path" })
+            } elseif ([string]$file.sha256 -cnotmatch '^[0-9a-f]{64}$' -or
+                (Get-Sha256 -Path $fullPath) -cne [string]$file.sha256) {
+                $errors.Add(@{ code = 'COMBINED_SOURCE_HASH_MISMATCH'; message = "Combined source hash differs: $path" })
+            }
+        }
+        foreach ($path in $expectedPaths) {
+            if (-not $seen.Contains($path)) {
+                $errors.Add(@{ code = 'COMBINED_SOURCE_SET_CHANGED'; message = "Combined source path is not pinned: $path" })
+            }
+        }
+        return @($errors)
+    }
 
 function Test-SchemaNames {
     param([Parameter(Mandatory)][hashtable]$Schema)
@@ -332,7 +409,7 @@ if ($null -ne $manifest) {
     }
 }
 
-if ([string]::IsNullOrWhiteSpace($InputManifestPath)) {
+if ($OfflineCombinedSource -or [string]::IsNullOrWhiteSpace($InputManifestPath)) {
     Add-Blocker 'INPUT_HANDOFF_MISSING' 'No externally approved input handoff was supplied.'
 } else {
     try {
@@ -442,6 +519,53 @@ if ([string]::IsNullOrWhiteSpace($InputManifestPath)) {
     } catch {
         Add-Blocker 'HANDOFF_INVALID' "External handoff could not be safely resolved: $($_.Exception.GetType().Name)"
     }
+}
+
+if ($OfflineCombinedSource) {
+    $liveBlockers = @($blockers)
+    $offlineBlockers = [Collections.Generic.List[object]]::new()
+    foreach ($blocker in $liveBlockers) {
+        if ($blocker.code -cnotin @('SOURCE_DEPENDENCY_HASH_MISMATCH',
+                'PR48_INCREMENTAL_SOURCE_HASH_MISMATCH', 'INPUT_HANDOFF_MISSING')) {
+            $offlineBlockers.Add($blocker)
+        }
+    }
+    if (-not [string]::IsNullOrWhiteSpace($InputManifestPath)) {
+        $offlineBlockers.Add(@{ code = 'COMBINED_HANDOFF_NOT_ALLOWED'; message = 'Offline provenance does not validate or approve external handoffs.' })
+    }
+    if ($null -ne $manifest -and
+        (-not $manifest.ContainsKey('combinedSourceProvenance') -or
+         $null -eq $manifest.combinedSourceProvenance -or
+         $manifest.combinedSourceProvenance.path -cne 'docs/P0_RUNTIME_COMBINED_SOURCE_MANIFEST.json' -or
+         $manifest.combinedSourceProvenance.status -cne 'OFFLINE_SOURCE_ONLY_NOT_APPROVED')) {
+        $offlineBlockers.Add(@{ code = 'COMBINED_MANIFEST_IDENTITY_INVALID'; message = 'Combined source manifest reference or status changed.' })
+    }
+    $combinedPath = Join-Path $repositoryRoot 'docs/P0_RUNTIME_COMBINED_SOURCE_MANIFEST.json'
+    if (-not (Test-Path -LiteralPath $combinedPath -PathType Leaf)) {
+        $offlineBlockers.Add(@{ code = 'COMBINED_MANIFEST_MISSING'; message = 'The combined source manifest is missing.' })
+    } else {
+        $combined = Read-JsonFile -Path $combinedPath -Description 'Combined source manifest'
+        if ($null -eq $combined) {
+            $offlineBlockers.Add(@{ code = 'COMBINED_MANIFEST_INVALID'; message = 'The combined source manifest is not valid JSON.' })
+        } else {
+            foreach ($combinedError in @(Test-CombinedSourceManifest -Combined $combined -Root $repositoryRoot)) {
+                $offlineBlockers.Add($combinedError)
+            }
+        }
+    }
+    $result = [ordered]@{
+        result = if ($offlineBlockers.Count -eq 0) { 'COMBINED_SOURCE_PROVENANCE_PASSED' } else { 'COMBINED_SOURCE_PROVENANCE_BLOCKED' }
+        deploymentEligible = $false
+        dataverseSolutionExportBuilt = $false
+        managedPackageBuilt = $false
+        sourceBundleBuilt = $false
+        blockers = @($offlineBlockers)
+        liveValidationResult = 'SOURCE_CANDIDATE_BLOCKED'
+        liveBlockers = $liveBlockers
+    }
+    $result | ConvertTo-Json -Depth 12 -Compress
+    if ($offlineBlockers.Count -gt 0) { exit 1 }
+    exit 0
 }
 
 $result = [ordered]@{

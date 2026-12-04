@@ -342,19 +342,8 @@ namespace os_sr_avqg
                         {
                             if (!failure.OutcomeUnknown)
                                 return NonConfirmed(intent, CalendarBookingState.Failed, failure.Code);
-                            try
-                            {
-                                calendarEvent = provider.FindByCorrelation(intent.OperationId);
-                            }
-                            catch (GraphCalendarProviderFailure)
-                            {
-                                return NonConfirmed(intent, CalendarBookingState.ReconciliationRequired,
-                                    "CREATE_OUTCOME_UNKNOWN");
-                            }
-                            if (calendarEvent == null)
-                                return NonConfirmed(intent, CalendarBookingState.Indeterminate,
-                                    "CREATE_OUTCOME_UNKNOWN");
-                            correlatedEventId = calendarEvent.Id;
+                            return NonConfirmed(intent, CalendarBookingState.Indeterminate,
+                                "CREATE_OUTCOME_UNKNOWN");
                         }
                     }
                 }

@@ -20,7 +20,8 @@ namespace os_sr_cact.BookingRuntime
             switch (Required<string>(input, "Command"))
             {
                 case "Begin":
-                    var result = commands.BeginOrRead(new BookingIntentRequest
+                case "Verify":
+                    var request = new BookingIntentRequest
                     {
                         OperationId = Required<Guid>(input, "OperationId"),
                         CandidateId = Required<Guid>(input, "CandidateId"),
@@ -29,7 +30,9 @@ namespace os_sr_cact.BookingRuntime
                         Mode = Mode(input),
                         StartUtc = Required<DateTime>(input, "StartUtc"),
                         EndUtc = Required<DateTime>(input, "EndUtc")
-                    });
+                    };
+                    var result = Required<string>(input, "Command") == "Verify"
+                        ? commands.VerifyExisting(request) : commands.BeginOrRead(request);
                     context.OutputParameters["ScheduleId"] = result.ScheduleId;
                     context.OutputParameters["Replay"] = result.Replay;
                     context.OutputParameters["Committed"] = result.CandidateTransitionCommitted;

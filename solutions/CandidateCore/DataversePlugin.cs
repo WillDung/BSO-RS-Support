@@ -9,6 +9,7 @@ using System.Text;
 using Microsoft.Crm.Sdk.Messages;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
+using Microsoft.Xrm.Sdk.Metadata;
 using Microsoft.Xrm.Sdk.Query;
 
 namespace os_sr_cact
@@ -1320,6 +1321,7 @@ namespace os_sr_cact
     internal sealed class BookingPersistenceSettings
     {
         public bool Enabled { get; set; }
+        public bool AllowLegacyUnfencedOutcomes { get; set; }
         public bool SchemaApproved { get; set; }
         public bool ApiIdentityBound { get; set; }
         public Guid AuthorizedIntegrationWriterId { get; set; }
@@ -1392,6 +1394,17 @@ namespace os_sr_cact
         public string EventId { get; set; } = "";
         public string CandidateRowVersion { get; set; } = "";
         public BookingMode Mode { get; set; }
+        public BookingReferenceVersions? ReferenceVersions { get; set; }
+    }
+
+    internal sealed class BookingReferenceVersions
+    {
+        public Guid TaId { get; set; }
+        public string TaVersion { get; set; } = "";
+        public Guid CareerId { get; set; }
+        public string CareerVersion { get; set; } = "";
+        public Guid? RoomId { get; set; }
+        public string? RoomVersion { get; set; }
     }
 
     internal sealed class BookingNonConfirmedOutcome
@@ -1708,6 +1721,8 @@ namespace os_sr_cact
                     intent.GetAttributeValue<string>("os_sr_intv_evt"), StringComparison.Ordinal))
                 throw new OperationError("UNTRUSTED_BOOKING_OUTCOME");
             RequireBoundActor(outcome.ActorId, outcome.OperationId, outcome.CandidateId);
+            if (!settings.AllowLegacyUnfencedOutcomes)
+                throw new OperationError("BOOKING_TERMINAL_FENCE_UNAVAILABLE");
             var fingerprint = NonConfirmedFingerprint(outcome);
             var receipt = FindReceipt(outcome.OutcomeCorrelationId);
             if (receipt != null)
@@ -1779,6 +1794,8 @@ namespace os_sr_cact
                     outcome.RequestFingerprint, outcome.RequestReceiptCorrelationId))
                 throw new OperationError("UNTRUSTED_BOOKING_OUTCOME");
             RequireBoundActor(outcome.ActorId, outcome.OperationId, outcome.CandidateId);
+            if (outcome.ReferenceVersions == null && !settings.AllowLegacyUnfencedOutcomes)
+                throw new OperationError("BOOKING_TERMINAL_FENCE_UNAVAILABLE");
             var priorReceipt = FindReceipt(outcomeCorrelationId);
             if (priorReceipt != null)
             {
@@ -1831,7 +1848,11 @@ namespace os_sr_cact
                 !string.Equals(outcome.CandidateRowVersion, expectedVersion, StringComparison.Ordinal))
                 throw new OperationError("STALE_EXPECTED_STATUS");
 
-            var candidateUpdate = new Entity("os_sr_cand", candidate.Id) { RowVersion = outcome.CandidateRowVersion };
+            var candidateVersion = outcome.CandidateRowVersion;
+            if (outcome.ReferenceVersions != null)
+                candidateVersion = FenceReferences(outcome, resolved);
+
+            var candidateUpdate = new Entity("os_sr_cand", candidate.Id) { RowVersion = candidateVersion };
             candidateUpdate["os_sr_cand_stat"] = new OptionSetValue(ActionRequest.Scheduled);
             service.Execute(new UpdateRequest
             {
@@ -1873,6 +1894,85 @@ namespace os_sr_cact
                 CandidateId = candidate.Id,
                 CandidateTransitionCommitted = true
             };
+        }
+
+        private string FenceReferences(BookingProviderOutcome outcome, BookingContext before)
+        {
+            var versions = outcome.ReferenceVersions!;
+            if (versions.TaId != before.TaId || versions.CareerId != before.CareerId ||
+                versions.RoomId != before.RoomId ||
+                (outcome.Mode == BookingMode.Online && (versions.RoomId.HasValue || versions.RoomVersion != null)) ||
+                (outcome.Mode == BookingMode.Offline && (!versions.RoomId.HasValue ||
+                    string.IsNullOrWhiteSpace(versions.RoomVersion))) ||
+                string.IsNullOrWhiteSpace(versions.TaVersion) ||
+                string.IsNullOrWhiteSpace(versions.CareerVersion))
+                throw new OperationError("BOOKING_REFERENCE_FENCE_BINDING_INVALID");
+
+            var dependencies = new List<(string Table, Guid Id, string Version, string Field)>
+            {
+                ("os_sr_cand", outcome.CandidateId, outcome.CandidateRowVersion, "os_sr_cand_bkfenc"),
+                ("os_sr_lgcar", versions.CareerId, versions.CareerVersion, "os_sr_lgcar_bkfenc"),
+                ("os_sr_ta", versions.TaId, versions.TaVersion, "os_sr_ta_bkfenc")
+            };
+            if (versions.RoomId.HasValue)
+                dependencies.Add(("os_sr_loc", versions.RoomId.Value, versions.RoomVersion!, "os_sr_loc_bkfenc"));
+            dependencies = dependencies.OrderBy(row => row.Table, StringComparer.Ordinal)
+                .ThenBy(row => row.Id).ToList();
+            var token = Guid.NewGuid().ToString("D");
+            foreach (var dependency in dependencies)
+            {
+                var response = (RetrieveEntityResponse)service.Execute(new RetrieveEntityRequest
+                {
+                    LogicalName = dependency.Table,
+                    EntityFilters = EntityFilters.Entity | EntityFilters.Attributes,
+                    RetrieveAsIfPublished = false
+                });
+                var metadata = response.EntityMetadata;
+                var field = metadata?.Attributes?.OfType<StringAttributeMetadata>()
+                    .SingleOrDefault(attribute => attribute.LogicalName == dependency.Field);
+                if (metadata?.LogicalName != dependency.Table ||
+                    metadata.IsOptimisticConcurrencyEnabled != true || field == null ||
+                    field.IsValidForUpdate != true || field.MaxLength.GetValueOrDefault() < 36)
+                    throw new OperationError("BOOKING_REFERENCE_FENCE_UNAVAILABLE");
+                var update = new Entity(dependency.Table, dependency.Id) { RowVersion = dependency.Version };
+                update[dependency.Field] = token;
+                service.Execute(new UpdateRequest
+                {
+                    Target = update,
+                    ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches
+                });
+            }
+
+            string? candidateVersion = null;
+            foreach (var dependency in dependencies)
+            {
+                var row = service.Retrieve(dependency.Table, dependency.Id,
+                    new ColumnSet(dependency.Field));
+                if (row.Id != dependency.Id || string.IsNullOrWhiteSpace(row.RowVersion) ||
+                    row.RowVersion == dependency.Version ||
+                    row.GetAttributeValue<string>(dependency.Field) != token)
+                    throw new OperationError("BOOKING_REFERENCE_FENCE_CONFLICT");
+                if (dependency.Table == "os_sr_cand") candidateVersion = row.RowVersion;
+            }
+            var after = contextResolver.Resolve(service, outcome.CandidateId, outcome.Mode);
+            ValidateResolvedContext(new BookingIntentRequest
+            {
+                CandidateId = outcome.CandidateId, Mode = outcome.Mode
+            }, after);
+            if (after.CandidateId != before.CandidateId || after.TaId != before.TaId ||
+                after.RoomId != before.RoomId || after.CareerId != before.CareerId ||
+                after.ScopeId != before.ScopeId || after.CandidateEmail != before.CandidateEmail ||
+                after.TaEmail != before.TaEmail || after.RoomEmail != before.RoomEmail ||
+                after.CvUrl != before.CvUrl || after.TaActive != before.TaActive ||
+                after.RoomActive != before.RoomActive || after.CareerActive != before.CareerActive)
+                throw new OperationError("BOOKING_REFERENCE_CHANGED");
+            var candidate = service.Retrieve("os_sr_cand", outcome.CandidateId,
+                new ColumnSet("os_sr_cand_cvurl", "os_sr_cand_stat"));
+            if (candidate.RowVersion != candidateVersion ||
+                candidate.GetAttributeValue<OptionSetValue>("os_sr_cand_stat")?.Value != ActionRequest.Waiting ||
+                candidate.GetAttributeValue<string>("os_sr_cand_cvurl") != after.CvUrl)
+                throw new OperationError("BOOKING_REFERENCE_CHANGED");
+            return candidateVersion ?? throw new OperationError("BOOKING_REFERENCE_FENCE_CONFLICT");
         }
 
         private void RequireReady()
@@ -2080,6 +2180,11 @@ namespace os_sr_cact
                 outcome.ActorId.ToString("D"), outcome.ScopeId?.ToString("D") ?? "",
                 outcome.RequestFingerprint, outcome.RequestReceiptCorrelationId.ToString("D"),
                 outcome.EventId, outcome.CandidateRowVersion, outcome.Mode.ToString());
+            if (outcome.ReferenceVersions != null)
+                value += string.Join("|", "|reference-fence-v1",
+                    outcome.ReferenceVersions.TaId.ToString("D"), outcome.ReferenceVersions.TaVersion,
+                    outcome.ReferenceVersions.CareerId.ToString("D"), outcome.ReferenceVersions.CareerVersion,
+                    outcome.ReferenceVersions.RoomId?.ToString("D") ?? "", outcome.ReferenceVersions.RoomVersion ?? "");
             using (var sha = SHA256.Create())
                 return BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(value))).Replace("-", "");
         }

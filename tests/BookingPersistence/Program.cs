@@ -3,6 +3,7 @@ using System.Reflection;
 using System.ServiceModel;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
+using Microsoft.Xrm.Sdk.Metadata;
 using Microsoft.Xrm.Sdk.Query;
 using os_sr_cact;
 using os_sr_avqg;
@@ -327,6 +328,153 @@ internal static partial class Program
                 mode + " replay adds no writes");
         }
 
+        static void ReferenceFenceTransactions()
+        {
+            foreach (var mode in new[] { BookingMode.Online, BookingMode.Offline })
+            {
+                var fixture = new Fixture();
+                var request = Request(Guid.NewGuid());
+                request.Mode = mode;
+                fixture.Store.BeginOrRead(request);
+                fixture.Store.TryBeginProviderAttempt(ProviderClaim(fixture, request));
+                fixture.Store.RecordExternalEvent(request.OperationId, "synthetic-event");
+                var outcome = FencedOutcome(fixture, request);
+                var outcomeId = Guid.NewGuid();
+                var blocked = new List<string>();
+                fixture.Service.AfterConditionalUpdate = target =>
+                {
+                    if (!target.Attributes.Keys.Any(k => k.EndsWith("_bkfenc"))) return;
+                    try { fixture.Service.IndependentUpdate(target.LogicalName, target.Id); }
+                    catch (InvalidOperationException error) when (error.Message == "SYNTHETIC_ROW_LOCKED")
+                    {
+                        blocked.Add(target.LogicalName);
+                    }
+                };
+                fixture.Service.Transaction(() => fixture.Store.TryCommitConfirmedOutcome(outcomeId, outcome));
+                Check(fixture.CandidateState().Status == ActionRequest.Scheduled &&
+                    fixture.Service.Count("os_sr_csh") == 1 && fixture.Service.Count("os_sr_oprc") == 2 &&
+                    fixture.Service.Get("os_sr_intv", outcome.IntentId)
+                        .GetAttributeValue<OptionSetValue>("os_sr_intv_bkst")?.Value ==
+                        StateValue(BookingPersistenceState.Confirmed) &&
+                    fixture.Service.Get("os_sr_ta", Ta).Contains("os_sr_ta_bkfenc") &&
+                    fixture.Service.Get("os_sr_lgcar", Career).Contains("os_sr_lgcar_bkfenc") &&
+                    fixture.Service.Get("os_sr_cand", Candidate).Contains("os_sr_cand_bkfenc") &&
+                    (mode == BookingMode.Online || fixture.Service.Get("os_sr_loc", Room).Contains("os_sr_loc_bkfenc")),
+                    mode + " fenced outcome writes Candidate, schedule, history and receipt");
+                Check(blocked.SequenceEqual(mode == BookingMode.Online
+                    ? new[] { "os_sr_cand", "os_sr_lgcar", "os_sr_ta" }
+                    : new[] { "os_sr_cand", "os_sr_lgcar", "os_sr_loc", "os_sr_ta" }),
+                    mode + " competing updates are serialized in deterministic fence order");
+                Check(fixture.Store.TryCommitConfirmedOutcome(outcomeId, outcome).Replay,
+                    mode + " exact fenced receipt replays");
+                outcome.ReferenceVersions!.TaVersion = "changed";
+                Reject(() => fixture.Store.TryCommitConfirmedOutcome(outcomeId, outcome),
+                    "CORRELATION_CONFLICT");
+            }
+
+            foreach (var table in new[] { "os_sr_cand", "os_sr_lgcar", "os_sr_loc", "os_sr_ta" })
+            {
+                var fixture = new Fixture();
+                var request = Request(Guid.NewGuid());
+                fixture.Store.BeginOrRead(request);
+                fixture.Store.TryBeginProviderAttempt(ProviderClaim(fixture, request));
+                fixture.Store.RecordExternalEvent(request.OperationId, "synthetic-event");
+                var outcome = FencedOutcome(fixture, request);
+                fixture.Service.BeforeConditionalUpdate = target =>
+                {
+                    if (target.LogicalName != table || !target.Attributes.Keys.Any(k => k.EndsWith("_bkfenc"))) return;
+                    fixture.Service.BeforeConditionalUpdate = null;
+                    fixture.Service.IndependentUpdate(table, target.Id);
+                };
+                try
+                {
+                    fixture.Service.Transaction(() => fixture.Store.TryCommitConfirmedOutcome(Guid.NewGuid(), outcome));
+                    throw new Exception("Expected reference conflict");
+                }
+                catch (FaultException<OrganizationServiceFault>) { }
+                var id = table == "os_sr_cand" ? Candidate : table == "os_sr_lgcar" ? Career :
+                    table == "os_sr_loc" ? Room : Ta;
+                Check((table == "os_sr_cand"
+                    ? fixture.Service.Get(table, id).GetAttributeValue<string>("os_sr_cand_cvurl") == "https://example.invalid/changed-cv"
+                    : fixture.Service.Get(table, id).GetAttributeValue<string>("synthetic_external") == "changed") &&
+                    fixture.CandidateState().Status == ActionRequest.Waiting &&
+                    !fixture.Service.Get("os_sr_cand", Candidate).Contains("os_sr_cand_bkfenc") &&
+                    !fixture.Service.Get("os_sr_lgcar", Career).Contains("os_sr_lgcar_bkfenc") &&
+                    !fixture.Service.Get("os_sr_loc", Room).Contains("os_sr_loc_bkfenc") &&
+                    !fixture.Service.Get("os_sr_ta", Ta).Contains("os_sr_ta_bkfenc") &&
+                    fixture.Service.Get("os_sr_intv", outcome.IntentId)
+                        .GetAttributeValue<OptionSetValue>("os_sr_intv_bkst")?.Value ==
+                        StateValue(BookingPersistenceState.ExternalCreated) &&
+                    fixture.Service.Count("os_sr_csh") == 0 && fixture.Service.Count("os_sr_oprc") == 1,
+                    table + " competing commit survives terminal rollback");
+            }
+
+            var unsupported = new Fixture();
+            var unsupportedRequest = Request(Guid.NewGuid());
+            unsupported.Store.BeginOrRead(unsupportedRequest);
+            unsupported.Store.TryBeginProviderAttempt(ProviderClaim(unsupported, unsupportedRequest));
+            unsupported.Store.RecordExternalEvent(unsupportedRequest.OperationId, "synthetic-event");
+            var unsupportedOutcome = FencedOutcome(unsupported, unsupportedRequest);
+            unsupported.Service.UnsupportedFenceTable = "os_sr_loc";
+            Reject(() => unsupported.Service.Transaction(() =>
+                    unsupported.Store.TryCommitConfirmedOutcome(Guid.NewGuid(), unsupportedOutcome)),
+                    "BOOKING_REFERENCE_FENCE_UNAVAILABLE");
+            Check(!unsupported.Service.Get("os_sr_cand", Candidate).Contains("os_sr_cand_bkfenc") &&
+                    !unsupported.Service.Get("os_sr_lgcar", Career).Contains("os_sr_lgcar_bkfenc") &&
+                    unsupported.CandidateState().Status == ActionRequest.Waiting &&
+                    unsupported.Service.Count("os_sr_oprc") == 1,
+                    "unsupported metadata rolls back previously acquired fences");
+            unsupported.Service.UnsupportedFenceTable = null;
+            unsupportedOutcome.ReferenceVersions!.TaId = Guid.NewGuid();
+            Reject(() => unsupported.Service.Transaction(() =>
+                    unsupported.Store.TryCommitConfirmedOutcome(Guid.NewGuid(), unsupportedOutcome)),
+                    "BOOKING_REFERENCE_FENCE_BINDING_INVALID");
+
+            var noLegacy = new Fixture(allowLegacyOutcomes: false);
+            var noLegacyRequest = Request(Guid.NewGuid());
+            noLegacy.Store.BeginOrRead(noLegacyRequest);
+            noLegacy.Store.TryBeginProviderAttempt(ProviderClaim(noLegacy, noLegacyRequest));
+            noLegacy.Store.RecordExternalEvent(noLegacyRequest.OperationId, "synthetic-event");
+            Reject(() => noLegacy.Service.Transaction(() =>
+                    noLegacy.Store.TryCommitConfirmedOutcome(Guid.NewGuid(), Outcome(noLegacy, noLegacyRequest))),
+                    "BOOKING_TERMINAL_FENCE_UNAVAILABLE");
+
+            var synchronous = new Fixture();
+            var synchronousRequest = Request(Guid.NewGuid());
+            synchronous.Store.BeginOrRead(synchronousRequest);
+            synchronous.Store.TryBeginProviderAttempt(ProviderClaim(synchronous, synchronousRequest));
+            synchronous.Store.RecordExternalEvent(synchronousRequest.OperationId, "synthetic-event");
+            var synchronousOutcome = FencedOutcome(synchronous, synchronousRequest);
+            synchronous.Service.AfterConditionalUpdate = target =>
+            {
+                    if (target.LogicalName != "os_sr_cand" || !target.Contains("os_sr_cand_bkfenc")) return;
+                    var row = synchronous.Service.Get("os_sr_cand", Candidate);
+                    row["os_sr_cand_stat"] = new OptionSetValue(ActionRequest.Scheduled);
+                    synchronous.Service.Update(row);
+            };
+            Reject(() => synchronous.Service.Transaction(() =>
+                    synchronous.Store.TryCommitConfirmedOutcome(Guid.NewGuid(), synchronousOutcome)),
+                    "BOOKING_REFERENCE_CHANGED");
+            Check(synchronous.CandidateState().Status == ActionRequest.Waiting &&
+                    synchronous.Service.Count("os_sr_csh") == 0 &&
+                    synchronous.Service.Count("os_sr_oprc") == 1,
+                    "same-transaction Candidate status drift rolls back");
+        }
+
+        static BookingProviderOutcome FencedOutcome(Fixture fixture, BookingIntentRequest request)
+        {
+            var outcome = Outcome(fixture, request);
+            outcome.ReferenceVersions = new BookingReferenceVersions
+            {
+                TaId = Ta, TaVersion = fixture.Service.Get("os_sr_ta", Ta).RowVersion,
+                CareerId = Career, CareerVersion = fixture.Service.Get("os_sr_lgcar", Career).RowVersion,
+                RoomId = request.Mode == BookingMode.Offline ? Room : null,
+                RoomVersion = request.Mode == BookingMode.Offline ? fixture.Service.Get("os_sr_loc", Room).RowVersion : null
+            };
+            return outcome;
+        }
+
+        ReferenceFenceTransactions();
         var raced = new Fixture();
         var racedRequest = Request(Guid.NewGuid());
         raced.Store.BeginOrRead(racedRequest);
@@ -615,6 +763,7 @@ internal static partial class Program
         private readonly BookingPersistenceSettings settings = new()
         {
             Enabled = true,
+            AllowLegacyUnfencedOutcomes = true,
             SchemaApproved = true,
             ApiIdentityBound = true,
             AuthorizedIntegrationWriterId = Actor,
@@ -624,14 +773,19 @@ internal static partial class Program
                 .ToDictionary(state => state, state => (int)state + 10)
         };
 
-        public Fixture(Guid? integrationWriter = null)
+        public Fixture(Guid? integrationWriter = null, bool allowLegacyOutcomes = true)
         {
             writer = integrationWriter ?? Actor;
             settings.AuthorizedIntegrationWriterId = writer;
+            settings.AllowLegacyUnfencedOutcomes = allowLegacyOutcomes;
             Service.Create(new Entity("os_sr_cand", Candidate)
             {
-                ["os_sr_cand_stat"] = new OptionSetValue(ActionRequest.Waiting)
+                ["os_sr_cand_stat"] = new OptionSetValue(ActionRequest.Waiting),
+                ["os_sr_cand_cvurl"] = "https://example.invalid/synthetic-cv"
             });
+            Service.Create(new Entity("os_sr_ta", Ta));
+            Service.Create(new Entity("os_sr_loc", Room));
+            Service.Create(new Entity("os_sr_lgcar", Career));
             Store = NewStore();
         }
 
@@ -747,11 +901,15 @@ internal static partial class Program
         private readonly object gate = new();
         private readonly Dictionary<string, Dictionary<Guid, Entity>> rows = new(StringComparer.Ordinal);
         private long nextVersion;
+        private Dictionary<string, Dictionary<Guid, Entity>>? transactionSnapshot;
+        private readonly HashSet<(string, Guid)> transactionLocks = new();
         public Barrier? ClaimReadBarrier { get; set; }
         public Barrier? CapabilityReadBarrier { get; set; }
         public string? FailOnReceiptAction { get; set; }
+        public string? UnsupportedFenceTable { get; set; }
         public Action? AfterReceiptRead { get; set; }
         public Action<Entity>? BeforeConditionalUpdate { get; set; }
+        public Action<Entity>? AfterConditionalUpdate { get; set; }
         public bool TransactionActive { get; private set; }
 
         public Guid Create(Entity entity)
@@ -822,12 +980,29 @@ internal static partial class Program
 
         public OrganizationResponse Execute(OrganizationRequest request)
         {
+            if (request is RetrieveEntityRequest metadataRequest)
+            {
+                var table = metadataRequest.LogicalName;
+                var field = new StringAttributeMetadata { LogicalName = table + "_bkfenc" };
+                typeof(AttributeMetadata).GetProperty("IsValidForUpdate")!.SetValue(field, true);
+                typeof(StringAttributeMetadata).GetProperty("MaxLength")!.SetValue(field, 36);
+                var metadata = new EntityMetadata { LogicalName = table };
+                typeof(EntityMetadata).GetProperty("Attributes")!.SetValue(metadata, new AttributeMetadata[] { field });
+                typeof(EntityMetadata).GetProperty("IsOptimisticConcurrencyEnabled")!.SetValue(metadata,
+                    table != UnsupportedFenceTable);
+                var response = new RetrieveEntityResponse();
+                response.Results["EntityMetadata"] = metadata;
+                return response;
+            }
             if (request is UpdateRequest update)
             {
                 if (update.ConcurrencyBehavior == ConcurrencyBehavior.IfRowVersionMatches)
                 {
                     BeforeConditionalUpdate?.Invoke(update.Target);
                     Update(update.Target);
+                    if (TransactionActive && update.Target.Attributes.Keys.Any(k => k.EndsWith("_bkfenc")))
+                        transactionLocks.Add((update.Target.LogicalName, update.Target.Id));
+                    AfterConditionalUpdate?.Invoke(update.Target);
                 }
                 else throw new InvalidOperationException("UNEXPECTED_CONCURRENCY_MODE");
                 return new UpdateResponse();
@@ -923,6 +1098,7 @@ internal static partial class Program
             lock (gate)
                 snapshot = rows.ToDictionary(table => table.Key,
                     table => table.Value.ToDictionary(row => row.Key, row => Clone(row.Value)), StringComparer.Ordinal);
+            transactionSnapshot = snapshot;
             TransactionActive = true;
             try { action(); }
             catch
@@ -932,7 +1108,18 @@ internal static partial class Program
                     foreach (var table in snapshot) rows.Add(table.Key, table.Value);
                 throw;
             }
-            finally { TransactionActive = false; }
+            finally { TransactionActive = false; transactionSnapshot = null; transactionLocks.Clear(); }
+        }
+
+        public void IndependentUpdate(string table, Guid id)
+        {
+            if (transactionLocks.Contains((table, id))) throw new InvalidOperationException("SYNTHETIC_ROW_LOCKED");
+            var row = Get(table, id);
+            if (table == "os_sr_cand") row["os_sr_cand_cvurl"] = "https://example.invalid/changed-cv";
+            else row["synthetic_external"] = "changed";
+            Update(row);
+            if (transactionSnapshot == null) throw new InvalidOperationException("SYNTHETIC_TRANSACTION_REQUIRED");
+            transactionSnapshot[table][id] = Get(table, id);
         }
 
         private string NextVersion() => Interlocked.Increment(ref nextVersion).ToString();

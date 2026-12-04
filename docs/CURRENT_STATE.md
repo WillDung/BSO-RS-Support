@@ -42,12 +42,18 @@ row identity and version and uses the validated version for its conditional
 update rather than rereading and adopting a newer version. The direct terminal
 persistence methods now require an intent ID and expected version, use that
 version for their conditional update, and include both in the receipt
-fingerprint. The Candidate update also uses the supplied expected version.
-Synthetic Online and Offline persistence tests exercise those changes, not a
-production activation. Terminal dispatcher commands remain disabled because
-the expected version is not yet authenticated by a proof handoff, the full
-immutable snapshot is not verified, and mutable reference rows still lack a
-transaction fence. The proposed Stage 2
+fingerprint. Direct confirmed persistence optionally uses conditional technical
+field writes on Candidate, Career, Location and TA in deterministic order,
+followed by reference readback; CV URL is Candidate-owned. The Candidate status
+CAS then uses the version read after its own fence write. The legacy direct
+test path without reference versions remains unfenced and is not an approved
+runtime path; non-confirmed outcomes are not fenced. Synthetic Online and
+Offline tests exercise the opt-in path and a modeled contention boundary, not
+Dataverse isolation or an authenticated snapshot. Terminal dispatcher commands
+remain disabled: the expected versions and full immutable snapshot are not yet
+authenticated, and live fence metadata, write privileges, auditing and locking
+semantics have not been verified. External CV content behind the URL is not
+protected by a Candidate row lock. The proposed Stage 2
 operations are disabled rather than claiming those races are resolved.
 There is no complete worker host or atomic
 Candidate/Schedule/history/receipt/work outcome transaction.

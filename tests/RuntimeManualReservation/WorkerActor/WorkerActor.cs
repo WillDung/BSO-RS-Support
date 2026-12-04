@@ -65,6 +65,7 @@ internal static partial class Program
         var settings = new BookingPersistenceSettings
         {
             Enabled = true, SchemaApproved = true, ApiIdentityBound = true, AuthorizedIntegrationWriterId = Actor,
+            AllowLegacyUnfencedOutcomes = true,
             OnlineModeValue = 1, OfflineModeValue = 2,
             StateValues = Enum.GetValues<BookingPersistenceState>().ToDictionary(state => state, state => (int)state + 10)
         };

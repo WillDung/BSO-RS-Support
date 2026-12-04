@@ -15,6 +15,13 @@ The tests use synthetic stores, identities, outcomes and SDK responses. They do
 not prove live Dataverse concurrency, external quiescence, provider behavior,
 authorization, or reservation enforcement.
 
+The transition lease is rechecked after the authorization hook and immediately
+before its conditional work-row update. This incorporates the corresponding
+guard from PR54 `9caba7016a90fe0eaacbcc03e374d46aeaddcb24`; it is not the
+complete checkpoint integration or a commit-time lease guarantee. The remaining
+PR54 delta requires reconciliation with the combined coordinator and its
+transaction and evidence contracts. It has not been overlaid here.
+
 ## Required integration before activation
 
 - Supply an authenticated host/proxy with one separate Dataverse transaction

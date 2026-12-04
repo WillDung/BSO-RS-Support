@@ -89,6 +89,14 @@ static class WorkItemStoreTests
             leased.ScopeId, leased.IntentVersion, leased.ReceiptCorrelationId, leased.QueryCorrelationId,
             leased.ReferenceFingerprint, leased.Version, leased.State, leased.Fence, leased.LeaseId, leased.LeaseUntilUtc);
         check(!store.TryReserve(forged, now), "SDK forged binding rejected");
+        var originalNow = now;
+        policy.OnAuthorize = mutation => { if (mutation == WorkItemMutation.Reserve) now = leased.LeaseUntilUtc; };
+        Throws(() => fake.Transaction(() => store.TryReserve(leased, originalNow)), check,
+            "SDK claim rejects lease expiry during authorization");
+        policy.OnAuthorize = null;
+        now = originalNow;
+        check(store.Read(item.OperationId).State == WorkState.Leased &&
+            store.Read(item.OperationId).Version == leased.Version, "SDK expired claim rolls back");
         check(store.TryReserve(leased, now), "SDK claim persisted");
         var claimed = store.Read(item.OperationId);
         check(claimed.State == WorkState.Claimed && claimed.Fence == 1, "SDK claimed state");
@@ -108,6 +116,14 @@ static class WorkItemStoreTests
         Throws(() => store.TryMarkUncertain(recovered, now), check, "SDK fault escapes transaction");
         check(store.Read(item.OperationId).State == WorkState.Claimed, "SDK fault no work update");
         fake.FailUpdate = false;
+        originalNow = now;
+        policy.OnAuthorize = mutation => { if (mutation == WorkItemMutation.MarkUncertain) now = recovered.LeaseUntilUtc; };
+        Throws(() => fake.Transaction(() => store.TryMarkUncertain(recovered, originalNow)), check,
+            "SDK uncertainty rejects lease expiry during authorization");
+        policy.OnAuthorize = null;
+        now = originalNow;
+        check(store.Read(item.OperationId).State == WorkState.Claimed &&
+            store.Read(item.OperationId).Version == recovered.Version, "SDK expired uncertainty rolls back");
         check(store.TryMarkUncertain(recovered, now), "SDK indeterminate persisted");
         check(fake.LastConcurrency == ConcurrencyBehavior.IfRowVersionMatches, "SDK conditional update used");
         fake.SeedExternal(item.OperationId, settings.StateValues[WorkState.ExternalCreated]);
@@ -151,11 +167,13 @@ public class PluginContextProxy : DispatchProxy
 sealed class ServerPolicy : IWorkItemServerPolicy
 {
     public bool Allow = true, Atomic = true, Recover = true;
+    public Action<WorkItemMutation> OnAuthorize;
     public void RequireReady(IPluginExecutionContext context) { }
     public void RequireAuthorized(IPluginExecutionContext context, WorkItemMutation mutation, WorkItem item)
     {
         if (!Allow)
             throw new InvalidOperationException("unauthorized");
+        OnAuthorize?.Invoke(mutation);
     }
     public void RequireAtomicIntentAndReceipt(IPluginExecutionContext context, WorkItem item)
     {

@@ -802,12 +802,16 @@ Assert-Test ($phase22BResumeBlock -and
     'Constrain publish-only recovery to the exact three IDs, no PATCH, one scoped POST, and strict stable identity'
 $publishOnlyWork = $deployment.IndexOf('$publishResourceIds =', $phase22BResumeEnd)
 $publishOnlyStart = $deployment.LastIndexOf('        if ($PublishOnly) {', $publishOnlyWork)
-$publishOnlyNextRefresh = $deployment.IndexOf(
-    "        foreach (`$resource in `$resources) {`r`n            `$entry = @(`$script:Journal.Dispatches | Where-Object Name -CEQ `$resource.Name)[0]`r`n            `$matches = @(`$existing.value | Where-Object name -CEQ `$resource.Name)",
-    $publishOnlyStart
-)
-$publishOnlyBlock = if ($publishOnlyStart -ge 0 -and $publishOnlyNextRefresh -gt $publishOnlyStart) {
-    $deployment.Substring($publishOnlyStart, $publishOnlyNextRefresh - $publishOnlyStart)
+$tokens = $null
+$parseErrors = $null
+$deploymentAst = [System.Management.Automation.Language.Parser]::ParseInput($deployment, [ref]$tokens, [ref]$parseErrors)
+$publishOnlyIf = @($deploymentAst.FindAll({
+    param($node)
+    $node -is [System.Management.Automation.Language.IfStatementAst] -and
+        $node.Extent.StartOffset -eq ($publishOnlyStart + 8)
+}, $true))
+$publishOnlyBlock = if ($parseErrors.Count -eq 0 -and $publishOnlyIf.Count -eq 1) {
+    $publishOnlyIf[0].Extent.Text
 } else { '' }
 Assert-Test ($deployment.Contains('[switch]$PublishOnly') -and
     $deployment.Contains('($PublishOnly -and (-not $Apply -or -not $RefreshExisting -or -not $ReleaseNeutralProfile') -and

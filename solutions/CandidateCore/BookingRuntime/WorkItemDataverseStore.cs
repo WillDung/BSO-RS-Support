@@ -281,6 +281,9 @@ namespace BsoRs.BookingRuntime
             if (!Same(item, expected) || item.State != from || item.LeaseId == Guid.Empty ||
                 item.Fence <= 0 || item.LeaseUntilUtc <= now) return false;
             policy.RequireAuthorized(context, mutation, item);
+            var beforeUpdate = Now();
+            if (beforeUpdate < now || beforeUpdate >= item.LeaseUntilUtc)
+                throw new InvalidOperationException("WORK_LEASE_EXPIRED");
             Update(row, to, item.Fence, item.LeaseId, item.LeaseUntilUtc);
             return true;
         }

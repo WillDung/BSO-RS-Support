@@ -83,6 +83,7 @@ internal static partial class Program
         DataverseCompositionTests();
         ApiTransactionAndAuthorization();
         ApiIntentFailureRollsBackGrant();
+        ReceiptRecoveryTests();
         Console.WriteLine($"PASS: {assertions} runtime-dispatcher assertions");
     }
 

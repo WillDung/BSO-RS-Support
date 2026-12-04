@@ -17,3 +17,26 @@ Exact replay verifies existing reservations and work without creating either.
 Replay after a legitimate reservation release currently fails closed because a
 schedule-linked terminal release proof is unavailable. It is not supported by
 these adapters, and must not be enabled by bypassing that verification.
+
+## Candidate Core receipt recovery
+
+The adapter `OutcomeReceiptRecovery.cs` is copied exactly from PR #54
+`c38d81bbc56f623ca04cf0ee971786c14a1d2681`. The source-only dispatcher
+accepts an opaque handle, obtains a server-owned original validated request
+through `ITrustedRecoverySnapshotSource`, checks the synchronous caller context
+and requires `IRecoveryAuthorization` before reading. The outer
+`ReceiptRecoveryApi` converts faults to unresolved only after the transaction
+boundary. A missing receipt is not evidence that an action did not execute.
+There is no automatic retry.
+
+Neither a durable snapshot source nor a current authorization implementation is
+provided or registered. The future source must authenticate the handle and
+bind organization, actor, scope, action, correlation, fingerprint and original
+validated request; it must not reconstruct the request from browser data or
+backdate validation. Its retention, protected storage and migration require
+approval. The caller-service `DataverseStore` factory is unscoped only; it
+requires receipt read privileges and rejects synthetic scopes. A scoped host
+must separately enforce existing isolation and current access. No endpoint is
+enabled, and the proposed seam must be reconciled with PR #54 B-02 before
+integration. Tests use synthetic requests and an SDK double, not live security,
+transaction isolation or evidence of deployed storage.

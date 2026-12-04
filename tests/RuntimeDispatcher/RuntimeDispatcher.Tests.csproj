@@ -13,6 +13,7 @@
     <Compile Include="../BookingPersistence/*.cs" />
     <Compile Include="../../solutions/CandidateCore/*.cs" />
     <Compile Include="../../solutions/CandidateCore/BookingRuntime/Dispatcher*.cs" />
+    <Compile Include="../../solutions/CandidateCore/BookingRuntime/OutcomeReceiptRecovery.cs" />
     <Compile Include="../../solutions/CandidateCore/BookingRuntime/ReservationStore.cs" />
     <Compile Include="../../solutions/CandidateCore/BookingRuntime/WorkItem.cs" />
     <Compile Include="../../solutions/CandidateCore/BookingRuntime/WorkItemDataverseStore.cs" />

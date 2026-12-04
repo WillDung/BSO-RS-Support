@@ -774,10 +774,331 @@ function New-CandidateConsoleRecoveryBackupPackage {
     }
 }
 
+function Test-CandidateConsolePr60Stage {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$StagePath,
+        [Parameter(Mandatory)][pscustomobject]$StageManifest
+    )
+
+    $failure = 'CANDIDATE_CONSOLE_PR60_STAGE_INVALID'
+    if (-not [IO.Path]::IsPathFullyQualified($StagePath)) { throw $failure }
+    $stageRoot = [IO.Path]::GetFullPath($StagePath)
+    if (-not (Test-Path -LiteralPath $stageRoot -PathType Container) -or
+        ([IO.File]::GetAttributes($stageRoot) -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+        throw $failure
+    }
+
+    $expectedEntries = @('inventory.json') + @(
+        $StageManifest.resources | ForEach-Object { [string]$_.path }
+    )
+    $entries = @(Get-ChildItem -LiteralPath $stageRoot -Force)
+    if ($entries.Count -ne $expectedEntries.Count -or
+        @($entries | Where-Object {
+            $_.PSIsContainer -or
+            ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0
+        }).Count -ne 0 -or
+        [string]::Join('|', @($entries.Name | Sort-Object -CaseSensitive)) -cne
+            [string]::Join('|', @($expectedEntries | Sort-Object -CaseSensitive))) {
+        throw $failure
+    }
+
+    $inventoryPath = Join-Path $stageRoot 'inventory.json'
+    $inventoryBytes = [IO.File]::ReadAllBytes($inventoryPath)
+    $inventoryHash = [Convert]::ToHexString(
+        [Security.Cryptography.SHA256]::HashData($inventoryBytes)
+    ).ToLowerInvariant()
+    if ($inventoryHash -cne [string]$StageManifest.inventorySha256) { throw $failure }
+    try {
+        $inventory = [Text.Encoding]::UTF8.GetString($inventoryBytes) | ConvertFrom-Json
+    } catch {
+        throw $failure
+    }
+    $expectedNames = @($StageManifest.resources | ForEach-Object { [string]$_.path } |
+        Sort-Object -CaseSensitive)
+    $inventoryRows = @($inventory.resources)
+    $inventoryNames = @($inventoryRows | ForEach-Object { [string]$_.path } |
+        Sort-Object -CaseSensitive)
+    if ($inventory.classification -cne 'OFFLINE_PROTOTYPE_NOT_IMPORTABLE' -or
+        $inventoryRows.Count -ne $StageManifest.resources.Count -or
+        [string]::Join('|', $inventoryNames) -cne [string]::Join('|', $expectedNames)) {
+        throw $failure
+    }
+
+    $paths = @{}
+    foreach ($expected in $StageManifest.resources) {
+        $name = [string]$expected.path
+        $rows = @($inventoryRows | Where-Object { [string]$_.path -ceq $name })
+        if ($name -notmatch '^[a-z0-9][a-z0-9.-]*$' -or
+            $rows.Count -ne 1 -or
+            [string]$expected.sha256 -cnotmatch '^[0-9a-f]{64}$' -or
+            [string]$rows[0].sha256 -cne [string]$expected.sha256) {
+            throw $failure
+        }
+        $filePath = Join-Path $stageRoot $name
+        $fileHash = [Convert]::ToHexString(
+            [Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes($filePath))
+        ).ToLowerInvariant()
+        if ($fileHash -cne [string]$expected.sha256) { throw $failure }
+        $paths[$name] = $filePath
+    }
+    [pscustomobject]@{
+        Inventory = $inventory
+        InventorySha256 = $inventoryHash
+        Paths = $paths
+    }
+}
+
+function Assert-CandidateConsolePr60ApplyEligible {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][pscustomobject]$Manifest)
+
+    if ($Manifest.status -cne 'READY_FOR_DEPLOYMENT' -or
+        $Manifest.deploymentEligible -ne $true -or
+        $Manifest.deployment.eligible -ne $true -or
+        $Manifest.ownerDeploymentApproval -cne 'APPROVED_IN_DEPLOYMENT_REQUEST' -or
+        $Manifest.exclusivePublishingWindow -cne 'CONFIRMED_ACTIVE_FOR_THIS_RELEASE' -or
+        $Manifest.rollback.backupCapturedReadOnly -ne $true -or
+        $Manifest.rollback.liveRollbackTested -ne $false -or
+        $Manifest.rollback.requiresSeparateApprovalAndFreshEtags -ne $true -or
+        [string]$Manifest.rollback.backupManifestSha256 -cnotmatch '^[0-9a-f]{64}$') {
+        throw 'CANDIDATE_CONSOLE_PR60_RELEASE_NOT_READY'
+    }
+}
+
+function Assert-CandidateConsolePr60SourcePins {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][pscustomobject]$Manifest)
+
+    $expectedStageHashes = @{
+        'candidate-console-availability.js' = 'a34c952f01326af6cd7efb1ed021814336b75244c386f0aad0c636ae19c7806a'
+        'candidate-console-environment.js' = 'bb4ed7a4e0bc173b2388f30f8f595b16ac7a4764a4450d1b73ffe5a3f7a3f9ab'
+        'candidate-console-policy.js' = '7969ce5c27f4210780b31705c35e5e03717512ede02493daa3c8c7f8571084c4'
+        'candidate-console.css' = '28815d060d8db4037a8751b71ffc21adcd2f9248212e3ba51545860ce695e14b'
+        'candidate-console.html' = '63cce58868b7a88809339a5d84b03b5bc7e99d06dfcd854862c8b5e09fa0ca22'
+        'candidate-console.js' = '60e8224021eeee1e64b1eda1d8dd3b168c2765a96f203744d1b2cc5d24176ca2'
+    }
+    $actualStageHashes = @{}
+    foreach ($resource in $Manifest.stage.resources) {
+        $path = [string]$resource.path
+        if (-not $expectedStageHashes.ContainsKey($path) -or
+            $actualStageHashes.ContainsKey($path) -or
+            [string]$resource.sha256 -cne $expectedStageHashes[$path]) {
+            throw 'CANDIDATE_CONSOLE_PR60_SOURCE_PIN_MISMATCH'
+        }
+        $actualStageHashes[$path] = [string]$resource.sha256
+    }
+    if ($actualStageHashes.Count -ne $expectedStageHashes.Count -or
+        [string]$Manifest.stage.inventorySha256 -cne
+            '14f47e81882b5c888ac09dcf84ab1c7634f717ebae7da501e418d7d9bfa9d8d8') {
+        throw 'CANDIDATE_CONSOLE_PR60_SOURCE_PIN_MISMATCH'
+    }
+}
+
+function Get-CandidateConsolePr60ReleasePlan {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$ManifestPath,
+        [Parameter(Mandatory)][string]$RepositoryRoot,
+        [Parameter(Mandatory)][string]$StagePath,
+        [Parameter(Mandatory)][hashtable]$ResourceIdentities,
+        [Parameter(Mandatory)][string]$TargetEnvironmentName,
+        [Parameter(Mandatory)][string]$TargetAppUniqueName,
+        [Parameter(Mandatory)][string]$TargetSolutionUniqueName,
+        [switch]$ForApply
+    )
+
+    $failure = 'CANDIDATE_CONSOLE_PR60_RELEASE_PROFILE_INVALID'
+    $expectedPath = Join-Path $RepositoryRoot 'docs\CANDIDATE_CONSOLE_PR60_RELEASE_PROFILE.json'
+    if ([IO.Path]::GetFullPath($ManifestPath) -cne [IO.Path]::GetFullPath($expectedPath)) {
+        throw 'CANDIDATE_CONSOLE_RELEASE_MANIFEST_FORMAT_UNSUPPORTED'
+    }
+    $fullRoot = [IO.Path]::GetFullPath($RepositoryRoot)
+    $fullStage = [IO.Path]::GetFullPath($StagePath)
+    $relativeStage = [IO.Path]::GetRelativePath($fullRoot, $fullStage)
+    $separator = [string][IO.Path]::DirectorySeparatorChar
+    if (-not [IO.Path]::IsPathFullyQualified($StagePath) -or
+        $relativeStage -eq '.' -or
+        (-not [IO.Path]::IsPathRooted($relativeStage) -and
+            $relativeStage -ne '..' -and
+            -not $relativeStage.StartsWith('..' + $separator, [StringComparison]::Ordinal))) {
+        throw 'CANDIDATE_CONSOLE_PR60_STAGE_PATH_UNSAFE'
+    }
+    $manifest = Get-Content -LiteralPath $ManifestPath -Raw | ConvertFrom-Json
+    $baselinePath = Join-Path $RepositoryRoot (
+        'docs\' + [string]$manifest.baseline.manifest
+    )
+    if (-not (Test-Path -LiteralPath $baselinePath -PathType Leaf)) { throw $failure }
+    $baselineHash = [Convert]::ToHexString(
+        [Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes($baselinePath))
+    ).ToLowerInvariant()
+    $baseline = Get-Content -LiteralPath $baselinePath -Raw | ConvertFrom-Json
+    $expectedNames = @(
+        'os_/bso/candidate-console.css',
+        'os_/bso/candidate-console.html',
+        'os_/bso/candidate-console.js'
+    )
+    $resourceNames = @($manifest.resources | ForEach-Object { [string]$_.name } |
+        Sort-Object -CaseSensitive)
+    $baselineRows = @($manifest.baseline.resources)
+    $baselineNames = @($baselineRows | ForEach-Object { [string]$_.name } |
+        Sort-Object -CaseSensitive)
+    $historicalRows = @($baseline.publication.resources)
+    $historicalNames = @($historicalRows | ForEach-Object { [string]$_.name } |
+        Sort-Object -CaseSensitive)
+    if ($manifest.manifestVersion -ne 1 -or
+        $manifest.profile -cne 'CANDIDATE_CONSOLE_PR60_THREE_RESOURCE_SOURCE' -or
+        $manifest.scope -cne 'PR60_CANDIDATE_CONSOLE_MANUAL_SCHEDULING_UI_ONLY' -or
+        $manifest.sourceHead -cne '79e32669e73135484a4b0c81bb78d195f6821bd7' -or
+        $manifest.status -cnotin @('SOURCE_PINNED_BLOCKED', 'READY_FOR_DEPLOYMENT') -or
+        $manifest.deploymentEligible -ne ($manifest.status -ceq 'READY_FOR_DEPLOYMENT') -or
+        $manifest.environmentName -cne 'VN LMV IT' -or
+        $manifest.appUniqueName -cne 'srapp' -or
+        $manifest.solutionUniqueName -cne 'os_sr_bso_rs_support' -or
+        $TargetEnvironmentName -cne $manifest.environmentName -or
+        $TargetAppUniqueName -cne $manifest.appUniqueName -or
+        $TargetSolutionUniqueName -cne $manifest.solutionUniqueName -or
+        $manifest.deploymentHelperCompatibility -cne 'SUPPORTED_CANDIDATE_CONSOLE_PR60_PROFILE' -or
+        [string]$manifest.baseline.manifest -cne 'CANDIDATE_CONSOLE_PHASE_2_2C_POLISH_RELEASE_MANIFEST.json' -or
+        $baselineHash -cne [string]$manifest.baseline.manifestSha256 -or
+        $baseline.status -cne 'PUBLISHED' -or
+        $baseline.deployment.eligible -ne $false -or
+        $baseline.publication.currentPublishedServedHashesMatch -ne $true -or
+        [string]::Join('|', $resourceNames) -cne [string]::Join('|', $expectedNames) -or
+        [string]::Join('|', $baselineNames) -cne [string]::Join('|', $expectedNames) -or
+        [string]::Join('|', $historicalNames) -cne [string]::Join('|', $expectedNames) -or
+        $manifest.stage.classification -cne 'OFFLINE_PROTOTYPE_NOT_IMPORTABLE' -or
+        $manifest.stage.importable -ne $false -or
+        $manifest.stageGeneratorPath -cne 'scripts/New-BsoRsCandidateConsoleOfflineStage.ps1' -or
+        $manifest.stageGeneratorSha256 -cne 'cc6044cc6b89e456ec248d17c842fee901936c2b0bfb59cd23d2bd0298ab99da' -or
+        $manifest.runtimeGates.isOperational -ne $false -or
+        $manifest.runtimeGates.stage2Enabled -ne $false -or
+        $manifest.runtimeGates.terminalDispatchEnabled -ne $false -or
+        $manifest.runtimeGates.bookingApiRegistered -ne $false -or
+        $manifest.runtimeGates.bookingKeysActive -ne $false -or
+        $manifest.runtimeGates.bookingFlowActive -ne $false -or
+        $manifest.uiContract.confirmBookingEnabled -ne $false -or
+        $manifest.uiContract.onlineScheduleWritesEnabled -ne $false -or
+        $manifest.uiContract.availabilityProviderCallsEnabled -ne $false -or
+        $manifest.uiContract.manualSchedulingPreserved -ne $true -or
+        $manifest.deployment.resourceCount -ne 3 -or
+        [string]::Join('|', @($manifest.deployment.allowedResources | Sort-Object -CaseSensitive)) -cne
+            [string]::Join('|', $expectedNames) -or
+        $manifest.deployment.publishAllXml -ne 0 -or
+        $manifest.deployment.siteMapChanges -ne 0 -or
+        $manifest.deployment.automaticRetries -ne 0 -or
+        $manifest.deployment.candidateOrScheduleWrites -ne 0 -or
+        $manifest.deployment.providerCalls -ne 0 -or
+        $manifest.deployment.invitations -ne 0) {
+        throw $failure
+    }
+
+    Assert-CandidateConsolePr60SourcePins -Manifest $manifest
+    $stage = Test-CandidateConsolePr60Stage -StagePath $fullStage `
+        -StageManifest $manifest.stage
+    $resourceMap = @{}
+    foreach ($resource in $manifest.resources) {
+        $identity = $ResourceIdentities[[string]$resource.name]
+        $historical = @($historicalRows | Where-Object { $_.name -ceq $resource.name })
+        $baselinePin = @($baselineRows | Where-Object { $_.name -ceq $resource.name })
+        $stageName = [string]$resource.stagePath
+        $stageRows = @($manifest.stage.resources | Where-Object {
+            [string]$_.path -ceq $stageName
+        })
+        if ($historical.Count -ne 1 -or $baselinePin.Count -ne 1 -or
+            $null -eq $identity -or
+            [string]$identity.WebResourceId -notmatch '^[0-9a-fA-F-]{36}$' -or
+            [string]$identity.WebResourceIdUnique -notmatch '^[0-9a-fA-F-]{36}$' -or
+            [string]$resource.sha256 -cnotmatch '^[0-9a-f]{64}$' -or
+            [string]$resource.previousSha256 -cne [string]$historical[0].sha256 -or
+            [string]$baselinePin[0].sha256 -cne [string]$historical[0].sha256 -or
+            [string]$baselinePin[0].currentSha256 -cne [string]$historical[0].sha256 -or
+            [string]$baselinePin[0].publishedSha256 -cne [string]$historical[0].sha256 -or
+            [string]$baselinePin[0].servedSha256 -cne [string]$historical[0].sha256 -or
+            [string]$resource.previousSha256 -cne [string]$baselinePin[0].sha256 -or
+            [string]$baselinePin[0].publishedVersion -cne [string]$historical[0].version -or
+            $stageName -cne [string]$resource.name.Split('/')[-1] -or
+            $stageRows.Count -ne 1 -or
+            [string]$resource.sha256 -cne [string]$stageRows[0].sha256) {
+            throw $failure
+        }
+        $resourceMap[[string]$resource.name] = [pscustomobject]@{
+            Name = [string]$resource.name
+            Sha256 = [string]$resource.sha256
+            PreviousSha256 = [string]$resource.previousSha256
+            Path = [string]$stage.Paths[$stageName]
+        }
+    }
+
+    $dependencyMap = @{}
+    foreach ($dependency in $manifest.dependencies) {
+        $name = [string]$dependency.name
+        $stageName = [string]$dependency.stagePath
+        $rows = @($manifest.stage.resources | Where-Object { [string]$_.path -ceq $stageName })
+        if ($name -notin @(
+                'os_/bso/candidate-console-environment.js',
+                'os_/bso/candidate-console-policy.js',
+                'os_/bso/candidate-console-availability.js'
+            ) -or $rows.Count -ne 1 -or
+            [string]$dependency.sha256 -cne [string]$rows[0].sha256 -or
+            $dependency.writeTarget -ne $false -or
+            $dependencyMap.ContainsKey($name) -or
+            $manifest.stage.classification -cne 'OFFLINE_PROTOTYPE_NOT_IMPORTABLE') {
+            throw $failure
+        }
+        $dependencyMap[$name] = [pscustomobject]@{
+            Name = $name
+            Sha256 = [string]$dependency.sha256
+            Path = [string]$stage.Paths[$stageName]
+        }
+    }
+    if ($dependencyMap.Count -ne 3 -or
+        [string]::Join('|', @($dependencyMap.Keys | Sort-Object -CaseSensitive)) -cne
+            'os_/bso/candidate-console-availability.js|os_/bso/candidate-console-environment.js|os_/bso/candidate-console-policy.js') {
+        throw $failure
+    }
+
+    $htmlPath = [string]$resourceMap['os_/bso/candidate-console.html'].Path
+    $html = [IO.File]::ReadAllText($htmlPath)
+    $bindings = @(
+        @{ Pattern = 'candidate-console\.css\?v=([0-9a-f]{12})'; Hash = $resourceMap['os_/bso/candidate-console.css'].Sha256 }
+        @{ Pattern = 'candidate-console\.js\?v=([0-9a-f]{12})'; Hash = $resourceMap['os_/bso/candidate-console.js'].Sha256 }
+        @{ Pattern = 'candidate-console-environment\.js\?v=([0-9a-f]{12})'; Hash = $dependencyMap['os_/bso/candidate-console-environment.js'].Sha256 }
+        @{ Pattern = 'candidate-console-policy\.js\?v=([0-9a-f]{12})'; Hash = $dependencyMap['os_/bso/candidate-console-policy.js'].Sha256 }
+    )
+    foreach ($binding in $bindings) {
+        $matches = [regex]::Matches($html, $binding.Pattern)
+        if ($matches.Count -ne 1 -or
+            [string]$matches[0].Groups[1].Value -cne $binding.Hash.Substring(0, 12)) {
+            throw 'CANDIDATE_CONSOLE_PR60_CACHE_BINDING_INVALID'
+        }
+    }
+    $scriptText = [IO.File]::ReadAllText([string]$resourceMap['os_/bso/candidate-console.js'].Path)
+    if (-not $scriptText.Contains('availabilityRequestEnabled: false, manualSchedulingOperational: false') -or
+        -not $scriptText.Contains('"RecordManualRound1Schedule"') -or
+        -not $scriptText.Contains('Manual Scheduling does not request availability.') -or
+        -not $scriptText.Contains('External booking is disabled; use the existing manual workflow if needed.')) {
+        throw 'CANDIDATE_CONSOLE_PR60_RUNTIME_GATE_SIGNATURE_INVALID'
+    }
+    if ($ForApply) { Assert-CandidateConsolePr60ApplyEligible -Manifest $manifest }
+
+    [pscustomobject]@{
+        Manifest = $manifest
+        Resources = $resourceMap
+        Dependencies = $dependencyMap
+        Baseline = $manifest.baseline
+        StageInventorySha256 = $stage.InventorySha256
+    }
+}
+
 Export-ModuleMember -Function @(
     'Get-CandidateConsolePhase22CReleasePlan',
     'Get-CandidateConsolePolishReleasePlan',
     'Test-CandidateConsoleReleaseState',
     'New-CandidateConsoleReleasePublishXml',
-    'New-CandidateConsoleRecoveryBackupPackage'
+    'New-CandidateConsoleRecoveryBackupPackage',
+    'Test-CandidateConsolePr60Stage',
+    'Get-CandidateConsolePr60ReleasePlan',
+    'Assert-CandidateConsolePr60ApplyEligible',
+    'Assert-CandidateConsolePr60SourcePins'
 )

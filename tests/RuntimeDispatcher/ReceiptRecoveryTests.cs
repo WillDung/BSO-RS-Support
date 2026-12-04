@@ -51,11 +51,13 @@ internal static partial class Program
             IReceiptRecoveryTransaction NewTransaction() => new RecoveryTransaction(fixture.Service,
                 RecoveryContext.Create(organization, Actor), source, policy, store);
             var api = new ReceiptRecoveryApi(NewTransaction());
-            Check(api.Read(handle).Status == ReceiptRecoveryStatus.Recovered &&
-                api.Read(handle).CandidateId == Candidate && store.Writes == 0,
-                action + " recovers minimal authorized receipt without mutation");
-            Check(new ReceiptRecoveryApi(NewTransaction()).Read(handle).Status == ReceiptRecoveryStatus.Recovered,
-                action + " recovers with fresh context after restart");
+            var adapter = new OutcomeReceiptRecovery(new ProvenRecoveryHost(request, store));
+            Check(api.Read(handle).Status == ReceiptRecoveryStatus.Unresolved && store.Reads == 0,
+                action + " dispatcher without independent attempt proof does not read receipt");
+            Check(new ReceiptRecoveryApi(NewTransaction()).Read(handle).Status == ReceiptRecoveryStatus.Unresolved,
+                action + " unproven attempt remains unresolved after restart");
+            Check(adapter.Read(request.Correlation).Status == ReceiptRecoveryStatus.Recovered &&
+                store.Writes == 0, action + " synthetic proof host exercises read-only adapter");
             Check(api.Read(new string('B', 43)).Status == ReceiptRecoveryStatus.Unresolved,
                 action + " unknown handle unresolved");
             source.Snapshot = null;
@@ -68,41 +70,48 @@ internal static partial class Program
                 action + " revoked authorization cannot read receipts");
             policy.Deny = false;
             store.Receipt!.Fingerprint = "different";
-            Check(api.Read(handle).Status == ReceiptRecoveryStatus.Unresolved,
+            Check(adapter.Read(request.Correlation).Status == ReceiptRecoveryStatus.Unresolved,
                 action + " changed fingerprint unresolved");
             store.Receipt = RecoveryReadStore.ReceiptFor(request);
             store.Receipt.Action = "DifferentAction";
-            Check(api.Read(handle).Status == ReceiptRecoveryStatus.Unresolved,
+            Check(adapter.Read(request.Correlation).Status == ReceiptRecoveryStatus.Unresolved,
                 action + " changed action unresolved");
             store.Receipt = RecoveryReadStore.ReceiptFor(request);
             store.Receipt.Version = "2";
-            Check(api.Read(handle).Status == ReceiptRecoveryStatus.Unresolved,
+            Check(adapter.Read(request.Correlation).Status == ReceiptRecoveryStatus.Unresolved,
                 action + " unsupported receipt version unresolved");
             if (request.CandidateId.HasValue)
             {
                 store.Receipt = RecoveryReadStore.ReceiptFor(request);
                 store.Receipt.Result.CandidateId = Guid.NewGuid();
-                Check(api.Read(handle).Status == ReceiptRecoveryStatus.Unresolved,
+                Check(adapter.Read(request.Correlation).Status == ReceiptRecoveryStatus.Unresolved,
                     action + " wrong receipt candidate unresolved");
             }
             store.Receipt = RecoveryReadStore.ReceiptFor(request);
-            store.Fault = true;
+            policy.Deny = true;
             try { NewTransaction().Read(handle); Check(false, "transaction fault must escape"); }
-            catch (OperationError e) { Check(e.Message == "SYNTHETIC_STORAGE_FAILURE",
+            catch (OperationError e) { Check(e.Message == "SYNTHETIC_DENIED",
                 action + " transaction propagates storage fault"); }
             Check(api.Read(handle).Status == ReceiptRecoveryStatus.Unresolved,
-                action + " storage failure sanitized outside transaction");
+                action + " authorization failure sanitized outside transaction");
+            policy.Deny = false;
+            store.Fault = true;
+            try { adapter.Read(request.Correlation); Check(false, "storage fault must escape"); }
+            catch (OperationError e) { Check(e.Message == "SYNTHETIC_STORAGE_FAILURE",
+                action + " adapter propagates storage fault"); }
+            Check(OutcomeReceiptRecovery.ReadExternal(() => adapter.Read(request.Correlation)).Status ==
+                ReceiptRecoveryStatus.Unresolved, action + " outer boundary sanitizes storage fault");
             store.Fault = false;
             store.Receipt = null;
-            Check(api.Read(handle).Status == ReceiptRecoveryStatus.Unresolved,
+            Check(adapter.Read(request.Correlation).Status == ReceiptRecoveryStatus.Unresolved,
                 action + " missing receipt is not evidence of nonexecution");
             if (action == ActionRequest.ManualScheduleAction)
             {
                 try { _ = new ActionRequest(Actor, input, now.AddDays(1)); Check(false, "past schedule"); }
                 catch (OperationError e) { Check(e.Message == "INVALID_SCHEDULE_TIME", "past schedule rejected"); }
                 store.Receipt = RecoveryReadStore.ReceiptFor(request);
-                Check(new ReceiptRecoveryApi(NewTransaction()).Read(handle).Status == ReceiptRecoveryStatus.Recovered,
-                    "trusted already validated manual request is not backdated or revalidated");
+                Check(adapter.Read(request.Correlation).Status == ReceiptRecoveryStatus.Recovered,
+                    "synthetic proven already validated manual request is not revalidated");
             }
         }
 
@@ -118,7 +127,7 @@ internal static partial class Program
         ReceiptRecoveryResult Read(Guid org, Guid actor) => new ReceiptRecoveryApi(
             new RecoveryTransaction(service, RecoveryContext.Create(org, actor), scopedSource,
                 scopedPolicy, scopedStore)).Read(handle);
-        Check(Read(organization, Actor).Status == ReceiptRecoveryStatus.Recovered, "matching scope recovered");
+        Check(Read(organization, Actor).Status == ReceiptRecoveryStatus.Unresolved, "scope alone is not attempt proof");
         var malformed = new ReceiptRecoveryApi(new RecoveryTransaction(service,
             RecoveryContext.Create(organization, Actor), scopedSource, scopedPolicy, scopedStore));
         Check(malformed.Read("invalid!").Status == ReceiptRecoveryStatus.Unresolved,
@@ -130,8 +139,10 @@ internal static partial class Program
         Check(Read(organization, Actor).Status == ReceiptRecoveryStatus.Unresolved, "scope substitution denied");
         scopedSource.Snapshot = new TrustedRecoverySnapshot(organization, Actor, BookingScope, scoped);
         scopedStore.DenyCandidate = true;
-        Check(Read(organization, Actor).Status == ReceiptRecoveryStatus.Unresolved,
-            "candidate access failure sanitized");
+        var scopedAdapter = new OutcomeReceiptRecovery(new ProvenRecoveryHost(scoped, scopedStore));
+        Check(OutcomeReceiptRecovery.ReadExternal(() => scopedAdapter.Read(scoped.Correlation)).Status ==
+            ReceiptRecoveryStatus.Unresolved && scopedStore.CandidateReads == 1,
+            "candidate access failure is attempted and sanitized outside the transaction");
         var sdk = RecoverySdk.Create(scoped);
         var actualStore = new CallerRecoveryOperationStoreFactory(new RecoveryTrace());
         try { actualStore.Create(sdk, RecoveryContext.Create(organization, Actor), scopedSource.Snapshot!);
@@ -145,8 +156,29 @@ internal static partial class Program
         var host = new CandidateReceiptRecoveryDispatcher(sdk, RecoveryContext.Create(organization, Actor),
             new RecoverySource(handle, new TrustedRecoverySnapshot(organization, Actor, null, unscoped)),
             new RecoveryPolicy(), actualStore);
-        Check(host.Read(handle).Status == ReceiptRecoveryStatus.Recovered,
-            "actual DataverseStore reads receipt and checks caller access at synthetic SDK boundary");
+        Check(host.Read(handle).Status == ReceiptRecoveryStatus.Unresolved,
+            "actual dispatcher cannot read without attempt proof");
+        var actual = actualStore.Create(sdk, RecoveryContext.Create(organization, Actor),
+            new TrustedRecoverySnapshot(organization, Actor, null, unscoped));
+        Check(new OutcomeReceiptRecovery(new ProvenRecoveryHost(unscoped, actual))
+            .Read(unscoped.Correlation).Status == ReceiptRecoveryStatus.Recovered,
+            "synthetic proof host exercises actual DataverseStore caller read access");
+    }
+
+    private sealed class ProvenRecoveryHost : IOutcomeReceiptRecoveryAttemptProofHost
+    {
+        private readonly ActionRequest request;
+        private readonly IOperationStore store;
+        internal ProvenRecoveryHost(ActionRequest request, IOperationStore store) =>
+            (this.request, this.store) = (request, store);
+        public bool TryBind(Guid correlation, out ActionRequest? bound, out IOperationStore? result)
+        {
+            bound = request;
+            result = store;
+            return correlation == request.Correlation;
+        }
+        public bool ProvesReceiptForCurrentAttempt(Guid correlation, ActionRequest bound, Receipt receipt) =>
+            correlation == request.Correlation && ReferenceEquals(bound, request);
     }
 
     private sealed class RecoverySource : ITrustedRecoverySnapshotSource
@@ -254,6 +286,7 @@ internal static partial class Program
     {
         internal Receipt? Receipt;
         internal int Reads;
+        internal int CandidateReads;
         internal int Writes;
         internal bool Fault, DenyCandidate;
         internal RecoveryReadStore(ActionRequest request) => Receipt = ReceiptFor(request);
@@ -271,6 +304,7 @@ internal static partial class Program
         }
         public CandidateState GetCandidate(Guid id)
         {
+            CandidateReads++;
             if (DenyCandidate) throw new OperationError("SYNTHETIC_DENIED");
             return new CandidateState { Id = id };
         }

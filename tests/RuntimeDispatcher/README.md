@@ -20,8 +20,8 @@ these adapters, and must not be enabled by bypassing that verification.
 
 ## Candidate Core receipt recovery
 
-The adapter `OutcomeReceiptRecovery.cs` is copied exactly from PR #54
-`c38d81bbc56f623ca04cf0ee971786c14a1d2681`. The source-only dispatcher
+The adapter `OutcomeReceiptRecovery.cs` matches PR #54 B-02
+`225b1388d48f0e1a5c0e8809b6901cb34f255e6d`. The source-only dispatcher
 accepts an opaque handle, obtains a server-owned original validated request
 through `ITrustedRecoverySnapshotSource`, checks the synchronous caller context
 and requires `IRecoveryAuthorization` before reading. The outer
@@ -38,5 +38,9 @@ approval. The caller-service `DataverseStore` factory is unscoped only; it
 requires receipt read privileges and rejects synthetic scopes. A scoped host
 must separately enforce existing isolation and current access. No endpoint is
 enabled, and the proposed seam must be reconciled with PR #54 B-02 before
-integration. Tests use synthetic requests and an SDK double, not live security,
+integration. B-02 requires independent prebinding to the exact submission
+attempt; the current dispatcher does not implement that proof and its legacy
+`Read` therefore returns unresolved even for a matching receipt. A matching
+fingerprint alone cannot distinguish an identical earlier attempt. The
+test-only proof host is not an issuer or production binding. Tests use synthetic requests and an SDK double, not live security,
 transaction isolation or evidence of deployed storage.

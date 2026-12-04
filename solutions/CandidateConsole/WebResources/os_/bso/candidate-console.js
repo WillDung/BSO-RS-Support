@@ -641,8 +641,9 @@
     return matches[0];
   }
 
-  async function refreshCoreCandidate(candidateId) {
+  async function refreshCoreCandidate(candidateId, beforeOpen = null) {
     await refreshCandidates();
+    if (beforeOpen && !beforeOpen()) throw new Error("CANDIDATE_CORE_DETAIL_REFRESH_STALE");
     if (!(await openCandidate(candidateId))) {
       throw new Error("CANDIDATE_CORE_DETAIL_REFRESH_FAILED");
     }
@@ -2016,7 +2017,9 @@
     round1Booking.state = state;
     const status = $("scheduling-booking-status");
     status.dataset.state = state.toLowerCase();
-    status.textContent = message;
+    status.textContent = state === "ReconciliationRequired" && round1Booking.operationId
+      ? `${message} Give operation ID ${round1Booking.operationId} to the designated support team. Do not submit another booking.`
+      : message;
   }
 
   function updateRound1BookingControls() {
@@ -2028,7 +2031,7 @@
       round1Booking.state !== "Failed" && round1Booking.state !== "Unavailable" &&
       round1Booking.state !== "Ready";
     if (operationPending) {
-      button.textContent = "Reconcile Booking";
+      button.textContent = "Check Booking Status";
       button.disabled = busy || !round1BookingTransport();
       return;
     }
@@ -2141,6 +2144,8 @@
     }
     setRound1BookingStatus("Pending",
       "The server committed the booking outcome. Candidate state is being verified by readback.");
+    const command = round1Booking.command;
+    let readbackOpened = false;
     try {
       const selectedStartUtc = result.SelectedStartUtc;
       const selectedEndUtc = result.SelectedEndUtc;
@@ -2149,7 +2154,12 @@
             round1Booking.command.SelectedEndUtc !== selectedEndUtc)) {
         throw new Error("BOOKING_READBACK_MISMATCH");
       }
-      await refreshCoreCandidate(candidateId);
+      await refreshCoreCandidate(candidateId, () => {
+        if (generation !== round1Booking.generation || !selectedCandidate ||
+            String(selectedCandidate[TABLES.candidate.id]).toLowerCase() !== candidateId) return false;
+        readbackOpened = true;
+        return true;
+      });
       const interview = TABLES.interview;
       const currentId = selectedCandidate &&
         String(selectedCandidate[TABLES.candidate.id]).toLowerCase();
@@ -2168,6 +2178,15 @@
         "Booking committed by the server and confirmed by Candidate and schedule readback.");
       showNotice("Booking was committed by the server and confirmed by Candidate readback.");
     } catch {
+      const currentId = selectedCandidate &&
+        String(selectedCandidate[TABLES.candidate.id]).toLowerCase();
+      if (currentId !== candidateId ||
+          (round1Booking.generation !== generation &&
+            !(readbackOpened && round1Booking.generation === generation + 1 && !round1Booking.operationId))) return true;
+      round1Booking.candidateId = candidateId;
+      round1Booking.operationId = operationId;
+      round1Booking.command = command;
+      $("scheduling-panel").hidden = false;
       setRound1BookingStatus("ReconciliationRequired",
         "The booking outcome may be committed, but Candidate readback did not verify it. Reconcile before any retry.");
     }
@@ -2187,6 +2206,8 @@
           const response = await transport.getStatus({ CandidateId: candidateId, OperationId: operationId });
           result = validateRound1BookingResult(response, candidateId, operationId);
         } catch {
+          if (generation !== round1Booking.generation ||
+              !selectedCandidate || String(selectedCandidate[TABLES.candidate.id]).toLowerCase() !== candidateId) return;
           setRound1BookingStatus("ReconciliationRequired",
             "Booking status could not be verified. Reconcile this operation before retrying.");
           return;

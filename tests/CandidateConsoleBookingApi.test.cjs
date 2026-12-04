@@ -265,6 +265,54 @@ test("confirmed server interval mismatch is quarantined without Candidate readba
   assert.match(ui.$("scheduling-booking-status").textContent, /Reconcile before any retry/);
 });
 
+test("failed Candidate readback retains the original operation for status-only reconciliation", async () => {
+  let submissions = 0;
+  let reads = 0;
+  const ui = harness({ transport: {
+    ContractVersion: 1,
+    getCapability: async () => capability(),
+    submit: async () => { submissions++; return result("Confirmed", { committed: true }); },
+    getStatus: async () => { reads++; return result("ReconciliationRequired"); }
+  } });
+  ui.context.refreshCoreCandidate = async (id, beforeOpen) => {
+    assert.equal(id, candidateId);
+    assert.equal(beforeOpen(), true);
+    ui.context.invalidateRound1Availability(true);
+    throw new Error("synthetic readback failure");
+  };
+  await ui.context.loadRound1BookingCapabilities();
+  await ui.button.dispatch("click");
+  assert.equal(submissions, 1);
+  assert.equal(ui.context.__round1Booking.operationId, operationId);
+  assert.equal(ui.context.__round1Booking.state, "ReconciliationRequired");
+  assert.match(ui.$("scheduling-booking-status").textContent, new RegExp(operationId));
+  assert.equal(ui.button.textContent, "Check Booking Status");
+  await ui.button.dispatch("click");
+  assert.equal(submissions, 1);
+  assert.equal(reads, 1);
+});
+
+test("readback failure cannot restore an operation after another Candidate selection", async () => {
+  const ui = harness({ transport: {
+    ContractVersion: 1,
+    getCapability: async () => capability(),
+    submit: async () => result("Confirmed", { committed: true }),
+    getStatus: async () => { throw new Error("unexpected status read"); }
+  } });
+  ui.context.refreshCoreCandidate = async (id, beforeOpen) => {
+    assert.equal(beforeOpen(), true);
+    ui.context.invalidateRound1Availability(true);
+    ui.context.selectedCandidate = { id: otherCandidateId, status: "waiting" };
+    ui.context.invalidateRound1Availability(true);
+    throw new Error("synthetic readback failure");
+  };
+  await ui.context.loadRound1BookingCapabilities();
+  await ui.button.dispatch("click");
+  assert.equal(ui.context.__round1Booking.operationId, null);
+  assert.equal(ui.context.__round1Booking.state, "Unavailable");
+  assert.doesNotMatch(ui.$("scheduling-booking-status").textContent, new RegExp(operationId));
+});
+
 test("uncertain outcomes use bounded status reads and never resubmit", async () => {
   let submissions = 0;
   let statusReads = 0;
@@ -285,12 +333,63 @@ test("uncertain outcomes use bounded status reads and never resubmit", async () 
   assert.equal(submissions, 1);
   assert.equal(statusReads, 5);
   assert.equal(ui.context.__round1Booking.state, "ReconciliationRequired");
-  assert.equal(ui.button.textContent, "Reconcile Booking");
+  assert.equal(ui.button.textContent, "Check Booking Status");
+  assert.match(ui.$("scheduling-booking-status").textContent, new RegExp(operationId));
+  assert.match(ui.$("scheduling-booking-status").textContent, /designated support team.*Do not submit another booking/);
   assert.equal(ui.button.disabled, false);
   await ui.button.dispatch("click");
   assert.equal(submissions, 1);
   assert.equal(statusReads, 10);
   assert.equal(ui.context.__round1Booking.state, "ReconciliationRequired");
+});
+
+test("a stale failed status read cannot overwrite a new Candidate context", async () => {
+  let rejectStatus;
+  let submissions = 0;
+  const ui = harness({ transport: {
+    ContractVersion: 1,
+    getCapability: async () => capability(),
+    submit: async () => { submissions++; return result("Pending"); },
+    getStatus: () => new Promise((resolve, reject) => { rejectStatus = reject; })
+  } });
+  await ui.context.loadRound1BookingCapabilities();
+  const click = ui.button.dispatch("click");
+  await new Promise((resolve) => setImmediate(resolve));
+  ui.context.selectedCandidate = { id: otherCandidateId, status: "waiting" };
+  ui.context.invalidateRound1Availability(true);
+  const message = ui.$("scheduling-booking-status").textContent;
+  rejectStatus(new Error("synthetic transport ambiguity"));
+  await click;
+  assert.equal(submissions, 1);
+  assert.equal(ui.context.__round1Booking.state, "Unavailable");
+  assert.equal(ui.$("scheduling-booking-status").textContent, message);
+  assert.equal(ui.button.disabled, true);
+});
+
+test("reload with an active operation only checks status and requires operator reconciliation", async () => {
+  let submissions = 0;
+  const reads = [];
+  const ui = harness({ transport: {
+    ContractVersion: 1,
+    getCapability: async () => ({
+      ...capability(candidateId, false),
+      ActiveOperation: { OperationId: operationId, State: "Indeterminate" }
+    }),
+    submit: async () => { submissions++; throw new Error("must not submit"); },
+    getStatus: async (request) => { reads.push(request); throw new Error("unknown outcome"); }
+  } });
+  await ui.context.loadRound1BookingCapabilities();
+  assert.equal(submissions, 0);
+  assert.equal(ui.context.__round1Booking.state, "ReconciliationRequired");
+  assert.equal(ui.button.textContent, "Check Booking Status");
+  assert.match(ui.$("scheduling-booking-status").textContent, new RegExp(operationId));
+  assert.match(ui.$("scheduling-booking-status").textContent, /Do not submit another booking/);
+  await ui.button.dispatch("click");
+  assert.equal(submissions, 0);
+  assert.deepEqual(JSON.parse(JSON.stringify(reads)), [
+    { CandidateId: candidateId, OperationId: operationId },
+    { CandidateId: candidateId, OperationId: operationId }
+  ]);
 });
 
 test("stale capability responses are ignored after Candidate context invalidation", async () => {
@@ -402,7 +501,8 @@ function startBookingBridge() {
   };
 }
 
-test("actual Console handlers complete through the offline service and SDK persistence bridge", async (t) => {
+for (const mode of ["online", "offline"]) {
+test(`actual Console ${mode} handler completes through the legacy offline service and SDK bridge`, async (t) => {
   const bridge = startBookingBridge();
   t.after(() => bridge.close());
   let responseLost = false;
@@ -429,6 +529,7 @@ test("actual Console handlers complete through the offline service and SDK persi
   };
   const ui = harness({
     transport,
+    mode,
     candidateId,
     readback: (id) => bridge.call("readback", { CandidateId: id })
   });
@@ -457,7 +558,7 @@ test("actual Console handlers complete through the offline service and SDK persi
     CandidateId: candidateId,
     ExpectedCandidateRowVersion: issuedCapability.ExpectedCandidateRowVersion,
     CapabilityToken: issuedCapability.CapabilityToken,
-    Mode: "Onsite",
+    Mode: mode === "online" ? "Online" : "Onsite",
     SelectedStartUtc: "2026-12-10T02:15:00.000Z",
     SelectedEndUtc: "2026-12-10T02:45:00.000Z"
   }), /BOOKING_IDEMPOTENCY_CONFLICT|BOOKING_SELECTION_STALE_OR_INVALID/);
@@ -465,3 +566,4 @@ test("actual Console handlers complete through the offline service and SDK persi
   assert.equal(afterReplay.CreateCount, 1);
   assert.equal(afterReplay.HistoryCount, 1);
 });
+}

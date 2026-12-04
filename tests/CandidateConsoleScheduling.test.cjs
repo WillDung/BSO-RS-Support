@@ -23,6 +23,8 @@ const polishReleaseManifest = JSON.parse(fs.readFileSync(path.join(__dirname, ".
   "CANDIDATE_CONSOLE_PHASE_2_2C_POLISH_RELEASE_MANIFEST.json"), "utf8"));
 const phase22DLocalManifest = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "docs",
   "CANDIDATE_CONSOLE_PHASE_2_2D_LOCAL_MANIFEST.json"), "utf8"));
+const combinedSourceManifest = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "docs",
+  "P0_RUNTIME_COMBINED_SOURCE_MANIFEST.json"), "utf8"));
 const baselineManifest = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "docs",
   "CANDIDATE_CONSOLE_PHASE_2_2A_RELEASE_MANIFEST.json"), "utf8"));
 const resourceDirectory = path.join(__dirname, "..", "solutions", "CandidateConsole",
@@ -309,24 +311,37 @@ test("Phase 2.2C polish manifest remains pinned to the published release", () =>
   }
 });
 
-test("Phase 2.2D local manifest pins source bytes and stays deployment-ineligible", () => {
+test("Phase 2.2D historical pins remain intact and current source stays deployment-ineligible", () => {
   assert.equal(phase22DLocalManifest.status, "LOCAL_ONLY_NOT_DEPLOYED");
   assert.equal(phase22DLocalManifest.deployment.eligible, false);
   assert.equal(phase22DLocalManifest.ancestorManifest, "CANDIDATE_CONSOLE_PHASE_2_2C_POLISH_RELEASE_MANIFEST.json");
   assert.deepEqual(phase22DLocalManifest.resources.map(({ name }) => name),
     polishManifest.resources.map(({ name }) => name));
+  assert.deepEqual(phase22DLocalManifest.resources.map(({ sha256 }) => sha256), [
+    "5b04b546afd835f798c6b1cd0a4b8ba876f27df97573c6c91060aeb200ce6324",
+    "c6a22d22af4213cc1a50ec9deb0546603feb4c4eb5be9a501d70b25c98c7c0aa",
+    "de47a76594281b84ae56005fd1227d4de209a77cea903eeab1d96cbf107703a6"
+  ]);
+  assert.equal(combinedSourceManifest.deploymentEligible, false);
   for (const [index, resource] of phase22DLocalManifest.resources.entries()) {
     const ancestor = polishManifest.resources[index];
     assert.equal(resource.webResourceId, ancestor.webResourceId);
     assert.equal(resource.previousSha256, ancestor.sha256);
-    assert.equal(resource.sha256, crypto.createHash("sha256")
+    const sourcePath = `solutions/CandidateConsole/WebResources/os_/bso/${path.basename(resource.name)}`;
+    const current = index === 1 ? resource.sha256 :
+      combinedSourceManifest.files.find((entry) => entry.path === sourcePath)?.sha256;
+    assert.ok(current, sourcePath);
+    assert.equal(current, crypto.createHash("sha256")
       .update(fs.readFileSync(path.join(resourceDirectory, path.basename(resource.name)))).digest("hex"));
   }
   for (const [index, key] of [[1, "stylesheet"], [2, "javascript"]]) {
     const resource = phase22DLocalManifest.resources[index];
     const reference = `${path.basename(resource.name)}?v=${resource.sha256.slice(0, 12)}`;
     assert.equal(phase22DLocalManifest.resources[0].cacheReferences[key], reference);
-    assert.ok(html.includes(reference));
+    const sourcePath = `solutions/CandidateConsole/WebResources/os_/bso/${path.basename(resource.name)}`;
+    const current = index === 1 ? resource.sha256 :
+      combinedSourceManifest.files.find((entry) => entry.path === sourcePath)?.sha256;
+    assert.ok(html.includes(`${path.basename(resource.name)}?v=${current.slice(0, 12)}`));
   }
 });
 

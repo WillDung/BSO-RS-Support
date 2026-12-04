@@ -48,8 +48,9 @@ Assert-Test (@($schema.table.relationships | ForEach-Object schemaName) -join ',
 Assert-Test (@($schema.table.relationships | Where-Object { $_.cascadeDelete -ne 'Restrict' -or $_.cascadeAssign -ne 'NoCascade' -or $_.cascadeShare -ne 'NoCascade' -or $_.cascadeUnshare -ne 'NoCascade' -or $_.cascadeReparent -ne 'NoCascade' }).Count -eq 0) 'Relationship cascades are restrictive and non-cascading.'
 
 Assert-Test (-not (Test-Path -LiteralPath $supersededConnectorPath)) 'Superseded custom connector source is absent.'
-Assert-Test ($flow.status -eq 'DEPLOYED_FLOW_ON_ATOMIC_API_HANDOFF_UI_OFF_RUNTIME_NOT_ACCEPTED' -and
-    $flow.deploymentState -match 'acceptance remain NOT RUN') 'Installed handoff is distinguished from incomplete genuine identity/provider runtime acceptance.'
+Assert-Test ($flow.status -eq 'FLOW_DRAFT_OFF_RUNTIME_ACCEPTANCE_NOT_VERIFIED' -and
+    $flow.deploymentState -match 'Draft/Draft and OFF' -and
+    $flow.deploymentState -match 'No availability request or Graph call occurred') 'Latest read-only Flow state remains disabled and unaccepted.'
 Assert-Test ($resultApi.uniqueName -eq 'os_sr_avq_complete' -and $resultApi.version -eq '1.0.2' -and
     $resultApi.bindingType -eq 'Global' -and -not $resultApi.isFunction -and -not $resultApi.isPrivate) 'Reviewed result API is a discoverable global action with server-side authorization.'
 Assert-Test ($resultApi.allowedCustomProcessingStepType -eq 'SyncAndAsync' -and

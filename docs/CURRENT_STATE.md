@@ -2,7 +2,7 @@
 
 ## Local Candidate Console preview (2026-12-04)
 
-**Source-only simulation, not deployment or acceptance.** The loopback launcher and separate in-memory fixture under [tools/preview](../tools/preview) load the current Console assets for browser review with synthetic data. A separate illustrative scheduling concept does not connect to the Console or a provider. The fixture adds reset and selected action-failure scenarios; NORMAL reschedule Save remains disabled. The cancellation-panel disabled-state fix is source-only and has synthetic browser coverage. See [local preview instructions](UI_UX_GUIDELINES.md#local-synthetic-preview). No real availability, calendar booking, invitation, or durable receipt recovery is provided; production gates and the unconfigured environment template are unchanged.
+**Source-only simulation, not deployment or acceptance.** The loopback launcher and separate in-memory fixture under [tools/preview](../tools/preview) load the current Console assets for browser review with synthetic data. A separate illustrative scheduling concept does not connect to the Console or a provider and does not satisfy the requested unified booking workspace. The fixture adds reset and Candidate Core write-failure scenarios; NORMAL reschedule Save remains disabled. The cancellation-panel disabled-state fix is source-only and has synthetic browser coverage. See [local preview instructions](UI_UX_GUIDELINES.md#local-synthetic-preview). No real availability, calendar booking, invitation, or durable receipt recovery is provided; production gates and the unconfigured environment template are unchanged.
 
 ## Phase 2.2D owner-authorized live follow-up (2026-12-02; 14:14-14:16 UTC)
 

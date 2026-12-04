@@ -168,8 +168,10 @@ test("launcher, isolation and actual Console lifecycle", { timeout: 120000 }, as
           const installProbe = () => {
             const original = window.fetch;
             window.previewRequests = [];
-            window.fetch = (input, options) => {
+            window.fetch = async (input, options) => {
               if (options?.method === "POST") window.previewRequests.push(JSON.parse(options.body));
+              if (options?.method === "POST" && JSON.parse(options.body).ActionType === "CancelRound1" &&
+                  window.previewCancellationGate) await window.previewCancellationGate;
               return original(input, options);
             };
             window.previewAction = async payload => {
@@ -220,8 +222,18 @@ test("launcher, isolation and actual Console lifecycle", { timeout: 120000 }, as
           await f.getByText("Page 1 of 1 (1 candidates)").waitFor();
           await f.locator("#candidate-rows tr.candidate-row").first().click();
           await f.locator("#candidate-details").getByText("CAND-SYNTHETIC-01", { exact: true }).waitFor();
+          await frame.evaluate(() => { window.previewRequests = []; });
           await f.locator("#cancel-round1-button").click();
           assert.equal(await f.locator("#confirm-cancellation").isEnabled(), true);
+          await f.locator("#cancellation-reason").fill("Synthetic closed draft");
+          await f.locator("#close-detail").click();
+          assert.equal(await f.locator("#cancellation-panel").isHidden(), true);
+          await f.locator("#candidate-rows tr.candidate-row").first().click();
+          await f.locator("#candidate-details").getByText("CAND-SYNTHETIC-01", { exact: true }).waitFor();
+          await f.locator("#cancel-round1-button").click();
+          assert.equal(await f.locator("#confirm-cancellation").isEnabled(), true);
+          assert.equal(await f.locator("#cancellation-reason").inputValue(), "");
+          assert.deepEqual(await frame.evaluate(() => window.previewRequests), []);
           await f.locator("#cancellation-reason").fill("Synthetic stale draft");
           await frame.evaluate(() => { window.previewRequests = []; });
           await f.locator("#candidate-search").fill("CAND-SYNTHETIC-03");
@@ -232,6 +244,7 @@ test("launcher, isolation and actual Console lifecycle", { timeout: 120000 }, as
           await f.locator("#cancel-round1-button").click();
           assert.equal(await f.locator("#confirm-cancellation").isEnabled(), true);
           assert.equal(await f.locator("#cancellation-reason").inputValue(), "");
+          assert.deepEqual(await frame.evaluate(() => window.previewRequests), []);
           await f.locator("#reschedule-round1-button").click();
           await f.getByRole("heading", { name: "Reschedule Round 1" }).waitFor();
           assert.equal(await f.locator("#save-schedule").isDisabled(), true);
@@ -245,6 +258,8 @@ test("launcher, isolation and actual Console lifecycle", { timeout: 120000 }, as
           assert.equal(await f.locator("#cancel-round1-button").isHidden(), true);
           await frame.evaluate(() => document.getElementById("cancel-round1-button").dispatchEvent(
             new MouseEvent("click", { bubbles: true })));
+          await frame.evaluate(() => document.getElementById("cancellation-form").dispatchEvent(
+            new Event("submit", { bubbles: true, cancelable: true })));
           assert.equal(await f.locator("#cancellation-panel").isHidden(), true);
           assert.equal(await f.locator("#confirm-cancellation").isDisabled(), true);
           assert.deepEqual(await frame.evaluate(() => window.previewRequests), []);
@@ -255,9 +270,24 @@ test("launcher, isolation and actual Console lifecycle", { timeout: 120000 }, as
           await f.locator("#cancel-round1-button").click();
           assert.equal(await f.locator("#confirm-cancellation").isEnabled(), true);
           assert.equal(await f.locator("#cancellation-reason").inputValue(), "");
-          await f.locator("#cancellation-reason").fill("Synthetic UI cancellation");
-          await frame.evaluate(() => { window.previewRequests = []; });
+          await f.locator("#cancellation-reason").fill("  Synthetic UI cancellation  ");
+          await frame.evaluate(() => {
+            window.previewRequests = [];
+            window.previewCancellationGate = new Promise(resolve => { window.previewReleaseCancellation = resolve; });
+          });
           await f.locator("#confirm-cancellation").click();
+          assert.equal(await f.locator("#confirm-cancellation").isDisabled(), true);
+          assert.equal(await f.locator("#cancel-round1-button").isDisabled(), true);
+          assert.equal(await f.locator("#close-detail").isDisabled(), true);
+          await frame.evaluate(() => {
+            document.getElementById("cancel-round1-button").dispatchEvent(new MouseEvent("click", { bubbles: true }));
+            document.getElementById("cancellation-form").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+            document.querySelector("#candidate-rows tr.candidate-row").dispatchEvent(new MouseEvent("click", { bubbles: true }));
+          });
+          assert.equal(await f.locator("#cancellation-reason").inputValue(), "  Synthetic UI cancellation  ");
+          assert.equal(await f.locator("#cancellation-panel").isVisible(), true);
+          assert.equal((await frame.evaluate(() => window.previewRequests)).length, 1);
+          await frame.evaluate(() => { window.previewReleaseCancellation(); window.previewCancellationGate = null; });
           await f.locator("#notice").getByText(/schedule cancelled and preserved/).waitFor();
           const uiCalls = await frame.evaluate(() => window.previewRequests);
           assert.equal(uiCalls.length, 1);
@@ -305,12 +335,23 @@ test("launcher, isolation and actual Console lifecycle", { timeout: 120000 }, as
             action("ProceedToScheduling", id(3), 100010001),
             action("RecordManualRound1Schedule", id(3), 100010002, schedule)
           ]) assert.equal((await send(payload)).status, 200);
+          await f.locator("#candidate-search").fill("CAND-SYNTHETIC-03");
+          await f.getByText("Page 1 of 1 (1 candidates)").waitFor();
+          await f.locator("#candidate-rows tr.candidate-row").first().click();
+          await f.locator("#candidate-details").getByText("CAND-SYNTHETIC-03", { exact: true }).waitFor();
+          await f.locator("#cancel-round1-button").click();
+          await f.locator("#cancellation-reason").fill("Synthetic other candidate draft");
+          await frame.evaluate(() => { window.previewRequests = []; });
           await f.locator("#candidate-search").fill("CAND-SYNTHETIC-02");
           await f.getByText("Page 1 of 1 (1 candidates)").waitFor();
           await f.locator("#candidate-rows tr.candidate-row").getByText("CAND-SYNTHETIC-02").waitFor();
           await f.locator("#candidate-rows tr.candidate-row").first().click();
           await f.locator("#candidate-details").getByText("CAND-SYNTHETIC-02", { exact: true }).waitFor();
+          assert.equal(await f.locator("#cancellation-panel").isHidden(), true);
           await f.locator("#cancel-round1-button").click();
+          assert.equal(await f.locator("#confirm-cancellation").isEnabled(), true);
+          assert.equal(await f.locator("#cancellation-reason").inputValue(), "");
+          assert.deepEqual(await frame.evaluate(() => window.previewRequests), []);
           await f.locator("#cancellation-reason").fill("Synthetic lost response");
           await f.locator("#preview-action-scenario").selectOption("lost-response");
           await frame.evaluate(() => { window.previewRequests = []; });
@@ -326,6 +367,13 @@ test("launcher, isolation and actual Console lifecycle", { timeout: 120000 }, as
           const lostState = await read(id(2));
           assert.equal(lostState.candidate.os_sr_cand_stat, 100010000);
           assert.equal(lostState.schedules[0].os_sr_intv_stat, 100000002);
+          assert.equal(await f.locator("#cancellation-panel").isHidden(), true);
+          assert.equal(await f.locator("#confirm-cancellation").isDisabled(), true);
+          await frame.evaluate(() => {
+            document.getElementById("cancel-round1-button").dispatchEvent(new MouseEvent("click", { bubbles: true }));
+            document.getElementById("cancellation-form").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+          });
+          assert.equal((await frame.evaluate(() => window.previewRequests)).length, 1);
           await f.locator("#preview-action-scenario").selectOption("success");
           assert.equal((await send(lost)).body.ResultCode, "DuplicateReplay");
           assert.deepEqual(await read(id(2)), lostState);

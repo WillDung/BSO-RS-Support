@@ -255,7 +255,9 @@
     if (url.origin === location.origin && url.pathname === "/api/data/v9.2/os_sr_cact" && method === "POST") {
       let payload;
       try { payload = JSON.parse(options.body); } catch { return error(); }
-      const controlled = ["RequestReschedule", "CancelRound1", "RecordPass", "RecordFail"].includes(payload?.ActionType);
+      const controlled = ["CreateCandidate", "UpdateCandidate", "RecordCall", "ProceedToScheduling",
+        "RecordManualRound1Schedule", "RequestReschedule", "CancelRound1", "RecordPass", "RecordFail"]
+        .includes(payload?.ActionType);
       if (controlled && scenario !== "success") {
         if (scenario === "timeout") throw new TypeError("OFFLINE_PREVIEW_TIMEOUT");
         if (scenario === "lost-response") {
@@ -275,7 +277,7 @@
     const panel = document.createElement("section");
     panel.setAttribute("aria-label", "Offline fixture scenario controls");
     const label = document.createElement("label");
-    label.textContent = "OFFLINE SYNTHETIC action scenario (result, reschedule, cancellation only): ";
+    label.textContent = "OFFLINE SYNTHETIC action scenario (Candidate Core writes only): ";
     const select = document.createElement("select");
     select.id = "preview-action-scenario";
     for (const value of ["success", "validation", "conflict", "denied", "busy", "stale",

@@ -4,7 +4,8 @@
 <title>Offline synthetic preview</title><link rel="stylesheet" href="/preview.css"></head>
 <body>
 <header><strong>OFFLINE PREVIEW SYNTHETIC DATA</strong>
-<p>Simulation only: ONLY synthetic data. The Console's PROD / PRODUCTION CONFIGURATION badges are simulated, not a production connection. Changes live in this tab's memory and reset on reload. No backend, calendar booking, email, or verified availability.</p></header>
+<p>Simulation only: ONLY synthetic data. The Console's PROD / PRODUCTION CONFIGURATION badges are simulated, not a production connection. Changes live in this tab's memory and reset on reload. No backend, calendar booking, email, or verified availability.</p>
+<a class="illustration-link" href="#illustration">Jump to separate scheduling illustration ↓</a></header>
 <iframe title="Candidate Management offline preview" src="/os_/bso/candidate-console.html" sandbox="allow-scripts allow-same-origin allow-forms allow-modals"></iframe>
 <main id="illustration" aria-labelledby="illustration-title">
   <div class="illustration-shell">
@@ -38,7 +39,7 @@
       <section class="calendar-card" aria-labelledby="calendar-title">
         <div class="calendar-heading">
           <div><p class="eyebrow">15-minute intervals · example day</p><h2 id="calendar-title">Explore the day</h2><p id="illustration-summary"></p></div>
-          <span class="timezone">Illustrative times</span>
+          <span class="timezone">Illustrative times · UTC+07:00</span>
         </div>
         <div class="legend" aria-label="Availability legend"><span><i class="dot free"></i> Free</span><span><i class="dot busy"></i> Busy</span><span><i class="dot unknown"></i> Unknown</span><span><i class="dot selected"></i> Selected</span></div>
         <p class="grid-help" id="illustration-grid-help">Select a start time. Status covers the full selected duration.</p>

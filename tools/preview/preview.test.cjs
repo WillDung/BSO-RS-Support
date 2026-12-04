@@ -163,6 +163,156 @@ test("launcher, isolation and actual Console lifecycle", { timeout: 120000 }, as
         await page.reload();
         await f.getByText("Page 1 of 3 (23 candidates)").waitFor();
         assert.equal(await rows.count(), 10);
+        if (label === "desktop") {
+          const frame = page.frames()[1];
+          const installProbe = () => {
+            const original = window.fetch;
+            window.previewRequests = [];
+            window.fetch = (input, options) => {
+              if (options?.method === "POST") window.previewRequests.push(JSON.parse(options.body));
+              return original(input, options);
+            };
+            window.previewAction = async payload => {
+              try {
+                const response = await fetch("/api/data/v9.2/os_sr_cact", { method: "POST", body: JSON.stringify(payload) });
+                return { status: response.status, body: await response.json() };
+              } catch { return { status: "uncertain" }; }
+            };
+            window.previewRead = async id => ({
+              candidate: await Xrm.WebApi.retrieveRecord("os_sr_cand", id),
+              schedules: (await Xrm.WebApi.retrieveMultipleRecords("os_sr_intv", `?$filter=_os_sr_intv_cand_value eq ${id}`)).entities,
+              history: (await Xrm.WebApi.retrieveMultipleRecords("os_sr_csh", `?$filter=_os_sr_csh_cand_value eq ${id}`)).entities
+            });
+          };
+          await frame.evaluate(installProbe);
+          const id = n => `${String(n).padStart(8, "0")}-aaaa-4aaa-8aaa-aaaaaaaaaaaa`;
+          const start = new Date(Date.now() + 21 * 86400000);
+          start.setUTCHours(3, 0, 0, 0);
+          const end = new Date(start.getTime() + 30 * 60000);
+          const schedule = { InterviewerId: "33333333-3333-4333-8333-333333333333",
+            LocationId: "44444444-4444-4444-8444-444444444444", StartAt: start.toISOString(), EndAt: end.toISOString() };
+          const send = payload => frame.evaluate(p => window.previewAction(p), payload);
+          const read = candidate => frame.evaluate(candidateId => window.previewRead(candidateId), candidate);
+          const action = (name, candidate, status, extra = {}) => ({ ActionType: name, CandidateId: candidate,
+            ExpectedStatus: status, CorrelationId: crypto.randomUUID(), ...extra });
+          for (const candidate of [id(1), id(2), id(3)]) {
+            for (const payload of [
+              action("RecordCall", candidate, 100010000, { CallOutcome: 100010000, ContactedAt: new Date().toISOString() }),
+              action("ProceedToScheduling", candidate, 100010001),
+              action("RecordManualRound1Schedule", candidate, 100010002, schedule)
+            ]) assert.equal((await send(payload)).status, 200);
+          }
+          const initial = await read(id(1));
+          assert.equal(initial.schedules.length, 1);
+          const cancellation = action("CancelRound1", id(1), 100010003, { Reason: "Synthetic cancellation" });
+          for (const [scenario, expected] of [["validation", 400], ["conflict", 400], ["denied", 403],
+            ["busy", 503], ["stale", 400], ["unavailable", 503], ["unknown", 503], ["timeout", "uncertain"]]) {
+            await f.locator("#preview-action-scenario").selectOption(scenario);
+            assert.equal((await send(cancellation)).status, expected, scenario);
+            assert.deepEqual(await read(id(1)), initial, `${scenario} must not mutate`);
+          }
+          await f.locator("#preview-action-scenario").selectOption("success");
+          assert.equal((await send({ ...cancellation, Reason: "  " })).status, 400);
+          assert.equal((await send({ ...cancellation, Unexpected: true })).status, 400);
+          assert.deepEqual(await read(id(1)), initial);
+
+          await f.locator("#candidate-search").fill("CAND-SYNTHETIC-01");
+          await f.getByText("Page 1 of 1 (1 candidates)").waitFor();
+          await f.locator("#candidate-rows tr.candidate-row").first().click();
+          await f.locator("#candidate-details").getByText("CAND-SYNTHETIC-01", { exact: true }).waitFor();
+          await f.locator("#reschedule-round1-button").click();
+          await f.getByRole("heading", { name: "Reschedule Round 1" }).waitFor();
+          assert.equal(await f.locator("#save-schedule").isDisabled(), true);
+          await shot("reschedule-blocked");
+          await f.locator("#cancel-round1-button").click();
+          await f.locator("#cancellation-reason").fill("Synthetic UI cancellation");
+          await frame.evaluate(() => { window.previewRequests = []; });
+          await f.locator("#confirm-cancellation").click();
+          await f.locator("#notice").getByText(/schedule cancelled and preserved/).waitFor();
+          const uiCalls = await frame.evaluate(() => window.previewRequests);
+          assert.equal(uiCalls.length, 1);
+          assert.deepEqual(Object.keys(uiCalls[0]).sort(), ["ActionType", "CandidateId", "CorrelationId", "ExpectedStatus", "Reason"].sort());
+          assert.deepEqual({ ...uiCalls[0], CorrelationId: "<guid>" }, { ActionType: "CancelRound1", CandidateId: id(1),
+            ExpectedStatus: 100010003, Reason: "Synthetic UI cancellation", CorrelationId: "<guid>" });
+          assert.match(uiCalls[0].CorrelationId, /^[0-9a-f-]{36}$/i);
+          const cancelled = await read(id(1));
+          assert.equal(cancelled.candidate.os_sr_cand_stat, 100010000);
+          assert.equal(cancelled.schedules[0].os_sr_intv_stat, 100000002);
+          assert.equal(cancelled.schedules[0].os_sr_intv_rsn, "Synthetic UI cancellation");
+          assert.equal(cancelled.history.at(-1).os_sr_csh_cact, "CancelRound1");
+          await shot("cancelled");
+
+          const replacement = { ...schedule, InterviewerId: "55555555-5555-4555-8555-555555555555",
+            LocationId: "66666666-6666-4666-8666-666666666666", Notes: "  Synthetic replacement  " };
+          const reschedule = action("RequestReschedule", id(2), 100010003, { Reason: "  Synthetic reason  ", ...replacement });
+          const applied = await send(reschedule);
+          assert.equal(applied.status, 200);
+          assert.equal(applied.body.CurrentStatus, 100010000);
+          const changed = await read(id(2));
+          assert.deepEqual(changed.schedules.map(s => s.os_sr_intv_stat), [100000003, 100000000]);
+          assert.equal(changed.schedules[0].os_sr_intv_rsn, "Synthetic reason");
+          assert.equal(changed.schedules[1].os_sr_intv_nts, "Synthetic replacement");
+          assert.equal(changed.history.at(-1).os_sr_csh_rsn, "Synthetic reason");
+          assert.equal((await send(reschedule)).body.ResultCode, "DuplicateReplay");
+          assert.equal((await send({ ...reschedule, Reason: "Different reason" })).status, 400);
+          assert.deepEqual(await read(id(2)), changed);
+          assert.equal((await send(action("RecordCall", id(2), 100010000,
+            { CallOutcome: 100010000, ContactedAt: new Date().toISOString() }))).status, 200);
+          assert.equal((await send(action("ProceedToScheduling", id(2), 100010001))).status, 200);
+          assert.equal((await send(action("RecordManualRound1Schedule", id(2), 100010002, replacement))).status, 200);
+          const promoted = await read(id(2));
+          assert.deepEqual(promoted.schedules.map(s => s.os_sr_intv_stat), [100000003, 100000001]);
+          assert.equal(promoted.schedules[1].os_sr_intvid, changed.schedules[1].os_sr_intvid);
+
+          await f.locator("#preview-reset").click();
+          await f.getByText("Page 1 of 3 (23 candidates)").waitFor();
+          await frame.evaluate(installProbe);
+          for (const payload of [
+            action("RecordCall", id(2), 100010000, { CallOutcome: 100010000, ContactedAt: new Date().toISOString() }),
+            action("ProceedToScheduling", id(2), 100010001),
+            action("RecordManualRound1Schedule", id(2), 100010002, schedule),
+            action("RecordCall", id(3), 100010000, { CallOutcome: 100010000, ContactedAt: new Date().toISOString() }),
+            action("ProceedToScheduling", id(3), 100010001),
+            action("RecordManualRound1Schedule", id(3), 100010002, schedule)
+          ]) assert.equal((await send(payload)).status, 200);
+          await f.locator("#candidate-search").fill("CAND-SYNTHETIC-02");
+          await f.getByText("Page 1 of 1 (1 candidates)").waitFor();
+          await f.locator("#candidate-rows tr.candidate-row").getByText("CAND-SYNTHETIC-02").waitFor();
+          await f.locator("#candidate-rows tr.candidate-row").first().click();
+          await f.locator("#candidate-details").getByText("CAND-SYNTHETIC-02", { exact: true }).waitFor();
+          await f.locator("#reschedule-round1-button").click();
+          await f.locator("#cancel-round1-button").click();
+          await f.locator("#cancellation-reason").fill("Synthetic lost response");
+          await f.locator("#preview-action-scenario").selectOption("lost-response");
+          await frame.evaluate(() => { window.previewRequests = []; });
+          await f.locator("#confirm-cancellation").click();
+          await f.locator("#notice").getByText(/outcome is uncertain/).waitFor();
+          await page.waitForTimeout(500);
+          const lostRequests = await frame.evaluate(() => window.previewRequests);
+          assert.equal(lostRequests.length, 1);
+          const lost = lostRequests[0];
+          assert.deepEqual({ ...lost, CorrelationId: "<guid>" }, { ActionType: "CancelRound1", CandidateId: id(2),
+            ExpectedStatus: 100010003, Reason: "Synthetic lost response", CorrelationId: "<guid>" });
+          await shot("lost-response");
+          const lostState = await read(id(2));
+          assert.equal(lostState.candidate.os_sr_cand_stat, 100010000);
+          assert.equal(lostState.schedules[0].os_sr_intv_stat, 100000002);
+          await f.locator("#preview-action-scenario").selectOption("success");
+          assert.equal((await send(lost)).body.ResultCode, "DuplicateReplay");
+          assert.deepEqual(await read(id(2)), lostState);
+          const failed = await send(action("RecordFail", id(3), 100010003, { ResultNotes: "  Synthetic fail  " }));
+          assert.equal(failed.status, 200);
+          const failState = await read(id(3));
+          assert.equal(failState.candidate.os_sr_cand_stat, 100010005);
+          assert.equal(failState.schedules[0].os_sr_intv_res, 100000002);
+          assert.equal(failState.schedules[0].os_sr_intv_rnts, "Synthetic fail");
+          assert.equal(failState.history.at(-1).os_sr_csh_cact, "RecordFail");
+          await f.locator("#preview-reset").click();
+          await f.getByText("Page 1 of 3 (23 candidates)").waitFor();
+          assert.equal(await f.locator("#preview-action-scenario").inputValue(), "success");
+          assert.equal((await page.frames()[1].evaluate(candidateId => Xrm.WebApi.retrieveRecord("os_sr_cand", candidateId), id(1))).os_sr_cand_stat, 100010000);
+          assert.equal((await page.frames()[1].evaluate(async candidateId => (await Xrm.WebApi.retrieveMultipleRecords("os_sr_intv", `?$filter=_os_sr_intv_cand_value eq ${candidateId}`)).entities, id(1))).length, 0);
+        }
         assert.deepEqual(external, []);
         assert.deepEqual(errors, []);
       } finally { await context.close(); }

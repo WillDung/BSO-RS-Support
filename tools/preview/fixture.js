@@ -23,6 +23,8 @@
     [metadata[name][0]]: ids[name], [metadata[name][1]]: `Synthetic ${name.slice(6).toUpperCase()}`,
     statecode: 0
   }]]));
+  refs.os_sr_ta.push({ os_sr_taid: "55555555-5555-4555-8555-555555555555", os_sr_ta_nm: "Synthetic TA Two", statecode: 0 });
+  refs.os_sr_loc.push({ os_sr_locid: "66666666-6666-4666-8666-666666666666", os_sr_loc_nm: "Synthetic Room Two", statecode: 0 });
   const candidates = Array.from({ length: 23 }, (_, i) => ({
     os_sr_candid: `${String(i + 1).padStart(8, "0")}-aaaa-4aaa-8aaa-aaaaaaaaaaaa`,
     os_sr_cand_cnum: `CAND-SYNTHETIC-${String(i + 1).padStart(2, "0")}`,
@@ -121,17 +123,18 @@
   }
   function scheduleInputsValid(p, manual) {
     const start = Date.parse(p.StartAt), end = Date.parse(p.EndAt);
-    if (p.InterviewerId !== ids.os_sr_ta || p.LocationId !== ids.os_sr_loc ||
+    if (!find("os_sr_ta", p.InterviewerId) || !find("os_sr_loc", p.LocationId) ||
         typeof p.StartAt !== "string" || typeof p.EndAt !== "string" ||
         !/Z$/.test(p.StartAt) || !/Z$/.test(p.EndAt) ||
         !Number.isFinite(start) || !Number.isFinite(end) || start <= Date.now() || end <= start ||
-        (p.Notes != null && (typeof p.Notes !== "string" || p.Notes.length > 1000))) return false;
+        (p.Notes != null && (typeof p.Notes !== "string" || (manual ? p.Notes : p.Notes.trim()).length > 1000))) return false;
     const offset = manual ? 7 * 3600000 : 0;
     return new Date(start + offset).toISOString().slice(0, 10) === new Date(end + offset).toISOString().slice(0, 10);
   }
-  function scheduleInputs(p) {
+  function scheduleInputs(p, manual = false) {
     return { _os_sr_intv_ta_value: p.InterviewerId, _os_sr_intv_loc_value: p.LocationId,
-      os_sr_intv_strt: p.StartAt, os_sr_intv_end: p.EndAt, os_sr_intv_nts: p.Notes || "" };
+      os_sr_intv_strt: p.StartAt, os_sr_intv_end: p.EndAt,
+      os_sr_intv_nts: manual ? p.Notes || "" : (p.Notes || "").trim() };
   }
   function actionInputsValid(p) {
     const common = ["ActionType", "CandidateId", "ExpectedStatus", "CorrelationId"];
@@ -190,9 +193,9 @@
         const state = scheduleState(row.os_sr_candid);
         if (!state || state.active || (state.proposed && state.proposed.os_sr_intv_res != null &&
             state.proposed.os_sr_intv_res !== 100000000)) return error();
-        if (state.proposed) Object.assign(state.proposed, scheduleInputs(p), { os_sr_intv_stat: 100000001 });
+        if (state.proposed) Object.assign(state.proposed, scheduleInputs(p, true), { os_sr_intv_stat: 100000001 });
         else schedules.push({ os_sr_intvid: makeId(), _os_sr_intv_cand_value: row.os_sr_candid,
-          ...scheduleInputs(p), os_sr_intv_rnd: 100000000, os_sr_intv_stat: 100000001,
+          ...scheduleInputs(p, true), os_sr_intv_rnd: 100000000, os_sr_intv_stat: 100000001,
           os_sr_intv_res: 100000000, createdon: now() });
         result.StatusHistoryId = transition(row, 100010003, p.ActionType, p.CorrelationId);
       } else if (["RecordPass", "RecordFail", "RequestReschedule", "CancelRound1"].includes(p.ActionType) &&

@@ -3,6 +3,8 @@ body { margin: 0; font: 14px system-ui, sans-serif; background: #f3f5f8; color: 
 header { padding: .6rem 1rem; background: #713c00; color: white; }
 header strong { font-size: 1.15rem; }
 header p { margin: .25rem 0 0; }
+.illustration-link { display: inline-block; margin-top: .5rem; padding: .4rem .65rem; border: 1px solid #fff; border-radius: 6px; color: #fff; font-weight: 700; }
+.illustration-link:focus-visible { outline: 3px solid white; outline-offset: 3px; }
 iframe { display: block; border: 0; width: 100%; height: calc(100vh - 75px); min-height: 500px; background: white; }
 #illustration { border-top: 6px solid #d99d39; padding: 48px 24px; background: #f3f5f8; }
 .illustration-shell { max-width: 1240px; margin: auto; }

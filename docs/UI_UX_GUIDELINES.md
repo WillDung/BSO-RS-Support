@@ -4,19 +4,33 @@
 
 ## Local synthetic preview
 
-From the repository root in a Windows PowerShell or VS Code terminal with Node.js 22 or newer installed, run:
+On Windows, with Node.js 22 or newer already installed, double-click `tools/preview/Start-Preview.cmd`, or run this from a PowerShell or VS Code terminal at the repository root:
+
+```powershell
+.\tools\preview\Start-Preview.cmd
+```
+
+The launcher checks Node and the local server, then opens the browser after the server responds. It works independently of the current directory when invoked by its full path. Alternatively, start the existing server directly:
 
 ```powershell
 node .\tools\preview\server.cjs
 ```
 
-Open `http://127.0.0.1:4178/` in a browser. Stop the server with `Ctrl+C`. If the port is occupied, set `$env:PREVIEW_PORT = "4179"` before starting and use the printed URL; remove it with `Remove-Item Env:PREVIEW_PORT`. No package install, Dataverse, PAC, credentials, or provider connection is needed. If Node is not found, install an approved Node.js runtime and restart the terminal; if the address is unavailable, check the terminal output and choose another port.
+The default URL is `http://127.0.0.1:4178/`; use the URL printed in the terminal. Stop the server with `Ctrl+C`. If the port is occupied, set `$env:PREVIEW_PORT = "4179"` before starting and use the printed URL; remove it with `Remove-Item Env:PREVIEW_PORT`. No package install, Dataverse, PAC, credentials, or provider connection is needed. If Node is not found, install an approved Node.js runtime and restart the terminal; if the address is unavailable, check the terminal output and choose another port. Windows launcher execution and browser opening have not been verified on a Windows runner.
 
 The preview loads this branch's Console HTML, CSS, policy and JavaScript with a **separate local synthetic platform fixture**, not the checked-in unconfigured environment file. The banner and any internal PROD/configuration badges describe a simulation only, not a production connection. Use only synthetic names beginning `Synthetic`, reserved `.invalid` email addresses, and no real personal information; do not enter a real CV URL. The fixture keeps its data in the current frame's memory: reload the page to reset/reseed it. It is not a release package and is excluded from the Console staging allowlist.
 
-Try searching and paging the seeded list, opening a Candidate, creating or editing a synthetic profile, and recording a call. A successful Answered call can continue to manual scheduling; select Offline, the synthetic TA and Room, a future weekday, and Manual Scheduling. The displayed operation records only simulated state; it does not check real availability, book a calendar, or send an invitation. The mock provider is unavailable, and automatic booking, online writes, and external actions remain disabled. Reschedule and cancel are not implemented in the fixture; their requests are rejected. The preview does not simulate uncertain outcomes. Activity and history reflect only the in-memory simulation. Closing the preview or reloading discards those changes; preview receipts and state do not establish durable recovery or server authorization.
+Try searching and paging the seeded list, opening a Candidate, creating or editing a synthetic profile, and recording a call. A successful Answered call can continue to manual scheduling; select Offline, a synthetic TA and Room, a future weekday, and Manual Scheduling. The operation records only simulated state; it does not check real availability, book a calendar, or send an invitation. Pass/Fail and cancellation can update the in-memory fixture and history. On a freshly opened Scheduled Candidate, cancellation confirmation may remain disabled; opening the Reschedule panel first currently enables it. This is a Console defect, not an authorization or availability check.
+
+The fixture understands the existing Reschedule action and stores a superseded schedule and proposed replacement, but the standalone Console's NORMAL reschedule Save remains disabled. Automatic booking, online writes, and external actions remain disabled. The fixture's labeled scenario selector applies only to Result, Reschedule and Cancel: validation/conflict/stale return a synthetic 400; denied 403; busy/unavailable/unknown 503; timeout throws before mutation; lost response applies an action and then throws. These are generic simulated failures, not provider or authorization evidence. The reset button reloads and reseeds the frame, discarding all changes. Activity, history and exact-payload replay are memory-only and do not establish durable receipt recovery or server authorization. Never retry an uncertain operation merely because the preview was reset or reloaded.
 
 The local server binds `127.0.0.1` and serves an explicit route allowlist. Its synthetic platform rejects unsupported requests and is not a proxy. Browser sandbox/CSP protections are defense in depth, not a general-purpose network firewall; do not use the preview with real data or treat it as tenant isolation proof. UI/UX Pro Max was not found in the tracked checkout, so its version and execution cannot be verified.
+
+The banner's illustration link opens a **separate, illustrative-only** scheduling concept below the Console. Its 15-minute slots, free/busy/unknown patterns and simulated booking outcome are invented, independent of the Console and never call a provider or create an event. Times are labeled UTC+07:00. It is not the runtime booking surface or evidence of provider availability; manual scheduling in the Console remains separate and can use non-grid times.
+
+Booking workstream heads inspected on 2026-12-04 were [#36](https://github.com/WillDung/BSO-RS-Support/pull/36) `02d14878582b0cc04e3703a5e5573a5681848fc0`, [#46](https://github.com/WillDung/BSO-RS-Support/pull/46) `bf0cff9dadf268cdbdd2ab8b02ed4086b2e8c3f8`, [#48](https://github.com/WillDung/BSO-RS-Support/pull/48) `3052cabcb032c3231e811e3e1fa083ebabd394e0`, and [#58](https://github.com/WillDung/BSO-RS-Support/pull/58) `0df25d781b9d930ec8768ae729214e01e7615bdf`. No runtime UI overlay was imported. Those source workstreams do not establish an enabled production booking path; see the [#58 implementation report](https://github.com/WillDung/BSO-RS-Support/pull/58#issuecomment-7412264931).
+
+The separate illustration's SHA-256 source hashes are `c02461c6ad810185a88a5182c6fc3cc8182d609117728cdebb60bf1fbda08e28` for `tools/preview/illustration.js`, `32a49ed349f41c81817aa203fd37773f3622f6b752b937c29dfc05985174087d` for `tools/preview/index.html`, and `63bdad814dd851268edbe06d6eb06e7df775934c4ceab51d1db38c1346cb9c79` for `tools/preview/preview.css`. These are preview files, not release-resource pins.
 
 ## Candidate Console design system
 

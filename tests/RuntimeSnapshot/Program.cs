@@ -2,6 +2,7 @@ using BsoRs.BookingRuntime;
 using Microsoft.Xrm.Sdk;
 using os_sr_cact;
 using os_sr_cact.BookingRuntime;
+using System.Reflection;
 
 internal static class SnapshotMain
 {
@@ -12,6 +13,7 @@ internal static partial class Program
 {
     internal static void SnapshotTests()
     {
+        TestAvailabilityGrid();
         var fixture = new Fixture(integrationWriter: BookingWriter);
         fixture.Resolver.ScopeId = BookingScope;
         foreach (var key in new[] { $"CAND-{Candidate:D}-R01", $"TA-{Ta:D}", $"ROOM-{Room:D}" })
@@ -104,6 +106,55 @@ internal static partial class Program
         var notTransactional = CombinedContext.Create(new ParameterCollection(), transaction: false);
         Check(!policy.Verify(sdk, notTransactional, work), "nontransactional verification fails closed");
         Console.WriteLine($"PASS: {assertions} snapshot transaction assertions");
+    }
+
+    private static void TestAvailabilityGrid()
+    {
+        var date = new DateTime(2030, 1, 7);
+        var now = new DateTime(2030, 1, 7, 1, 0, 0, DateTimeKind.Utc);
+        var selection = new Round1Selection(Guid.NewGuid(), Guid.NewGuid(), Guid.Empty,
+            Guid.NewGuid(), date, TimeSpan.FromHours(9), TimeSpan.FromHours(17),
+            Guid.NewGuid(), Round1InterviewMode.Online);
+        var type = typeof(AsyncRound1AvailabilityProvider);
+        var parse = type.GetMethod("ParseSlots", BindingFlags.NonPublic | BindingFlags.Static)!;
+        var create = type.GetMethod("CreateEvidence", BindingFlags.NonPublic | BindingFlags.Static)!;
+        const string json = "[{\"startUtc\":\"2030-01-07T02:00:00Z\",\"endUtc\":\"2030-01-07T02:30:00Z\"}," +
+            "{\"startUtc\":\"2030-01-07T02:30:00Z\",\"endUtc\":\"2030-01-07T03:00:00Z\"}," +
+            "{\"startUtc\":\"2030-01-07T02:45:00Z\",\"endUtc\":\"2030-01-07T03:15:00Z\"}]";
+        var parsed = parse.Invoke(null, new object[] { json, selection })!;
+        var evidence = (Round1ProviderEvidence)create.Invoke(null,
+            new[] { (object)selection, Guid.NewGuid(), now.AddSeconds(-1), now.AddMinutes(1), parsed })!;
+        var result = Round1Availability.Calculate(selection, evidence, now);
+        Check(result.Intervals.Count == 31 && result.Slots.Count == 3 &&
+            result.Slots.Any(slot => slot.StartUtc == now.AddHours(1).AddMinutes(45)) &&
+            result.Intervals[1].State == Round1BusyState.Unknown,
+            "quarter-hour starts preserve exact suggestions without inferring an omitted overlap");
+        var ta = evidence.Ta!;
+        var changed = ta.Intervals.Select((interval, index) => index == 3
+            ? new Round1ProviderInterval(interval.Start, interval.End, Round1BusyState.Busy) : interval);
+        var busy = new Round1ResourceEvidence(ta.Resource, ta.Correlation, ta.ObservedAt, ta.ExpiresAt,
+            ta.Start, ta.End, true, changed);
+        var busyEvidence = new Round1ProviderEvidence(selection, evidence.EvidenceId, null, busy,
+            Round1CoverageStatus.Complete, Round1ProviderStatus.VerifiedFreeBusy,
+            evidence.ExactFreeStarts);
+        var busyResult = Round1Availability.Calculate(selection, busyEvidence, now);
+        Check(busyResult.Slots.Count == 1 && busyResult.Slots[0].StartUtc == now.AddHours(1),
+            "busy quarter excludes overlapping alternatives but not adjacent intervals");
+        try
+        {
+            parse.Invoke(null, new object[] {
+                "[{\"startUtc\":\"2030-01-07T02:10:00Z\",\"endUtc\":\"2030-01-07T02:40:00Z\"}]", selection });
+            throw new Exception("off-grid suggestion accepted");
+        }
+        catch (TargetInvocationException e) when (e.InnerException is OperationError error &&
+            error.Message == "AVAILABILITY_RESULT_INVALID") { Check(true, "off-grid suggestion rejected"); }
+        try
+        {
+            Round1Availability.Calculate(selection, evidence, now.AddMinutes(2));
+            throw new Exception("stale suggestion accepted");
+        }
+        catch (OperationError e) when (e.Message == "AVAILABILITY_EVIDENCE_STALE")
+        { Check(true, "stale evidence rejected"); }
     }
 
     // Test-only synthetic source; production still requires an authorized resolver.

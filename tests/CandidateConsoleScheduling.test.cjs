@@ -395,8 +395,8 @@ function envelope(selection, correlationId, slots = true) {
   const availableSlots = slots ? [{ startUtc: selection.startUtc,
     endUtc: new Date(Date.parse(selection.startUtc) + 1800000).toISOString(),
     evidenceCorrelationId: correlationId }] : [];
-  const intervals = Array.from({ length: 16 }, (_, index) => {
-    const startUtc = new Date(Date.parse(selection.startUtc) + index * 1800000).toISOString();
+  const intervals = Array.from({ length: 31 }, (_, index) => {
+    const startUtc = new Date(Date.parse(selection.startUtc) + index * 900000).toISOString();
     const endUtc = new Date(Date.parse(startUtc) + 1800000).toISOString();
     return { startUtc, endUtc, state: availableSlots.some((slot) =>
       slot.startUtc === startUtc && slot.endUtc === endUtc) ? "Free" : "Unknown" };
@@ -634,12 +634,12 @@ test("ProviderUnavailable never invokes the provider for complete Offline inputs
   assert.equal(ui.element("scheduling-booking-confirm").disabled, true);
 });
 
-test("grid builds exactly sixteen Ho Chi Minh 30-minute weekday intervals", () => {
+test("grid builds 30-minute alternatives on the quarter-hour in Ho Chi Minh time", () => {
   const ui = harness();
   const intervals = ui.context.round1GridIntervals("2026-11-23");
-  assert.equal(intervals.length, 16);
+  assert.equal(intervals.length, 31);
   assert.equal(JSON.stringify(intervals.slice(0, 2).map(({ startLabel, endLabel }) => [startLabel, endLabel])),
-    JSON.stringify([["09:00", "09:30"], ["09:30", "10:00"]]));
+    JSON.stringify([["09:00", "09:30"], ["09:15", "09:45"]]));
   assert.deepEqual([intervals.at(-1).startLabel, intervals.at(-1).endLabel], ["16:30", "17:00"]);
   assert.ok(intervals.every((interval) => Date.parse(interval.endUtc) - Date.parse(interval.startUtc) === 1800000));
   assert.equal(ui.context.round1GridIntervals("2026-11-21").length, 0);
@@ -658,12 +658,34 @@ test("only verified suggestions are selectable; omitted intervals stay Unknown",
   });
   await ui.context.checkRound1Availability();
   const buttons = ui.element("scheduling-slot-grid").children;
-  assert.equal(buttons.length, 16);
+  assert.equal(buttons.length, 31);
   assert.equal(buttons.filter((button) => button.dataset.state === "available").length, 1);
-  assert.equal(buttons.filter((button) => button.dataset.state === "unknown").length, 15);
+  assert.equal(buttons.filter((button) => button.dataset.state === "unknown").length, 30);
   assert.ok(buttons.filter((button) => button.dataset.state === "unknown").every((button) => button.disabled));
   assert.equal(ui.context.round1Availability.state, "Available");
   assert.equal(ui.element("scheduling-booking-confirm").disabled, true);
+});
+
+test("quarter-hour alternatives overlap without admitting omitted or stale slots", async () => {
+  const ui = harness();
+  const selection = readySelection(ui);
+  ui.context.reply = (_, _inputs, correlationId) => {
+    const data = envelope(selection, correlationId, false);
+    const intervals = data.intervals.map((interval, index) =>
+      index === 1 || index === 2 ? { ...interval, state: "Free" } : interval);
+    return { ...data, intervals, slots: intervals.filter((interval) => interval.state === "Free")
+      .map(({ startUtc, endUtc }) => ({ startUtc, endUtc, evidenceCorrelationId: correlationId })) };
+  };
+  await ui.context.checkRound1Availability();
+  const buttons = ui.element("scheduling-slot-grid").children;
+  assert.equal(buttons.filter((button) => button.dataset.state === "available").length, 2);
+  assert.equal(buttons[1].disabled, false);
+  assert.equal(buttons[2].disabled, false);
+  assert.equal(buttons[0].disabled, true);
+  const evidence = ui.context.round1Availability.evidence;
+  assert.throws(() => ui.context.validateRound1Availability(
+    { ...evidence, expiresAtUtc: new Date(Date.now() - 1).toISOString() }, selection,
+    evidence.correlationId), /AVAILABILITY_EVIDENCE_INVALID/);
 });
 
 test("Busy and Unknown provider results never expose selectable slots", async () => {

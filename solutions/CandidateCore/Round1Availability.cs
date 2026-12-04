@@ -83,9 +83,18 @@ namespace os_sr_cact
             Round1ResourceEvidence? room, Round1ResourceEvidence? ta,
             Round1CoverageStatus coverageStatus = Round1CoverageStatus.Unknown,
             Round1ProviderStatus providerStatus = Round1ProviderStatus.Unknown)
+            : this(selection, evidenceId, room, ta, coverageStatus, providerStatus, null)
+        {
+        }
+
+        internal Round1ProviderEvidence(Round1Selection selection, Guid evidenceId,
+            Round1ResourceEvidence? room, Round1ResourceEvidence? ta,
+            Round1CoverageStatus coverageStatus, Round1ProviderStatus providerStatus,
+            IEnumerable<DateTime>? exactFreeStarts)
         {
             Selection = selection; EvidenceId = evidenceId; Room = room; Ta = ta;
             CoverageStatus = coverageStatus; ProviderStatus = providerStatus;
+            ExactFreeStarts = exactFreeStarts == null ? null : Array.AsReadOnly(exactFreeStarts.ToArray());
         }
         public Round1Selection Selection { get; }
         public Guid EvidenceId { get; }
@@ -93,6 +102,7 @@ namespace os_sr_cact
         public Round1ResourceEvidence? Ta { get; }
         public Round1CoverageStatus CoverageStatus { get; }
         public Round1ProviderStatus ProviderStatus { get; }
+        internal IReadOnlyCollection<DateTime>? ExactFreeStarts { get; }
     }
 
     public sealed class Round1Slot
@@ -257,14 +267,18 @@ namespace os_sr_cact
                 evidence.ProviderStatus == Round1ProviderStatus.VerifiedFreeBusy;
             if (selection.Date.DayOfWeek != DayOfWeek.Saturday && selection.Date.DayOfWeek != DayOfWeek.Sunday)
             {
-                var step = TimeSpan.FromMinutes(30).Ticks;
+                var step = TimeSpan.FromMinutes(15).Ticks;
+                var duration = TimeSpan.FromMinutes(30).Ticks;
                 var first = ((selection.Opens.Ticks + step - 1) / step) * step;
-                for (var ticks = first; ticks + step <= selection.Closes.Ticks; ticks += step)
+                for (var ticks = first; ticks + duration <= selection.Closes.Ticks; ticks += step)
                 {
                     var slotStart = Utc(selection.Date.AddTicks(ticks));
-                    var slotEnd = Utc(selection.Date.AddTicks(ticks + step));
+                    var slotEnd = Utc(selection.Date.AddTicks(ticks + duration));
                     var providerState = slotStart <= nowUtc ? Round1BusyState.Unknown
                         : CombinedState(room, ta, slotStart, slotEnd);
+                    if (providerState == Round1BusyState.Free && evidence.ExactFreeStarts != null &&
+                        !evidence.ExactFreeStarts.Contains(slotStart))
+                        providerState = Round1BusyState.Unknown;
                     var state = !verified && providerState == Round1BusyState.Free
                         ? Round1BusyState.Unknown : providerState;
                     intervals.Add(new Round1AvailabilityInterval(slotStart, slotEnd, state));

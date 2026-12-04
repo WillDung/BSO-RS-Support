@@ -8,6 +8,14 @@ Inputs are `CandidateId`, `ExpectedStatus`, `InterviewerId`, `LocationId`, expli
 
 Automatic `MarkRound1Scheduled` remains fail-closed and requires fresh server-fetched provider evidence before either creation or promotion. Capability discovery keeps `providerOperational` for schedule-write readiness and adds `availabilityRequestEnabled` for the controlled synthetic-scoped read-only AVQ request path; an unscoped availability query is rejected. This local change does not enable schedule writes or alter the existing requester/result-writer guard. The live Flow and runtime handoff must be deployed and verified separately; see [Current State](../../docs/CURRENT_STATE.md).
 
+The source-only Round 1 discovery contract requests 30-minute interviews and
+displays overlapping alternatives beginning every 15 minutes. Its intervals
+describe those 30-minute alternatives, not independent quarter-hour bookings;
+an omitted provider suggestion stays Unknown even when adjacent suggestions
+cover its time. Existing consumers expecting sixteen alternatives will reject
+the 31-alternative response and must be coordinated before release. This does
+not add a variable-duration selector or change the manual scheduling path.
+
 The Console requires the explicit **Manual Scheduling** method, labelled **availability not checked**, Room/TA/date and manual times labelled UTC+07:00. It verifies persisted references/times/Notes and Candidate status before success and blocks duplicate or uncertain resubmission. Source/package and technical deployment status are recorded in [Current State](../../docs/CURRENT_STATE.md) and the [1.0.13 manifest](../../docs/CANDIDATE_ROUND1_1.0.13_RELEASE_MANIFEST.json); these do not constitute owner functional acceptance.
 
 ## Historical registration and earlier releases

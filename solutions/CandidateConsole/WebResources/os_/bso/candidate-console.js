@@ -1592,7 +1592,7 @@
     if (!Number.isFinite(localNoon.getTime()) || localNoon.toISOString().slice(0, 10) !== date ||
         [0, 6].includes(localNoon.getUTCDay())) return [];
     const intervals = [];
-    for (let minutes = 9 * 60; minutes < 17 * 60; minutes += 30) {
+    for (let minutes = 9 * 60; minutes + 30 <= 17 * 60; minutes += 15) {
       const startHour = String(Math.floor(minutes / 60)).padStart(2, "0");
       const startMinute = String(minutes % 60).padStart(2, "0");
       const endMinutes = minutes + 30;
@@ -2327,7 +2327,7 @@
         Date.parse(data.observedAtUtc) > now || now - Date.parse(data.observedAtUtc) > 120000 ||
         Date.parse(data.expiresAtUtc) <= now || Date.parse(data.expiresAtUtc) <= Date.parse(data.observedAtUtc) ||
         Date.parse(data.expiresAtUtc) - Date.parse(data.observedAtUtc) > 120000 ||
-        !Array.isArray(data.slots) || data.slots.length > 16) throw new Error("AVAILABILITY_EVIDENCE_INVALID");
+        !Array.isArray(data.slots) || data.slots.length > expectedIntervals.length) throw new Error("AVAILABILITY_EVIDENCE_INVALID");
     const freeIntervals = [];
     for (const [index, interval] of data.intervals.entries()) {
       const expected = expectedIntervals[index];
@@ -2342,19 +2342,19 @@
         freeIntervals.some((interval, index) => interval !== slotIntervals[index])) {
       throw new Error("AVAILABILITY_INTERVAL_INVALID");
     }
-    let previousEnd = 0;
+    let previousStart = 0;
     for (const slot of data.slots) {
       if (!slot || !utc(slot.startUtc) || !utc(slot.endUtc) ||
           slot.evidenceCorrelationId !== correlationId ||
           Date.parse(slot.endUtc) - Date.parse(slot.startUtc) !== 1800000 ||
-          Date.parse(slot.startUtc) <= now || Date.parse(slot.startUtc) < previousEnd ||
+          Date.parse(slot.startUtc) <= now || Date.parse(slot.startUtc) <= previousStart ||
           Date.parse(slot.startUtc) < Date.parse(selection.startUtc) ||
           Date.parse(slot.endUtc) > Date.parse(selection.endUtc) ||
-          Date.parse(slot.startUtc) % 1800000 !== 0 ||
+          Date.parse(slot.startUtc) % 900000 !== 0 ||
           [0, 6].includes(new Date(`${selection.date}T12:00:00+07:00`).getUTCDay())) {
         throw new Error("AVAILABILITY_SLOT_INVALID");
       }
-      previousEnd = Date.parse(slot.endUtc);
+      previousStart = Date.parse(slot.startUtc);
     }
     return data;
   }

@@ -20,7 +20,7 @@ namespace os_sr_cact.BookingRuntime
     internal interface IBookingWorkReferencePolicy
     {
         string Create(IOrganizationService service, IPluginExecutionContext context,
-            Guid operationId, Guid candidateId, Guid queryId);
+            Guid operationId, Guid candidateId, Guid queryId, string originalIntentVersion);
         bool Verify(IOrganizationService service, IPluginExecutionContext context, WorkItem item);
     }
 
@@ -101,7 +101,8 @@ namespace os_sr_cact.BookingRuntime
                 throw new OperationError("BOOKING_BINDING_INVALID");
             var queryId = Guid.NewGuid();
             var reference = referencePolicy == null ? binding.ReferenceFingerprint :
-                referencePolicy.Create(service, context, request.OperationId, request.CandidateId, queryId);
+                referencePolicy.Create(service, context, request.OperationId, request.CandidateId, queryId,
+                    binding.IntentVersion);
             var item = new WorkItem(binding.Reservation.OperationId, binding.Reservation.CandidateId,
                 binding.Reservation.ActorId, binding.Reservation.RequestFingerprint, binding.Reservation.ScopeId,
                 binding.IntentVersion, binding.Reservation.OperationId, queryId,

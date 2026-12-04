@@ -177,7 +177,7 @@ namespace BsoRs.BookingRuntime
         private static bool IsDigest(string value) =>
             value != null && value.Length == 64 && value.All(Uri.IsHexDigit);
 
-        private static bool Same(WorkItem a, WorkItem b) =>
+        internal static bool Same(WorkItem a, WorkItem b) =>
             a != null && b != null && a.OperationId == b.OperationId &&
             a.CandidateId == b.CandidateId && a.ActorId == b.ActorId && a.ScopeId == b.ScopeId &&
             a.Fingerprint == b.Fingerprint && a.IntentVersion == b.IntentVersion &&
@@ -305,7 +305,7 @@ namespace BsoRs.BookingRuntime
             if (row == null) return false;
             var current = Decode(row);
             var now = Now();
-            if (!SameBindingAndLease(current, expected) || !allowed.Contains(current.State) ||
+            if (!Same(current, expected) || !allowed.Contains(current.State) ||
                 current.LeaseUntilUtc <= now) return false;
             policy.RequireAuthorized(context, mutation, current);
             if (quiescence) policy.RequireDispatchQuiescence(context, current);
@@ -317,13 +317,5 @@ namespace BsoRs.BookingRuntime
             return true;
         }
 
-        private static bool SameBindingAndLease(WorkItem a, WorkItem b) =>
-            a.OperationId == b.OperationId && a.CandidateId == b.CandidateId &&
-            a.ActorId == b.ActorId && a.ScopeId == b.ScopeId &&
-            a.Fingerprint == b.Fingerprint && a.IntentVersion == b.IntentVersion &&
-            a.ReceiptCorrelationId == b.ReceiptCorrelationId &&
-            a.QueryCorrelationId == b.QueryCorrelationId &&
-            a.ReferenceFingerprint == b.ReferenceFingerprint &&
-            a.LeaseId == b.LeaseId && a.Fence == b.Fence && a.LeaseUntilUtc == b.LeaseUntilUtc;
     }
 }

@@ -1894,6 +1894,36 @@ namespace os_sr_cact
         private Entity RequireIntent(Guid operationId) =>
             FindIntent(operationId) ?? throw new OperationError("BOOKING_INTENT_NOT_FOUND");
 
+        internal Entity RequireStage2Claim(BookingProviderOutcome outcome, BookingPersistenceState state)
+        {
+            RequireReady();
+            RequireTransaction();
+            if (outcome == null || outcome.OperationId == Guid.Empty || outcome.CandidateId == Guid.Empty ||
+                outcome.Mode != BookingMode.Online && outcome.Mode != BookingMode.Offline)
+                throw new OperationError("UNTRUSTED_BOOKING_OUTCOME");
+            var intent = RequireIntent(outcome.OperationId);
+            var expectedMode = outcome.Mode == BookingMode.Online ? settings.OnlineModeValue : settings.OfflineModeValue;
+            var existingEvent = intent.GetAttributeValue<string>("os_sr_intv_evt");
+            if (intent.Id == Guid.Empty || string.IsNullOrWhiteSpace(intent.RowVersion) ||
+                StateValue(intent) != settings.StateValues[state] ||
+                intent.GetAttributeValue<EntityReference>("os_sr_intv_cand")?.Id != outcome.CandidateId ||
+                intent.GetAttributeValue<OptionSetValue>("os_sr_intv_mod")?.Value != expectedMode ||
+                !string.Equals(intent.GetAttributeValue<string>("os_sr_intv_cvrv"),
+                    outcome.CandidateRowVersion, StringComparison.Ordinal) ||
+                !HasValidOutcomeBinding(intent, outcome.ActorId, outcome.ScopeId,
+                    outcome.RequestFingerprint, outcome.RequestReceiptCorrelationId) ||
+                (state == BookingPersistenceState.ProviderAttemptStarted && !string.IsNullOrEmpty(existingEvent)) ||
+                (state == BookingPersistenceState.ExternalCreated &&
+                    !string.Equals(existingEvent, outcome.EventId, StringComparison.Ordinal)))
+                throw new OperationError("UNTRUSTED_BOOKING_OUTCOME");
+            RequireBoundActor(outcome.ActorId, outcome.OperationId, outcome.CandidateId);
+            var candidate = coreStore.GetCandidate(outcome.CandidateId);
+            if (candidate.Status != ActionRequest.Waiting ||
+                !string.Equals(candidate.RowVersion, outcome.CandidateRowVersion, StringComparison.Ordinal))
+                throw new OperationError("STALE_EXPECTED_STATUS");
+            return intent;
+        }
+
         private Entity? FindReceipt(Guid correlationId)
         {
             var query = new QueryExpression(ReceiptTable)

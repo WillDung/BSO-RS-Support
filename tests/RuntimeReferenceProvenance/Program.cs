@@ -90,8 +90,35 @@ resolver.Value = Fixtures.Context();
 resolver.Value.QueryVersion = " v1";
 Check(!provenance.Verify(lookup, digest));
 resolver.Value = Fixtures.Context();
+
+var bound = provenance.CreateBound(lookup, "v1");
+Check(bound != digest && bound.Length == 64);
+Check(provenance.ResolveBound(lookup, bound, "v1")?.IntentVersion == "v1");
+Check(provenance.ResolveBound(lookup, digest, "v1") == null);
+Check(provenance.ResolveVerified(lookup, bound) == null);
+Check(provenance.ResolveBound(lookup, bound, "v2") == null);
+Check(provenance.ResolveBound(lookup, bound, " v1") == null);
+Check(provenance.ResolveBound(lookup, bound.ToUpperInvariant(), "v1") == null);
+try { provenance.CreateBound(lookup, "v2"); Check(false); }
+catch (InvalidOperationException ex) { Check(ex.Message == "REFERENCE_PROVENANCE_UNAVAILABLE"); }
+resolver.Value.IntentVersion = "v2";
+var current = provenance.ResolveBound(lookup, bound, "v1");
+Check(current != null && current.IntentVersion == "v2");
+Check(!provenance.Verify(lookup, digest));
+resolver.Value.IntentVersion = " v2";
+Check(provenance.ResolveBound(lookup, bound, "v1") == null);
+resolver.Value = Fixtures.Context();
+foreach (var change in changes)
+{
+    resolver.Value = Fixtures.Context();
+    change(resolver.Value);
+    if (resolver.Value.IntentVersion == "v2") continue;
+    Check(provenance.ResolveBound(lookup, bound, "v1") == null);
+}
+resolver.Value = Fixtures.Context();
 keys.Length = 31;
 Check(!provenance.Verify(lookup, digest) && keys.Last.All(b => b == 0));
+Check(provenance.ResolveBound(lookup, bound, "v1") == null);
 keys.Length = 32;
 keys.Seed = 99;
 Check(!provenance.Verify(lookup, digest));

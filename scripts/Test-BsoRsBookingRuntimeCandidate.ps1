@@ -144,11 +144,13 @@ function Test-CombinedSourceManifest {
             'tests/RuntimeApiComposition',
             'tests/RuntimeCombined',
             'tests/RuntimeDispatcher',
+            'tests/RuntimeEvidence',
             'tests/RuntimeGraphConnector',
             'tests/RuntimeManualReservation',
             'tests/RuntimeRecovery',
             'tests/RuntimeReferenceProvenance',
             'tests/RuntimeReservation',
+            'tests/RuntimeSnapshot',
             'tests/RuntimeStage2Combined',
             'tests/RuntimeStage2Core',
             'tests/RuntimeWorkerComposition'

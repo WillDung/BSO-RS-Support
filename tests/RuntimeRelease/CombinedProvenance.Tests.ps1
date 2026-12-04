@@ -91,12 +91,14 @@ Assert-Test (($schema.tables | Where-Object logicalName -CEQ 'os_sr_bkw').keys[0
 Assert-Test (($schema.tables | Where-Object logicalName -CEQ 'os_sr_bkrs').reservationModel.resourceSlots.Contains('[start,end)')) 'Reservation uses exact half-open intervals.'
 foreach ($store in @(
     @{ table = 'os_sr_bkw'; source = 'solutions/CandidateCore/BookingRuntime/WorkItemDataverseStore.cs' },
-    @{ table = 'os_sr_bkrs'; source = 'solutions/CandidateCore/BookingRuntime/ReservationStore.cs' }
+    @{ table = 'os_sr_bkrs'; source = 'solutions/CandidateCore/BookingRuntime/ReservationStore.cs' },
+    @{ table = 'os_sr_bke'; source = 'solutions/CandidateCore/BookingRuntime/EvidenceProof.cs' }
 )) {
     $source = Get-Content -LiteralPath (Join-Path $root $store.source) -Raw
     $pattern = [regex]::Escape($store.table) + '_(?!ak_)[a-z0-9]+'
     $observed = @([regex]::Matches($source, $pattern) | ForEach-Object Value | Sort-Object -Unique)
-    $documented = @(($schema.tables | Where-Object logicalName -CEQ $store.table).columns.logicalName | Sort-Object)
+    $documented = @(($schema.tables | Where-Object logicalName -CEQ $store.table).columns.logicalName |
+        Where-Object { $store.table -cne 'os_sr_bke' -or $_ -cne 'os_sr_bke_nm' } | Sort-Object)
     Assert-Test (($observed -join ',') -ceq ($documented -join ',')) "Store columns match $($store.table) proposal."
 }
 

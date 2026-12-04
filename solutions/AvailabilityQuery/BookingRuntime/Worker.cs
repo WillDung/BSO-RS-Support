@@ -55,7 +55,15 @@ namespace BsoRs.BookingRuntime
                 if (!Owns(item, operationId, lease, WorkState.Claimed, now) ||
                     !SameLease(previous, item)) return WorkerResult.ReconciliationRequired;
                 try { dispatch.Dispatch(item); }
-                catch (Exception) { return MarkUncertain(item); }
+                catch (Exception)
+                {
+                    // A checkpoint can have advanced the row version before a later
+                    // failure. Never overwrite another lease or a terminal outcome.
+                    var current = store.Read(operationId);
+                    return Valid(current, operationId) && SameLease(item, current) &&
+                        (current.State == WorkState.Claimed || current.State == WorkState.ExternalCreated)
+                        ? MarkUncertain(current) : WorkerResult.ReconciliationRequired;
+                }
                 var afterDispatch = store.Read(operationId);
                 now = Now();
                 if (!Valid(afterDispatch, operationId) || !SameLease(item, afterDispatch) ||

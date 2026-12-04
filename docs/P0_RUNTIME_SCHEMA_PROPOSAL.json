@@ -324,10 +324,10 @@
         {"logicalName":"os_sr_bkw_usr","type":"Lookup(systemuser)","required":true,"use":"Initiating actor binding."},
         {"logicalName":"os_sr_bkw_scop","type":"String","maxLength":36,"required":false,"use":"Optional synthetic scope GUID."},
         {"logicalName":"os_sr_bkw_rchsh","type":"String","maxLength":64,"required":true,"use":"Request fingerprint digest."},
-        {"logicalName":"os_sr_bkw_inrv","type":"String","maxLength":128,"required":true,"use":"Intent row-version binding."},
+        {"logicalName":"os_sr_bkw_inrv","type":"String","maxLength":128,"required":true,"use":"Immutable original intent row-version binding, stored with the reference digest."},
         {"logicalName":"os_sr_bkw_rccorid","type":"String","maxLength":36,"required":true,"use":"Request receipt correlation GUID."},
         {"logicalName":"os_sr_bkw_qcorid","type":"String","maxLength":36,"required":true,"use":"Persisted correlation GUID for a future availability query; it is not availability evidence."},
-        {"logicalName":"os_sr_bkw_rfhsh","type":"String","maxLength":64,"required":true,"use":"Reference fingerprint digest."},
+        {"logicalName":"os_sr_bkw_rfhsh","type":"String","maxLength":64,"required":true,"use":"Bound v2 reference fingerprint digest; not a raw reference snapshot."},
         {"logicalName":"os_sr_bkw_stat","type":"Choice","required":true,"values":["Requested","Leased","Claimed","ExternalCreated","Indeterminate","Confirmed","Failed"],"integerValues":null,"use":"PR54 states; integer mapping unresolved."},
         {"logicalName":"os_sr_bkw_fenc","type":"BigInt","required":true,"use":"Monotonic worker fence."},
         {"logicalName":"os_sr_bkw_lsid","type":"String","maxLength":36,"required":false,"use":"Lease GUID, absent while Requested."},
@@ -341,6 +341,28 @@
         "Whether a Cloud Flow or another approved host performs the orchestration.",
         "No fixed Flow-owner connection may impersonate the initiating BSO."
       ]
+    },
+    {
+      "logicalName": "os_sr_bke",
+      "displayName": "Booking Evidence Proof",
+      "status": "NEW_PROPOSAL_ONLY",
+      "ownership": "OrganizationOwned (proposed; trusted issuer and worker API only)",
+      "audit": "Table audit and protected write privileges proposed; retention and operational review unresolved.",
+      "purpose": "Proposed storage for short-lived, authenticated, single-use checkpoint or commit proof; not provider evidence by itself. Source issuance is unconditionally disabled.",
+      "columns": [
+        {"logicalName":"os_sr_bke_nm","type":"String","maxLength":36,"required":true,"use":"Proposed nonpersonal primary name; not referenced while issuance is disabled."},
+        {"logicalName":"os_sr_bke_purp","type":"WholeNumber","required":true,"use":"Proof purpose: 1 checkpoint, 2 commit."},
+        {"logicalName":"os_sr_bke_bnd","type":"String","maxLength":64,"required":true,"use":"Digest binding the current work, claim, outcome and event digest."},
+        {"logicalName":"os_sr_bke_iat","type":"DateTime","behavior":"UTC","required":true,"use":"Issue time; Dataverse behavior requires validation."},
+        {"logicalName":"os_sr_bke_exp","type":"DateTime","behavior":"UTC","required":true,"use":"Expiry, no later than lease expiry and at most two minutes after issue."},
+        {"logicalName":"os_sr_bke_used","type":"Boolean","required":true,"use":"Consumed atomically with an updated MAC using optimistic concurrency."},
+        {"logicalName":"os_sr_bke_mac","type":"String","maxLength":64,"required":true,"use":"Authenticated proof fields and used bit; signing key is not stored here."}
+      ],
+      "keys": [],
+      "openCompatibility": [
+        "Table and optimistic concurrency are not deployed or live-verified. Secure privileges, auditing and retention must protect against privileged full-row rollback.",
+        "Proof issuance is hard-disabled because authenticated provider-readback handoff and a real dispatch-quiescence verifier are absent. An approved host must supply these, protected keys and trusted identities, and real SDK transaction boundaries."
+      ]
     }
   ],
   "interfaces": {
@@ -348,15 +370,16 @@
     "stage2ReferenceProvenance": {
       "source": "solutions/AvailabilityQuery/BookingRuntime/ReferenceProvenance.cs",
       "status": "SOURCE_ONLY; authoritative resolver, protected key source and host authorization are not supplied or deployed.",
-      "binding": "The verified detached reference snapshot binds operation and candidate, actor and scope, query, versions, interval and relevant resources; a lookup is only a selector and does not authorize the request.",
-      "versionBlocker": "The enqueue fingerprint binds the intent row version, but the V2 claim changes it. A fresh resolver of the current row cannot verify the original fingerprint after claim. Keep dispatch closed; an authorized integrity-protected immutable enqueue snapshot/version or separately approved compatible design must also provide trusted current-state validation and provider-input binding. An old version or immutable snapshot alone does not prove the current mutable reference.",
+      "binding": "With the source reference policy supplied, Stage 1 stores the original intent version and a domain-separated v2 HMAC binding that version and server-resolved reference/context fields together in the work row. Without the policy, the existing composition still accepts legacy unkeyed hashes; v2 verification rejects those rows. A lookup is only a selector and does not authorize the request.",
+      "versionBlocker": "Source resolves the fingerprint against the persisted original version while retaining the freshly resolved current intent version for separate current-state and concurrency checks. The host must use the trusted persisted work item, supply an authoritative resolver and define query and mailbox/CV versions; no production resolver or key source is supplied. Immutable binding alone does not prove current mutable references or provider inputs.",
       "keyLifecycle": "An approved host must supply protected high-entropy keys and define retention across rotation; rotation without retention invalidates older fingerprints."
     },
     "stage2TransactionSource": {
       "source": "solutions/CandidateCore/BookingRuntime/Stage2BookingTransaction.cs",
-      "status": "SOURCE_ONLY; no schema additions or production registration are supplied.",
-      "claim": "V2 provider-attempt claim source uses a lease/fence compare-and-swap and the booking persistence claim under the transaction context, subject to worker policy, reference provenance and reservation checks.",
-      "checkpointAndOutcome": "Fail closed as proof unavailable; an authenticated durable proof issuer, transaction handoff and quiescence host remain unresolved. Generic work-item commit remains disabled.",
+      "status": "SOURCE_ONLY; proposed evidence schema is not deployed and no production registration is supplied.",
+      "dispatch": "Public and prepared coordinator dispatch remain unconditionally disabled; no production Graph mutation or completed end-to-end booking is asserted.",
+      "claim": "Stage 2 claim is unconditionally disabled pending transaction fencing of mutable Candidate and reference state. Lower-level legacy persistence methods are not an approved replacement.",
+      "checkpointAndOutcome": "Stage 2 checkpoint and outcome are unconditionally disabled. The proof-bound intent row version must be the exact version used by the persistence CAS, and mutable Candidate and reference state requires fencing. Proof issuance is disabled because authenticated provider-readback handoff and quiescence verification are absent. Synthetic preseeded rows test consumption only, not issuance or provider trust. Generic work-item commit remains disabled.",
       "providerReadback": "The source-only coordinator verifier requires explicit isCancelled=false on actual provider readback, keyed provenance and host quiescence. It does not provide durable proof; other Graph adapter paths still treat a missing isCancelled value permissively."
     },
     "manualReservationSource": "A conditional source-only manual reservation adapter requires trusted host policy and fails closed on unsafe cancel or reschedule. The default plug-in gate is off and the current package does not include that adapter's reservation sources; no deployment or behavior change is asserted.",

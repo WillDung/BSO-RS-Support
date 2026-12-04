@@ -19,18 +19,30 @@ The host must supply trusted scope, writer and shared-boundary policies;
 the caller Write-access requirement is not established for the BSO role.
 
 The combined source is a draft, not an installed or registered runtime.
-A gated manual reservation adapter, a transaction-scoped fenced V2 claim,
-keyed reference provenance and independent readback verification are present
-as source, with synthetic checks. The public manual path remains unchanged:
+A gated manual reservation adapter, keyed reference provenance and independent
+readback verification are present as source, with synthetic checks. The
+public manual path remains unchanged:
 there is no approved host binding, and the gated adapter rejects cancellation
 and rescheduling without schedule-linked release proof. Backfill, every
 competing scheduling path and live isolation still require verification.
 
-The worker/coordinator dispatch remains disabled and there is no complete
-worker host, authenticated durable proof handoff, fenced checkpoint or atomic
-Candidate/Schedule/history/receipt/work outcome transaction. The enqueue
-provenance includes an intent row version that the V2 claim changes; current
-post-claim reference validation therefore needs a reviewed binding design.
+The owner approved an immutable snapshot with separate mutable concurrency
+state. Source now supports a bound v2 digest using the original intent
+version as historical provenance and separately resolves the current version.
+The resolver and key are not bound to a production host; the existing Stage 1
+composition still permits legacy unkeyed fingerprints when no policy is
+supplied. Such rows cannot satisfy v2 verification and need migration or
+rejection before enabling runtime.
+
+The worker/coordinator dispatch and Stage 2 claim, checkpoint and outcome
+entrypoints remain disabled. A source proof store can verify and consume
+preseeded synthetic MAC-bound rows, but issuance and authenticated provider
+handoff are unavailable. A review found that the proof-bound intent version
+must be the version used by the persistence CAS, and mutable Candidate and
+reference rows also need a safe transaction fence; the proposed Stage 2
+operations are disabled rather than claiming those races are resolved.
+There is no complete worker host or atomic
+Candidate/Schedule/history/receipt/work outcome transaction.
 The partial Console/SDK harness does not execute Graph or confirm a booking,
 and must not be reported as a full end-to-end success. Replay after a released
 reservation also fails closed pending schedule-linked release proof.

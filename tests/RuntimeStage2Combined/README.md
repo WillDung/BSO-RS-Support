@@ -15,7 +15,9 @@ execute the actual booking handlers against the actual API dispatcher and SDK
 transaction boundary. Synthetic DOM and slot inputs are not an availability
 test. The tests verify bounded status polling, no duplicate submit, durable
 intent/work/reservations, and no Candidate transition or history when no
-worker outcome is available.
+worker outcome is available. They also check that the Console submits the
+selected mode and exact UTC interval, then polls the same candidate and
+operation identifier on every attempt.
 
 These are **not Console-to-Graph or full Stage2 end-to-end successes**. They
 do not dispatch a worker, call Graph, independently verify provider evidence,

@@ -9,6 +9,8 @@ const vm = require("node:vm");
 const root = path.join(__dirname, "..");
 const source = fs.readFileSync(path.join(root, "solutions/CandidateConsole/WebResources/os_/bso/candidate-console.js"), "utf8");
 const candidateId = "11111111-1111-4111-8111-111111111111";
+const operationId = "33333333-3333-4333-8333-333333333333";
+let bridgeBuilt = false;
 
 function extract(name) {
   const start = source.search(new RegExp(`^  (?:async )?function ${name}\\(`, "m"));
@@ -19,7 +21,10 @@ function extract(name) {
 
 function startBridge() {
   const project = path.join(__dirname, "RuntimeStage2Combined/RuntimeStage2Combined.Tests.csproj");
-  execFileSync("dotnet", ["build", project, "-c", "Release", "--nologo"], { stdio: "pipe" });
+  if (!bridgeBuilt) {
+    execFileSync("dotnet", ["build", project, "-c", "Release", "--nologo"], { stdio: "inherit" });
+    bridgeBuilt = true;
+  }
   const assembly = path.join(__dirname, "RuntimeStage2Combined/bin/Release/net8.0/RuntimeStage2Combined.Tests.dll");
   const child = spawn("dotnet", [assembly, "--console-bridge"], { stdio: ["pipe", "pipe", "pipe"] });
   const pending = [];
@@ -66,11 +71,12 @@ function consoleHarness(bridge, mode, startUtc, endUtc) {
   let submits = 0;
   let reads = 0;
   let readbacks = 0;
+  const requests = [];
   const transport = {
     ContractVersion: 1,
-    getCapability: (request) => bridge.call("getCapability", request),
-    submit: (request) => { submits++; return bridge.call("submit", request); },
-    getStatus: (request) => { reads++; return bridge.call("getStatus", request); }
+    getCapability: (request) => { requests.push(["getCapability", request]); return bridge.call("getCapability", request); },
+    submit: (request) => { submits++; requests.push(["submit", request]); return bridge.call("submit", request); },
+    getStatus: (request) => { reads++; requests.push(["getStatus", request]); return bridge.call("getStatus", request); }
   };
   const context = {
     busy: false, workspaceReady: true, referencesReady: true,
@@ -89,7 +95,7 @@ function consoleHarness(bridge, mode, startUtc, endUtc) {
     setBusy(value) { context.busy = value; }, isActiveSchedule: () => false,
     refreshCoreCandidate: async () => { readbacks++; throw new Error("UNEXPECTED_READBACK"); },
     showNotice: () => { throw new Error("UNEXPECTED_CONFIRMATION"); },
-    newCorrelationId: () => "33333333-3333-4333-8333-333333333333"
+    newCorrelationId: () => operationId
   };
   const stateStart = source.indexOf("  const ROUND1_BOOKING_POLL_ATTEMPTS");
   const stateEnd = source.indexOf("  const referenceRequests", stateStart);
@@ -104,11 +110,11 @@ function consoleHarness(bridge, mode, startUtc, endUtc) {
     "globalThis.__booking = round1Booking;"
   ].join("\n"), context);
   context.bindRound1BookingEvents();
-  return { context, button, $, counts: () => ({ submits, reads, readbacks }) };
+  return { context, button, $, requests, counts: () => ({ submits, reads, readbacks }) };
 }
 
 for (const mode of ["Online", "Onsite"]) {
-  test(`actual Console ${mode} request remains unresolved through real Stage2 API`, async (t) => {
+  test(`Console ${mode} submit and polling remain unresolved without worker dispatch`, async (t) => {
     const bridge = startBridge();
     t.after(() => bridge.close());
     const start = new Date();
@@ -122,11 +128,27 @@ for (const mode of ["Online", "Onsite"]) {
     assert.equal(ui.context.__booking.state, "ReconciliationRequired");
     assert.match(ui.$("scheduling-booking-status").textContent, /unresolved|Reconcile/i);
     assert.deepEqual(ui.counts(), { submits: 1, reads: 4, readbacks: 0 });
+    assert.deepEqual(ui.requests.map(([method]) => method),
+      ["getCapability", "submit", "getStatus", "getStatus", "getStatus", "getStatus"]);
+    const command = ui.requests[1][1];
+    assert.equal(command.CandidateId, candidateId);
+    assert.equal(command.OperationId, operationId);
+    assert.equal(command.Mode, mode);
+    assert.equal(command.SelectedStartUtc, start.toISOString());
+    assert.equal(command.SelectedEndUtc, end.toISOString());
+    assert.ok(command.ExpectedCandidateRowVersion);
+    assert.ok(command.CapabilityToken);
+    for (const [, request] of ui.requests.slice(2)) {
+      assert.deepEqual({ ...request }, { CandidateId: candidateId, OperationId: operationId });
+    }
     const rows = await bridge.call("diagnostics");
     assert.deepEqual(rows, { CandidateStatus: 100010002, WorkCount: 1, IntentCount: 1,
       ReceiptCount: 1, ReservationCount: mode === "Online" ? 2 : 3, HistoryCount: 0 });
     await ui.button.click();
     assert.deepEqual(ui.counts(), { submits: 1, reads: 9, readbacks: 0 });
+    for (const [, request] of ui.requests.slice(6)) {
+      assert.deepEqual({ ...request }, { CandidateId: candidateId, OperationId: operationId });
+    }
     assert.deepEqual(await bridge.call("diagnostics"), rows);
   });
 }

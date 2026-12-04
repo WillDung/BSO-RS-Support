@@ -27,6 +27,7 @@ static class Program
             "reserved work is never redispatched");
         VerifyReadback();
         VerifyLeaseExpiry();
+        VerifyDispatchException();
         Console.WriteLine($"RuntimeWorkerComposition: {checks} assertions passed");
     }
 
@@ -47,8 +48,8 @@ static class Program
         };
         var resolver = new ReferenceResolver(context);
         var provenance = new ReferenceProvenance(resolver, new ReferenceKeys());
-        var digest = provenance.Create(new ReferenceLookup(f.Item.OperationId,
-            f.Item.CandidateId, f.Item.QueryCorrelationId));
+        var digest = provenance.CreateBound(new ReferenceLookup(f.Item.OperationId,
+            f.Item.CandidateId, f.Item.QueryCorrelationId), f.Item.IntentVersion);
         var item = new WorkItem(f.Item.OperationId, f.Item.CandidateId, f.Item.ActorId,
             f.Item.Fingerprint, f.Item.ScopeId, f.Item.IntentVersion, f.Item.ReceiptCorrelationId,
             f.Item.QueryCorrelationId, digest, "v2", WorkState.ExternalCreated, 1, Guid.NewGuid(),
@@ -61,6 +62,9 @@ static class Program
         var evidence = verifier.ReadVerified(item);
         Check(evidence != null && evidence.Disposition == EvidenceDisposition.Confirmed &&
             evidence.EventId == "event-1", "actual event readback establishes confirmed evidence");
+        context.IntentVersion = "claim-v2";
+        Check(verifier.ReadVerified(item) != null,
+            "bound original version survives claim row version advancement");
         Check(f.Transport.Creates == 0, "verifier only reads provider");
         quiet.Value = false;
         var calls = f.Transport.Calls;
@@ -107,6 +111,23 @@ static class Program
             "lease expiring during proof cannot commit");
         Check(verifier.QuiescenceChecks == 2, "quiescence is checked around readback");
     }
+
+    static void VerifyDispatchException()
+    {
+        var f = new Fixture();
+        var worker = new Worker(f.Store, f, new InterruptedDispatch(f.Store, false), f,
+            () => f.Now, TimeSpan.FromMinutes(1));
+        Check(worker.Run(f.WorkerId, f.Item.OperationId) == WorkerResult.ReconciliationRequired &&
+            f.Store.Read(f.Item.OperationId).State == WorkState.Indeterminate &&
+            f.Store.Commits == 0, "checkpointed failure is persisted uncertain");
+
+        f = new Fixture();
+        worker = new Worker(f.Store, f, new InterruptedDispatch(f.Store, true), f,
+            () => f.Now, TimeSpan.FromMinutes(1));
+        Check(worker.Run(f.WorkerId, f.Item.OperationId) == WorkerResult.ReconciliationRequired &&
+            f.Store.Read(f.Item.OperationId).State == WorkState.ExternalCreated &&
+            f.Store.Commits == 0, "different lease is not overwritten after dispatch failure");
+    }
 }
 
 sealed class Fixture : IRuntimeAuthority, IServerOutcomeVerifier
@@ -137,8 +158,8 @@ sealed class Fixture : IRuntimeAuthority, IServerOutcomeVerifier
             Guid.NewGuid(), null, InterviewMode.Online, start, start.AddHours(1), query,
             actor, null, "intent-v1", Item.Fingerprint, "candidate-v1", receipt, null, null, null);
         Store = new FakeStore(Item);
-        Source = new FakeSource(intent);
         Transport = new FakeTransport(operation, start);
+        Source = new FakeSource(intent);
         var settings = new AvailabilitySettings(new[] { "example.invalid" }, new[] { 60 },
             new Dictionary<DayOfWeek, DailyBusinessHours>
             {
@@ -210,6 +231,18 @@ sealed class NeverDispatch : IBookingDispatch
     public void Dispatch(WorkItem item) => throw new InvalidOperationException();
 }
 
+sealed class InterruptedDispatch : IBookingDispatch
+{
+    private readonly FakeStore store;
+    private readonly bool steal;
+    internal InterruptedDispatch(FakeStore store, bool steal) { this.store = store; this.steal = steal; }
+    public void Dispatch(WorkItem item)
+    {
+        store.Checkpoint(steal);
+        throw new InvalidOperationException();
+    }
+}
+
 sealed class ExpiringVerifier : IServerOutcomeVerifier
 {
     private readonly WorkItem item;
@@ -255,6 +288,9 @@ sealed class FakeStore : IWorkItemStore
         Commits++;
         return true;
     }
+    internal void Checkpoint(bool steal) =>
+        item = Copy(WorkState.ExternalCreated, steal ? item.Fence + 1 : item.Fence,
+            steal ? Guid.NewGuid() : item.LeaseId, item.LeaseUntilUtc);
     private WorkItem Copy(WorkState state, long fence, Guid lease, DateTime expiry) =>
         new WorkItem(item.OperationId, item.CandidateId, item.ActorId, item.Fingerprint, item.ScopeId,
             item.IntentVersion, item.ReceiptCorrelationId, item.QueryCorrelationId,

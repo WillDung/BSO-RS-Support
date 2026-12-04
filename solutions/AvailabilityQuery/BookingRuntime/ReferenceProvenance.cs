@@ -23,12 +23,6 @@ namespace BsoRs.BookingRuntime
     }
 
     // The host must provide a fresh server-derived snapshot, not a request DTO.
-    // Deployment blocker: the V2 claim updates the intent row version after the
-    // enqueue fingerprint was created, so resolving the current row version
-    // causes post-claim verification to fail closed. An immutable enqueue
-    // snapshot/version would also require trusted integrity, authorization,
-    // current-state validation and provider-input binding; it is not supplied
-    // here and must not be treated as proof that mutable references are current.
     public interface IReferenceContextResolver
     {
         ReferenceContext Resolve(ReferenceLookup lookup);
@@ -100,6 +94,26 @@ namespace BsoRs.BookingRuntime
             }
         }
 
+        // The returned digest and original version must be persisted together
+        // in the same Stage 1 transaction as the intent and request receipt.
+        public string CreateBound(ReferenceLookup lookup, string originalIntentVersion)
+        {
+            try
+            {
+                var context = Resolve(lookup);
+                if (context == null || !string.Equals(context.IntentVersion,
+                    Version(originalIntentVersion), StringComparison.Ordinal))
+                    throw new InvalidOperationException();
+                var digest = Compute(lookup, context, "bso-reference-provenance-v2");
+                try { return BitConverter.ToString(digest).Replace("-", "").ToLowerInvariant(); }
+                finally { Array.Clear(digest, 0, digest.Length); }
+            }
+            catch (Exception)
+            {
+                throw new InvalidOperationException("REFERENCE_PROVENANCE_UNAVAILABLE");
+            }
+        }
+
         public bool Verify(ReferenceLookup lookup, string expected) =>
             ResolveVerified(lookup, expected) != null;
 
@@ -127,6 +141,35 @@ namespace BsoRs.BookingRuntime
             }
         }
 
+        // The original version is read from the persisted work item, never from
+        // a caller. The returned context retains the current intent row version;
+        // the transaction must still validate and CAS that version independently.
+        public ReferenceContext ResolveBound(ReferenceLookup lookup, string expected, string originalIntentVersion)
+        {
+            byte[] actual = null;
+            byte[] supplied = null;
+            try
+            {
+                supplied = ParseDigest(expected);
+                if (supplied == null) return null;
+                var current = Resolve(lookup);
+                if (current == null) return null;
+                Version(current.IntentVersion);
+                var bound = current.Snapshot();
+                bound.IntentVersion = Version(originalIntentVersion);
+                actual = Compute(lookup, bound, "bso-reference-provenance-v2");
+                var difference = 0;
+                for (var i = 0; i < actual.Length; i++) difference |= actual[i] ^ supplied[i];
+                return difference == 0 ? current : null;
+            }
+            catch (Exception) { return null; }
+            finally
+            {
+                if (actual != null) Array.Clear(actual, 0, actual.Length);
+                if (supplied != null) Array.Clear(supplied, 0, supplied.Length);
+            }
+        }
+
         private ReferenceContext Resolve(ReferenceLookup lookup)
         {
             if (lookup == null || lookup.OperationId == Guid.Empty ||
@@ -135,7 +178,8 @@ namespace BsoRs.BookingRuntime
             return resolver.Resolve(lookup)?.Snapshot();
         }
 
-        private byte[] Compute(ReferenceLookup lookup, ReferenceContext context)
+        private byte[] Compute(ReferenceLookup lookup, ReferenceContext context,
+            string domain = "bso-reference-provenance-v1")
         {
             if (context == null || context.OperationId != lookup.OperationId ||
                 context.CandidateId != lookup.CandidateId || context.QueryId != lookup.QueryId ||
@@ -169,7 +213,7 @@ namespace BsoRs.BookingRuntime
                     {
                         using (var writer = new BinaryWriter(stream, new UTF8Encoding(false, true), true))
                         {
-                            Field(writer, "bso-reference-provenance-v1");
+                            Field(writer, domain);
                             Field(writer, Id(context.OperationId)); Field(writer, Id(context.CandidateId));
                             Field(writer, Id(context.QueryId)); Field(writer, Id(context.ActorId));
                             Field(writer, context.ScopeId.HasValue ? Id(context.ScopeId.Value) : "");

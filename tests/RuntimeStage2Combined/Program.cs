@@ -24,7 +24,7 @@ internal static partial class Program
         CombinedBoundaryTests();
         PersistedFencing("Online", 2);
         PersistedFencing("Onsite", 3);
-        Console.WriteLine("PASS: persisted Stage2 fence checks; provider completion not established");
+        Console.WriteLine($"PASS: {assertions} combined and persisted Stage2 fence assertions; provider completion not established");
     }
 
     private static void PersistedFencing(string mode, int claims)

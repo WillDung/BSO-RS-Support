@@ -41,7 +41,8 @@ internal static partial class Program
         var persistence = new BookingPersistenceStore(host.Service, context,
             new FakeCoreStore(host.Fixture.Service, context), settings, host.Fixture.Resolver, policy);
         var now = DateTime.UtcNow;
-        var store = new WorkItemDataverseStore(host.Service, context, policy, workSettings, () => now);
+        var clock = now;
+        var store = new WorkItemDataverseStore(host.Service, context, policy, workSettings, () => clock);
         var stage = new Stage2BookingTransaction(host.Service, context, persistence, store, ReservationSettings(), policy);
         WorkItem Read() => store.Read(operation);
         void Tx(Action action) => host.Fixture.Service.Transaction(action);
@@ -52,17 +53,24 @@ internal static partial class Program
         Tx(() => item = Read());
         Tx(() => Check(store.TryReserve(item, now), "work reserved"));
         Tx(() => item = Read());
+        var beforeExpiryVersion = item.Version;
+        try
+        {
+            Tx(() => store.ExecuteFenced(item, new[] { WorkState.Claimed }, WorkState.ExternalCreated,
+                WorkItemMutation.Checkpoint, _ =>
+                {
+                    host.Service.Create(new Entity("os_sr_csh"));
+                    clock = item.LeaseUntilUtc;
+                }, false));
+            throw new Exception("expired callback accepted");
+        }
+        catch (InvalidOperationException e) when (e.Message == "WORK_LEASE_EXPIRED") { }
+        clock = now;
+        Tx(() => Check(Read().State == WorkState.Claimed && Read().Version == beforeExpiryVersion &&
+            host.Fixture.Service.Count("os_sr_csh") == 0,
+            "post-callback lease expiry rolls back work CAS and callback write"));
         var claim = ProviderClaim(host.Fixture, request);
         var outcome = Outcome(host.Fixture, request);
-        var stale = new WorkItem(item.OperationId, item.CandidateId, item.ActorId, item.Fingerprint,
-            item.ScopeId, item.IntentVersion, item.ReceiptCorrelationId, item.QueryCorrelationId,
-            item.ReferenceFingerprint, item.Version, item.State, item.Fence + 1, item.LeaseId, item.LeaseUntilUtc);
-        Tx(() => Check(!stage.TryClaim(stale, claim), "incorrect fence rejects claim"));
-        var badClaim = CopyClaim(claim);
-        badClaim.CareerId = Guid.NewGuid();
-        try { Tx(() => stage.TryClaim(item, badClaim)); throw new Exception("forged claim accepted"); }
-        catch (OperationError e) when (e.Message == "PROVIDER_ATTEMPT_BINDING_INVALID") { }
-        Tx(() => Check(Read().Version == item.Version, "invalid persisted claim rolls back work CAS"));
         try
         {
             var otherContext = Stage2Context.Create(Guid.NewGuid());
@@ -71,28 +79,67 @@ internal static partial class Program
         }
         catch (OperationError e) when (e.Message == "BOOKING_TRANSACTION_BINDING_INVALID") { }
         Check(true, "transaction objects must share actual SDK context");
-        policy.Provenance = false;
-        try { Tx(() => stage.TryClaim(item, claim)); throw new Exception("missing provenance accepted"); }
-        catch (InvalidOperationException e) when (e.Message == "SYNTHETIC_PROVENANCE_MISSING") { }
-        Check(host.Fixture.Service.GetByValue("os_sr_intv", "os_sr_intv_idem", operation.ToString("D"))
-            .GetAttributeValue<OptionSetValue>("os_sr_intv_bkst")?.Value == StateValue(BookingPersistenceState.Requested),
-            "provenance failure rolls back claim");
-        policy.Provenance = true;
-        Tx(() => Check(stage.TryClaim(item, claim), "actual V2 provider claim persisted"));
-        Check(host.Fixture.Service.GetByValue("os_sr_intv", "os_sr_intv_idem", operation.ToString("D"))
-            .GetAttributeValue<OptionSetValue>("os_sr_intv_bkst")?.Value == StateValue(BookingPersistenceState.ProviderAttemptStarted),
-            "persisted intent reflects provider attempt");
-        try { Tx(() => stage.TryClaim(item, claim)); throw new Exception("duplicate claim accepted"); }
-        catch (OperationError) { }
         try { Tx(() => stage.TryCheckpoint(item, outcome)); throw new Exception("missing event proof accepted"); }
         catch (OperationError e) when (e.Message == "BOOKING_EVENT_PROOF_UNAVAILABLE") { }
         try { Tx(() => stage.TryCommit(item, Guid.NewGuid(), outcome, EvidenceDisposition.Confirmed)); throw new Exception("missing outcome proof accepted"); }
         catch (OperationError e) when (e.Message == "BOOKING_OUTCOME_PROOF_UNAVAILABLE") { }
-        Tx(() => Check(Read().State == WorkState.Claimed &&
+        var authority = new SyntheticEvidenceAuthority(host.Fixture);
+        var proofStore = new EvidenceProofStore(host.Service, context, new EvidenceProofSettings
+        {
+            Enabled = true, ServiceUserId = BookingWriter, IssuerUserId = worker,
+            ConsumerUserId = worker, SigningKey = Enumerable.Repeat((byte)42, 32).ToArray()
+        }, authority, () => clock);
+        stage = new Stage2BookingTransaction(host.Service, context, persistence, store,
+            ReservationSettings(), policy, proofStore);
+        var intentBefore = host.Fixture.Service.GetByValue("os_sr_intv", "os_sr_intv_idem", operation.ToString("D"));
+        var candidateBefore = host.Fixture.CandidateState();
+        void Disabled(Action action)
+        {
+            try { Tx(action); throw new Exception("unsafe Stage2 operation accepted"); }
+            catch (OperationError e) when (e.Message == "BOOKING_STAGE2_FENCING_UNAVAILABLE") { }
+            Check(true, "Stage2 operation is hard-disabled");
+        }
+        var proofId = Guid.NewGuid();
+        Tx(() => host.Service.Create(new Entity("os_sr_bke", proofId) { ["os_sr_bke_used"] = false }));
+        var proofBefore = host.Fixture.Service.Get("os_sr_bke", proofId).RowVersion;
+        var externalItem = new WorkItem(item.OperationId, item.CandidateId, item.ActorId, item.Fingerprint,
+            item.ScopeId, item.IntentVersion, item.ReceiptCorrelationId, item.QueryCorrelationId,
+            item.ReferenceFingerprint, item.Version, WorkState.ExternalCreated, item.Fence, item.LeaseId,
+            item.LeaseUntilUtc);
+        Disabled(() => stage.TryClaim(item, claim));
+        Disabled(() => stage.BindEvidence(item, outcome, EvidenceDisposition.Confirmed,
+            EvidencePurpose.Checkpoint, Guid.Empty));
+        Disabled(() => stage.BindEvidence(externalItem, outcome, EvidenceDisposition.Confirmed,
+            EvidencePurpose.Commit, Guid.NewGuid()));
+        Disabled(() => stage.TryCheckpoint(item, outcome, proofId));
+        Disabled(() => stage.TryCommit(externalItem, Guid.NewGuid(), outcome, EvidenceDisposition.Confirmed, proofId));
+        Disabled(() => stage.TryCommit(externalItem, Guid.NewGuid(), outcome, EvidenceDisposition.Failed, proofId));
+        Tx(() => Check(Read().Version == item.Version && Read().State == WorkState.Claimed &&
             host.Fixture.CandidateState().Status == ActionRequest.Waiting &&
-            host.Fixture.Service.Count("os_sr_csh") == 0 &&
-            host.Fixture.Service.Count("os_sr_oprc") == 1, "unavailable proof leaves business state unchanged"));
+            host.Fixture.CandidateState().RowVersion == candidateBefore.RowVersion &&
+            host.Fixture.Service.GetByValue("os_sr_intv", "os_sr_intv_idem", operation.ToString("D")).RowVersion == intentBefore.RowVersion &&
+            host.Fixture.Service.Get("os_sr_bke", proofId).RowVersion == proofBefore &&
+            !host.Fixture.Service.Get("os_sr_bke", proofId).GetAttributeValue<bool>("os_sr_bke_used") &&
+            host.Fixture.Service.Count("os_sr_csh") == 0 && host.Fixture.Service.Count("os_sr_oprc") == 1 &&
+            authority.Calls == 0, "disabled operations leave work, intent, candidate, proof and receipts unchanged"));
         Console.WriteLine($"PASS: {assertions} Stage2 synthetic core assertions");
+    }
+
+    private sealed class SyntheticEvidenceAuthority : IEvidenceIssuanceAuthority
+    {
+        private readonly Fixture fixture;
+        internal int Calls;
+        internal SyntheticEvidenceAuthority(Fixture fixture) { this.fixture = fixture; }
+        public void RequireIndependentProviderReadback(IPluginExecutionContext c, EvidenceBinding b, EvidencePurpose p)
+        {
+            if (!fixture.Service.TransactionActive) throw new InvalidOperationException("SYNTHETIC_TRANSACTION_MISSING");
+            Calls++;
+        }
+        public void RequireDispatchQuiescence(IPluginExecutionContext c, EvidenceBinding b, EvidencePurpose p)
+        {
+            if (!fixture.Service.TransactionActive) throw new InvalidOperationException("SYNTHETIC_TRANSACTION_MISSING");
+            Calls++;
+        }
     }
 
     private sealed class Stage2Policy : IWorkItemServerPolicy, IStage2BookingPolicy, IBookingWorkerActorPolicy

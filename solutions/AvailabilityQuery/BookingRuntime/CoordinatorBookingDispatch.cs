@@ -63,11 +63,11 @@ namespace os_sr_avqg.BookingRuntime
                 !quiescence.IsQuiescent(item) || !source.IsProviderReadAllowed())
                 return null;
             var intent = source.ReadClaimedIntent(item);
-            var context = provenance.ResolveVerified(
+            var context = provenance.ResolveBound(
                 new ReferenceLookup(item.OperationId, item.CandidateId, item.QueryCorrelationId),
-                item.ReferenceFingerprint);
+                item.ReferenceFingerprint, item.IntentVersion);
             if (!CoordinatorBookingDispatch.Matches(item, intent) ||
-                !MatchesReference(item, intent, context) || !source.IsCurrent(item, intent))
+                !MatchesReference(item, intent, context, configuration) || !source.IsCurrent(item, intent))
                 return null;
             var eventId = source.ReadCheckpointEventId(item);
             if (string.IsNullOrWhiteSpace(eventId)) return null;
@@ -84,9 +84,9 @@ namespace os_sr_avqg.BookingRuntime
                     ? provider.VerifiedTeamsJoinUrl(calendarEvent) == null
                     : !provider.HasAcceptedRoom(calendarEvent, intent.Query.RoomEmail)) ||
                 !quiescence.IsQuiescent(item) || !source.IsCurrent(item, intent) ||
-                !MatchesReference(item, intent, provenance.ResolveVerified(
+                !MatchesReference(item, intent, provenance.ResolveBound(
                     new ReferenceLookup(item.OperationId, item.CandidateId, item.QueryCorrelationId),
-                    item.ReferenceFingerprint)))
+                    item.ReferenceFingerprint, item.IntentVersion), configuration))
                 return null;
             return new OutcomeEvidence(item.OperationId, item.CandidateId, item.ActorId,
                 item.Fingerprint, item.ScopeId, item.IntentVersion, item.ReceiptCorrelationId,
@@ -94,11 +94,12 @@ namespace os_sr_avqg.BookingRuntime
                 EvidenceDisposition.Confirmed, eventId);
         }
 
-        private bool MatchesReference(WorkItem item, CalendarBookingIntent intent, ReferenceContext c) =>
+        internal static bool MatchesReference(WorkItem item, CalendarBookingIntent intent,
+            ReferenceContext c, GraphCalendarBookingConfiguration configuration) =>
             c != null && c.OperationId == item.OperationId && c.CandidateId == item.CandidateId &&
             c.QueryId == item.QueryCorrelationId && c.ActorId == item.ActorId &&
             c.ScopeId == item.ScopeId && c.CandidateVersion == intent.CandidateRowVersion &&
-            c.IntentVersion == item.IntentVersion && intent.CandidateWaitingForScheduling &&
+            !string.IsNullOrWhiteSpace(c.IntentVersion) && intent.CandidateWaitingForScheduling &&
             intent.Query.Mode == intent.Mode && intent.Query.TaActive &&
             (intent.Mode != InterviewMode.Onsite || intent.Query.LocationActive == true) &&
             string.Equals(c.Mode, intent.Mode.ToString(), StringComparison.OrdinalIgnoreCase) &&

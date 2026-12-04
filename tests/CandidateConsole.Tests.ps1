@@ -388,7 +388,7 @@ Assert-Test (-not $script.Contains('WebApi.deleteRecord') -and
     $script.Contains('No compensation or retry was performed')) 'Preserve schedule history and report partial writes without retry or compensation'
 
 $deploymentPath = Join-Path $root 'scripts\Deploy-BsoRsCandidateConsole.ps1'
-$deployment = Get-Content -LiteralPath $deploymentPath -Raw
+$deployment = [regex]::Replace((Get-Content -LiteralPath $deploymentPath -Raw), '\r?\n', "`n")
 $deploymentTokens = $null
 $deploymentParseErrors = $null
 $deploymentAst = [System.Management.Automation.Language.Parser]::ParseFile(
@@ -800,14 +800,15 @@ Assert-Test ($phase22BResumeBlock -and
     $deployment.Contains('($currentUniqueId -ne $publishedUniqueId -and -not $AllowDistinctDraftUniqueId)') -and
     $deployment.Contains('(-not $AllowPublishedUniqueIdChange')) `
     'Constrain publish-only recovery to the exact three IDs, no PATCH, one scoped POST, and strict stable identity'
-$publishOnlyWork = $deployment.IndexOf('$publishResourceIds =', $phase22BResumeEnd)
-$publishOnlyStart = $deployment.LastIndexOf('        if ($PublishOnly) {', $publishOnlyWork)
-$publishOnlyNextRefresh = $deployment.IndexOf(
-    "        foreach (`$resource in `$resources) {`r`n            `$entry = @(`$script:Journal.Dispatches | Where-Object Name -CEQ `$resource.Name)[0]`r`n            `$matches = @(`$existing.value | Where-Object name -CEQ `$resource.Name)",
+$publishOnlyDeployment = $deployment
+$publishOnlyWork = $publishOnlyDeployment.IndexOf('$publishResourceIds =', $phase22BResumeEnd)
+$publishOnlyStart = $publishOnlyDeployment.LastIndexOf('        if ($PublishOnly) {', $publishOnlyWork)
+$publishOnlyNextRefresh = $publishOnlyDeployment.IndexOf(
+    "        foreach (`$resource in `$resources) {`n            `$entry = @(`$script:Journal.Dispatches | Where-Object Name -CEQ `$resource.Name)[0]`n            `$matches = @(`$existing.value | Where-Object name -CEQ `$resource.Name)",
     $publishOnlyStart
 )
 $publishOnlyBlock = if ($publishOnlyStart -ge 0 -and $publishOnlyNextRefresh -gt $publishOnlyStart) {
-    $deployment.Substring($publishOnlyStart, $publishOnlyNextRefresh - $publishOnlyStart)
+    $publishOnlyDeployment.Substring($publishOnlyStart, $publishOnlyNextRefresh - $publishOnlyStart)
 } else { '' }
 Assert-Test ($deployment.Contains('[switch]$PublishOnly') -and
     $deployment.Contains('($PublishOnly -and (-not $Apply -or -not $RefreshExisting -or -not $ReleaseNeutralProfile') -and

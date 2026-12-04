@@ -139,6 +139,22 @@ internal static partial class Program
                 Item("2026-12-02T09:00:00", "2026-12-02T09:30:00", "busy",
                     "Pacific Standard Time"))),
             "PROVIDER_TIMEZONE_UNSUPPORTED", "Unapproved schedule-item timezone");
+        foreach (var suffix in new[] { "Z", ".0000000Z" })
+            AssertGraphFailure(online,
+                Response(Calendar("ta@example.invalid", new string('0', 32),
+                    Item("2026-12-02T09:00:00" + suffix, "2026-12-02T09:15:00" + suffix, "busy"))),
+                "PROVIDER_RESPONSE_INVALID", "UTC timestamp with conflicting local timezone");
+        AssertGraphFailure(online,
+            Response(Calendar("ta@example.invalid", new string('0', 32),
+                Item("2026-12-02T09:00:00", "2026-12-02T09:15:00Z", "busy"))),
+            "PROVIDER_RESPONSE_INVALID", "Conflicting UTC suffix on end only");
+        var utcBusy = GraphScheduleAdapter.Evaluate(online,
+            Response(Calendar("ta@example.invalid", new string('0', 32),
+                Item("2026-12-02T09:00:00Z", "2026-12-02T09:15:00Z", "busy", "UTC"))),
+            Settings(), now);
+        Equal(QueryState.Available, utcBusy.State, "UTC schedule item with matching timezone is accepted.");
+        Equal(false, utcBusy.Slots.Any(slot => slot.StartUtc == Utc("2026-12-02T09:00:00Z")),
+            "UTC busy interval excludes its actual overlap.");
 
         var weekend = Query(InterviewMode.Online, Utc("2026-12-05T02:00:00Z"),
             Utc("2026-12-05T10:00:00Z"), 30, locationActive: null, roomEmail: null);
@@ -216,6 +232,16 @@ internal static partial class Program
             "The result API persists all fully verified Online quarter-hour starts.");
         Equal(false, row.ContainsKey("ProviderResponse"),
             "The raw provider response is never persisted to the request row.");
+        envelope.payload["ProviderResponse"] = Response(Calendar("ta@example.invalid", new string('0', 32),
+            Item("2026-12-02T09:00:00Z", "2026-12-02T09:15:00Z", "busy")));
+        output = BridgeObject(serializer.DeserializeObject(CalendarBridge(
+            serializer.Serialize(envelope), out exit)));
+        Equal(0, exit, "Contradictory timestamp handoff completes without network access.");
+        row = BridgeObject(output["row"]);
+        Equal((int)QueryState.Failed, row["os_sr_avq_stat"],
+            "Conflicting UTC and local time zone fails closed in the completion handler.");
+        Equal(0, SlotResultJson.ValidateCanonical((string)row["os_sr_avq_slts"], 200, 32768).Count,
+            "Conflicting timestamps never persist available slots.");
     }
 
     private static string Response(params string[] calendars) =>

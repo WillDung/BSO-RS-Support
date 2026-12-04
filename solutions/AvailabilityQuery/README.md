@@ -6,6 +6,11 @@ This is source and a reference contract for P0 Slice 2A in the existing `os_sr_b
 
 [GraphCalendarBookingAdapter.cs](GraphCalendarBookingAdapter.cs) maps Graph v1.0 Free/Busy, event create/readback, correlation lookup and attendee update requests. [CalendarBookingCoordinator.cs](CalendarBookingCoordinator.cs) gates Candidate invitation on a fresh strict-Free slot, an internal-event readback, accepted Offline room response or verified Online Teams join URL, and a final attendee readback. Both display availability and booking use 15-minute coverage. Candidate attendee updates require an entity tag and an `IGraphCalendarConditionalUpdateTransport`; the production `ServerGraphCalendarTransport` does not implement that interface and therefore fails closed before PATCH.
 
+The read-only `getSchedule` parser rejects a `Z`-suffixed schedule-item timestamp
+paired with a non-UTC timezone instead of interpreting it as local time. This
+source validation does not establish a trusted provider handoff or enable the
+availability package.
+
 `IDurableProviderAttemptClaimV2` carries actor, optional scope, operation, intent and Candidate versions, request fingerprint, receipt correlation, Career, TA, room, mode, and interval into the pre-create claim contract; no server-side persistence adapter validates those bindings yet. A persisted terminal receipt is replayed without provider calls; the legacy operation-ID-only claim is not used to authorize create. These are source contracts only: no production lifecycle bridge, claim store adapter, API registration, connector invoker, organizer value, or booking schema is wired. Candidate Console booking remains disabled without the authoritative server capability. `IsOperational=false`, manual scheduling, and existing security gates are unchanged. See [Integration Design](../../docs/INTEGRATION_DESIGN.md#combined-booking-source-checkpoint-2026-12-03-offline-and-unregistered) for exact open seams.
 
 ## Atomic result handoff (2026-11-11)

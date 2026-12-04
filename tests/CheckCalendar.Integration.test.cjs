@@ -174,6 +174,17 @@ async function exercise({ onsite = false, roomBusy = false, empty = false, fault
           ...structuredClone(graphResponse.value[0]),
           scheduleId: "extra@example.invalid"
         });
+      } else if (["contradictoryUtc", "utcBusy", "localBusy"].includes(responseMutation)) {
+        const day = fixture.localStart.slice(0, 10);
+        const utc = responseMutation === "utcBusy";
+        const local = responseMutation === "localBusy";
+        graphResponse.value[0].scheduleItems = [{
+          start: { dateTime: `${day}T${utc ? "02" : "09"}:00:00${local ? "" : "Z"}`,
+            timeZone: utc ? "UTC" : "SE Asia Standard Time" },
+          end: { dateTime: `${day}T${utc ? "02" : "09"}:15:00${local ? "" : "Z"}`,
+            timeZone: utc ? "UTC" : "SE Asia Standard Time" },
+          status: "busy"
+        }];
       }
       return graphResponse;
     },
@@ -306,13 +317,24 @@ test("The actual Graph evaluator rejects unknown, malformed, and mismatched cove
   }
 
   for (const responseMutation of [
-    "malformed", "wrongIdentity", "missingCalendar", "duplicateCalendar", "extraCalendar"
+    "malformed", "wrongIdentity", "missingCalendar", "duplicateCalendar", "extraCalendar",
+    "contradictoryUtc"
   ]) {
     const result = await exercise({ onsite: true, responseMutation });
     assert.equal(result.terminal.os_sr_avq_stat, 100000003, responseMutation);
     assert.equal(result.terminal.os_sr_avq_err, "PROVIDER_RESPONSE_INVALID", responseMutation);
     assert.equal(result.terminal.os_sr_avq_slts, "[]", responseMutation);
     assert.equal(result.completionResults[0], "Applied", responseMutation);
+  }
+});
+
+test("Matching UTC and local schedule items both exclude the occupied interval", async () => {
+  for (const responseMutation of ["utcBusy", "localBusy"]) {
+    const result = await exercise({ responseMutation, freeIntervals: [0, 1, 2, 3], duration: 30 });
+    const slots = JSON.parse(result.terminal.os_sr_avq_slts);
+    assert.equal(result.terminal.os_sr_avq_stat, 100000001, responseMutation);
+    assert.equal(slots.some((slot) => Date.parse(slot.startUtc) === result.fixture.start.getTime()),
+      false, responseMutation);
   }
 });
 

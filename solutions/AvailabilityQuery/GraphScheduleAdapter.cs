@@ -215,7 +215,10 @@ namespace os_sr_avqg
             if (!string.Equals(timeZone, AvailabilitySettings.TimeZoneId, StringComparison.Ordinal) &&
                 !string.Equals(timeZone, "UTC", StringComparison.Ordinal))
                 throw new AvailabilityFailure("PROVIDER_TIMEZONE_UNSUPPORTED");
-            if (!DateTime.TryParseExact(String(fields["dateTime"]), TimestampFormats,
+            var valueText = String(fields["dateTime"]);
+            if (valueText.EndsWith("Z", StringComparison.Ordinal) && timeZone != "UTC")
+                throw InvalidResponse();
+            if (!DateTime.TryParseExact(valueText, TimestampFormats,
                     CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed))
                 throw InvalidResponse();
             var timestamp = DateTime.SpecifyKind(parsed, DateTimeKind.Unspecified);

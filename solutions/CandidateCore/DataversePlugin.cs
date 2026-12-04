@@ -1199,9 +1199,8 @@ namespace os_sr_cact
 
         internal BookingPersistenceStore CreateBookingPersistenceStore(
             BookingPersistenceSettings settings,
-            IBookingContextResolver contextResolver,
-            ITrustedBookingOutcomeVerifier? outcomeVerifier = null) =>
-            new BookingPersistenceStore(systemService, context, this, settings, contextResolver, outcomeVerifier);
+            IBookingContextResolver contextResolver) =>
+            new BookingPersistenceStore(systemService, context, this, settings, contextResolver);
     }
 
     internal enum BookingMode
@@ -1226,7 +1225,6 @@ namespace os_sr_cact
         public bool Enabled { get; set; }
         public bool SchemaApproved { get; set; }
         public bool ApiIdentityBound { get; set; }
-        public bool OutcomeProvenanceBound { get; set; }
         public Guid AuthorizedIntegrationWriterId { get; set; }
         public int OnlineModeValue { get; set; }
         public int OfflineModeValue { get; set; }
@@ -1288,15 +1286,27 @@ namespace os_sr_cact
     {
         public Guid OperationId { get; set; }
         public Guid CandidateId { get; set; }
+        public Guid ActorId { get; set; }
+        public Guid? ScopeId { get; set; }
+        public string RequestFingerprint { get; set; } = "";
+        public Guid RequestReceiptCorrelationId { get; set; }
         public string EventId { get; set; } = "";
         public string CandidateRowVersion { get; set; } = "";
         public BookingMode Mode { get; set; }
     }
 
-    internal interface ITrustedBookingOutcomeVerifier
+    internal sealed class BookingNonConfirmedOutcome
     {
-        bool Verify(BookingProviderOutcome outcome, Entity intent);
-        bool VerifyNonConfirmed(Guid operationId, BookingPersistenceState state, string code, Entity intent);
+        public Guid OutcomeCorrelationId { get; set; }
+        public Guid OperationId { get; set; }
+        public Guid CandidateId { get; set; }
+        public Guid ActorId { get; set; }
+        public Guid? ScopeId { get; set; }
+        public string RequestFingerprint { get; set; } = "";
+        public Guid RequestReceiptCorrelationId { get; set; }
+        public string? EventId { get; set; }
+        public BookingPersistenceState State { get; set; }
+        public string Code { get; set; } = "";
     }
 
     internal sealed class BookingPersistenceResult
@@ -1318,22 +1328,19 @@ namespace os_sr_cact
         private readonly IOperationStore coreStore;
         private readonly BookingPersistenceSettings settings;
         private readonly IBookingContextResolver contextResolver;
-        private readonly ITrustedBookingOutcomeVerifier? outcomeVerifier;
 
         public BookingPersistenceStore(
             IOrganizationService service,
             IPluginExecutionContext context,
             IOperationStore coreStore,
             BookingPersistenceSettings settings,
-            IBookingContextResolver contextResolver,
-            ITrustedBookingOutcomeVerifier? outcomeVerifier)
+            IBookingContextResolver contextResolver)
         {
             this.service = service;
             this.context = context;
             this.coreStore = coreStore;
             this.settings = settings;
             this.contextResolver = contextResolver;
-            this.outcomeVerifier = outcomeVerifier;
         }
 
         public BookingPersistenceResult BeginOrRead(BookingIntentRequest request)
@@ -1529,34 +1536,39 @@ namespace os_sr_cact
             });
         }
 
-        public void RecordNonConfirmedOutcome(
-            Guid outcomeCorrelationId, Guid operationId, BookingPersistenceState state, string code)
+        public void RecordNonConfirmedOutcome(BookingNonConfirmedOutcome outcome)
         {
             RequireReady();
             RequireTransaction();
-            if (outcomeCorrelationId == Guid.Empty || outcomeCorrelationId == operationId)
+            if (outcome == null || outcome.OutcomeCorrelationId == Guid.Empty ||
+                outcome.OperationId == Guid.Empty ||
+                outcome.OutcomeCorrelationId == outcome.OperationId ||
+                outcome.CandidateId == Guid.Empty)
                 throw new OperationError("INVALID_BOOKING_OUTCOME");
-            if (state != BookingPersistenceState.Failed &&
-                state != BookingPersistenceState.Indeterminate &&
-                state != BookingPersistenceState.ReconciliationRequired)
+            if (outcome.State != BookingPersistenceState.Failed &&
+                outcome.State != BookingPersistenceState.Indeterminate &&
+                outcome.State != BookingPersistenceState.ReconciliationRequired)
                 throw new OperationError("INVALID_BOOKING_OUTCOME");
-            if (string.IsNullOrEmpty(code) || code.Length > 40 ||
-                code.Any(character => !IsAsciiAlphaNumeric(character) && character != '_'))
+            if (string.IsNullOrEmpty(outcome.Code) || outcome.Code.Length > 40 ||
+                outcome.Code.Any(character => !IsAsciiAlphaNumeric(character) && character != '_'))
                 throw new OperationError("INVALID_BOOKING_OUTCOME");
-            var intent = RequireIntent(operationId);
-            var fingerprint = NonConfirmedFingerprint(operationId, state, code);
-            var receipt = FindReceipt(outcomeCorrelationId);
+            var intent = RequireIntent(outcome.OperationId);
+            var fingerprint = NonConfirmedFingerprint(outcome);
+            var receipt = FindReceipt(outcome.OutcomeCorrelationId);
             if (receipt != null)
             {
                 if (receipt.GetAttributeValue<string>("os_sr_oprc_cact") != "RecordBookingOutcome" ||
                     receipt.GetAttributeValue<string>("os_sr_oprc_hash") != fingerprint ||
                     receipt.GetAttributeValue<EntityReference>("os_sr_oprc_cand")?.Id !=
-                        intent.GetAttributeValue<EntityReference>("os_sr_intv_cand")?.Id)
+                        outcome.CandidateId)
                     throw new OperationError("CORRELATION_CONFLICT");
                 return;
             }
-            if (outcomeVerifier == null || !settings.OutcomeProvenanceBound ||
-                !outcomeVerifier.VerifyNonConfirmed(operationId, state, code, intent))
+            if (outcome.CandidateId != intent.GetAttributeValue<EntityReference>("os_sr_intv_cand")?.Id ||
+                !HasValidOutcomeBinding(intent, outcome.ActorId, outcome.ScopeId,
+                    outcome.RequestFingerprint, outcome.RequestReceiptCorrelationId) ||
+                !string.Equals(outcome.EventId,
+                    intent.GetAttributeValue<string>("os_sr_intv_evt"), StringComparison.Ordinal))
                 throw new OperationError("UNTRUSTED_BOOKING_OUTCOME");
             if (StateValue(intent) == settings.StateValues[BookingPersistenceState.Confirmed])
                 throw new OperationError("BOOKING_ALREADY_CONFIRMED");
@@ -1576,15 +1588,15 @@ namespace os_sr_cact
                 currentState != settings.StateValues[BookingPersistenceState.ExternalCreated])
                 throw new OperationError("BOOKING_STATE_CONFLICT");
             var update = new Entity(IntentTable, intent.Id) { RowVersion = intent.RowVersion };
-            update["os_sr_intv_bkst"] = State(state);
-            update["os_sr_intv_err"] = code;
+            update["os_sr_intv_bkst"] = State(outcome.State);
+            update["os_sr_intv_err"] = outcome.Code;
             update["os_sr_intv_lsync"] = DateTime.UtcNow;
             service.Execute(new UpdateRequest
             {
                 Target = update,
                 ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches
             });
-            CreateReceipt(outcomeCorrelationId, "RecordBookingOutcome", fingerprint,
+            CreateReceipt(outcome.OutcomeCorrelationId, "RecordBookingOutcome", fingerprint,
                 intent.GetAttributeValue<EntityReference>("os_sr_intv_cand")?.Id ?? Guid.Empty,
                 ActionRequest.Waiting, ActionRequest.Waiting);
         }
@@ -1620,8 +1632,8 @@ namespace os_sr_cact
             if (outcome.CandidateId != intent.GetAttributeValue<EntityReference>("os_sr_intv_cand")?.Id ||
                 !string.Equals(outcome.EventId, intent.GetAttributeValue<string>("os_sr_intv_evt"), StringComparison.Ordinal) ||
                 StateValue(intent) != settings.StateValues[BookingPersistenceState.ExternalCreated] ||
-                outcomeVerifier == null || !settings.OutcomeProvenanceBound ||
-                !outcomeVerifier.Verify(outcome, intent))
+                !HasValidOutcomeBinding(intent, outcome.ActorId, outcome.ScopeId,
+                    outcome.RequestFingerprint, outcome.RequestReceiptCorrelationId))
                 throw new OperationError("UNTRUSTED_BOOKING_OUTCOME");
 
             var persistedMode = intent.GetAttributeValue<OptionSetValue>("os_sr_intv_mod")?.Value;
@@ -1662,6 +1674,7 @@ namespace os_sr_cact
             scheduleUpdate["os_sr_intv_bkst"] = State(BookingPersistenceState.Confirmed);
             scheduleUpdate["os_sr_intv_bkat"] = DateTime.UtcNow;
             scheduleUpdate["os_sr_intv_lsync"] = DateTime.UtcNow;
+            scheduleUpdate["os_sr_intv_err"] = "CONFIRMED";
             service.Execute(new UpdateRequest
             {
                 Target = scheduleUpdate,
@@ -1695,7 +1708,6 @@ namespace os_sr_cact
         private void RequireReady()
         {
             if (!settings.Enabled || !settings.SchemaApproved || !settings.ApiIdentityBound ||
-                !settings.OutcomeProvenanceBound ||
                 settings.AuthorizedIntegrationWriterId == Guid.Empty ||
                 settings.StateValues == null || !Enum.GetValues(typeof(BookingPersistenceState))
                     .Cast<BookingPersistenceState>().All(settings.StateValues.ContainsKey) ||
@@ -1773,6 +1785,31 @@ namespace os_sr_cact
             return state?.Value ?? throw new OperationError("BOOKING_INTENT_INTEGRITY_FAILURE");
         }
 
+        private bool HasValidOutcomeBinding(Entity intent, Guid actorId, Guid? scopeId,
+            string requestFingerprint, Guid requestReceiptCorrelationId)
+        {
+            var operationId = Guid.TryParseExact(
+                intent.GetAttributeValue<string>("os_sr_intv_idem"), "D", out var parsedOperation)
+                ? parsedOperation : Guid.Empty;
+            var persistedActor = intent.GetAttributeValue<EntityReference>("ownerid")?.Id ?? Guid.Empty;
+            var persistedScope = Guid.TryParseExact(intent.GetAttributeValue<string>("os_sr_intv_scop"),
+                "D", out var parsedScope) ? parsedScope : (Guid?)null;
+            var receipt = FindReceipt(requestReceiptCorrelationId);
+            return operationId != Guid.Empty &&
+                actorId != Guid.Empty &&
+                actorId == context.InitiatingUserId &&
+                actorId == persistedActor &&
+                scopeId == persistedScope &&
+                requestReceiptCorrelationId == operationId &&
+                string.Equals(requestFingerprint,
+                    intent.GetAttributeValue<string>("os_sr_intv_bkhsh"), StringComparison.Ordinal) &&
+                receipt != null &&
+                receipt.GetAttributeValue<string>("os_sr_oprc_cact") == "RequestRound1Booking" &&
+                receipt.GetAttributeValue<string>("os_sr_oprc_hash") == requestFingerprint &&
+                receipt.GetAttributeValue<EntityReference>("os_sr_oprc_cand")?.Id ==
+                    intent.GetAttributeValue<EntityReference>("os_sr_intv_cand")?.Id;
+        }
+
         private static void ValidateRequest(BookingIntentRequest request)
         {
             if (request.OperationId == Guid.Empty || request.CandidateId == Guid.Empty ||
@@ -1832,15 +1869,20 @@ namespace os_sr_cact
         private static string OutcomeFingerprint(BookingProviderOutcome outcome)
         {
             var value = string.Join("|", outcome.OperationId.ToString("D"), outcome.CandidateId.ToString("D"),
+                outcome.ActorId.ToString("D"), outcome.ScopeId?.ToString("D") ?? "",
+                outcome.RequestFingerprint, outcome.RequestReceiptCorrelationId.ToString("D"),
                 outcome.EventId, outcome.CandidateRowVersion, outcome.Mode.ToString());
             using (var sha = SHA256.Create())
                 return BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(value))).Replace("-", "");
         }
 
-        private static string NonConfirmedFingerprint(
-            Guid operationId, BookingPersistenceState state, string code)
+        private static string NonConfirmedFingerprint(BookingNonConfirmedOutcome outcome)
         {
-            var value = string.Join("|", operationId.ToString("D"), state.ToString(), code);
+            var value = string.Join("|", outcome.OperationId.ToString("D"),
+                outcome.CandidateId.ToString("D"), outcome.ActorId.ToString("D"),
+                outcome.ScopeId?.ToString("D") ?? "", outcome.RequestFingerprint,
+                outcome.RequestReceiptCorrelationId.ToString("D"), outcome.EventId ?? "",
+                outcome.State.ToString(), outcome.Code);
             using (var sha = SHA256.Create())
                 return BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(value))).Replace("-", "");
         }

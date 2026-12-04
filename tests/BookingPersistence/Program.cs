@@ -5,17 +5,20 @@ using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Query;
 using os_sr_cact;
 
-internal static class Program
+internal static partial class Program
 {
     private static int assertions;
     private static readonly Guid Actor = Guid.Parse("10000000-0000-0000-0000-000000000001");
-    private static readonly Guid Candidate = Guid.Parse("10000000-0000-0000-0000-000000000002");
+    private static readonly Guid Candidate = Guid.Parse("11111111-1111-4111-8111-111111111111");
     private static readonly Guid Career = Guid.Parse("10000000-0000-0000-0000-000000000003");
     private static readonly Guid Ta = Guid.Parse("10000000-0000-0000-0000-000000000004");
     private static readonly Guid Room = Guid.Parse("10000000-0000-0000-0000-000000000005");
 
-    private static int Main()
+    private static int Main(string[] args)
     {
+        if (args.Length == 1 && args[0] == "--booking-bridge")
+            return RunBookingBridge();
+        if (args.Length != 0) return 2;
         DisabledByDefault();
         RequestReplayAndFingerprintConflict();
         PersistedIntentTamperingRejected();
@@ -29,6 +32,7 @@ internal static class Program
         VersionedProviderClaimMatchesPersistedIntent();
         TransactionFaultRollsBackModeledWrites();
         ManualSchedulingRemainsSeparate();
+        IntegratedCalendarBooking();
         Console.WriteLine($"PASS: {assertions} booking-persistence assertions");
         return 0;
     }
@@ -36,7 +40,7 @@ internal static class Program
     private static void DisabledByDefault()
     {
         var store = new BookingPersistenceStore(null!, null!, null!,
-            new BookingPersistenceSettings(), null!, null);
+            new BookingPersistenceSettings(), null!);
         Reject(() => store.BeginOrRead(Request(Guid.NewGuid())), "BOOKING_PERSISTENCE_DISABLED");
     }
 
@@ -130,7 +134,7 @@ internal static class Program
         stale.Store.TryBeginProviderAttempt(ProviderClaim(stale, staleRequest));
         stale.Store.RecordExternalEvent(staleRequest.OperationId, "synthetic-event");
         stale.SetCandidateStatus(ActionRequest.Waiting);
-        Reject(() => stale.Store.TryCommitConfirmedOutcome(Guid.NewGuid(), Outcome(staleRequest)),
+        Reject(() => stale.Store.TryCommitConfirmedOutcome(Guid.NewGuid(), Outcome(stale, staleRequest)),
             "STALE_EXPECTED_STATUS");
         Check(stale.CandidateState().Status == ActionRequest.Waiting &&
             stale.Service.Count("os_sr_csh") == 0,
@@ -142,7 +146,7 @@ internal static class Program
         changedReference.Store.TryBeginProviderAttempt(ProviderClaim(changedReference, request));
         changedReference.Store.RecordExternalEvent(request.OperationId, "synthetic-event");
         changedReference.Resolver.CareerId = Guid.Parse("10000000-0000-0000-0000-000000000006");
-        Reject(() => changedReference.Store.TryCommitConfirmedOutcome(Guid.NewGuid(), Outcome(request)),
+        Reject(() => changedReference.Store.TryCommitConfirmedOutcome(Guid.NewGuid(), Outcome(changedReference, request)),
             "BOOKING_REFERENCE_CHANGED");
         Check(changedReference.CandidateState().Status == ActionRequest.Waiting,
             "changed server-resolved reference prevents Candidate transition");
@@ -157,14 +161,17 @@ internal static class Program
             "first provider attempt is claimed");
         var outcomeId = Guid.NewGuid();
         fixture.Store.RecordNonConfirmedOutcome(
-            outcomeId, request.OperationId, BookingPersistenceState.Indeterminate, "PROVIDER_TIMEOUT");
+            NonConfirmedOutcome(fixture, outcomeId, request,
+                BookingPersistenceState.Indeterminate, "PROVIDER_TIMEOUT"));
         Reject(() => fixture.Store.TryBeginProviderAttempt(request.OperationId),
             "PROVIDER_ATTEMPT_V2_CLAIM_REQUIRED");
         fixture.Store.RecordNonConfirmedOutcome(
-            outcomeId, request.OperationId, BookingPersistenceState.Indeterminate, "PROVIDER_TIMEOUT");
+            NonConfirmedOutcome(fixture, outcomeId, request,
+                BookingPersistenceState.Indeterminate, "PROVIDER_TIMEOUT"));
         Check(fixture.Service.Count("os_sr_oprc") == 2, "indeterminate terminal receipt replays without duplication");
         Reject(() => fixture.Store.RecordNonConfirmedOutcome(
-            outcomeId, request.OperationId, BookingPersistenceState.Failed, "PROVIDER_REJECTED"),
+            NonConfirmedOutcome(fixture, outcomeId, request,
+                BookingPersistenceState.Failed, "PROVIDER_REJECTED")),
             "CORRELATION_CONFLICT");
         Reject(() => fixture.Store.RecordExternalEvent(request.OperationId, "synthetic-event"),
             "BOOKING_STATE_CONFLICT");
@@ -172,27 +179,42 @@ internal static class Program
 
     private static void ForgedOutcomeRejected()
     {
-        var fixture = new Fixture(useVerifier: false);
+        var fixture = new Fixture();
         var request = Request(Guid.NewGuid());
         fixture.Store.BeginOrRead(request);
         fixture.Store.TryBeginProviderAttempt(ProviderClaim(fixture, request));
         fixture.Store.RecordExternalEvent(request.OperationId, "synthetic-event");
-        var outcome = Outcome(request);
+        var outcome = Outcome(fixture, request);
+        outcome.ActorId = Guid.NewGuid();
+        Reject(() => fixture.Store.TryCommitConfirmedOutcome(Guid.NewGuid(), outcome),
+            "UNTRUSTED_BOOKING_OUTCOME");
+        outcome = Outcome(fixture, request);
+        outcome.ScopeId = Guid.NewGuid();
+        Reject(() => fixture.Store.TryCommitConfirmedOutcome(Guid.NewGuid(), outcome),
+            "UNTRUSTED_BOOKING_OUTCOME");
+        outcome = Outcome(fixture, request);
+        outcome.RequestFingerprint = new string('0', 64);
+        Reject(() => fixture.Store.TryCommitConfirmedOutcome(Guid.NewGuid(), outcome),
+            "UNTRUSTED_BOOKING_OUTCOME");
+        outcome = Outcome(fixture, request);
+        outcome.RequestReceiptCorrelationId = Guid.NewGuid();
         Reject(() => fixture.Store.TryCommitConfirmedOutcome(Guid.NewGuid(), outcome),
             "UNTRUSTED_BOOKING_OUTCOME");
         Check(fixture.CandidateState().Status == ActionRequest.Waiting &&
             fixture.Service.Count("os_sr_csh") == 0,
-            "fabricated provider confirmation has no business effect");
+            "outcome actor, scope, fingerprint, and request receipt must bind to persisted intent");
     }
 
     private static void ForgedNonConfirmedOutcomeRejected()
     {
-        var fixture = new Fixture(useVerifier: false);
+        var fixture = new Fixture();
         var request = Request(Guid.NewGuid());
         fixture.Store.BeginOrRead(request);
         fixture.Store.TryBeginProviderAttempt(ProviderClaim(fixture, request));
-        Reject(() => fixture.Store.RecordNonConfirmedOutcome(
-            Guid.NewGuid(), request.OperationId, BookingPersistenceState.Failed, "PROVIDER_REJECTED"),
+        var forged = NonConfirmedOutcome(fixture, Guid.NewGuid(), request,
+            BookingPersistenceState.Failed, "PROVIDER_REJECTED");
+        forged.ActorId = Guid.NewGuid();
+        Reject(() => fixture.Store.RecordNonConfirmedOutcome(forged),
             "UNTRUSTED_BOOKING_OUTCOME");
         Check(fixture.Service.Count("os_sr_oprc") == 1 &&
             fixture.Service.GetByValue("os_sr_intv", "os_sr_intv_idem", request.OperationId.ToString("D"))
@@ -209,7 +231,7 @@ internal static class Program
         fixture.Store.TryBeginProviderAttempt(ProviderClaim(fixture, request));
         fixture.Store.RecordExternalEvent(request.OperationId, "synthetic-event");
         var outcomeId = Guid.NewGuid();
-        var outcome = Outcome(request);
+        var outcome = Outcome(fixture, request);
         var committed = fixture.Store.TryCommitConfirmedOutcome(outcomeId, outcome);
         var replay = fixture.Store.TryCommitConfirmedOutcome(outcomeId, outcome);
         Check(committed.CandidateTransitionCommitted && replay.Replay,
@@ -300,7 +322,7 @@ internal static class Program
         try
         {
             fixture.Service.Transaction(() =>
-                fixture.Store.TryCommitConfirmedOutcome(Guid.NewGuid(), Outcome(request)));
+                fixture.Store.TryCommitConfirmedOutcome(Guid.NewGuid(), Outcome(fixture, request)));
             throw new Exception("Expected injected receipt fault");
         }
         catch (InvalidOperationException error) when (error.Message == "SYNTHETIC_RECEIPT_FAULT") { }
@@ -335,14 +357,44 @@ internal static class Program
         EndUtc = new DateTime(2026, 12, 10, 3, 0, 0, DateTimeKind.Utc)
     };
 
-    private static BookingProviderOutcome Outcome(BookingIntentRequest request) => new()
+    private static BookingProviderOutcome Outcome(Fixture fixture, BookingIntentRequest request)
     {
-        OperationId = request.OperationId,
-        CandidateId = request.CandidateId,
-        EventId = "synthetic-event",
-        CandidateRowVersion = request.ExpectedCandidateRowVersion,
-        Mode = request.Mode
-    };
+        var intent = fixture.Service.GetByValue("os_sr_intv", "os_sr_intv_idem",
+            request.OperationId.ToString("D"));
+        return new BookingProviderOutcome
+        {
+            OperationId = request.OperationId,
+            CandidateId = request.CandidateId,
+            ActorId = intent.GetAttributeValue<EntityReference>("ownerid")!.Id,
+            ScopeId = fixture.Resolver.ScopeId,
+            RequestFingerprint = intent.GetAttributeValue<string>("os_sr_intv_bkhsh")!,
+            RequestReceiptCorrelationId = request.OperationId,
+            EventId = intent.GetAttributeValue<string>("os_sr_intv_evt") ?? "synthetic-event",
+            CandidateRowVersion = request.ExpectedCandidateRowVersion,
+            Mode = request.Mode
+        };
+    }
+
+    private static BookingNonConfirmedOutcome NonConfirmedOutcome(Fixture fixture,
+        Guid outcomeCorrelationId, BookingIntentRequest request, BookingPersistenceState state,
+        string code)
+    {
+        var intent = fixture.Service.GetByValue("os_sr_intv", "os_sr_intv_idem",
+            request.OperationId.ToString("D"));
+        return new BookingNonConfirmedOutcome
+        {
+            OutcomeCorrelationId = outcomeCorrelationId,
+            OperationId = request.OperationId,
+            CandidateId = request.CandidateId,
+            ActorId = intent.GetAttributeValue<EntityReference>("ownerid")!.Id,
+            ScopeId = fixture.Resolver.ScopeId,
+            RequestFingerprint = intent.GetAttributeValue<string>("os_sr_intv_bkhsh")!,
+            RequestReceiptCorrelationId = request.OperationId,
+            EventId = intent.GetAttributeValue<string>("os_sr_intv_evt"),
+            State = state,
+            Code = code
+        };
+    }
 
     private static BookingProviderAttemptClaim ProviderClaim(
         Fixture fixture, BookingIntentRequest request)
@@ -412,13 +464,11 @@ internal static class Program
         public readonly FakeOrganizationService Service = new();
         private readonly Guid writer;
         public readonly FakeBookingContextResolver Resolver = new();
-        private readonly ITrustedBookingOutcomeVerifier? verifier;
         private readonly BookingPersistenceSettings settings = new()
         {
             Enabled = true,
             SchemaApproved = true,
             ApiIdentityBound = true,
-            OutcomeProvenanceBound = true,
             AuthorizedIntegrationWriterId = Actor,
             OnlineModeValue = 1,
             OfflineModeValue = 2,
@@ -426,7 +476,7 @@ internal static class Program
                 .ToDictionary(state => state, state => (int)state + 10)
         };
 
-        public Fixture(bool useVerifier = true, Guid? integrationWriter = null)
+        public Fixture(Guid? integrationWriter = null)
         {
             writer = integrationWriter ?? Actor;
             settings.AuthorizedIntegrationWriterId = writer;
@@ -434,7 +484,6 @@ internal static class Program
             {
                 ["os_sr_cand_stat"] = new OptionSetValue(ActionRequest.Waiting)
             });
-            this.verifier = useVerifier ? new FakeOutcomeVerifier() : null;
             Store = NewStore();
         }
 
@@ -443,7 +492,7 @@ internal static class Program
         {
             var context = PluginContextProxy.Create(Actor, writer);
             return new BookingPersistenceStore(Service, context,
-                new FakeCoreStore(Service, context), settings, Resolver, verifier);
+                new FakeCoreStore(Service, context), settings, Resolver);
         }
 
         public CandidateState CandidateState() =>
@@ -476,20 +525,9 @@ internal static class Program
             TaEmail = "synthetic.ta@example.invalid",
             RoomId = mode == BookingMode.Offline ? Room : null,
             RoomActive = mode == BookingMode.Offline,
-            RoomEmail = mode == BookingMode.Offline ? "synthetic.room@example.invalid" : ""
+            RoomEmail = mode == BookingMode.Offline ? "synthetic.room@example.invalid" : "",
+            ScopeId = ScopeId
         };
-    }
-
-    private sealed class FakeOutcomeVerifier : ITrustedBookingOutcomeVerifier
-    {
-        public bool Verify(BookingProviderOutcome outcome, Entity intent) =>
-            outcome.OperationId == Guid.Parse(intent.GetAttributeValue<string>("os_sr_intv_idem")!) &&
-            outcome.EventId == intent.GetAttributeValue<string>("os_sr_intv_evt") &&
-            outcome.CandidateId == intent.GetAttributeValue<EntityReference>("os_sr_intv_cand")?.Id;
-
-        public bool VerifyNonConfirmed(Guid operationId, BookingPersistenceState state, string code, Entity intent) =>
-            operationId == Guid.Parse(intent.GetAttributeValue<string>("os_sr_intv_idem")!) &&
-            state != BookingPersistenceState.Confirmed && !string.IsNullOrEmpty(code);
     }
 
     private sealed class FakeCoreStore : IOperationStore
@@ -552,6 +590,7 @@ internal static class Program
         private long nextVersion;
         public Barrier? ClaimReadBarrier { get; set; }
         public string? FailOnReceiptAction { get; set; }
+        public bool TransactionActive { get; private set; }
 
         public Guid Create(Entity entity)
         {
@@ -668,6 +707,14 @@ internal static class Program
                     ? Clone(row) : null;
         }
 
+        public Entity? FindScheduleByCandidate(Guid candidateId)
+        {
+            lock (gate)
+                return rows.GetValueOrDefault("os_sr_intv")?.Values.FirstOrDefault(row =>
+                    row.GetAttributeValue<EntityReference>("os_sr_intv_cand")?.Id == candidateId) is Entity row
+                    ? Clone(row) : null;
+        }
+
         public int Count(string logicalName)
         {
             lock (gate) return rows.GetValueOrDefault(logicalName)?.Count ?? 0;
@@ -675,10 +722,12 @@ internal static class Program
 
         public void Transaction(Action action)
         {
+            if (TransactionActive) throw new InvalidOperationException("SYNTHETIC_NESTED_TRANSACTION");
             Dictionary<string, Dictionary<Guid, Entity>> snapshot;
             lock (gate)
                 snapshot = rows.ToDictionary(table => table.Key,
                     table => table.Value.ToDictionary(row => row.Key, row => Clone(row.Value)), StringComparer.Ordinal);
+            TransactionActive = true;
             try { action(); }
             catch
             {
@@ -687,6 +736,7 @@ internal static class Program
                     foreach (var table in snapshot) rows.Add(table.Key, table.Value);
                 throw;
             }
+            finally { TransactionActive = false; }
         }
 
         private string NextVersion() => Interlocked.Increment(ref nextVersion).ToString();

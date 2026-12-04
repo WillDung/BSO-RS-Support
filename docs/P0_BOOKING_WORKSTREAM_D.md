@@ -1,6 +1,6 @@
 # P0 D — Combined booking SDK offline Windows runner
 
-## Status (2026-12-03)
+## Status (2026-12-04)
 
 **Implemented:** the runner now checks out a clean isolated worktree at the exact
 combined-source commit (`HEAD`), records that SHA, and executes both `--booking`
@@ -148,19 +148,21 @@ artifacts are not test results.
 | Check | Result |
 |---|---|
 | AvailabilityQuery + SDK `net48` project | Build PASS; 0 warnings, 0 errors; executable **NOT EXECUTED** without Windows/.NET Framework |
-| Candidate Console booking API/context Node tests | PASS, 11/11 |
+| Candidate Console actual-handler to offline-service bridge | PASS, 9/9 |
 | Console availability + Flow behavior Node tests | PASS, 39/39 |
-| BookingPersistence synthetic SDK harness | PASS, 33 assertions |
+| Candidate Console scheduling + references Node tests | PASS, 40/40 |
+| BookingPersistence synthetic SDK/store/coordinator harness | PASS, 73 assertions |
 | Combined-source runner contract checks | PASS, 43 assertions |
 | Windows combined-source `--booking` and full SDK harness | **NOT EXECUTED**; no assertion count or executable exit code |
-| Integrated Candidate Core persistence + Graph + Console server E2E | **NOT IMPLEMENTED / NOT EXECUTED**; required server/API/persistence bindings remain open |
+| Offline Candidate Core persistence + Graph transport + Console handler E2E | PASS for synthetic Online and Onsite paths; not live-service acceptance |
 | Existing `CheckCalendar.Integration.test.cjs` regression | PASS, 13/13 via the portable .NET 8 offline guard bridge; both current Console cache tokens were regenerated from source hashes |
 
-The Node and persistence checks are independent suites; they are not described
-as an end-to-end booking pass. The portable calendar bridge compiles the
-existing Availability Query source and executes the real guard against
-synthetic in-memory SDK fixtures; it does not attest that Graph supports the
-concurrency precondition or that the production connector implements it.
+The Console bridge test drives the actual Console handlers against the
+versioned offline service, SDK-backed synthetic persistence, coordinator, and
+intercepted Graph transport. The separate persistence and CheckCalendar suites
+remain independent. The synthetic connector does not attest that Graph
+supports the concurrency precondition or that a production connector
+implements it.
 
 ### Historical PR36/PR44 runner results
 
@@ -195,20 +197,16 @@ the shallow clone. These are prior PR36 reports, not rerun or repaired in D.
 This runner does not invoke them, count them as booking failures/successes,
 fetch substitute history, alter historical pins, or mask their failures.
 
-## Unimplemented seams and unchanged gates
+## Remaining runtime seams and unchanged gates
 
-The Graph transport and Candidate Core lifecycle remain unbound. The coordinator
-now has a versioned claim DTO and terminal-replay path, but no server adapter
-validates the DTO against the persisted intent; Candidate Core still exposes
-only its GUID-only claim method. `ServerGraphCalendarTransport` now implements
-the conditional transport interface and maps the exact `If-Match` value to the
-intercepted connector request. This path requires the invoker to attest
-conditional-header preservation and is tested only with a synthetic invoker;
-no real connector binding or guarantee is present. No approved server API
-composition connects capability/submit/status to the persistence store and
-coordinator. Verified organizer/connection identity, authorized server
-configuration, durable Dataverse intent/outcome mapping, approved API/schema
-binding, and live acceptance are not provided by D.
+The offline source adapter validates the versioned claim against persisted
+intent and connects the coordinator to the SDK-backed store through typed
+commands. The v1 capability/submit/status service is composed with the
+coordinator and the Console bridge. `ServerGraphCalendarTransport` maps the
+exact conditional `If-Match` request and the synthetic invoker enforces it.
+Production operation/API dispatch, approved schema bindings, capability
+storage, trusted runtime identity, and real connector guarantees remain
+unregistered or unverified. No live acceptance is claimed.
 
 B1/B2 remain unresolved owner decisions, not inferred approval. BSO privilege
 acceptance is deferred with no account investigation or bypass. `IsOperational`

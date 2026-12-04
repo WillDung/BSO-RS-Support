@@ -2,7 +2,14 @@
 
 ## Status and scope
 
-**Offline client implementation only; no server booking API is bound.** The Candidate Console now recognizes a proposed, versioned parent-window bridge named `BsoRsCandidateBookingContract`. If that bridge is absent, invalid, expired, or reports the capability disabled, booking remains unavailable. This is a JavaScript integration seam, not an approved Dataverse action name or deployed API.
+**Offline source composition; no server booking API is registered.** The
+Candidate Console consumes the versioned `BsoRsCandidateBookingContract`
+bridge, and `CandidateBookingContractService` implements its v1 capability,
+submit, and status DTOs. An offline .NET host composes those handlers with the
+SDK-backed Candidate Core persistence, coordinator, and intercepted synthetic
+Graph transport. If the bridge is absent, invalid, expired, or reports the
+capability disabled, booking remains unavailable. This source contract is not
+a deployed API or approved Dataverse action registration.
 
 Workstream C is limited to:
 
@@ -26,29 +33,52 @@ The branch began at the main baseline plus its existing task commit; PR36 is an 
 
 For dependency validation, the owned change set from commit `b50d3af` was copied into a temporary worktree checked out at PR36 `02d14878582b0cc04e3703a5e5573a5681848fc0`. This is the actual validation overlay; no PR36 files were merged into the submitted change set.
 
-## Proposed client contract (unbound)
+## Versioned client contract and offline composition
 
-The proposed bridge is version 1 and exposes `getCapability({ CandidateId })`, `submit(command)`, and `getStatus({ CandidateId, OperationId })`. Capability data must be server-derived and scoped to the current Candidate, including an expiry, enabled flag, allowed modes, Candidate row version, and any active operation. Results must echo the Candidate and operation IDs and distinguish `Pending`, `Confirmed`, `Failed`, `Indeterminate`, and `ReconciliationRequired`. A confirmed result must explicitly report a committed Candidate transition, a nonempty event reference, and the server-selected UTC interval.
+The v1 bridge exposes `getCapability({ CandidateId })`, `submit(command)`, and
+`getStatus({ CandidateId, OperationId })`. The offline service reauthorizes each
+request and scopes capability grants to actor, Candidate, scope, row version,
+allowed modes, duration, and expiry. It reads active operations and returns
+durable status; exact terminal replay is returned before eligibility or
+capability-expiry checks. Results echo Candidate and operation IDs and
+distinguish `Pending`, `Confirmed`, `Failed`, `Indeterminate`, and
+`ReconciliationRequired`. A confirmed result reports a committed Candidate
+transition, event reference, and selected UTC interval.
 
 The Console validates response shape, scope, expiry, interval, and current UI context. It permits only a single submission per operation ID, reads status for that same ID, and bounds a polling pass to five status reads. A capability's active operation is reconciled before the UI can offer a new submission. Reconciliation-required states do not permit a new booking.
 
-These shapes are proposed client requirements only. They are **not** a live endpoint or service guarantee. No runtime binding, configuration switch, fake provider, or deployed-resource claim is introduced.
+The offline host uses synthetic identities and records and is not a live
+endpoint or service guarantee. Its capability grants are process-local and
+must be replaced by an approved shared runtime store before multi-instance
+use. No production runtime binding or deployed-resource claim is introduced.
 
 ## Required follow-up integration seams and decisions
 
-The PR36 snapshot supplies `CalendarBookingCommand`, `CalendarBookingCoordinator`, `GraphCalendarBookingAdapter`, `IGraphCalendarTransport`, and `ICalendarBookingLifecycle`; the adapter/coordinator remain unbound. The current coordinator result enum has no `Pending` state, its result omits selected interval data, and there is no capability-query contract. Do not change those shared interfaces in this workstream.
+The PR36 snapshot supplies `CalendarBookingCommand`,
+`CalendarBookingCoordinator`, `GraphCalendarBookingAdapter`,
+`IGraphCalendarTransport`, and `ICalendarBookingLifecycle`. The offline
+composition preserves those shared interfaces and uses versioned DTOs and
+`CandidateCoreCalendarBookingLifecycle` for the additional command boundary.
 
-Before binding the Console, the server/API workstream must define and approve:
+Before production binding, the server/API workstream must:
 
-1. A server-authoritative capability read and operation-status read, with authorization, Candidate scope, row-version semantics, and fail-closed behavior.
-2. A supported API wrapper/operation for submitting `CalendarBookingCommand` through the lifecycle/coordinator, without client-side Graph or Dataverse writes.
-3. An explicit response mapping for pending, terminal, indeterminate, and reconciliation outcomes, including the selected interval needed for independent UI readback. Add compatible interface members or a versioned DTO rather than silently changing existing shared contracts.
-4. The authoritative source and resolution/validation rules for TA, Room, Candidate email, and other booking references, plus the approved connector identity and email/invitation idempotency controls.
+1. Implement and register the server dispatcher that supplies authenticated caller context, authoritative authorization, operation status, and supported command operations without client-side Graph or Dataverse writes.
+2. Replace process-local capability grants with an approved shared server store and bind expiry/replay to persisted operations.
+3. Approve metadata, settings, server-resolved reference mappings, connector identity, and integration-writer authorization; verify conditional-header and timeout/redirect guarantees with the actual connector before enablement.
+4. Preserve readback-before-confirmation, exact terminal replay, and manual-scheduling separation under runtime acceptance.
 
-B1/B2 and BSO privilege acceptance remain unresolved. Until the responsible owners approve and deliver the required server contract, the binding remains absent, `IsOperational` remains false, and production booking remains disabled. No business decision is inferred here.
+B1/B2 and BSO privilege acceptance remain unresolved. Until separately
+approved and verified, registration and binding remain absent, `IsOperational`
+remains false, and production booking remains disabled. No business decision
+is inferred here.
 
 ## Validation
 
-`tests/CandidateConsoleBookingApi.test.cjs` exercises the production button handler and capability/status functions in a Node DOM harness with intercepted synthetic responses. It covers missing/disabled capability, typed command contents, successful server commit plus readback, failure without Candidate advancement, mismatched intervals, bounded indeterminate polling without resubmission, stale capability/operation responses, and manual/synthetic scope denial.
-
-Current combined-source validation: the booking API/context suites pass **11/11**, and the Console availability plus Flow behavior suites pass **39/39**. These are isolated client/Flow simulations; no API provider is bound. The historical broader 39/40 stale-hash result and static deployment assertion failure above were observed on the earlier source snapshot and are not represented as current-pass evidence. The Node harness does not validate a browser deployment, server API, tenant, Dataverse, Graph, Outlook, Teams, invitations, or production readiness.
+`tests/CandidateConsoleBookingApi.test.cjs` exercises the actual Console
+handlers through the .NET offline host and SDK-backed synthetic persistence.
+The suite passed **9/9**, including typed request handling, readback before
+confirmation, failed/uncertain operations without resubmission, stale UI
+context, and manual/synthetic scope denial. The BookingPersistence suite passed
+**73 assertions** and CheckCalendar passed **13/13**. These are offline
+synthetic results, not browser deployment, live Dataverse, Graph, Outlook,
+Teams, invitation, or production-readiness evidence.

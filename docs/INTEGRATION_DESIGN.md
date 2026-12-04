@@ -50,20 +50,26 @@ The owner approved the Slice 2A architecture on 2026-11-05 with these invariants
 
 `P0_SLICE_1_LIVE_FUNCTIONALLY_ACCEPTED` is unchanged. The Slice 1 manual workflow (Waiting Manual Scheduling → `MarkRound1Scheduled` → Round 1 Scheduled, with `os_sr_intv` as the authoritative internal record) is not connected to Slice 2A. No manual/external scheduling switch exists or is proposed for 2A; that decision belongs to Slice 2B.
 
-### Combined booking source checkpoint (2026-12-03; offline and unregistered)
+### Combined booking source checkpoint (2026-12-04; offline and unregistered)
 
-The local source now includes a booking coordinator, Graph serialization and
-connector request contracts, a versioned pre-create claim DTO, terminal-receipt
-replay handling, and the Console's server-contract consumer. This does not
-supersede the approved 2A display-only boundary or approve 2B. The coordinator
-does not yet connect to Candidate Core's durable store: its V2 claim is not
-validated against persisted fields, and the trusted outcome verifier has no
-production provenance binding. Capability/submit/status have no server
-composition or registered API; the Console stays disabled without an
-authoritative capability. Graph attendee addition requires ETag/`If-Match`
-through a conditional transport, but the checked-in server transport does not
-implement that contract and fails closed. No tenant, API/schema, permission,
-connector, or deployment change is implied. See the [combined workstream status](CURRENT_STATE.md#p0-combined-booking-source-integration-2026-12-03-offline-only).
+The owner-approved offline architecture now has executable source composition:
+the Console v1 capability/submit/status service calls the booking coordinator
+through a Candidate Core lifecycle adapter; Candidate Core's SDK-backed
+persistence store validates the V2 claim against persisted intent and performs
+the durable attempt claim before provider I/O. Confirmed outcomes commit the
+schedule, Candidate transition, history, and receipt in a separate transaction.
+A .NET 8 offline host drives the actual Console handlers through synthetic
+Candidate Core records and an intercepted Graph connector. The synthetic
+connector enforces the mapped conditional `If-Match` request; it is not
+evidence that a real connector preserves that header or meets the required
+effective-URL, timeout, and redirect guarantees.
+
+This source does not supersede the approved Slice 2A display-only boundary or
+approve production booking. API/plug-in dispatch and registration, approved
+schema and permission bindings, production capability storage, and trusted
+runtime identity remain absent; Console booking remains disabled by default.
+No tenant, connector, permission, API/schema, or deployment change is implied.
+See the [combined workstream status](CURRENT_STATE.md#p0-combined-booking-source-integration-2026-12-04-offline-only).
 
 ### Trusted integration boundary
 

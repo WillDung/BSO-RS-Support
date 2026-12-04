@@ -15,6 +15,9 @@
     <Compile Include="..\..\solutions\CandidateCore\Round1Availability.cs" Link="Round1Availability.cs" />
     <Compile Include="..\..\solutions\CandidateCore\AsyncRound1AvailabilityProvider.cs" Link="AsyncRound1AvailabilityProvider.cs" />
     <Compile Include="..\..\solutions\CandidateCore\SyntheticIsolation.cs" Link="SyntheticIsolation.cs" />
+    <Compile Include="..\..\solutions\AvailabilityQuery\*.cs" Link="AvailabilityQuery\%(Filename)%(Extension)" />
+    <Compile Include="..\..\solutions\AvailabilityQuery\BookingTransport\*.cs" Link="BookingTransport\%(Filename)%(Extension)" />
+    <Compile Include="..\AvailabilityQueryOfflineBridge\JavaScriptSerializerShim.cs" Link="JavaScriptSerializerShim.cs" />
     <PackageReference Include="Microsoft.CrmSdk.CoreAssemblies" Version="9.0.2.60" />
   </ItemGroup>
 </Project>

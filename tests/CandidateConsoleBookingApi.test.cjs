@@ -3,6 +3,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
+const { spawn, execFileSync } = require("node:child_process");
+const readline = require("node:readline");
 
 const source = fs.readFileSync(path.join(__dirname, "..", "solutions", "CandidateConsole",
   "WebResources", "os_", "bso", "candidate-console.js"), "utf8");
@@ -26,6 +28,7 @@ function capability(id = candidateId, enabled = true) {
     CandidateId: id,
     Enabled: enabled,
     ExpectedCandidateRowVersion: enabled ? 'W/"synthetic-row-version-7"' : "",
+    CapabilityToken: enabled ? "44444444-4444-4444-8444-444444444444" : "",
     ExpiresAtUtc: enabled ? new Date(Date.now() + 60_000).toISOString() : "",
     AllowedModes: enabled ? ["Online", "Onsite"] : [],
     ActiveOperation: null
@@ -52,7 +55,10 @@ function result(state, {
   };
 }
 
-function harness({ transport = null, mode = "offline", manual = false } = {}) {
+function harness({
+  transport = null, mode = "offline", manual = false,
+  candidateId: selectedCandidateId = candidateId, readback = null
+} = {}) {
   const elements = new Map();
   const notices = [];
   const button = {
@@ -75,7 +81,7 @@ function harness({ transport = null, mode = "offline", manual = false } = {}) {
     });
     return elements.get(id);
   };
-  const selectedCandidate = { id: candidateId, status: "waiting" };
+  const selectedCandidate = { id: selectedCandidateId, status: "waiting" };
   const context = {
     busy: false,
     workspaceReady: true,
@@ -112,10 +118,18 @@ function harness({ transport = null, mode = "offline", manual = false } = {}) {
     setBusy(value) { context.busy = value; },
     isActiveSchedule: (schedule) => schedule.active === true,
     refreshCoreCandidate: async () => {
-      context.selectedCandidate = { id: candidateId, status: "scheduled" };
-      context.scheduleRows = [{
-        active: true, start: startUtc, end: endUtc
-      }];
+      if (readback) {
+        const result = await readback(selectedCandidateId);
+        context.selectedCandidate = {
+          id: selectedCandidateId, status: result.CandidateStatus
+        };
+        context.scheduleRows = result.ScheduleRows.map((schedule) => ({
+          active: schedule.Active, start: schedule.StartUtc, end: schedule.EndUtc
+        }));
+      } else {
+        context.selectedCandidate = { id: selectedCandidateId, status: "scheduled" };
+        context.scheduleRows = [{ active: true, start: startUtc, end: endUtc }];
+      }
     },
     showNotice: (message) => notices.push(message),
     newCorrelationId: () => operationId
@@ -185,13 +199,14 @@ test("actual Confirm Booking handler sends only the typed server command and con
 
   assert.equal(commands.length, 1);
   assert.deepEqual(Object.keys(commands[0]).sort(), [
-    "CandidateId", "ExpectedCandidateRowVersion", "Mode", "OperationId",
+    "CandidateId", "CapabilityToken", "ExpectedCandidateRowVersion", "Mode", "OperationId",
     "SelectedEndUtc", "SelectedStartUtc"
   ]);
   assert.deepEqual(JSON.parse(JSON.stringify(commands[0])), {
     OperationId: operationId,
     CandidateId: candidateId,
     ExpectedCandidateRowVersion: 'W/"synthetic-row-version-7"',
+    CapabilityToken: "44444444-4444-4444-8444-444444444444",
     Mode: "Onsite",
     SelectedStartUtc: startUtc,
     SelectedEndUtc: endUtc
@@ -339,4 +354,114 @@ test("manual and synthetic scheduling scopes cannot submit a booking", async () 
   assert.equal(synthetic.button.disabled, true);
   await synthetic.button.dispatch("click");
   assert.equal(submissions, 0);
+});
+
+function startBookingBridge() {
+  const project = path.join(__dirname, "BookingPersistence", "BookingPersistence.Tests.csproj");
+  execFileSync("dotnet", ["build", project, "-c", "Release", "--nologo"], {
+    stdio: "pipe"
+  });
+  const assembly = path.join(__dirname, "BookingPersistence", "bin", "Release",
+    "net8.0", "BookingPersistence.Tests.dll");
+  const child = spawn("dotnet", [assembly, "--booking-bridge"], {
+    stdio: ["pipe", "pipe", "pipe"]
+  });
+  const output = readline.createInterface({ input: child.stdout });
+  const pending = [];
+  let stderr = "";
+  child.stderr.setEncoding("utf8");
+  child.stderr.on("data", (chunk) => { stderr += chunk; });
+  output.on("line", (line) => {
+    const resolve = pending.shift();
+    if (!resolve) return;
+    try {
+      const envelope = JSON.parse(line);
+      if (envelope.Error) resolve.reject(new Error(envelope.Error));
+      else resolve.resolve(envelope.Result);
+    } catch (error) {
+      resolve.reject(new Error(`Invalid offline bridge response: ${error.message}`));
+    }
+  });
+  child.on("exit", (code) => {
+    while (pending.length) {
+      pending.shift().reject(new Error(`Offline bridge exited (${code}): ${stderr}`));
+    }
+  });
+  return {
+    call(method, payload = {}) {
+      return new Promise((resolve, reject) => {
+        pending.push({ resolve, reject });
+        child.stdin.write(`${JSON.stringify({ Method: method, Payload: payload })}\n`);
+      });
+    },
+    close() {
+      child.stdin.end();
+      child.kill();
+      output.close();
+    }
+  };
+}
+
+test("actual Console handlers complete through the offline service and SDK persistence bridge", async (t) => {
+  const bridge = startBookingBridge();
+  t.after(() => bridge.close());
+  let responseLost = false;
+  let statusReads = 0;
+  let issuedCapability;
+  const transport = {
+    ContractVersion: 1,
+    getCapability: async (request) => {
+      issuedCapability = await bridge.call("getCapability", request);
+      return issuedCapability;
+    },
+    submit: async (command) => {
+      const response = await bridge.call("submit", command);
+      if (!responseLost) {
+        responseLost = true;
+        throw new Error("SYNTHETIC_CLIENT_RESPONSE_LOST");
+      }
+      return response;
+    },
+    getStatus: (request) => {
+      statusReads++;
+      return bridge.call("getStatus", request);
+    }
+  };
+  const ui = harness({
+    transport,
+    candidateId,
+    readback: (id) => bridge.call("readback", { CandidateId: id })
+  });
+
+  await ui.context.loadRound1BookingCapabilities();
+  assert.equal(ui.button.disabled, false, ui.$("scheduling-booking-status").textContent);
+  await ui.button.dispatch("click");
+
+  assert.equal(responseLost, true);
+  assert.equal(statusReads, 1);
+  assert.equal(ui.context.__round1Booking.state, "Confirmed");
+  assert.equal(ui.context.selectedCandidate.status, "scheduled");
+  assert.match(ui.$("scheduling-booking-status").textContent,
+    /confirmed by Candidate and schedule readback/);
+
+  const diagnostics = await bridge.call("diagnostics");
+  assert.equal(diagnostics.CreateCount, 1);
+  assert.equal(diagnostics.ConditionalPatchCount, 1);
+  assert.equal(diagnostics.CandidateStatus, 100010003);
+  assert.equal(diagnostics.HistoryCount, 1);
+  assert.equal(diagnostics.ReceiptCount, 2);
+  assert.equal(diagnostics.ScheduleCount, 1);
+
+  await assert.rejects(bridge.call("submit", {
+    OperationId: operationId,
+    CandidateId: candidateId,
+    ExpectedCandidateRowVersion: issuedCapability.ExpectedCandidateRowVersion,
+    CapabilityToken: issuedCapability.CapabilityToken,
+    Mode: "Onsite",
+    SelectedStartUtc: "2026-12-10T02:15:00.000Z",
+    SelectedEndUtc: "2026-12-10T02:45:00.000Z"
+  }), /BOOKING_IDEMPOTENCY_CONFLICT|BOOKING_SELECTION_STALE_OR_INVALID/);
+  const afterReplay = await bridge.call("diagnostics");
+  assert.equal(afterReplay.CreateCount, 1);
+  assert.equal(afterReplay.HistoryCount, 1);
 });

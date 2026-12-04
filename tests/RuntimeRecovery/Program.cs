@@ -162,6 +162,7 @@ static class Program
         Check(f.Worker.Run(f.WorkerId, f.Id) == WorkerResult.ReconciliationRequired, "invalid clock fails closed");
         Check(f.Store.Writes == 0, "invalid clock no writes");
         WorkItemStoreTests.Run(Check);
+        OutcomeReceiptRecoveryTests.Run(Check);
         Console.WriteLine($"RuntimeRecovery: {checks} assertions passed");
     }
 }

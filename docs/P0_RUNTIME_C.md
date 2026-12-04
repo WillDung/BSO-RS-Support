@@ -58,6 +58,76 @@ directly as authenticated identities would be unsafe. Production composition
 must obtain both identities from trusted execution context and recheck
 authorization inside the relevant Dataverse transactions.
 
+## Candidate Core receipt recovery — source-only handoff for #58 / #57 / #60
+
+`OutcomeReceiptRecovery` is a separate, read-only Candidate Core receipt
+adapter; it does not recover the worker's provider outcome or modify booking.
+Its exact source signatures are:
+
+```csharp
+bool IOutcomeReceiptRecoveryHost.TryBind(
+    Guid correlation, out ActionRequest? request, out IOperationStore? store);
+ReceiptRecoveryResult OutcomeReceiptRecovery.Read(Guid correlation);
+// ReceiptRecoveryResult: ReceiptRecoveryStatus Status; Guid? CandidateId
+// ReceiptRecoveryStatus: Unresolved, Recovered
+```
+
+The adapter uses the existing `IOperationStore.RequireTransaction`,
+`FindReceipt(Guid)` and `GetCandidate(Guid)` methods and the actual
+`ActionRequest`, `Receipt`, and Candidate Core replay fingerprints. It checks
+receipt action, version `"1"`, fingerprint (including the existing legacy
+`UpdateCandidate` alternative), and Candidate match before the authorized
+Candidate read. Create has no request Candidate: it uses the receipt's
+Candidate and still requires the read. The only recovered data returned is the
+authorized Candidate ID; no status, history, call, Candidate number, hash or
+payload is exposed. Missing, mismatched and malformed evidence is unresolved,
+not proof that no execution occurred. Recovery performs no mutation or retry.
+
+The existing Dataverse receipt stores correlation, action, hash, version,
+Candidate, previous/new status and optional call/history references. It has no
+independent organization, actor or scope columns: actor and the submitted
+scope are bound only through the actual request fingerprint. Organization
+binding depends on the trusted host and the service/context it chooses.
+`DataverseStore.FindReceipt` applies its configured synthetic isolation and
+`GetCandidate` checks initiating-caller read access and isolation; the adapter
+does not independently implement either check. Raw correlation and a
+client-supplied fingerprint are never authorization or proof.
+
+**Required host contract, not implemented:** `TryBind` must derive authenticated
+actor and organization from the server execution context, authorize the exact
+operation and scope before any receipt lookup, ensure the store uses that same
+organization, initiating actor, isolation and transaction, and supply the
+actual validated request using trusted server-controlled inputs. It must not
+trust client identity, hash, validation time, receipt handle, or a mutable
+request object. It must prevent mutable/concurrent changes to the request and
+its values throughout binding and recovery. No production host, trusted
+receipt-handle issuer, durable original-request snapshot or authentication
+implementation is supplied by this change. A missing host fails closed.
+To prevent enumeration, the external endpoint must map all denial, missing,
+conflict, inaccessible-Candidate and internal-fault cases to the same
+unresolved response; it must not expose exception details. Store/policy
+exceptions deliberately propagate out of the transaction so it aborts; perform
+that sanitizing translation only outside the transaction. A generic unresolved
+result cannot distinguish pending, rollback, missing or unavailable storage.
+
+`ActionRequest` performs time-sensitive validation. For example, a manual
+schedule whose start has passed cannot be reconstructed with the current
+clock. An earlier client-provided timestamp does not fix that safely. Recovery
+after restart requires sufficient authenticated original payload plus a
+trustworthy server-side means of reconstructing the original validated
+request, or an independently authenticated and authorized server-side receipt
+handle with an approved contract. Neither is currently implemented or stored
+by the existing receipt. Without it, report unresolved rather than claiming
+recovery; no backdating or unverified payload/hash acceptance is authorized.
+The host must also retain the existing action-specific scope restrictions.
+
+For #58, #57 and #60: consume only the signatures above, not the illustrative
+booking terminal-receipt proposal below. This adapter does not provide a
+booking terminal receipt, provider evidence, event quiescence, a registered
+API or client integration. Wiring, transactional identity checks, security
+review, durable recovery inputs, external response handling and production
+validation remain explicit blockers; no deployed behavior is asserted.
+
 ## Required atomic contracts and external boundary
 
 `WorkItemDataverseStore` implements the work-row portion of `IWorkItemStore`
@@ -228,7 +298,16 @@ Core source and uses synthetic in-memory dependencies:
 dotnet run --project tests/RuntimeRecovery/RuntimeRecovery.Tests.csproj
 ```
 
-Latest local result: **105 assertions passed, exit 0**.
+Latest local result after receipt recovery: **156 assertions passed, exit 0**.
+`dotnet test tests/RuntimeRecovery/RuntimeRecovery.Tests.csproj --no-restore
+--verbosity normal` also exited 0, but this executable project has no test
+adapter and that command executed **0 tests**; the `dotnet run` command above
+executes the assertions. The receipt cases exercise the actual
+`CandidateOperation` and `IOperationStore` types across all ten mutation
+actions with synthetic storage, including a simulated rollback, pending read
+then commit, authorization denials and expired manual-schedule revalidation.
+The fake host and rollback are not proof of production authentication,
+Dataverse transaction behavior, or deployment.
 The suite also links the actual SDK store against Microsoft.CrmSdk.CoreAssemblies
 9.0.2.60 and a synthetic `IOrganizationService` and plug-in-context fake.
 It exercises SDK metadata readiness, row-version requests, race, rollback

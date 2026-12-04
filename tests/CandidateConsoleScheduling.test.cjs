@@ -66,7 +66,8 @@ function harness(singleUserDev = false) {
     selectedCandidate: { os_sr_candid: candidateId, os_sr_cand_stat: 100010002,
       _os_sr_cand_ta_value: taId },
     selectedSchedule: null, proposedSchedule: null, scheduleRows: [],
-    scheduleMode: "new", scheduleRetryBlockedCandidateId: null,
+    scheduleMode: "new", scheduleRetryBlockedCandidates: new Set(),
+    resultRetryBlockedCandidates: new Set(), candidateCreateRetryBlocked: false,
     round1Availability: { generation: 0, capabilityGeneration: 0, providerOperational: false,
       availabilityRequestEnabled: false, manualSchedulingOperational: false,
       checking: false, evidence: null, expiryTimer: null,
@@ -350,6 +351,8 @@ test("NORMAL scheduling defaults assigned TA and disables manual times and unver
   for (const busy of [true, false, false]) {
     ui.context.setBusy(busy);
     assert.equal(ui.element("save-schedule").disabled, true);
+    assert.equal(ui.element("call-outcome").disabled, busy);
+    assert.equal(ui.element("call-notes").disabled, busy);
   }
   assert.equal(ui.requests.length, 0);
 });
@@ -843,9 +846,35 @@ test("HTTP failure or mismatched persisted schedule never shows success and bloc
     };
     await ui.context.createSchedule({ preventDefault() {} });
     assert.equal(ui.dialogs.length, 0);
-    assert.equal(ui.context.scheduleRetryBlockedCandidateId, selection.candidateId);
+    assert.equal(ui.context.scheduleRetryBlockedCandidates.has(selection.candidateId), true);
     assert.equal(ui.element("save-schedule").disabled, true);
   }
+});
+
+test("uncertain schedule submissions remain blocked separately for both candidates", async () => {
+  const ui = harness();
+  let dispatches = 0;
+  ui.context.invokeCandidateCore = async (_action, _inputs, _correlationId, onDispatch) => {
+    dispatches++;
+    onDispatch();
+    throw new Error("synthetic uncertain response");
+  };
+  const firstId = ui.context.selectedCandidate.os_sr_candid;
+  const secondId = "ffffffff-ffff-4fff-8fff-ffffffffffff";
+  for (const id of [firstId, secondId]) {
+    ui.context.selectedCandidate.os_sr_candid = id;
+    const selection = readySelection(ui);
+    ui.context.reply = (_, inputs, correlationId) => envelope(selection, correlationId);
+    await ui.context.checkRound1Availability();
+    ui.element("scheduling-slot").value = ui.context.round1Availability.evidence.slots[0].startUtc;
+    await ui.context.createSchedule({ preventDefault() {} });
+  }
+  assert.equal(dispatches, 2);
+  assert.equal(ui.context.scheduleRetryBlockedCandidates.has(firstId), true);
+  assert.equal(ui.context.scheduleRetryBlockedCandidates.has(secondId), true);
+  ui.context.selectedCandidate.os_sr_candid = firstId;
+  await ui.context.createSchedule({ preventDefault() {} });
+  assert.equal(dispatches, 2);
 });
 
 test("forced NORMAL Core or DEV-fallback form submission cannot bypass unavailable evidence", async () => {
@@ -1035,7 +1064,7 @@ test("real manual transport retains HTTP, safe schedule stage and correlation wi
   assert.match(message, /CC_CREATE_INTERVIEW_SCHEDULE:0x80040265/);
   assert.ok(message.includes(ui.requests[0].CorrelationId));
   assert.equal(ui.dialogs.length, 0);
-  assert.equal(ui.context.scheduleRetryBlockedCandidateId, ui.selection.candidateId);
+  assert.equal(ui.context.scheduleRetryBlockedCandidates.has(ui.selection.candidateId), true);
   await ui.context.createSchedule({ preventDefault() {} });
   assert.equal(ui.requests.length, 1);
 });
@@ -1045,7 +1074,7 @@ test("real transport preflight rejection does not falsely mark a manual mutation
   ui.context.environmentPolicy.syntheticDataOnly = true;
   await ui.context.createSchedule({ preventDefault() {} });
   assert.equal(ui.requests.length, 0);
-  assert.equal(ui.context.scheduleRetryBlockedCandidateId, null);
+  assert.equal(ui.context.scheduleRetryBlockedCandidates.size, 0);
   assert.match(ui.notices.at(-1)[0], /Schedule was not submitted/);
   assert.equal(ui.dialogs.length, 0);
 });
@@ -1062,14 +1091,14 @@ test("manual failure feedback excludes raw provider text and preserves non-JSON 
     assert.match(message, /HTTP 503/);
     assert.doesNotMatch(message, /synthetic@example|private|<html>/);
     assert.equal(ui.dialogs.length, 0);
-    assert.equal(ui.context.scheduleRetryBlockedCandidateId, ui.selection.candidateId);
+    assert.equal(ui.context.scheduleRetryBlockedCandidates.has(ui.selection.candidateId), true);
   }
 });
 
 test("real manual transport network failure remains ambiguous and never resubmits automatically", async () => {
   const ui = await manualTransportHarness(new Error("Synthetic private upstream connection detail"));
   await ui.context.createSchedule({ preventDefault() {} });
-  assert.equal(ui.context.scheduleRetryBlockedCandidateId, ui.selection.candidateId);
+  assert.equal(ui.context.scheduleRetryBlockedCandidates.has(ui.selection.candidateId), true);
   assert.match(ui.notices.at(-1)[0], /Reconcile/);
   assert.doesNotMatch(ui.notices.at(-1)[0], /private upstream/);
   assert.equal(ui.dialogs.length, 0);
@@ -1116,7 +1145,7 @@ test("each manual field and workflow gate explains why Save is disabled", async 
     [(ui) => { ui.context.isCandidateAllowedByDataMode = () => false; }, /Candidate.*data mode/],
     [(ui) => { ui.context.scheduleMode = "reschedule"; }, /Reschedule/],
     [(ui) => { ui.context.selectedSchedule = {}; }, /active Round 1 Schedule/],
-    [(ui) => { ui.context.scheduleRetryBlockedCandidateId = ui.selection.candidateId; }, /reconcil/],
+    [(ui) => { ui.context.scheduleRetryBlockedCandidates.add(ui.selection.candidateId); }, /reconcil/],
     [(ui) => { ui.context.round1Availability.manualSchedulingOperational = false; }, /server.*manual scheduling/i],
     [(ui) => { ui.context.busy = true; }, /request.*progress/],
     [(ui) => { ui.context.workspaceReady = false; }, /workspace/],

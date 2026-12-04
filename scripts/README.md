@@ -374,3 +374,17 @@ The latest fresh Phase 2D.3 preflight stopped before Dataverse Web API access be
 & ./scripts/Configure-BsoRsModelDrivenApp.ps1 -PlanOnly -ReferenceUiCompositionOnly
 & ./scripts/Configure-BsoRsModelDrivenApp.ps1 -DryRun -ReferenceUiCompositionOnly
 ```
+
+## UX-C05 offline Candidate Console staging prototype
+
+`New-BsoRsCandidateConsoleOfflineStage.ps1` is an isolated local prototype, not a deployment tool. It reads the six fixed Candidate Console resources, including CSS and the retired availability resource, and requires the exact unconfigured environment template. It requires the exact local script and stylesheet tags and the existing `../../ClientGlobalContext.js.aspx` reference; unexpected `src`, `href` or `srcset` references fail closed. Each existing HTML cache token must match the first 12 hexadecimal characters of the SHA-256 of the referenced source bytes; stale, malformed or duplicate references fail closed. It copies all six resources unchanged and writes a deterministic, relative `inventory.json` containing the full SHA-256 of each resource. Verify independently recomputes expected bytes from the current source; it rejects missing, extra, changed or symlinked resources and inventory, including symlinked path components. Source changes after creation require a fresh stage.
+
+From the repository root with PowerShell 7.4 or newer:
+
+```powershell
+pwsh -NoProfile -File ./scripts/New-BsoRsCandidateConsoleOfflineStage.ps1 -Mode Create -OutputDirectory ../ux-c05-staging-example
+pwsh -NoProfile -File ./scripts/New-BsoRsCandidateConsoleOfflineStage.ps1 -Mode Verify -OutputDirectory ../ux-c05-staging-example
+pwsh -NoProfile -File ./tests/CandidateConsoleOfflineStage.Tests.ps1
+```
+
+The output must be a **new directory outside the repository**, named `ux-c05-staging-` followed by letters, digits or hyphens, with an existing local, non-symlinked parent; existing outputs are not overwritten. UNC paths are rejected; select a local filesystem, not a network mount. A failed write may leave a partial directory: inspect and remove the selected local directory before retrying. Remove the example directory when finished. Do not supply credentials, personal data or environment configuration. The prototype makes no network requests and its output is **not an importable Solution**; it proves neither tenant configuration nor runtime or release acceptance. Filesystem link checks and subsequent reads/writes are not atomic against concurrent local changes, so this is not a security boundary. Production ALM gates remain separate; see [ALM deployment](../docs/ALM_DEPLOYMENT.md).

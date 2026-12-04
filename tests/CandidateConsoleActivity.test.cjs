@@ -58,8 +58,14 @@ function harness() {
     isCandidateAllowedByDataMode: () => true, isCandidateCoreEnabled: () => true,
     canRecordCall: (status) => status === 100010000, showCallPanel() {},
     getLookupName: async () => "", retrieveAll: async () => [],
-    scheduleRetryBlockedCandidateId: null, resultRetryBlockedCandidateId: null,
+    scheduleRetryBlockedCandidates: new Set(), resultRetryBlockedCandidates: new Set(),
+    candidateCreateRetryBlocked: false,
     isPendingInterviewResult: () => true, relatedCandidateFilter: () => "synthetic",
+  };
+  context.retrieveCandidateRecord = async (id) => {
+    const candidate = context.currentRows.find((row) => row.os_sr_candid === id);
+    if (!candidate) throw new Error("synthetic candidate unavailable");
+    return candidate;
   };
   vm.createContext(context);
   vm.runInContext([
@@ -99,6 +105,34 @@ test("candidate badges show text and explicit semantic classes, including unknow
   await c.renderCandidateDetails(candidate);
   assert.equal($("candidate-details").children[4].children[1].children[0].className,
     "status-badge status-badge--offer");
+});
+
+test("row keyboard shortcuts do not intercept nested action buttons", () => {
+  const { context: c, $ } = harness();
+  const candidate = { os_sr_candid: "synthetic", os_sr_cand_stat: 100010000 };
+  const opened = [];
+  c.openCandidate = (id) => opened.push(id);
+  c.renderCandidateRows([candidate]);
+  const row = $("candidate-rows").children[0];
+  const button = row.children.at(-1).children[1];
+  let prevented = false;
+  row.listeners.keydown({ key: " ", target: button, preventDefault() { prevented = true; } });
+  row.listeners.keydown({ key: "Enter", target: button, preventDefault() { prevented = true; } });
+  assert.equal(prevented, false);
+  assert.equal(opened.length, 0);
+  row.listeners.keydown({ key: "Enter", target: row, preventDefault() { prevented = true; } });
+  assert.equal(prevented, true);
+  assert.deepEqual(opened, ["synthetic"]);
+});
+
+test("opening a list row uses fresh Candidate state for action gates", async () => {
+  const { context: c, $ } = harness();
+  c.currentRows = [{ os_sr_candid: "first", os_sr_cand_stat: 100010000 }];
+  c.retrieveCandidateRecord = async () => ({ os_sr_candid: "first", os_sr_cand_stat: 100010002 });
+  assert.equal(await c.openCandidate("first"), true);
+  assert.equal(c.selectedCandidate.os_sr_cand_stat, 100010002);
+  assert.equal($("call-entry-panel").hidden, true);
+  assert.equal($("schedule-round1-button").hidden, false);
 });
 
 test("timeline uses only persisted valid timestamps, sorts instants and renders text safely", () => {
@@ -158,6 +192,7 @@ test("late candidate reads cannot replace the newer timeline; failures remain ex
   c.renderStatusHistory = async () => [];
   c.renderSchedulingDetails = async () => [];
   const first = c.openCandidate("first");
+  await new Promise(setImmediate);
   assert.equal(await c.openCandidate("second"), true);
   release([{ os_sr_call_ctat: "2026-01-03T00:00:00Z", os_sr_call_out: 100010000 }]);
   assert.equal(await first, false);
@@ -171,7 +206,7 @@ test("late Candidate lookup cannot replace a newer completed selection", async (
   const { context: c, $ } = harness();
   const pending = deferred();
   c.currentRows = [{ os_sr_candid: "second", os_sr_cand_nm: "Second", os_sr_cand_stat: 100010000 }];
-  c.retrieveCandidateRecord = () => pending.promise;
+  c.retrieveCandidateRecord = (id) => id === "first" ? pending.promise : Promise.resolve(c.currentRows[0]);
   const first = c.openCandidate("first");
   assert.equal(await c.openCandidate("second"), true);
   pending.resolve({ os_sr_candid: "first", os_sr_cand_nm: "First", os_sr_cand_stat: 100010000 });
@@ -196,6 +231,7 @@ test("late history and schedule reads cannot replace the current candidate's tab
     return Promise.resolve([]);
   };
   const first = c.openCandidate("first");
+  await new Promise(setImmediate);
   assert.equal(await c.openCandidate("second"), true);
   release([{ createdon: "2026-01-03T00:00:00Z", os_sr_intv_stat: 100000001 }]);
   assert.equal(await first, false);
@@ -225,6 +261,7 @@ test("switching candidates immediately replaces prior history until new reads fi
     assert.equal($(id).textContent, "Loading history…");
     assert.equal($(id).children[0].children[0].colSpan, columns);
   }
+  await new Promise(setImmediate);
   pending.forEach((resolve) => resolve([]));
   assert.equal(await second, true);
   assert.equal($("call-history-rows").textContent, "No call history.");
@@ -352,6 +389,7 @@ test("candidate retrieval, lookup and partial history failures clear state and a
     assert.equal($("cancel-round1-button").hidden, true, failure);
     assert.equal($("call-history-rows").textContent, "History could not be loaded.", failure);
     c.currentRows = [{ os_sr_candid: "second", os_sr_cand_stat: 100010002 }];
+    c.retrieveCandidateRecord = async (id) => c.currentRows.find((row) => row.os_sr_candid === id);
     c.getLookupName = async () => "";
     c.retrieveAll = async () => [];
     assert.equal(await c.openCandidate("second"), true, failure);
@@ -447,6 +485,54 @@ test("failed Candidate Core detail reconciliation never reports a successful ref
   assert.doesNotMatch(notices.at(-1)[0], /state was refreshed/);
 });
 
+test("failed reconciliation clears stale actions but preserves the call draft", async () => {
+  for (const core of [true, false]) {
+    const { context: c, $ } = harness();
+    c.currentRows = [{ os_sr_candid: "first", os_sr_cand_stat: 100010000 }];
+    assert.equal(await c.openCandidate("first"), true);
+    $("call-notes").value = "Synthetic unsent draft";
+    c.refreshCandidates = async () => { throw new Error("synthetic read failure"); };
+    vm.runInContext(extract(core
+      ? "  async function reportCandidateCoreFailure("
+      : "  async function reconcileAfterFailure("), c);
+    if (core) await c.reportCandidateCoreFailure("RecordCall", "FIRST", new Error("synthetic"));
+    else assert.equal(await c.reconcileAfterFailure("FIRST"), false);
+    assert.equal(c.selectedCandidate, null);
+    assert.equal($("submit-call").disabled, true);
+    assert.equal($("edit-candidate-button").hidden, true);
+    assert.equal($("call-notes").value, "Synthetic unsent draft");
+  }
+});
+
+test("uncertain Create remains blocked after dispatch and retains its draft", async () => {
+  const { context: c, $ } = harness();
+  let dispatches = 0;
+  Object.assign(c, {
+    isValidCandidateCvUrl: () => true,
+    newCorrelationId: () => "synthetic",
+    getSelectedActiveReference: async () => null,
+    invokeCandidateCore: async (_action, _inputs, _correlation, onDispatch) => {
+      dispatches++;
+      onDispatch();
+      throw new Error("synthetic uncertain response");
+    },
+    reportCandidateCoreFailure: async () => {},
+    setBusy: (value) => { c.busy = value; }
+  });
+  $("candidate-create-panel").hidden = false;
+  $("create-button").disabled = false;
+  $("candidate-name").value = "Synthetic candidate";
+  $("candidate-email").value = "candidate@example.invalid";
+  $("candidate-phone").value = "";
+  $("candidate-cv-url").value = "";
+  vm.runInContext(extract("  async function createCandidateThroughCore("), c);
+  await c.createCandidateThroughCore({ preventDefault() {} });
+  await c.createCandidateThroughCore({ preventDefault() {} });
+  assert.equal(dispatches, 1);
+  assert.equal(c.candidateCreateRetryBlocked, true);
+  assert.equal($("candidate-name").value, "Synthetic candidate");
+});
+
 test("superseded list failure does not block the active synthetic session", async () => {
   const { context: c, $ } = harness();
   const pending = deferred();
@@ -466,6 +552,78 @@ test("superseded list failure does not block the active synthetic session", asyn
   pending.reject(new Error("synthetic old request failed"));
   assert.equal(await refresh, false);
   assert.equal(blocked, false);
+});
+
+test("page navigation is single-flight, but a newer search can supersede it", async () => {
+  const { context: c, $ } = harness();
+  const requests = [];
+  Object.assign(c, {
+    candidateListRequestId: 0, candidatePageNavigationRequestId: null,
+    candidatePageNumber: 1, candidatePageRequests: [null, "page-two"],
+    candidateTotalCount: null, candidateHasNextPage: true, CANDIDATE_PAGE_SIZE: 25,
+    requireSyntheticCandidates() {},
+    readNormalCandidatePage(search, status, pageRequest) {
+      const request = deferred();
+      requests.push({ search, pageRequest, ...request });
+      return request.promise;
+    }
+  });
+  $("candidate-search").value = "";
+  $("candidate-status-filter").value = "";
+  vm.runInContext([
+    extract("  function updateCandidatePagination("),
+    extract("  async function refreshCandidates("),
+    extract("    const changeCandidatePage = async (delta) => {", '\n    $("candidate-next-page").addEventListener("click", () => changeCandidatePage(1));')
+  ].join("\n"), c);
+
+  const first = $("candidate-next-page").listeners.click();
+  assert.equal($("candidate-next-page").disabled, true);
+  assert.equal($("candidate-previous-page").disabled, true);
+  await $("candidate-next-page").listeners.click();
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].pageRequest, "page-two");
+  assert.equal(c.candidatePageNumber, 2);
+
+  $("candidate-search").value = "new synthetic search";
+  const search = c.refreshCandidates({ resetPage: true });
+  requests[1].resolve({ rows: [], hasNextPage: true, totalCount: null, nextRequest: "new-page-two" });
+  assert.equal(await search, true);
+  const second = $("candidate-next-page").listeners.click();
+  assert.equal(requests[2].pageRequest, "new-page-two");
+  requests[0].reject(new Error("superseded"));
+  await first;
+  assert.equal($("candidate-next-page").disabled, true);
+  await $("candidate-next-page").listeners.click();
+  assert.equal(requests.length, 3);
+  requests[2].resolve({ rows: [], hasNextPage: false, totalCount: null });
+  await second;
+  assert.equal(c.candidatePageNumber, 2);
+  assert.equal($("candidate-previous-page").disabled, false);
+});
+
+test("failed active page navigation restores the previous page and controls", async () => {
+  const { context: c, $ } = harness();
+  const pending = deferred(), notices = [];
+  Object.assign(c, {
+    candidateListRequestId: 0, candidatePageNavigationRequestId: null,
+    candidatePageNumber: 1, candidatePageRequests: [null, "page-two"],
+    candidateTotalCount: null, candidateHasNextPage: true, CANDIDATE_PAGE_SIZE: 25,
+    readNormalCandidatePage: () => pending.promise,
+    showNotice: (...args) => notices.push(args)
+  });
+  $("candidate-search").value = "";
+  $("candidate-status-filter").value = "";
+  vm.runInContext([
+    extract("  function updateCandidatePagination("),
+    extract("  async function refreshCandidates("),
+    extract("    const changeCandidatePage = async (delta) => {", '\n    $("candidate-next-page").addEventListener("click", () => changeCandidatePage(1));')
+  ].join("\n"), c);
+  const navigation = $("candidate-next-page").listeners.click();
+  pending.reject(new Error("synthetic read failure"));
+  await navigation;
+  assert.equal(c.candidatePageNumber, 1);
+  assert.equal($("candidate-next-page").disabled, false);
+  assert.match(notices[0][0], /could not be loaded/);
 });
 
 test("a superseded list refresh never reopens an old row after search, including read failure", async () => {

@@ -135,9 +135,10 @@
   let proposedSchedule = null;
   let scheduleRows = [];
   let scheduleMode = "new";
-  let scheduleRetryBlockedCandidateId = null;
-  let resultRetryBlockedCandidateId = null;
+  const scheduleRetryBlockedCandidates = new Set();
+  const resultRetryBlockedCandidates = new Set();
   const callRetryBlockedCandidates = new Set();
+  let candidateCreateRetryBlocked = false;
   const callSchedulingCorrelations = new Map();
   let currentRows = [];
   let candidatePageRequests = [null];
@@ -145,6 +146,7 @@
   let candidateTotalCount = null;
   let candidateHasNextPage = false;
   let candidateListRequestId = 0;
+  let candidatePageNavigationRequestId = null;
   let candidateSearchTimer = null;
   let busy = false;
   let syntheticQueryBlocked = false;
@@ -386,11 +388,14 @@
     $("refresh-button").disabled = value || !isCandidateCoreEnabled();
     $("candidate-search").disabled = value;
     $("candidate-status-filter").disabled = value;
+    $("call-outcome").disabled = value;
+    $("call-notes").disabled = value;
     $("refresh-references").disabled = value || environmentPolicy.allowed !== true;
     $("close-create-candidate").disabled = value;
     $("close-detail").disabled = value;
     document.querySelectorAll("button[data-action]").forEach((button) => {
       button.disabled = value || !referencesReady || !workspaceReady || !isCandidateCoreEnabled() ||
+        (button.id === "create-button" && candidateCreateRetryBlocked) ||
         (button.id === "submit-call" &&
           (!selectedCandidate || !canRecordCall(selectedCandidate[TABLES.candidate.status]) ||
             callRetryBlockedCandidates.has(selectedCandidate[TABLES.candidate.id].toLowerCase()))) ||
@@ -399,7 +404,7 @@
           (button.hidden || !selectedCandidate ||
             selectedCandidate[TABLES.candidate.status] !== STATUS.waitingManualScheduling ||
             Boolean(selectedSchedule) ||
-            scheduleRetryBlockedCandidateId === selectedCandidate[TABLES.candidate.id])) ||
+            scheduleRetryBlockedCandidates.has(selectedCandidate[TABLES.candidate.id].toLowerCase()))) ||
         (button.id === "record-interview-result-button" &&
           (button.hidden || !canRecordInterviewResult())) ||
         (button.id === "save-schedule" &&
@@ -408,7 +413,7 @@
               ? !canManageSchedule()
               : selectedCandidate[TABLES.candidate.status] !== STATUS.waitingManualScheduling ||
                 Boolean(selectedSchedule)) ||
-            scheduleRetryBlockedCandidateId === selectedCandidate[TABLES.candidate.id])) ||
+            scheduleRetryBlockedCandidates.has(selectedCandidate[TABLES.candidate.id].toLowerCase()))) ||
         (button.id === "save-interview-result" &&
           (!selectedCandidate || !canRecordInterviewResult())) ||
         (button.id === "reschedule-round1-button" &&
@@ -418,6 +423,9 @@
         (button.id === "confirm-cancellation" &&
           (!selectedCandidate || !canManageSchedule()));
     });
+    $("create-button").title = candidateCreateRetryBlocked
+      ? "A previous creation is uncertain. Reconcile it before starting a new session."
+      : "";
     updateCandidatePagination();
     updateRound1AvailabilityControls();
   }
@@ -667,16 +675,23 @@
       }
     } catch (reconcileError) {
       logSafeFailure("CANDIDATE_CORE_RECONCILIATION_FAILED", reconcileError);
+      if (candidateId && (String(candidateDetailTargetId || "").toLowerCase() === candidateId.toLowerCase() ||
+          (selectedCandidate && String(selectedCandidate[TABLES.candidate.id] || "").toLowerCase() === candidateId.toLowerCase()))) {
+        activityGeneration++;
+        clearCandidateDetail(true);
+      }
       showNotice(`${action} failed or its outcome is uncertain. Current server state could not be fully refreshed; do not retry until it is reconciled.${diagnostic}`, true);
       return;
     }
     if (action === "CreateCandidate" && error &&
         typeof error.operationFailure === "string" &&
-        error.operationFailure.startsWith("AUTHORIZATION:")) {
+        error.operationFailure.startsWith("AUTHORIZATION:") && !candidateCreateRetryBlocked) {
       showNotice("Candidate creation was rejected by server authorization. Contact an administrator; no Candidate was created.", true);
       return;
     }
-    const message = partialFailureMessage ||
+    const message = (action === "CreateCandidate" && candidateCreateRetryBlocked
+      ? "Candidate creation may have been submitted. Creation is blocked for this session; reconcile the outcome before starting a new session."
+      : partialFailureMessage) ||
       `${action} failed or its outcome is uncertain. Current server state was refreshed; verify it before retrying.`;
     showNotice(`${message}${diagnostic}`, true);
   }
@@ -947,6 +962,7 @@
         if (!busy) openCandidate(candidate[TABLES.candidate.id]);
       });
       row.addEventListener("keydown", (event) => {
+        if (event.target !== row) return;
         if (event.key === "Enter" || event.key === " ") {
           event.preventDefault();
           if (!busy) openCandidate(candidate[TABLES.candidate.id]);
@@ -1086,9 +1102,11 @@
         ? `Page ${candidatePageNumber}`
         : `Page ${candidatePageNumber} of ${pageCount} (${total} candidates)`;
     $("candidate-previous-page").disabled =
-      busy || candidatePageNumber <= 1 || !isCandidateCoreEnabled();
+      busy || candidatePageNavigationRequestId === candidateListRequestId ||
+      candidatePageNumber <= 1 || !isCandidateCoreEnabled();
     $("candidate-next-page").disabled =
-      busy || !candidateHasNextPage || !isCandidateCoreEnabled();
+      busy || candidatePageNavigationRequestId === candidateListRequestId ||
+      !candidateHasNextPage || !isCandidateCoreEnabled();
   }
 
   async function refreshCandidates({ resetPage = false } = {}) {
@@ -1326,7 +1344,7 @@
       !unknownScheduleStates;
     $("schedule-round1-button").hidden = !canSchedule;
     $("schedule-round1-button").disabled = busy || !canSchedule ||
-      scheduleRetryBlockedCandidateId === candidateId;
+      scheduleRetryBlockedCandidates.has(candidateId.toLowerCase());
     const canRecord = selectedCandidate &&
       selectedCandidate[TABLES.candidate.status] === STATUS.round1Scheduled &&
       isCandidateAllowedByDataMode(selectedCandidate) &&
@@ -1334,19 +1352,20 @@
       proposedSchedules.length === 0 &&
       !unknownScheduleStates &&
       isPendingInterviewResult(selectedSchedule) &&
-      resultRetryBlockedCandidateId !== candidateId;
+      !scheduleRetryBlockedCandidates.has(candidateId.toLowerCase()) &&
+      !resultRetryBlockedCandidates.has(candidateId.toLowerCase());
     $("record-interview-result-button").hidden = !canRecord;
     $("record-interview-result-button").disabled = busy || !canRecord;
     if (canRecord) {
       $("record-interview-result-button").removeAttribute("title");
-    } else if (resultRetryBlockedCandidateId === candidateId) {
+    } else if (resultRetryBlockedCandidates.has(candidateId.toLowerCase())) {
       $("record-interview-result-button").title = "A previous submission needs reconciliation. Reload and verify the persisted result before another action.";
     } else {
       $("record-interview-result-button").removeAttribute("title");
     }
     if (selectedSchedule) {
       $("schedule-round1-button").title = "An active Round 1 schedule already exists.";
-    } else if (scheduleRetryBlockedCandidateId === candidateId) {
+    } else if (scheduleRetryBlockedCandidates.has(candidateId.toLowerCase())) {
       $("schedule-round1-button").title = "A previous submission needs reconciliation. Reload before trying again.";
     } else {
       $("schedule-round1-button").removeAttribute("title");
@@ -1357,6 +1376,8 @@
       activeSchedules.length === 1 &&
       proposedSchedules.length === 0 &&
       !unknownScheduleStates &&
+      !scheduleRetryBlockedCandidates.has(candidateId.toLowerCase()) &&
+      !resultRetryBlockedCandidates.has(candidateId.toLowerCase()) &&
       isPendingInterviewResult(selectedSchedule));
     $("reschedule-round1-button").hidden = !canManage;
     $("cancel-round1-button").hidden = !canManage;
@@ -1456,6 +1477,8 @@
       !scheduleRows.some((row) => !isKnownScheduleState(row)) &&
       !scheduleRows.some((row) => row[TABLES.interview.status] === SCHEDULE_STATUS.proposed) &&
       selectedSchedule &&
+      !scheduleRetryBlockedCandidates.has(selectedCandidate[TABLES.candidate.id].toLowerCase()) &&
+      !resultRetryBlockedCandidates.has(selectedCandidate[TABLES.candidate.id].toLowerCase()) &&
       isPendingInterviewResult(selectedSchedule));
   }
 
@@ -1496,8 +1519,7 @@
     setHistoryMessage("Loading history…");
     activityContainer().textContent = "Loading activity…";
     try {
-      const candidate = currentRows.find((row) => row[TABLES.candidate.id] === candidateId) ||
-        await retrieveCandidateRecord(candidateId);
+      const candidate = await retrieveCandidateRecord(candidateId);
       if (generation !== activityGeneration) return false;
       if (!isCandidateAllowedByDataMode(candidate)) throw new Error("CONSOLE_CANDIDATE_NOT_AVAILABLE");
       $("detail-heading").textContent = candidate[TABLES.candidate.name] || "Candidate";
@@ -1550,6 +1572,11 @@
     }
     const id = candidateId || (selectedCandidate && selectedCandidate[TABLES.candidate.id]);
     if (reconciled && id && !(await openCandidate(id))) reconciled = false;
+    if (!reconciled && id && (String(candidateDetailTargetId || "").toLowerCase() === id.toLowerCase() ||
+        (selectedCandidate && String(selectedCandidate[TABLES.candidate.id] || "").toLowerCase() === id.toLowerCase()))) {
+      activityGeneration++;
+      clearCandidateDetail(true);
+    }
     return reconciled;
   }
 
@@ -2014,7 +2041,7 @@
         (scheduleMode === "reschedule"
           ? !canManageSchedule()
           : selected[TABLES.candidate.status] !== STATUS.waitingManualScheduling || Boolean(selectedSchedule)) ||
-        scheduleRetryBlockedCandidateId === (selected && selected[TABLES.candidate.id]);
+        Boolean(selected && scheduleRetryBlockedCandidates.has(selected[TABLES.candidate.id].toLowerCase()));
       $("save-schedule").disabled = busy || selectedRound1InterviewType() !== "offline" || workflowBlocked;
       $("scheduling-booking-confirm").disabled = true;
       renderRound1SlotGrid();
@@ -2057,7 +2084,7 @@
       if (selectedCandidate[TABLES.candidate.status] !== STATUS.waitingManualScheduling) {
         blockers.push("Candidate must be in Waiting Manual Scheduling.");
       }
-      if (scheduleRetryBlockedCandidateId === selectedCandidate[TABLES.candidate.id]) {
+      if (scheduleRetryBlockedCandidates.has(selectedCandidate[TABLES.candidate.id].toLowerCase())) {
         blockers.push("A previous Schedule request needs reconciliation before another save.");
       }
     }
@@ -2314,7 +2341,7 @@
     if (!selectedCandidate || !isCandidateCoreEnabled() || !isCandidateAllowedByDataMode(selectedCandidate) ||
         selectedCandidate[TABLES.candidate.status] !== STATUS.waitingManualScheduling ||
         scheduleMode === "reschedule" || selectedSchedule ||
-        scheduleRetryBlockedCandidateId === (selectedCandidate && selectedCandidate[TABLES.candidate.id])) {
+        (selectedCandidate && scheduleRetryBlockedCandidates.has(selectedCandidate[TABLES.candidate.id].toLowerCase()))) {
       messages.push("A valid Candidate in Waiting Manual Scheduling is required.");
     }
     if (!workspaceReady) messages.push("The Candidate workspace is not ready.");
@@ -2447,7 +2474,7 @@
         : "Schedule Round 1 is available only in Waiting Manual Scheduling with no active schedule.", true);
       return;
     }
-    if (scheduleRetryBlockedCandidateId === selectedCandidate[TABLES.candidate.id]) {
+    if (scheduleRetryBlockedCandidates.has(selectedCandidate[TABLES.candidate.id].toLowerCase())) {
       showNotice("A previous Round 1 schedule submission needs reconciliation. Refresh or reload before trying again.", true);
       return;
     }
@@ -2544,7 +2571,8 @@
       selectedSchedule &&
       isActiveSchedule(selectedSchedule) &&
       isPendingInterviewResult(selectedSchedule) &&
-      resultRetryBlockedCandidateId !== selectedCandidate[TABLES.candidate.id]);
+      !resultRetryBlockedCandidates.has(selectedCandidate[TABLES.candidate.id].toLowerCase()) &&
+      !scheduleRetryBlockedCandidates.has(selectedCandidate[TABLES.candidate.id].toLowerCase()));
   }
 
   function showInterviewResultPanel() {
@@ -2730,7 +2758,7 @@
         : "Round 1 result saved: Fail. Candidate moved to Candidate Failed.");
     } catch (error) {
       logSafeFailure(`DEV_DIRECT_WRITE_${category}`, error);
-      if (resultUpdateAttempted) resultRetryBlockedCandidateId = candidateId;
+      if (resultUpdateAttempted) resultRetryBlockedCandidates.add(candidateId.toLowerCase());
       const reconciled = await reconcileAfterFailure(candidateId);
       let message;
       if (!resultUpdateAttempted) {
@@ -2768,7 +2796,7 @@
         !selectedCandidate || !isCandidateAllowedByDataMode(selectedCandidate) ||
         selectedCandidate[TABLES.candidate.status] !== STATUS.waitingManualScheduling ||
         Boolean(selectedSchedule) || scheduleMode === "reschedule" ||
-        scheduleRetryBlockedCandidateId === selectedCandidate[TABLES.candidate.id]) {
+        scheduleRetryBlockedCandidates.has(selectedCandidate[TABLES.candidate.id].toLowerCase())) {
       showNotice("Schedule not saved. Select a current verified Room + TA slot, or explicitly choose authorized Manual Scheduling with valid times.", true);
       return;
     }
@@ -2784,7 +2812,7 @@
           !isCandidateAllowedByDataMode(candidate) ||
           candidate[TABLES.candidate.status] !== STATUS.waitingManualScheduling ||
           selectedSchedule || scheduleMode === "reschedule" ||
-          scheduleRetryBlockedCandidateId === candidate[TABLES.candidate.id]) return;
+          scheduleRetryBlockedCandidates.has(candidate[TABLES.candidate.id].toLowerCase())) return;
       let current;
       try { current = round1Selection(); } catch { return; }
       if (["candidateId", "actorId", "roomId", "taId", "date", "interviewType"]
@@ -2841,7 +2869,7 @@
         ? "Manual Scheduling \u2014 availability not checked. Round 1 Scheduled in ATSugg only; no Outlook meeting or invitation was created."
         : "Round 1 Scheduled. ATSugg record saved; no Outlook meeting or invitation was created.");
     } catch (error) {
-      if (submitted) scheduleRetryBlockedCandidateId = selection.candidateId;
+      if (submitted) scheduleRetryBlockedCandidates.add(selection.candidateId.toLowerCase());
       await reportCandidateCoreFailure(action, selection.candidateId, error,
         submitted ? "Schedule persistence or refresh could not be confirmed. Reconcile the current Schedule and Status History before retrying."
           : "Schedule was not submitted. Review the selection, active references and application authorization before trying again.",
@@ -2980,7 +3008,7 @@
       showNotice("Choose a future date and an End Time later than the Start Time on the same date.", true);
       return;
     }
-    if (selectedSchedule || scheduleRetryBlockedCandidateId === candidateId) {
+    if (selectedSchedule || scheduleRetryBlockedCandidates.has(candidateId.toLowerCase())) {
       showNotice("A previous Round 1 schedule submission needs reconciliation. Refresh or reload before trying again.", true);
       return;
     }
@@ -3111,7 +3139,7 @@
         : "Round 1 schedule saved and Candidate moved to Round 1 Scheduled.");
     } catch (error) {
       logSafeFailure(`DEV_DIRECT_WRITE_${category}`, error);
-      if (scheduleCreateAttempted) scheduleRetryBlockedCandidateId = candidateId;
+      if (scheduleCreateAttempted) scheduleRetryBlockedCandidates.add(candidateId.toLowerCase());
       const reconciled = await reconcileAfterFailure(candidateId);
       let message;
       if (!scheduleCreateAttempted) {
@@ -3297,7 +3325,7 @@
     } catch (error) {
       logSafeFailure(`DEV_DIRECT_WRITE_${category}`, error);
       if (scheduleUpdateAttempted || proposalCreateAttempted) {
-        scheduleRetryBlockedCandidateId = candidateId;
+        scheduleRetryBlockedCandidates.add(candidateId.toLowerCase());
       }
       const reconciled = await reconcileAfterFailure(candidateId);
       let message;
@@ -3469,7 +3497,7 @@
       showNotice("Round 1 schedule cancelled and preserved. Candidate returned to Need Call Candidate.");
     } catch (error) {
       logSafeFailure(`DEV_DIRECT_WRITE_${category}`, error);
-      if (scheduleUpdateAttempted) scheduleRetryBlockedCandidateId = candidateId;
+      if (scheduleUpdateAttempted) scheduleRetryBlockedCandidates.add(candidateId.toLowerCase());
       const reconciled = await reconcileAfterFailure(candidateId);
       let message;
       if (!scheduleUpdateAttempted) {
@@ -3634,7 +3662,7 @@
 
   async function createCandidateThroughCore(event) {
     event.preventDefault();
-    if (busy || $("candidate-create-panel").hidden || $("create-button").disabled) return;
+    if (busy || candidateCreateRetryBlocked || $("candidate-create-panel").hidden || $("create-button").disabled) return;
     hideNotice();
     const candidateName = $("candidate-name").value.trim();
     const candidateEmail = $("candidate-email").value.trim();
@@ -3678,12 +3706,15 @@
       if (source) inputs.CandidateSourceId = source.id;
       if (assignedTa) inputs.AssignedTaId = assignedTa.id;
       coreInvoked = true;
-      const { result } = await invokeCandidateCore("CreateCandidate", inputs, correlationId);
+      const { result } = await invokeCandidateCore("CreateCandidate", inputs, correlationId, () => {
+        candidateCreateRetryBlocked = true;
+      });
       candidateId = normalizeGuid(result.CreatedCandidateId);
       if (typeof result.CandidateNumber !== "string" ||
           !result.CandidateNumber.trim() || result.CandidateNumber.length > 100) {
         throw new Error("CANDIDATE_CORE_CREATE_RESPONSE_INVALID");
       }
+      candidateCreateRetryBlocked = false;
       returnToCandidateList();
       $("candidate-search").value = "";
       $("candidate-status-filter").value = "";
@@ -3703,6 +3734,10 @@
       showNotice(`Candidate ${result.CandidateNumber} created successfully through Candidate Core.`);
     } catch (error) {
       if (coreInvoked) {
+        if (error && typeof error.operationFailure === "string" &&
+            error.operationFailure.startsWith("AUTHORIZATION:")) {
+          candidateCreateRetryBlocked = false;
+        }
         await reportCandidateCoreFailure("CreateCandidate", candidateId, error);
       } else {
         logSafeFailure("CANDIDATE_CORE_REFERENCE_REVALIDATION_FAILED", error);
@@ -3716,7 +3751,7 @@
   async function createCandidate(event) {
     if (!isDevFallbackEnabled()) return createCandidateThroughCore(event);
     event.preventDefault();
-    if (busy || $("candidate-create-panel").hidden || $("create-button").disabled) return;
+    if (busy || candidateCreateRetryBlocked || $("candidate-create-panel").hidden || $("create-button").disabled) return;
     hideNotice();
     const candidateName = $("candidate-name").value.trim();
     const candidateEmail = $("candidate-email").value.trim();
@@ -3771,6 +3806,7 @@
           `/${assignedTa.entitySetName}(${assignedTa.id})`;
       }
       writeDispatched = true;
+      candidateCreateRetryBlocked = true;
       const result = await xrm().WebApi.createRecord(c.logicalName, payload);
       candidateId = result && typeof result.id === "string" ? normalizeGuid(result.id) : null;
       candidateCreated = Boolean(candidateId);
@@ -3788,6 +3824,7 @@
           !candidate[c.number]) {
         throw new Error("DEV_DIRECT_WRITE_CANDIDATE_READBACK_INVALID");
       }
+      candidateCreateRetryBlocked = false;
       returnToCandidateList();
       $("candidate-search").value = "";
       $("candidate-status-filter").value = "";
@@ -3809,7 +3846,10 @@
       const message = candidateCreated && category === "CANDIDATE_READBACK_FAILED"
         ? "Candidate was created, but readback failed. Refresh to reconcile before trying again."
         : failureMessage(category, candidateCreated);
-      showNotice(reconciled ? message : `${message} Reconciliation did not fully complete.`, true);
+      const blocked = candidateCreateRetryBlocked
+        ? " Creation is blocked for this session; reconcile the outcome before starting a new session."
+        : "";
+      showNotice(`${message}${reconciled ? "" : " Reconciliation did not fully complete."}${blocked}`, true);
     } finally {
       setBusy(false);
     }
@@ -4106,6 +4146,10 @@
       showNotice("DEV direct write is limited to [SYNTHETIC-E2E] candidates with .invalid email addresses.", true);
       return;
     }
+    if (callRetryBlockedCandidates.has(candidateId.toLowerCase())) {
+      showNotice("A previous Call submission failed or is uncertain. Reconcile Call history before recording another Call; do not resubmit.", true);
+      return;
+    }
     const outcome = Number($("call-outcome").value);
     if (![OUTCOME.noAnswer, OUTCOME.answered, OUTCOME.callBackRequested].includes(outcome)) {
       showNotice("Choose a supported DEV call outcome.", true);
@@ -4142,6 +4186,7 @@
       const notes = $("call-notes").value.trim();
       if (notes) payload[call.notes] = notes;
 
+      callRetryBlockedCandidates.add(candidateId.toLowerCase());
       await xrm().WebApi.createRecord(call.logicalName, payload);
       callCreated = true;
 
@@ -4165,13 +4210,14 @@
         };
         await xrm().WebApi.createRecord(history.logicalName, historyPayload);
       }
-      $("call-notes").value = "";
       category = "CANDIDATE_LIST_REFRESH_FAILED";
       if (await refreshCandidates() === false) throw new Error("CANDIDATE_LIST_REFRESH_SUPERSEDED");
       category = "CANDIDATE_DETAIL_READ_FAILED";
       if (!(await openCandidate(candidateId))) {
         throw new Error("DEV_DIRECT_WRITE_CANDIDATE_DETAIL_READ_FAILED");
       }
+      $("call-form").reset();
+      callRetryBlockedCandidates.delete(candidateId.toLowerCase());
       showNotice(outcome === OUTCOME.answered && previousStatus !== STATUS.needCall
         ? "Call recorded. Candidate status was preserved because it was not Need Call Candidate."
         : "Call recorded successfully.");
@@ -4449,10 +4495,13 @@
       });
     });
     const changeCandidatePage = async (delta) => {
-      if (busy || (delta < 0 && candidatePageNumber <= 1) ||
+      if (busy || candidatePageNavigationRequestId === candidateListRequestId ||
+          (delta < 0 && candidatePageNumber <= 1) ||
           (delta > 0 && !candidateHasNextPage)) return;
       const previousPage = candidatePageNumber;
       candidatePageNumber += delta;
+      const navigationRequestId = candidateListRequestId + 1;
+      candidatePageNavigationRequestId = navigationRequestId;
       try {
         await refreshCandidates();
       } catch (error) {
@@ -4460,6 +4509,11 @@
         updateCandidatePagination();
         logSafeFailure("CANDIDATE_LIST_PAGE_FAILED", error);
         showNotice("Candidate list page could not be loaded.", true);
+      } finally {
+        if (candidatePageNavigationRequestId === navigationRequestId) {
+          candidatePageNavigationRequestId = null;
+          updateCandidatePagination();
+        }
       }
     };
     $("candidate-previous-page").addEventListener("click", () => changeCandidatePage(-1));

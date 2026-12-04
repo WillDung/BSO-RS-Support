@@ -44,7 +44,7 @@ static class Program
             OrganizerMailboxVersion = "v1", CandidateMailbox = intent.CandidateEmail,
             CandidateMailboxVersion = "v1", TaId = intent.TaReferenceId, TaVersion = "v1",
             TaMailbox = intent.Query.TaEmail, TaMailboxVersion = "v1",
-            CareerId = intent.LinkedCareerId, CareerVersion = "v1", CvUrl = intent.CvUrl, CvVersion = "v1"
+            CareerId = intent.LinkedCareerId, CareerVersion = "v1", CvUrl = intent.CvUrl, CvVersion = "candidate-url-v1"
         };
         var resolver = new ReferenceResolver(context);
         var provenance = new ReferenceProvenance(resolver, new ReferenceKeys());

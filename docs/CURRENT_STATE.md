@@ -50,13 +50,16 @@ and reconciliation-required outcomes can use the same source fence without a
 Candidate status transition; if references or Candidate have drifted, that
 outcome is rejected and reconciliation remains necessary. The legacy direct
 test path without reference versions remains unfenced and is not an approved
-runtime path. Neither fenced terminal path accepts URL-only CV evidence unless
-an explicit synthetic-test-only setting is enabled. The existing source
-accepts a user-provided URL but does not supply an authoritative immutable
-external document ID and version resolver; a Candidate row fence cannot protect
-the content behind it. Synthetic Online and Offline tests exercise the opt-in
-path and a modeled waiting-writer boundary, not Dataverse isolation or an
-authenticated snapshot. Terminal dispatcher commands
+runtime path. The owner approved URL-reference-only scope for CP1.1-A.2 on
+4 December 2026. Fenced outcomes require the explicit `candidate-url-v1`
+contract and the exact Candidate-owned URL, alongside the expected Candidate
+identity and row version. Bound provenance uses a separate keyed URL-v3 domain;
+prior v1/v2 evidence is not silently converted and old bound work must fail
+closed pending an approved migration. External file identity and content
+verification are deferred, not satisfied: unchanged URL does not establish
+unchanged bytes, and no external content is locked. Synthetic Online and
+Offline tests exercise the source path and modeled waiting writers after commit
+and rollback, not Dataverse isolation or an authenticated snapshot. Terminal dispatcher commands
 remain disabled: the expected versions and full immutable snapshot are not yet
 authenticated, and live fence metadata, write privileges, auditing and locking
 semantics have not been verified. External CV content behind the URL is not

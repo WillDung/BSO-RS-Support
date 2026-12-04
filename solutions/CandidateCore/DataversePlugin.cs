@@ -1322,7 +1322,6 @@ namespace os_sr_cact
     {
         public bool Enabled { get; set; }
         public bool AllowLegacyUnfencedOutcomes { get; set; }
-        public bool AllowSyntheticUrlOnlyReferenceFence { get; set; }
         public bool SchemaApproved { get; set; }
         public bool ApiIdentityBound { get; set; }
         public Guid AuthorizedIntegrationWriterId { get; set; }
@@ -1400,6 +1399,8 @@ namespace os_sr_cact
 
     internal sealed class BookingReferenceVersions
     {
+        public string CvContract { get; set; } = "";
+        public string CvUrl { get; set; } = "";
         public Guid TaId { get; set; }
         public string TaVersion { get; set; } = "";
         public Guid CareerId { get; set; }
@@ -1727,8 +1728,6 @@ namespace os_sr_cact
             RequireBoundActor(outcome.ActorId, outcome.OperationId, outcome.CandidateId);
             if (outcome.ReferenceVersions == null && !settings.AllowLegacyUnfencedOutcomes)
                 throw new OperationError("BOOKING_TERMINAL_FENCE_UNAVAILABLE");
-            if (outcome.ReferenceVersions != null && !settings.AllowSyntheticUrlOnlyReferenceFence)
-                throw new OperationError("BOOKING_CV_IMMUTABLE_IDENTITY_UNAVAILABLE");
             var fingerprint = NonConfirmedFingerprint(outcome);
             var receipt = FindReceipt(outcome.OutcomeCorrelationId);
             if (receipt != null)
@@ -1829,8 +1828,6 @@ namespace os_sr_cact
             RequireBoundActor(outcome.ActorId, outcome.OperationId, outcome.CandidateId);
             if (outcome.ReferenceVersions == null && !settings.AllowLegacyUnfencedOutcomes)
                 throw new OperationError("BOOKING_TERMINAL_FENCE_UNAVAILABLE");
-            if (outcome.ReferenceVersions != null && !settings.AllowSyntheticUrlOnlyReferenceFence)
-                throw new OperationError("BOOKING_CV_IMMUTABLE_IDENTITY_UNAVAILABLE");
             var priorReceipt = FindReceipt(outcomeCorrelationId);
             if (priorReceipt != null)
             {
@@ -1933,10 +1930,10 @@ namespace os_sr_cact
 
         private string FenceReferences(BookingProviderOutcome outcome, BookingContext before)
         {
-            if (!settings.AllowSyntheticUrlOnlyReferenceFence)
-                throw new OperationError("BOOKING_CV_IMMUTABLE_IDENTITY_UNAVAILABLE");
             var versions = outcome.ReferenceVersions!;
-            if (versions.TaId != before.TaId || versions.CareerId != before.CareerId ||
+            if (versions.CvContract != "candidate-url-v1" ||
+                !string.Equals(versions.CvUrl, before.CvUrl, StringComparison.Ordinal) ||
+                versions.TaId != before.TaId || versions.CareerId != before.CareerId ||
                 versions.RoomId != before.RoomId ||
                 (outcome.Mode == BookingMode.Online && (versions.RoomId.HasValue || versions.RoomVersion != null)) ||
                 (outcome.Mode == BookingMode.Offline && (!versions.RoomId.HasValue ||
@@ -2219,6 +2216,8 @@ namespace os_sr_cact
                 outcome.EventId, outcome.CandidateRowVersion, outcome.Mode.ToString());
             if (outcome.ReferenceVersions != null)
                 value += string.Join("|", "|reference-fence-v1",
+                    outcome.ReferenceVersions.CvContract,
+                    Convert.ToBase64String(Encoding.UTF8.GetBytes(outcome.ReferenceVersions.CvUrl ?? "")),
                     outcome.ReferenceVersions.TaId.ToString("D"), outcome.ReferenceVersions.TaVersion,
                     outcome.ReferenceVersions.CareerId.ToString("D"), outcome.ReferenceVersions.CareerVersion,
                     outcome.ReferenceVersions.RoomId?.ToString("D") ?? "", outcome.ReferenceVersions.RoomVersion ?? "");
@@ -2236,6 +2235,8 @@ namespace os_sr_cact
                 outcome.State.ToString(), outcome.Code);
             if (outcome.ReferenceVersions != null)
                 value += string.Join("|", "|reference-fence-v1", outcome.Mode.ToString(),
+                    outcome.ReferenceVersions.CvContract,
+                    Convert.ToBase64String(Encoding.UTF8.GetBytes(outcome.ReferenceVersions.CvUrl ?? "")),
                     outcome.CandidateRowVersion, outcome.ReferenceVersions.TaId.ToString("D"),
                     outcome.ReferenceVersions.TaVersion, outcome.ReferenceVersions.CareerId.ToString("D"),
                     outcome.ReferenceVersions.CareerVersion, outcome.ReferenceVersions.RoomId?.ToString("D") ?? "",

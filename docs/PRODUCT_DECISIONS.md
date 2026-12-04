@@ -40,7 +40,7 @@ No approved decision is recorded for the following scope. Keep each unresolved i
 | Teams | `PRODUCT_DECISION_REQUIRED` | Decide initial-launch inclusion and meeting-link/organizer behavior. |
 | Calendar/free-busy | `PRODUCT_DECISION_REQUIRED` | Decide when external availability and booking are enabled; approve identity, access, and uncertain-outcome handling. |
 | Rooms | `PRODUCT_DECISION_REQUIRED` | Decide whether offline room resource availability is in the initial enabled scope. |
-| SharePoint/CV | `PRODUCT_DECISION_REQUIRED` | Decide whether CV binary storage is needed; approve access, retention, scanning, and whether URL-only remains the launch model. |
+| SharePoint/CV | `PRODUCT_DECISION_REQUIRED` | Decide whether CV binary storage is needed; approve access, retention, scanning, and the launch model. The owner approved URL-reference-only scope for CP1.1-A.2 on 4 December 2026; this does not approve production launch or establish external content identity. |
 | LEGO Careers | `PRODUCT_DECISION_REQUIRED` | Decide initial-launch inclusion; confirm proxy API contract and owner before implementation. |
 | ATSugg migration | `MIGRATION_DECISION_REQUIRED` | Approve either `GREENFIELD_NO_IMPORT` or `MIGRATION_REQUIRED`. No ATSugg data was inspected. |
 | Production support/recovery ownership | `OWNER_REQUIRED` | Assign deployment, rollback, support, monitoring, incident escalation, and backup/restore validation owners; decide recovery objectives. |

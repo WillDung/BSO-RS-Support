@@ -237,6 +237,7 @@ internal static partial class Program
             outcome.CandidateRowVersion = request.ExpectedCandidateRowVersion;
             outcome.ReferenceVersions = new BookingReferenceVersions
             {
+                CvContract = "candidate-url-v1", CvUrl = "https://example.invalid/synthetic-cv",
                 TaId = Ta, TaVersion = fixture.Service.Get("os_sr_ta", Ta).RowVersion,
                 CareerId = Career, CareerVersion = fixture.Service.Get("os_sr_lgcar", Career).RowVersion,
                 RoomId = mode == BookingMode.Offline ? Room : null,
@@ -267,6 +268,7 @@ internal static partial class Program
                 outcome.CandidateRowVersion = request.ExpectedCandidateRowVersion;
                 outcome.ReferenceVersions = new BookingReferenceVersions
                 {
+                    CvContract = "candidate-url-v1", CvUrl = "https://example.invalid/synthetic-cv",
                     TaId = Ta, TaVersion = fixture.Service.Get("os_sr_ta", Ta).RowVersion,
                     CareerId = Career, CareerVersion = fixture.Service.Get("os_sr_lgcar", Career).RowVersion,
                     RoomId = Room, RoomVersion = fixture.Service.Get("os_sr_loc", Room).RowVersion
@@ -310,6 +312,7 @@ internal static partial class Program
         staleOutcome.CandidateRowVersion = staleRequest.ExpectedCandidateRowVersion;
         staleOutcome.ReferenceVersions = new BookingReferenceVersions
         {
+            CvContract = "candidate-url-v1", CvUrl = "https://example.invalid/synthetic-cv",
             TaId = Ta, TaVersion = "stale", CareerId = Career,
             CareerVersion = stale.Service.Get("os_sr_lgcar", Career).RowVersion,
             RoomId = Room, RoomVersion = stale.Service.Get("os_sr_loc", Room).RowVersion
@@ -328,7 +331,7 @@ internal static partial class Program
                 StateValue(BookingPersistenceState.Requested),
             "stale non-confirmed reference rolls back fences and leaves reconciliation state unchanged");
 
-        var noCvIdentity = new Fixture(allowLegacyOutcomes: false, allowSyntheticCv: false);
+        var noCvIdentity = new Fixture(allowLegacyOutcomes: false);
         var cvRequest = Request(Guid.NewGuid());
         noCvIdentity.Store.BeginOrRead(cvRequest);
         var cvOutcome = NonConfirmedOutcome(noCvIdentity, Guid.NewGuid(), cvRequest,
@@ -343,7 +346,7 @@ internal static partial class Program
         };
         Reject(() => noCvIdentity.Service.Transaction(() =>
             noCvIdentity.Store.RecordNonConfirmedOutcome(cvOutcome)),
-            "BOOKING_CV_IMMUTABLE_IDENTITY_UNAVAILABLE");
+            "BOOKING_REFERENCE_FENCE_BINDING_INVALID");
         Check(noCvIdentity.Service.Count("os_sr_oprc") == 1 &&
             !noCvIdentity.Service.Get("os_sr_cand", Candidate).Contains("os_sr_cand_bkfenc"),
             "missing external CV identity rejects without terminal writes");
@@ -495,6 +498,10 @@ internal static partial class Program
                     mode + " competing updates are serialized in deterministic fence order");
                 Check(fixture.Store.TryCommitConfirmedOutcome(outcomeId, outcome).Replay,
                     mode + " exact fenced receipt replays");
+                outcome.ReferenceVersions!.CvUrl = "https://example.invalid/other";
+                Reject(() => fixture.Store.TryCommitConfirmedOutcome(outcomeId, outcome),
+                    "CORRELATION_CONFLICT");
+                outcome.ReferenceVersions.CvUrl = "https://example.invalid/synthetic-cv";
                 outcome.ReferenceVersions!.TaVersion = "changed";
                 Reject(() => fixture.Store.TryCommitConfirmedOutcome(outcomeId, outcome),
                     "CORRELATION_CONFLICT");
@@ -553,6 +560,11 @@ internal static partial class Program
                     unsupported.Service.Count("os_sr_oprc") == 1,
                     "unsupported metadata rolls back previously acquired fences");
             unsupported.Service.UnsupportedFenceTable = null;
+            unsupportedOutcome.ReferenceVersions!.CvUrl = "https://example.invalid/other";
+            Reject(() => unsupported.Service.Transaction(() =>
+                    unsupported.Store.TryCommitConfirmedOutcome(Guid.NewGuid(), unsupportedOutcome)),
+                    "BOOKING_REFERENCE_FENCE_BINDING_INVALID");
+            unsupportedOutcome.ReferenceVersions.CvUrl = "https://example.invalid/synthetic-cv";
             unsupportedOutcome.ReferenceVersions!.TaId = Guid.NewGuid();
             Reject(() => unsupported.Service.Transaction(() =>
                     unsupported.Store.TryCommitConfirmedOutcome(Guid.NewGuid(), unsupportedOutcome)),
@@ -587,6 +599,34 @@ internal static partial class Program
                     synchronous.Service.Count("os_sr_csh") == 0 &&
                     synchronous.Service.Count("os_sr_oprc") == 1,
                     "same-transaction Candidate status drift rolls back");
+
+            foreach (var cv in new[] { "", "http://example.invalid/cv", "https://user@example.invalid/cv" })
+            {
+                var invalid = new Fixture(allowLegacyOutcomes: false);
+                var invalidRequest = Request(Guid.NewGuid());
+                invalid.Store.BeginOrRead(invalidRequest);
+                invalid.Store.TryBeginProviderAttempt(ProviderClaim(invalid, invalidRequest));
+                invalid.Store.RecordExternalEvent(invalidRequest.OperationId, "synthetic-event");
+                var invalidOutcome = FencedOutcome(invalid, invalidRequest);
+                invalid.Resolver.CvUrl = cv;
+                Reject(() => invalid.Service.Transaction(() =>
+                    invalid.Store.TryCommitConfirmedOutcome(Guid.NewGuid(), invalidOutcome)),
+                    "BOOKING_REFERENCE_BINDING_UNAVAILABLE");
+                Check(invalid.Service.Count("os_sr_oprc") == 1 &&
+                    !invalid.Service.Get("os_sr_cand", Candidate).Contains("os_sr_cand_bkfenc"),
+                    "invalid CV URL does not acquire a fence");
+            }
+
+            var wrongCandidate = new Fixture(allowLegacyOutcomes: false);
+            var wrongRequest = Request(Guid.NewGuid());
+            wrongCandidate.Store.BeginOrRead(wrongRequest);
+            wrongCandidate.Store.TryBeginProviderAttempt(ProviderClaim(wrongCandidate, wrongRequest));
+            wrongCandidate.Store.RecordExternalEvent(wrongRequest.OperationId, "synthetic-event");
+            var wrongOutcome = FencedOutcome(wrongCandidate, wrongRequest);
+            wrongOutcome.CandidateId = Guid.NewGuid();
+            Reject(() => wrongCandidate.Service.Transaction(() =>
+                wrongCandidate.Store.TryCommitConfirmedOutcome(Guid.NewGuid(), wrongOutcome)),
+                "UNTRUSTED_BOOKING_OUTCOME");
         }
 
         static BookingProviderOutcome FencedOutcome(Fixture fixture, BookingIntentRequest request)
@@ -594,6 +634,7 @@ internal static partial class Program
             var outcome = Outcome(fixture, request);
             outcome.ReferenceVersions = new BookingReferenceVersions
             {
+                CvContract = "candidate-url-v1", CvUrl = "https://example.invalid/synthetic-cv",
                 TaId = Ta, TaVersion = fixture.Service.Get("os_sr_ta", Ta).RowVersion,
                 CareerId = Career, CareerVersion = fixture.Service.Get("os_sr_lgcar", Career).RowVersion,
                 RoomId = request.Mode == BookingMode.Offline ? Room : null,
@@ -603,6 +644,111 @@ internal static partial class Program
         }
 
         ReferenceFenceTransactions();
+
+        static void IndependentWriterMatrix()
+        {
+            foreach (var mode in new[] { BookingMode.Online, BookingMode.Offline })
+            foreach (var state in new[] { BookingPersistenceState.Confirmed, BookingPersistenceState.Failed,
+                BookingPersistenceState.Indeterminate, BookingPersistenceState.ReconciliationRequired })
+            foreach (var table in mode == BookingMode.Online
+                ? new[] { "os_sr_cand", "os_sr_lgcar", "os_sr_ta" }
+                : new[] { "os_sr_cand", "os_sr_lgcar", "os_sr_loc", "os_sr_ta" })
+            foreach (var timing in new[] { "before", "commit", "rollback" })
+            {
+                var fixture = new Fixture(allowLegacyOutcomes: false);
+                var request = Request(Guid.NewGuid());
+                request.Mode = mode;
+                fixture.Store.BeginOrRead(request);
+                var reservation = new Entity("os_sr_bkrs", Guid.NewGuid())
+                {
+                    ["os_sr_bkrs_opid"] = request.OperationId.ToString("D"),
+                    ["os_sr_bkrs_key"] = "synthetic-active"
+                };
+                fixture.Service.Create(reservation);
+                var reservationVersion = reservation.RowVersion;
+                var confirmed = state == BookingPersistenceState.Confirmed;
+                if (confirmed)
+                {
+                    fixture.Store.TryBeginProviderAttempt(ProviderClaim(fixture, request));
+                    fixture.Store.RecordExternalEvent(request.OperationId, "synthetic-event");
+                }
+                var reference = FencedOutcome(fixture, request);
+                var nonConfirmed = NonConfirmedOutcome(fixture, Guid.NewGuid(), request, state, "SYNTHETIC");
+                nonConfirmed.Mode = mode;
+                nonConfirmed.CandidateRowVersion = request.ExpectedCandidateRowVersion;
+                nonConfirmed.ReferenceVersions = reference.ReferenceVersions;
+                var id = table == "os_sr_cand" ? Candidate : table == "os_sr_lgcar" ? Career :
+                    table == "os_sr_loc" ? Room : Ta;
+                var original = fixture.Service.Get(table, id).RowVersion;
+                string? fenced = null;
+                string? statusVersion = null;
+                var fired = false;
+                fixture.Service.BeforeConditionalUpdate = target =>
+                {
+                    if (timing != "before" || target.LogicalName != table ||
+                        !target.Contains(table + "_bkfenc")) return;
+                    fixture.Service.BeforeConditionalUpdate = null;
+                    fired = true;
+                    fixture.Service.IndependentUpdate(table, id);
+                };
+                fixture.Service.AfterConditionalUpdate = target =>
+                {
+                    if (target.LogicalName == "os_sr_cand" && target.Contains("os_sr_cand_stat"))
+                        statusVersion = fixture.Service.Get("os_sr_cand", Candidate).RowVersion;
+                    if (timing == "before" || target.LogicalName != table ||
+                        !target.Contains(table + "_bkfenc")) return;
+                    fired = true;
+                    fenced = fixture.Service.Get(table, id).RowVersion;
+                    fixture.Service.EnqueueIndependentUpdate(table, id);
+                    Check(fixture.Service.PendingIndependentCount == 1, "writer waits after fence");
+                };
+                if (timing == "rollback") fixture.Service.FailOnReceiptAction = "RecordBookingOutcome";
+                try
+                {
+                    fixture.Service.Transaction(() =>
+                    {
+                        if (confirmed) fixture.Store.TryCommitConfirmedOutcome(Guid.NewGuid(), reference);
+                        else fixture.Store.RecordNonConfirmedOutcome(nonConfirmed);
+                    });
+                    if (timing != "commit") throw new Exception("Expected modeled conflict");
+                }
+                catch (FaultException<OrganizationServiceFault> error)
+                    when (timing == "before" && error.Detail.Message == "ROW_VERSION_CONFLICT") { }
+                catch (InvalidOperationException error)
+                    when (timing == "rollback" && error.Message == "SYNTHETIC_RECEIPT_FAULT") { }
+                var row = fixture.Service.Get(table, id);
+                var committed = timing == "commit";
+                Check(fired && fixture.Service.PendingIndependentCount == 0 &&
+                    row.RowVersion != original &&
+                    (table == "os_sr_cand"
+                        ? row.GetAttributeValue<string>("os_sr_cand_cvurl") == "https://example.invalid/changed-cv"
+                        : row.GetAttributeValue<string>("synthetic_external") == "changed") &&
+                    row.Contains(table + "_bkfenc") == committed &&
+                    (timing == "before" || (fenced != original &&
+                        (!committed || (confirmed && table == "os_sr_cand") ||
+                            fixture.Service.LastIndependentBeforeVersion == fenced) &&
+                        (!committed || !confirmed || table != "os_sr_cand" ||
+                            (statusVersion != fenced && fixture.Service.LastIndependentBeforeVersion == statusVersion)) &&
+                        fixture.Service.LastIndependentAfterVersion == row.RowVersion &&
+                        (committed ? fixture.Service.LastIndependentSawFence : !fixture.Service.LastIndependentSawFence) &&
+                        (!committed ? fixture.Service.LastIndependentBeforeVersion == original : true))) &&
+                    fixture.CandidateState().Status == (committed && confirmed ? ActionRequest.Scheduled : ActionRequest.Waiting) &&
+                    fixture.Service.Count("os_sr_csh") == (committed && confirmed ? 1 : 0) &&
+                    fixture.Service.Count("os_sr_oprc") == (committed ? 2 : 1) &&
+                    fixture.Service.Count("os_sr_bkrs") == 1 &&
+                    fixture.Service.Get("os_sr_bkrs", reservation.Id).RowVersion == reservationVersion &&
+                    fixture.Service.Get("os_sr_bkrs", reservation.Id)
+                        .GetAttributeValue<string>("os_sr_bkrs_key") == "synthetic-active" &&
+                    fixture.Service.Get("os_sr_intv", reference.IntentId)
+                        .GetAttributeValue<OptionSetValue>("os_sr_intv_bkst")?.Value ==
+                        StateValue(committed ? state : confirmed ? BookingPersistenceState.ExternalCreated :
+                            BookingPersistenceState.Requested) &&
+                    (mode == BookingMode.Offline || !fixture.Service.Get("os_sr_loc", Room).Contains("os_sr_loc_bkfenc")),
+                    mode + " " + state + " " + table + " " + timing + " serialized and atomic");
+            }
+        }
+
+        IndependentWriterMatrix();
         var raced = new Fixture();
         var racedRequest = Request(Guid.NewGuid());
         raced.Store.BeginOrRead(racedRequest);
@@ -892,7 +1038,6 @@ internal static partial class Program
         {
             Enabled = true,
             AllowLegacyUnfencedOutcomes = true,
-            AllowSyntheticUrlOnlyReferenceFence = true,
             SchemaApproved = true,
             ApiIdentityBound = true,
             AuthorizedIntegrationWriterId = Actor,
@@ -902,12 +1047,11 @@ internal static partial class Program
                 .ToDictionary(state => state, state => (int)state + 10)
         };
 
-        public Fixture(Guid? integrationWriter = null, bool allowLegacyOutcomes = true, bool allowSyntheticCv = true)
+        public Fixture(Guid? integrationWriter = null, bool allowLegacyOutcomes = true)
         {
             writer = integrationWriter ?? Actor;
             settings.AuthorizedIntegrationWriterId = writer;
             settings.AllowLegacyUnfencedOutcomes = allowLegacyOutcomes;
-            settings.AllowSyntheticUrlOnlyReferenceFence = allowSyntheticCv;
             Service.Create(new Entity("os_sr_cand", Candidate)
             {
                 ["os_sr_cand_stat"] = new OptionSetValue(ActionRequest.Waiting),
@@ -955,12 +1099,13 @@ internal static partial class Program
         public Guid TaId => Ta;
         public Guid RoomId => Room;
         public Guid? ScopeId { get; set; }
+        public string CvUrl { get; set; } = "https://example.invalid/synthetic-cv";
 
         public BookingContext Resolve(IOrganizationService service, Guid candidateId, BookingMode mode) => new()
         {
             CandidateId = candidateId,
             CandidateEmail = "synthetic.candidate@example.invalid",
-            CvUrl = "https://example.invalid/synthetic-cv",
+            CvUrl = CvUrl,
             CareerId = CareerId,
             CareerActive = true,
             TaId = Ta,
@@ -1035,6 +1180,9 @@ internal static partial class Program
         private readonly HashSet<(string, Guid)> transactionLocks = new();
         private readonly List<(string, Guid)> pendingIndependent = new();
         public int PendingIndependentCount => pendingIndependent.Count;
+        public string? LastIndependentBeforeVersion { get; private set; }
+        public string? LastIndependentAfterVersion { get; private set; }
+        public bool LastIndependentSawFence { get; private set; }
         public Barrier? ClaimReadBarrier { get; set; }
         public Barrier? CapabilityReadBarrier { get; set; }
         public string? FailOnReceiptAction { get; set; }
@@ -1261,9 +1409,12 @@ internal static partial class Program
         {
             if (transactionLocks.Contains((table, id))) throw new InvalidOperationException("SYNTHETIC_ROW_LOCKED");
             var row = Get(table, id);
+            LastIndependentBeforeVersion = row.RowVersion;
+            LastIndependentSawFence = row.Contains(table + "_bkfenc");
             if (table == "os_sr_cand") row["os_sr_cand_cvurl"] = "https://example.invalid/changed-cv";
             else row["synthetic_external"] = "changed";
             Update(row);
+            LastIndependentAfterVersion = Get(table, id).RowVersion;
             if (TransactionActive)
             {
                 if (transactionSnapshot == null) throw new InvalidOperationException("SYNTHETIC_TRANSACTION_REQUIRED");

@@ -91,7 +91,21 @@ resolver.Value.QueryVersion = " v1";
 Check(!provenance.Verify(lookup, digest));
 resolver.Value = Fixtures.Context();
 
+try { provenance.CreateBound(lookup, "v1"); Check(false); }
+catch (InvalidOperationException ex) { Check(ex.Message == "REFERENCE_PROVENANCE_UNAVAILABLE"); }
+var legacyCompute = typeof(ReferenceProvenance).GetMethod("Compute",
+    System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+var legacyBytes = (byte[])legacyCompute.Invoke(provenance,
+    new object[] { lookup, resolver.Value, "bso-reference-provenance-v2" })!;
+var legacyBound = Convert.ToHexString(legacyBytes).ToLowerInvariant();
+resolver.Value.CvVersion = "candidate-url-v1";
 var bound = provenance.CreateBound(lookup, "v1");
+Check(provenance.ResolveBound(lookup, legacyBound, "v1") == null);
+resolver.Value.CvUrl = "https://example.invalid/cv/é";
+var exactUrlBound = provenance.CreateBound(lookup, "v1");
+resolver.Value.CvUrl = "https://example.invalid/cv/e\u0301";
+Check(provenance.ResolveBound(lookup, exactUrlBound, "v1") == null);
+resolver.Value.CvUrl = "https://example.invalid/cv";
 Check(bound != digest && bound.Length == 64);
 Check(provenance.ResolveBound(lookup, bound, "v1")?.IntentVersion == "v1");
 Check(provenance.ResolveBound(lookup, digest, "v1") == null);
@@ -111,6 +125,7 @@ resolver.Value = Fixtures.Context();
 foreach (var change in changes)
 {
     resolver.Value = Fixtures.Context();
+    resolver.Value.CvVersion = "candidate-url-v1";
     change(resolver.Value);
     if (resolver.Value.IntentVersion == "v2") continue;
     Check(provenance.ResolveBound(lookup, bound, "v1") == null);

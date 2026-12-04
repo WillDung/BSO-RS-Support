@@ -130,7 +130,7 @@ internal static partial class Program
                 TaId = Ta, TaVersion = "1", TaMailbox = "ta@example.invalid", TaMailboxVersion = "1",
                 RoomId = Room, RoomVersion = "1", RoomMailbox = "room@example.invalid", RoomMailboxVersion = "1",
                 CareerId = Career, CareerVersion = "1",
-                CvUrl = Drift ? "https://example.invalid/changed" : "https://example.invalid/cv", CvVersion = "1"
+                CvUrl = Drift ? "https://example.invalid/changed" : "https://example.invalid/cv", CvVersion = "candidate-url-v1"
             };
         }
     }

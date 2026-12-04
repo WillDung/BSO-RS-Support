@@ -104,7 +104,7 @@ namespace BsoRs.BookingRuntime
                 if (context == null || !string.Equals(context.IntentVersion,
                     Version(originalIntentVersion), StringComparison.Ordinal))
                     throw new InvalidOperationException();
-                var digest = Compute(lookup, context, "bso-reference-provenance-v2");
+                var digest = Compute(lookup, context, "bso-reference-provenance-url-v3");
                 try { return BitConverter.ToString(digest).Replace("-", "").ToLowerInvariant(); }
                 finally { Array.Clear(digest, 0, digest.Length); }
             }
@@ -157,7 +157,7 @@ namespace BsoRs.BookingRuntime
                 Version(current.IntentVersion);
                 var bound = current.Snapshot();
                 bound.IntentVersion = Version(originalIntentVersion);
-                actual = Compute(lookup, bound, "bso-reference-provenance-v2");
+                actual = Compute(lookup, bound, "bso-reference-provenance-url-v3");
                 var difference = 0;
                 for (var i = 0; i < actual.Length; i++) difference |= actual[i] ^ supplied[i];
                 return difference == 0 ? current : null;
@@ -198,6 +198,12 @@ namespace BsoRs.BookingRuntime
                 throw new InvalidOperationException();
 
             var cv = Text(context.CvUrl);
+            if (domain == "bso-reference-provenance-url-v3")
+            {
+                if (context.CvVersion != "candidate-url-v1" ||
+                    context.CvUrl != context.CvUrl.Trim()) throw new InvalidOperationException();
+                cv = context.CvUrl;
+            }
             if (!Uri.TryCreate(cv, UriKind.Absolute, out var uri) ||
                 !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
                 !string.IsNullOrEmpty(uri.UserInfo))

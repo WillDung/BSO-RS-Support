@@ -4,6 +4,9 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const vm = require("node:vm");
 const { webcrypto } = require("node:crypto");
+const { spawn } = require("node:child_process");
+const path = require("node:path");
+const { chromium } = require("playwright");
 
 function fixture(storage = new Map()) {
   const listeners = {}, nodes = {};
@@ -187,5 +190,147 @@ test("unknown CreateCandidate outcomes block create retries and lock a lost-resp
     const reloaded = fixture(storage);
     assert.equal((await send(reloaded, create)).status, 400);
     if (created) assert.ok(JSON.parse(storage.get("offline-preview-uncertain-candidates")).includes(created.os_sr_candid));
+  }
+});
+
+test("integrated synthetic workspace follows the selected candidate", { timeout: 90000 }, async () => {
+  const child = spawn(process.execPath, ["tools/preview/server.cjs"], {
+    cwd: path.resolve(__dirname, "../.."), env: { ...process.env, PREVIEW_PORT: "0" },
+    stdio: ["ignore", "pipe", "pipe"]
+  });
+  let browser;
+  try {
+    const port = await new Promise((resolve, reject) => {
+      let output = "";
+      const timer = setTimeout(() => reject(new Error("preview startup timed out")), 10000);
+      child.stdout.on("data", data => {
+        output += data;
+        const match = output.match(/http:\/\/127\.0\.0\.1:(\d+)\//);
+        if (match) { clearTimeout(timer); resolve(match[1]); }
+      });
+      child.once("error", error => { clearTimeout(timer); reject(error); });
+      child.once("exit", code => { clearTimeout(timer); reject(new Error(`preview exited ${code}`)); });
+    });
+    const origin = `http://127.0.0.1:${port}`;
+    browser = await chromium.launch({ executablePath: "/usr/bin/chromium", headless: true,
+      args: ["--disable-background-networking", "--no-sandbox"] });
+    for (const [label, viewport] of [["desktop", { width: 1440, height: 1000 }], ["narrow", { width: 390, height: 844 }]]) {
+      const context = await browser.newContext({ viewport, serviceWorkers: "block", reducedMotion: "reduce" });
+      const external = [], errors = [];
+      await context.route("**/*", route => {
+        if (new URL(route.request().url()).origin !== origin) {
+          external.push(route.request().url()); return route.abort();
+        }
+        return route.continue();
+      });
+      try {
+        const page = await context.newPage();
+        page.setDefaultTimeout(10000);
+        page.on("pageerror", error => errors.push(error.message));
+        await page.goto(origin);
+        const f = page.frameLocator("iframe");
+        const shot = async name => {
+          if (process.env.COPILOT_ARTIFACTS_DIR) await page.screenshot({
+            path: path.join(process.env.COPILOT_ARTIFACTS_DIR, `unified-${label}-${name}.png`)
+          });
+        };
+        await f.locator("#candidate-search").fill("CAND-SYNTHETIC-01");
+        await f.locator("#candidate-rows tr.candidate-row").first().focus();
+        await page.keyboard.press("Enter");
+        await f.locator("#preview-candidate").getByText("CAND-SYNTHETIC-01", { exact: false }).waitFor();
+        await shot("detail");
+        await f.locator("#call-outcome").selectOption("100010000");
+        await f.locator("#submit-call").click();
+        await f.locator("#notice").getByText(/Waiting Manual Scheduling/).waitFor();
+        await f.locator("#preview-grid button").first().waitFor();
+        await shot("calendar");
+        assert.ok(await f.locator("#preview-grid button.busy:disabled").count());
+        assert.ok(await f.locator("#preview-grid button.unknown:disabled").count());
+        await f.locator("#preview-grid button.free").first().click();
+        await f.locator("#preview-mode").selectOption("offline");
+        assert.equal(await f.locator("#preview-book").isDisabled(), true);
+        await f.locator("#preview-availability").selectOption("free");
+        await f.locator("#preview-grid button.free").first().click();
+        await shot("offline");
+        await f.locator("#preview-mode").selectOption("online");
+        await f.locator("#preview-grid button.free").first().click();
+        await shot("online");
+        await f.locator("#preview-book").click();
+        await f.locator("#preview-result").getByText(/recorded and read back/).waitFor();
+        const frame = page.frames().find(item => item.url().includes("candidate-console.html"));
+        const snapshot = () => frame.evaluate(id => window.previewFixture.snapshot(id), candidate(1));
+        const booked = await snapshot();
+        assert.equal(booked.schedules.length, 1);
+        assert.equal(booked.receipts.length, 1);
+        assert.equal(booked.candidate.os_sr_cand_stat, 100010003);
+        await shot("booked");
+        await f.locator("#preview-grid button.free").nth(2).click();
+        await f.locator("#preview-reason").fill("Synthetic reschedule");
+        await shot("reschedule");
+        await f.locator("#preview-book").click();
+        await f.locator("#preview-result").getByText(/reschedule recorded and read back/i).waitFor();
+        const moved = await snapshot();
+        assert.equal(moved.schedules.length, 2);
+        assert.equal(moved.receipts.length, 2);
+        assert.equal(moved.candidate.os_sr_cand_stat, 100010000);
+        assert.equal((await frame.evaluate(id => window.previewFixture.snapshot(id), candidate(2))).schedules.length, 0);
+        await f.locator("#candidate-search").fill("CAND-SYNTHETIC-02");
+        await f.locator("#candidate-rows tr.candidate-row").getByText("CAND-SYNTHETIC-02", { exact: true }).waitFor();
+        await f.locator("#candidate-rows tr.candidate-row").first().click();
+        await f.locator("#preview-candidate").getByText("CAND-SYNTHETIC-02", { exact: false }).waitFor();
+        assert.equal(await f.locator("#preview-book").isDisabled(), true);
+        await f.locator("#call-outcome").selectOption("100010000");
+        await f.locator("#submit-call").click();
+        await f.locator("#notice").getByText(/Waiting Manual Scheduling/).waitFor();
+        await f.locator("#preview-mode").selectOption("offline");
+        await f.locator("#preview-grid button.free").nth(4).click();
+        await f.locator("#preview-book").click();
+        await f.locator("#preview-result").getByText(/booking recorded and read back/i).waitFor();
+        const secondSnapshot = () => frame.evaluate(id => window.previewFixture.snapshot(id), candidate(2));
+        const offline = await secondSnapshot();
+        assert.equal(offline.candidate.os_sr_cand_stat, 100010003);
+        assert.equal(offline.receipts.length, 1);
+        await f.locator("#cancel-round1-button").click();
+        await f.locator("#cancellation-reason").fill("Synthetic cancellation");
+        await shot("cancel");
+        await f.locator("#confirm-cancellation").click();
+        await f.locator("#notice").getByText(/schedule cancelled and preserved/).waitFor();
+        const cancelled = await secondSnapshot();
+        assert.equal(cancelled.candidate.os_sr_cand_stat, 100010000);
+        assert.equal(cancelled.schedules.find(row => row.os_sr_intvid === offline.activeScheduleId).os_sr_intv_stat, 100000002);
+        await f.locator("#status-history-rows").scrollIntoViewIfNeeded();
+        await shot("history");
+        await f.locator("#candidate-search").fill("CAND-SYNTHETIC-03");
+        await f.locator("#candidate-rows tr.candidate-row").getByText("CAND-SYNTHETIC-03", { exact: true }).waitFor();
+        await f.locator("#candidate-rows tr.candidate-row").first().click();
+        await f.locator("#preview-candidate").getByText("CAND-SYNTHETIC-03", { exact: false }).waitFor();
+        assert.equal(await f.locator("#preview-book").isDisabled(), true);
+        await f.locator("#call-outcome").selectOption("100010000");
+        await f.locator("#submit-call").click();
+        await f.locator("#notice").getByText(/Waiting Manual Scheduling/).waitFor();
+        await f.locator("#preview-availability").selectOption("unknown");
+        assert.equal(await f.locator("#preview-grid button.free").count(), 0);
+        await f.locator("#preview-availability").selectOption("free");
+        await f.locator("#preview-grid button.free").first().click();
+        await f.locator("#preview-action-scenario").selectOption("lost-response");
+        await f.locator("#preview-book").click();
+        await f.locator("#preview-result").getByText(/outcome uncertain/i).waitFor();
+        assert.equal(await f.locator("#preview-book").isDisabled(), true);
+        const uncertain = await frame.evaluate(id => window.previewFixture.snapshot(id), candidate(3));
+        assert.equal(uncertain.schedules.length, 1);
+        assert.equal(uncertain.coreUncertain, true);
+        const secondAfter = await secondSnapshot();
+        assert.deepEqual(secondAfter.candidate, cancelled.candidate);
+        assert.deepEqual(secondAfter.schedules, cancelled.schedules);
+        assert.deepEqual(secondAfter.histories, cancelled.histories);
+        assert.deepEqual(secondAfter.receipts, cancelled.receipts);
+        await shot("uncertain");
+        assert.deepEqual(external, []);
+        assert.deepEqual(errors, []);
+      } finally { await context.close(); }
+    }
+  } finally {
+    if (browser) await browser.close();
+    child.kill("SIGTERM");
   }
 });

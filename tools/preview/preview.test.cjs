@@ -210,7 +210,8 @@ test("launcher, isolation and actual Console lifecycle", { timeout: 120000 }, as
           for (const [scenario, expected] of [["validation", 400], ["conflict", 400], ["denied", 403],
             ["busy", 503], ["stale", 400], ["unavailable", 503], ["unknown", 503], ["timeout", "uncertain"]]) {
             await f.locator("#preview-action-scenario").selectOption(scenario);
-            assert.equal((await send(cancellation)).status, expected, scenario);
+            const attempt = scenario === "timeout" ? { ...cancellation, CandidateId: id(4) } : cancellation;
+            assert.equal((await send(attempt)).status, expected, scenario);
             assert.deepEqual(await read(id(1)), initial, `${scenario} must not mutate`);
           }
           await f.locator("#preview-action-scenario").selectOption("success");
@@ -300,6 +301,8 @@ test("launcher, isolation and actual Console lifecycle", { timeout: 120000 }, as
           assert.equal(cancelled.schedules[0].os_sr_intv_stat, 100000002);
           assert.equal(cancelled.schedules[0].os_sr_intv_rsn, "Synthetic UI cancellation");
           assert.equal(cancelled.history.at(-1).os_sr_csh_cact, "CancelRound1");
+          assert.equal((await send(uiCalls[0])).body.ResultCode, "DuplicateReplay");
+          assert.deepEqual(await read(id(1)), cancelled);
           await shot("cancelled");
 
           const replacement = { ...schedule, InterviewerId: "55555555-5555-4555-8555-555555555555",
@@ -375,7 +378,7 @@ test("launcher, isolation and actual Console lifecycle", { timeout: 120000 }, as
           });
           assert.equal((await frame.evaluate(() => window.previewRequests)).length, 1);
           await f.locator("#preview-action-scenario").selectOption("success");
-          assert.equal((await send(lost)).body.ResultCode, "DuplicateReplay");
+          assert.equal((await send(lost)).status, 400);
           assert.deepEqual(await read(id(2)), lostState);
           const failed = await send(action("RecordFail", id(3), 100010003, { ResultNotes: "  Synthetic fail  " }));
           assert.equal(failed.status, 200);

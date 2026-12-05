@@ -306,6 +306,60 @@ the already-approved signer/trust policy. Until that decision and approved
 trust material are supplied, retain the current detached-signature and
 trusted-signer gates; no alternative trust mechanism is inferred.
 
+### Target-bound HTML artifact
+
+The offline compatibility review reports a legacy environment/policy cache
+label that differs from the retained installed dependency hash as a finding,
+not as dependency-byte drift. It permits artifact generation only when the
+discovery validator accepts all captures and the environment and policy
+current, published, and served bytes have identical hashes. The approved
+installed policy pin, target-bound configuration, and the HTML CSS/JS cache
+bindings are still checked. Any byte mismatch or invalid target/configuration
+continues to fail closed.
+
+To derive the separate HTML file from the verified stage and already-collected
+protected evidence, choose a **new output path** under a protected external
+parent directory; ensure the parent directory's access controls are
+appropriately restricted, as the script does not inspect OS ACLs. The command
+performs no PAC, Dataverse, provider, or URL request:
+
+```powershell
+$repo = '<clean tool repository checkout>'
+$stage = '<verified external PR60 cancel-fix stage>'
+$evidence = '<existing protected discovery output directory>'
+$artifact = '<new directory under a protected external parent>'
+pwsh -NoProfile -File (Join-Path $repo 'scripts/New-BsoRsCandidateConsolePr60TargetBoundHtml.ps1') `
+    -RepositoryRoot $repo -StagePath $stage -EvidenceDirectory $evidence -OutputDirectory $artifact
+if ($LASTEXITCODE -ne 0) { throw 'Target-bound HTML generation failed; stop for independent review.' }
+```
+
+The directory is created atomically and contains `candidate-console.html` plus
+`artifact-manifest.json`. The generator changes only the unique environment
+and policy query tokens, setting each to the prefix of its retained,
+validated installed dependency bytes. It preserves the pinned CSS/JS tokens
+and verifies the exact byte transformation in reverse. The version-1 manifest
+binds the output hash and generation time to profile/stage hashes, target
+identity, dependency current/published/served hashes, and the fixed
+three-resource write allowlist. Discovery evidence is validated during
+generation but is not copied into or represented by an unverifiable evidence
+hash in the artifact manifest. The manifest contains target identifiers and
+must remain in the protected external directory. The newly derived CSS/JS URLs are not
+read as part of this offline command; their actual published/served
+verification remains a guarded deployment readback.
+
+For the PR60 V2 profile, the existing
+[`Deploy-BsoRsCandidateConsole.ps1`](../scripts/Deploy-BsoRsCandidateConsole.ps1)
+accepts `-Pr60HtmlArtifactManifestPath <artifact>\artifact-manifest.json`.
+Before assigning the sibling HTML to the existing three-resource refresh, it
+checks the manifest schema, exact target against the signed installed
+baseline, source profile/stage, dependency hashes, byte-exact transformation,
+and write allowlist. It does not accept a generic HTML path as a substitute.
+The artifact remains unsigned and `deploymentEligible=false`; this parameter
+does not authorize apply or weaken the existing signed baseline, separate
+signed apply authorization, active exclusive window, recovery backup, fresh
+ETag/CAS, scoped publish, or readback requirements. No profile pin, discovery
+capture, dependency resource, or historical manifest is rewritten.
+
 ### Failure-only served-response diagnostic
 
 If a served-resource GET fails, returns an empty body, or fails the existing

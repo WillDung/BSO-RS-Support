@@ -1481,6 +1481,234 @@ function Get-CandidateConsolePr60ReleasePlan {
     }
 }
 
+function Assert-CandidateConsolePr60TargetBoundHtmlArtifact {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$ManifestPath,
+        [Parameter(Mandatory)][string]$RepositoryRoot,
+        [Parameter(Mandatory)][string]$SourceHtmlPath,
+        [Parameter(Mandatory)][string]$ProfileSha256,
+        [Parameter(Mandatory)][string]$StageInventorySha256,
+        [Parameter(Mandatory)][object]$InstalledBaseline,
+        [Parameter(Mandatory)][System.Collections.IDictionary]$ResourcePins,
+        [Parameter(Mandatory)][string]$TargetEnvironmentName,
+        [Parameter(Mandatory)][string]$TargetEnvironmentId,
+        [Parameter(Mandatory)][string]$TargetOrganizationUrl,
+        [Parameter(Mandatory)][string]$TargetOrganizationId,
+        [Parameter(Mandatory)][string]$TargetAppUniqueName,
+        [Parameter(Mandatory)][string]$TargetAppId,
+        [Parameter(Mandatory)][string]$TargetSolutionUniqueName
+    )
+
+    $failure = 'CANDIDATE_CONSOLE_PR60_HTML_ARTIFACT_INVALID'
+    $repository = ConvertTo-BsoRsCanonicalPath -Path $RepositoryRoot
+    $manifestFullPath = ConvertTo-BsoRsCanonicalPath -Path $ManifestPath
+    if (-not [IO.Path]::IsPathFullyQualified($ManifestPath) -or
+        (Test-BsoRsPathWithinDirectory -Path $manifestFullPath -Directory $repository) -or
+        -not (Test-Path -LiteralPath $manifestFullPath -PathType Leaf) -or
+        ([IO.File]::GetAttributes($manifestFullPath) -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+        throw 'CANDIDATE_CONSOLE_PR60_HTML_ARTIFACT_PATH_INVALID'
+    }
+    $manifestParent = [IO.Path]::GetDirectoryName($manifestFullPath)
+    $pathProbe = [IO.DirectoryInfo]::new($manifestParent)
+    while ($null -ne $pathProbe) {
+        if ($pathProbe.Exists -and
+            ($pathProbe.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+            throw 'CANDIDATE_CONSOLE_PR60_HTML_ARTIFACT_PATH_INVALID'
+        }
+        $pathProbe = $pathProbe.Parent
+    }
+    $htmlPath = Join-Path $manifestParent 'candidate-console.html'
+    if (-not (Test-Path -LiteralPath $htmlPath -PathType Leaf) -or
+        ([IO.File]::GetAttributes($htmlPath) -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+        throw 'CANDIDATE_CONSOLE_PR60_HTML_ARTIFACT_PATH_INVALID'
+    }
+
+    try {
+        $manifestBytes = [IO.File]::ReadAllBytes($manifestFullPath)
+        $manifest = [Text.UTF8Encoding]::new($false, $true).GetString($manifestBytes) | ConvertFrom-Json
+    } catch {
+        throw $failure
+    }
+    if (-not (Test-CandidateConsolePr60PropertyNames -Object $manifest -ExpectedNames @(
+            'schemaVersion', 'purpose', 'classification', 'deploymentEligible',
+                'applyAuthorized', 'generatedAtUtc', 'source', 'target',
+            'html', 'dependencyCacheBindings', 'preservedSourceCacheBindings',
+            'transformation', 'writeAllowlist'
+        ))) {
+        throw 'CANDIDATE_CONSOLE_PR60_HTML_ARTIFACT_SCHEMA_FIELDS_INVALID'
+    }
+    if ($manifest.schemaVersion -isnot [long] -or $manifest.schemaVersion -ne 1) {
+        throw 'CANDIDATE_CONSOLE_PR60_HTML_ARTIFACT_VERSION_INVALID'
+    }
+    if ([string]$manifest.purpose -cne 'CANDIDATE_CONSOLE_PR60_TARGET_BOUND_HTML_ARTIFACT' -or
+        [string]$manifest.classification -cne 'UNSIGNED_REVIEW_ONLY_NOT_DEPLOYMENT_ELIGIBLE') {
+        throw 'CANDIDATE_CONSOLE_PR60_HTML_ARTIFACT_PURPOSE_INVALID'
+    }
+    if ($manifest.deploymentEligible -isnot [bool] -or $manifest.deploymentEligible -or
+        $manifest.applyAuthorized -isnot [bool] -or $manifest.applyAuthorized) {
+        throw 'CANDIDATE_CONSOLE_PR60_HTML_ARTIFACT_ELIGIBILITY_INVALID'
+    }
+    if ([string]$manifest.transformation -cne
+        'ONLY_ENVIRONMENT_AND_POLICY_CACHE_TOKENS_REPLACED') {
+        throw 'CANDIDATE_CONSOLE_PR60_HTML_ARTIFACT_TRANSFORMATION_INVALID'
+    }
+    $generatedAt = [DateTimeOffset]::MinValue
+    if (-not [DateTimeOffset]::TryParse(
+            [string]$manifest.generatedAtUtc,
+            [Globalization.CultureInfo]::InvariantCulture,
+            [Globalization.DateTimeStyles]::AssumeUniversal,
+            [ref]$generatedAt
+        ) -or $generatedAt.Offset -ne [TimeSpan]::Zero) {
+        throw 'CANDIDATE_CONSOLE_PR60_HTML_ARTIFACT_TIMESTAMP_INVALID'
+    }
+    if (-not (Test-CandidateConsolePr60PropertyNames -Object $manifest.source -ExpectedNames @(
+            'profileSha256', 'stageInventorySha256', 'htmlSha256'
+        ))) {
+        throw 'CANDIDATE_CONSOLE_PR60_HTML_ARTIFACT_SOURCE_INVALID'
+    }
+    if (-not (Test-CandidateConsolePr60PropertyNames -Object $manifest.target -ExpectedNames @(
+            'environmentName', 'environmentId', 'organizationUrl', 'organizationId',
+            'appUniqueName', 'appId', 'solutionUniqueName'
+        ))) {
+        throw 'CANDIDATE_CONSOLE_PR60_HTML_ARTIFACT_TARGET_INVALID'
+    }
+    if (-not (Test-CandidateConsolePr60PropertyNames -Object $manifest.html -ExpectedNames @(
+            'fileName', 'sha256'
+        ))) {
+        throw 'CANDIDATE_CONSOLE_PR60_HTML_ARTIFACT_HTML_INVALID'
+    }
+
+    $target = $manifest.target
+    $baselineTarget = $InstalledBaseline.target
+    if ([string]$target.environmentName -cne $TargetEnvironmentName -or
+        [string]$target.environmentId -ine $TargetEnvironmentId -or
+        [string]$target.organizationUrl.TrimEnd('/') -ine $TargetOrganizationUrl.TrimEnd('/') -or
+        [string]$target.organizationId -ine $TargetOrganizationId -or
+        [string]$target.appUniqueName -cne $TargetAppUniqueName -or
+        [string]$target.appId -ine $TargetAppId -or
+        [string]$target.solutionUniqueName -cne $TargetSolutionUniqueName -or
+        [string]$baselineTarget.environmentName -cne $TargetEnvironmentName -or
+        [string]$baselineTarget.environmentId -ine $TargetEnvironmentId -or
+        [string]$baselineTarget.organizationUrl.TrimEnd('/') -ine $TargetOrganizationUrl.TrimEnd('/') -or
+        [string]$baselineTarget.organizationId -ine $TargetOrganizationId -or
+        [string]$baselineTarget.appUniqueName -cne $TargetAppUniqueName -or
+        [string]$baselineTarget.solutionUniqueName -cne $TargetSolutionUniqueName) {
+        throw 'CANDIDATE_CONSOLE_PR60_HTML_ARTIFACT_TARGET_MISMATCH'
+    }
+
+    $expectedWriteNames = @(
+        'os_/bso/candidate-console.html',
+        'os_/bso/candidate-console.css',
+        'os_/bso/candidate-console.js'
+    ) | Sort-Object -CaseSensitive
+    $writeNames = @($manifest.writeAllowlist | ForEach-Object { [string]$_ } |
+        Sort-Object -CaseSensitive)
+    if ($writeNames.Count -ne 3 -or
+        [string]::Join('|', $writeNames) -cne [string]::Join('|', $expectedWriteNames) -or
+        [string]$manifest.html.fileName -cne 'candidate-console.html' -or
+        [string]$manifest.source.profileSha256 -cne $ProfileSha256 -or
+        [string]$manifest.source.stageInventorySha256 -cne $StageInventorySha256 -or
+        [string]$manifest.source.htmlSha256 -cne [string]$ResourcePins['os_/bso/candidate-console.html'].Sha256) {
+        throw $failure
+    }
+
+    $dependencyNames = @(
+        'os_/bso/candidate-console-environment.js',
+        'os_/bso/candidate-console-policy.js'
+    ) | Sort-Object -CaseSensitive
+    $dependencyRows = @($manifest.dependencyCacheBindings)
+    $actualDependencyNames = @($dependencyRows | ForEach-Object { [string]$_.name } |
+        Sort-Object -CaseSensitive)
+    if ($dependencyRows.Count -ne 2 -or
+        [string]::Join('|', $actualDependencyNames) -cne [string]::Join('|', $dependencyNames)) {
+        throw $failure
+    }
+    $installedRows = @{}
+    foreach ($row in $InstalledBaseline.resources) {
+        $name = [string]$row.name
+        if ($installedRows.ContainsKey($name)) { throw $failure }
+        $installedRows[$name] = $row
+    }
+    foreach ($dependency in $dependencyRows) {
+        if (-not (Test-CandidateConsolePr60PropertyNames -Object $dependency -ExpectedNames @(
+                'name', 'currentSha256', 'publishedSha256', 'servedSha256',
+                'sourceCacheToken', 'targetCacheToken'
+            ))) {
+            throw $failure
+        }
+        $name = [string]$dependency.name
+        $installed = $installedRows[$name]
+        $digest = [string]$dependency.servedSha256
+        if ($null -eq $installed -or $digest -cnotmatch '^[0-9a-f]{64}$' -or
+            [string]$dependency.currentSha256 -cne $digest -or
+            [string]$dependency.publishedSha256 -cne $digest -or
+            [string]$installed.currentSha256 -cne $digest -or
+            [string]$installed.publishedSha256 -cne $digest -or
+            [string]$installed.servedSha256 -cne $digest -or
+            [string]$dependency.targetCacheToken -cne $digest.Substring(0, 12)) {
+            throw 'CANDIDATE_CONSOLE_PR60_HTML_ARTIFACT_DEPENDENCY_MISMATCH'
+        }
+    }
+
+    if (-not (Test-CandidateConsolePr60PropertyNames `
+            -Object $manifest.preservedSourceCacheBindings -ExpectedNames @(
+                'candidate-console.css', 'candidate-console.js'
+            ))) {
+        throw $failure
+    }
+    $sourceBytes = [IO.File]::ReadAllBytes($SourceHtmlPath)
+    $sourceHash = [Convert]::ToHexString(
+        [Security.Cryptography.SHA256]::HashData($sourceBytes)
+    ).ToLowerInvariant()
+    if ($sourceHash -cne [string]$manifest.source.htmlSha256) { throw $failure }
+    $sourceText = [Text.UTF8Encoding]::new($false, $true).GetString($sourceBytes)
+    $artifactBytes = [IO.File]::ReadAllBytes($htmlPath)
+    $artifactHash = [Convert]::ToHexString(
+        [Security.Cryptography.SHA256]::HashData($artifactBytes)
+    ).ToLowerInvariant()
+    if ($artifactHash -cne [string]$manifest.html.sha256) { throw $failure }
+    $artifactText = [Text.UTF8Encoding]::new($false, $true).GetString($artifactBytes)
+    $expectedText = $sourceText
+    foreach ($dependency in $dependencyRows) {
+        $asset = ([string]$dependency.name).Split('/')[-1]
+        if ([string]$dependency.sourceCacheToken -cnotmatch '^[0-9a-f]{12}$' -or
+            [string]$dependency.targetCacheToken -cnotmatch '^[0-9a-f]{12}$') {
+            throw $failure
+        }
+        $sourceReference = "$asset`?v=$([string]$dependency.sourceCacheToken)"
+        $targetReference = "$asset`?v=$([string]$dependency.targetCacheToken)"
+        if ([regex]::Matches($expectedText, [regex]::Escape($sourceReference)).Count -ne 1) {
+            throw $failure
+        }
+        $expectedText = $expectedText.Replace($sourceReference, $targetReference)
+    }
+    $expectedBytes = [Text.UTF8Encoding]::new($false, $true).GetBytes($expectedText)
+    if ([Convert]::ToBase64String($expectedBytes) -cne
+        [Convert]::ToBase64String($artifactBytes)) {
+        throw 'CANDIDATE_CONSOLE_PR60_HTML_ARTIFACT_TRANSFORMATION_MISMATCH'
+    }
+    foreach ($asset in @('candidate-console.css', 'candidate-console.js')) {
+        $pin = $ResourcePins["os_/bso/$asset"]
+        $token = [string]$manifest.preservedSourceCacheBindings.$asset
+        $expectedToken = ([string]$pin.Sha256).Substring(0, 12)
+        if ($token -cne $expectedToken -or
+            [regex]::Matches(
+                $artifactText,
+                "(?i)(?:src|href)=`"$([regex]::Escape($asset))\?v=$token`""
+            ).Count -ne 1) {
+            throw "CANDIDATE_CONSOLE_PR60_HTML_ARTIFACT_CACHE_BINDING_INVALID:$asset"
+        }
+    }
+
+    [pscustomobject]@{
+        Manifest = $manifest
+        ManifestPath = $manifestFullPath
+        HtmlPath = $htmlPath
+        HtmlSha256 = $artifactHash
+    }
+}
+
 Export-ModuleMember -Function @(
     'Get-CandidateConsolePhase22CReleasePlan',
     'Get-CandidateConsolePolishReleasePlan',
@@ -1491,6 +1719,7 @@ Export-ModuleMember -Function @(
     'Read-CandidateConsolePr60SignedEvidence',
     'Test-CandidateConsolePr60InstalledResource',
     'Get-CandidateConsolePr60ReleasePlan',
+    'Assert-CandidateConsolePr60TargetBoundHtmlArtifact',
     'Assert-CandidateConsolePr60ApplyEligible',
     'Assert-CandidateConsolePr60SourcePins'
 )

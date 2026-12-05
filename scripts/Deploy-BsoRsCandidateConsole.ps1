@@ -19,6 +19,7 @@ param(
     [string]$Pr60ApplyAuthorizationPath,
     [string]$Pr60ApplyAuthorizationSignaturePath,
     [string]$Pr60TrustedSignerThumbprint,
+    [string]$Pr60HtmlArtifactManifestPath,
     [Alias('RecordCallReleaseManifestPath', 'SchedulingUiReleaseManifestPath', 'Round1SchedulingReleaseManifestPath')][string]$CandidatePaginationReleaseManifestPath,
     [switch]$PublishOnly,
     [switch]$ReconcilePublishOnly,
@@ -255,6 +256,12 @@ $normalReferenceRelease = $null
 $normalOnlyRelease = $false
 $normalModeRelease = $null
 $candidatePaginationRelease = $null
+$pr60HtmlArtifact = $null
+
+if (-not [string]::IsNullOrWhiteSpace($Pr60HtmlArtifactManifestPath) -and
+    [string]::IsNullOrWhiteSpace($CandidateConsolePr60ReleaseManifestPath)) {
+    throw 'CANDIDATE_CONSOLE_PR60_HTML_ARTIFACT_PROFILE_REQUIRED'
+}
 $phase22AUiRelease = $null
 $phase22BUiRelease = $null
 $phase22CReleasePlan = $null
@@ -906,6 +913,27 @@ if (-not [string]::IsNullOrWhiteSpace($CandidateConsolePr60ReleaseManifestPath))
         -InstalledBaselinePath $Pr60InstalledBaselinePath `
         -InstalledBaselineSignaturePath $Pr60InstalledBaselineSignaturePath `
         -TrustedSignerThumbprint $Pr60TrustedSignerThumbprint
+    if (-not [string]::IsNullOrWhiteSpace($Pr60HtmlArtifactManifestPath)) {
+        if ([string]$pr60ReleasePlan.Manifest.profile -cne
+            'CANDIDATE_CONSOLE_PR60_CANCEL_FIX_V2_THREE_RESOURCE_SOURCE') {
+            throw 'CANDIDATE_CONSOLE_PR60_HTML_ARTIFACT_PROFILE_UNSUPPORTED'
+        }
+        $pr60HtmlArtifact = Assert-CandidateConsolePr60TargetBoundHtmlArtifact `
+            -ManifestPath $Pr60HtmlArtifactManifestPath `
+            -RepositoryRoot $repositoryRoot `
+            -SourceHtmlPath ([string]$pr60ReleasePlan.Resources['os_/bso/candidate-console.html'].Path) `
+            -ProfileSha256 ([string]$pr60ReleasePlan.ProfileSha256) `
+            -StageInventorySha256 ([string]$pr60ReleasePlan.StageInventorySha256) `
+            -InstalledBaseline $pr60ReleasePlan.InstalledBaseline `
+            -ResourcePins $pr60ReleasePlan.Resources `
+            -TargetEnvironmentName $target.EnvironmentName `
+            -TargetEnvironmentId $target.EnvironmentId `
+            -TargetOrganizationUrl $target.OrganizationUrl `
+            -TargetOrganizationId $target.OrganizationId `
+            -TargetAppUniqueName $target.AppUniqueName `
+            -TargetAppId $target.AppId `
+            -TargetSolutionUniqueName $target.SolutionUniqueName
+    }
     $isPr60Release = $true
     $candidateConsoleReleaseVersion = if (
         $pr60ReleasePlan.Manifest.profile -ceq
@@ -959,6 +987,19 @@ if (-not [string]::IsNullOrWhiteSpace($CandidateConsolePr60ReleaseManifestPath))
         $resource = @($allResources | Where-Object Name -CEQ $resourceName)
         if ($resource.Count -ne 1) { throw 'CANDIDATE_CONSOLE_RESOURCE_INVENTORY_DRIFT' }
         $resource[0].Path = [string]$pin.Path
+    }
+    if ($null -ne $pr60HtmlArtifact) {
+        $htmlResource = @($allResources | Where-Object {
+            $_.Name -ceq 'os_/bso/candidate-console.html'
+        })
+        if ($htmlResource.Count -ne 1) {
+            throw 'CANDIDATE_CONSOLE_RESOURCE_INVENTORY_DRIFT'
+        }
+        $htmlResource[0].Path = [string]$pr60HtmlArtifact.HtmlPath
+        $developmentSourceAheadHashes['os_/bso/candidate-console.html'] =
+            [string]$pr60HtmlArtifact.HtmlSha256
+        $expectedCandidateConsoleHashes['os_/bso/candidate-console.html'] =
+            [string]$pr60HtmlArtifact.HtmlSha256
     }
     $developmentSourceAheadUnchangedNames = @(
         'os_/bso/candidate-console-environment.js',

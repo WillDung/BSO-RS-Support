@@ -963,6 +963,198 @@ foreach ($testCase in $discoveryCases) {
                     -not $compatibility.ApplyAuthorized -and
                     (Get-ChildItem -LiteralPath $evidenceDirectory -File).Count -eq 19) `
                     'Review all 18 captures against pinned source and disabled gates without baseline output'
+                $legacyEvidenceDirectory = Join-Path $fixture.Root 'legacy-evidence'
+                $null = New-Item -ItemType Directory -Path $legacyEvidenceDirectory
+                Copy-Item -Path (Join-Path $evidenceDirectory '*') `
+                    -Destination $legacyEvidenceDirectory
+                $legacyEvidencePath = Join-Path $legacyEvidenceDirectory 'discovery-evidence.json'
+                $legacyEvidence = Get-Content -LiteralPath $legacyEvidencePath -Raw | ConvertFrom-Json
+                $environmentName = 'os_/bso/candidate-console-environment.js'
+                $environmentResource = @($legacyEvidence.resources | Where-Object {
+                    [string]$_.name -ceq $environmentName
+                })[0]
+                $environmentCaptures = @($legacyEvidence.captures | Where-Object {
+                    [string]$_.resource -ceq $environmentName
+                })
+                foreach ($capture in $environmentCaptures) {
+                    $capturePath = Join-Path $legacyEvidenceDirectory ([string]$capture.file)
+                    $captureBytes = [IO.File]::ReadAllBytes($capturePath) + [byte[]](10)
+                    [IO.File]::WriteAllBytes($capturePath, $captureBytes)
+                    $capture.sha256 = Get-TestHash $captureBytes
+                }
+                $updatedEnvironmentHash = [string]$environmentCaptures[0].sha256
+                $environmentResource.currentSha256 = $updatedEnvironmentHash
+                $environmentResource.publishedSha256 = $updatedEnvironmentHash
+                $environmentResource.servedSha256 = $updatedEnvironmentHash
+                [IO.File]::WriteAllText(
+                    $legacyEvidencePath,
+                    (ConvertTo-Json -InputObject $legacyEvidence -Depth 20) + "`n",
+                    [Text.UTF8Encoding]::new($false)
+                )
+                $legacyReview = Test-CandidateConsolePr60OfflineCompatibility `
+                    -EvidenceDirectory $legacyEvidenceDirectory `
+                    -RepositoryRoot $root `
+                    -Profile $fixture.Profile `
+                    -ProfilePath $fixture.ProfilePath `
+                    -StagePath $fixture.Stage `
+                    -ApprovedPolicyManifestPath $approvedPolicyManifestPath
+                Assert-Test ($legacyReview.Result -ceq
+                    'PR60_OFFLINE_COMPATIBILITY_REVIEW_PASSED_NOT_DEPLOYMENT_ELIGIBLE' -and
+                    -not $legacyReview.InstalledAndSourceCacheBindingsMatched -and
+                    @($legacyReview.InstalledLegacyCacheFindings | Where-Object {
+                        [string]$_.resource -ceq $environmentName -and
+                        [string]$_.finding -ceq
+                            'LEGACY_HTML_CACHE_LABEL_DIFFERS_FROM_RETAINED_DEPENDENCY_HASH'
+                    }).Count -eq 1) `
+                    'Report a legacy environment cache-label mismatch without treating stable exact bytes as drift'
+
+                $artifactDirectory = Join-Path $fixture.Root 'target-bound-html'
+                $artifact = New-CandidateConsolePr60TargetBoundHtmlArtifact `
+                    -EvidenceDirectory $legacyEvidenceDirectory `
+                    -RepositoryRoot $root `
+                    -Profile $fixture.Profile `
+                    -ProfilePath $fixture.ProfilePath `
+                    -StagePath $fixture.Stage `
+                    -ApprovedPolicyManifestPath $approvedPolicyManifestPath `
+                    -OutputDirectory $artifactDirectory
+                $artifactHtmlBytes = [IO.File]::ReadAllBytes($artifact.HtmlPath)
+                $artifactHtml = [Text.UTF8Encoding]::new($false, $true).GetString($artifactHtmlBytes)
+                $artifactManifestBytes = [IO.File]::ReadAllBytes($artifact.ManifestPath)
+                $artifactManifest = [Text.UTF8Encoding]::new($false, $true).GetString(
+                    $artifactManifestBytes
+                ) | ConvertFrom-Json
+                $artifactEnvironment = @($artifactManifest.dependencyCacheBindings | Where-Object {
+                    [string]$_.name -ceq $environmentName
+                })[0]
+                $artifactPolicy = @($artifactManifest.dependencyCacheBindings | Where-Object {
+                    [string]$_.name -ceq 'os_/bso/candidate-console-policy.js'
+                })[0]
+                $artifactCssPin = @($fixture.Profile.stage.resources | Where-Object {
+                    [string]$_.path -ceq 'candidate-console.css'
+                })[0]
+                $artifactJsPin = @($fixture.Profile.stage.resources | Where-Object {
+                    [string]$_.path -ceq 'candidate-console.js'
+                })[0]
+                Assert-Test ($artifact.Result -ceq
+                    'PR60_TARGET_BOUND_HTML_ARTIFACT_CREATED_REVIEW_ONLY' -and
+                    $artifactManifest.schemaVersion -eq 1 -and
+                    -not ($artifactManifest.PSObject.Properties.Name -contains 'evidence') -and
+                    $artifactManifest.source.stageInventorySha256 -ceq $legacyReview.StageInventorySha256 -and
+                    $artifactManifest.target.environmentId -ceq $legacyEvidence.target.environmentId -and
+                    $artifactManifest.html.sha256 -ceq (Get-TestHash $artifactHtmlBytes) -and
+                    $artifactEnvironment.targetCacheToken -ceq $updatedEnvironmentHash.Substring(0, 12) -and
+                    $artifactPolicy.targetCacheToken -ceq
+                        $artifactPolicy.servedSha256.Substring(0, 12) -and
+                    $artifactHtml.Contains(
+                        "candidate-console-environment.js?v=$($updatedEnvironmentHash.Substring(0, 12))"
+                    ) -and
+                    $artifactHtml.Contains(
+                        "candidate-console-policy.js?v=$($artifactPolicy.servedSha256.Substring(0, 12))"
+                    ) -and
+                    $artifactHtml.Contains("candidate-console.css?v=$($artifactCssPin.sha256.Substring(0, 12))") -and
+                    $artifactHtml.Contains("candidate-console.js?v=$($artifactJsPin.sha256.Substring(0, 12))") -and
+                    -not $artifactManifest.deploymentEligible -and
+                    -not $artifactManifest.applyAuthorized -and
+                    (Get-ChildItem -LiteralPath $artifactDirectory -File).Count -eq 2) `
+                    'Create a target-bound artifact with only env/policy token changes and preserved staged CSS/JS tokens'
+
+                $artifactResourcePins = @{}
+                foreach ($pin in $fixture.Profile.resources) {
+                    $artifactResourcePins[[string]$pin.name] = [pscustomobject]@{
+                        Sha256 = [string]$pin.sha256
+                    }
+                }
+                $syntheticInstalledBaseline = [pscustomobject]@{
+                    target = $legacyEvidence.target
+                    resources = @($legacyEvidence.resources)
+                }
+                $artifactValidation = @{
+                    ManifestPath = $artifact.ManifestPath
+                    RepositoryRoot = $root
+                    SourceHtmlPath = Join-Path $fixture.Stage 'candidate-console.html'
+                    ProfileSha256 = Get-TestHash ([IO.File]::ReadAllBytes($fixture.ProfilePath))
+                    StageInventorySha256 = [string]$legacyReview.StageInventorySha256
+                    InstalledBaseline = $syntheticInstalledBaseline
+                    ResourcePins = $artifactResourcePins
+                    TargetEnvironmentName = [string]$legacyEvidence.target.environmentName
+                    TargetEnvironmentId = [string]$legacyEvidence.target.environmentId
+                    TargetOrganizationUrl = [string]$legacyEvidence.target.organizationUrl
+                    TargetOrganizationId = [string]$legacyEvidence.target.organizationId
+                    TargetAppUniqueName = [string]$legacyEvidence.target.appUniqueName
+                    TargetAppId = [string]$legacyEvidence.target.appId
+                    TargetSolutionUniqueName = [string]$legacyEvidence.target.solutionUniqueName
+                }
+                Assert-Test ($null -ne (
+                    Test-CandidateConsolePr60TargetBoundHtmlArtifact @artifactValidation
+                )) `
+                    'Accept only the versioned artifact matching the synthetic signed-baseline target and source pins'
+                Assert-Test (Assert-Throws {
+                    New-CandidateConsolePr60TargetBoundHtmlArtifact `
+                        -EvidenceDirectory $legacyEvidenceDirectory `
+                        -RepositoryRoot $root `
+                        -Profile $fixture.Profile `
+                        -ProfilePath $fixture.ProfilePath `
+                        -StagePath $fixture.Stage `
+                        -ApprovedPolicyManifestPath $approvedPolicyManifestPath `
+                        -OutputDirectory $root
+                } 'PR60_HTML_ARTIFACT_OUTPUT_DIRECTORY_INVALID') `
+                    'Refuse an artifact output directory inside the repository'
+                Assert-Test ($transport.State.WriteCount -eq 0 -and
+                    [int](@($transport.State.RequestCount.Values | Measure-Object -Sum).Sum) -eq 52) `
+                    'Generate and validate the artifact without target requests or mutations'
+                [IO.File]::WriteAllBytes($artifact.HtmlPath, $artifactHtmlBytes + [byte[]](32))
+                Assert-Test (Assert-Throws {
+                    Test-CandidateConsolePr60TargetBoundHtmlArtifact @artifactValidation
+                } 'CANDIDATE_CONSOLE_PR60_HTML_ARTIFACT_INVALID') `
+                    'Reject tampered generated HTML before it reaches the PR60 deployer'
+                [IO.File]::WriteAllBytes($artifact.HtmlPath, $artifactHtmlBytes)
+                $originalArtifactManifest = $artifactManifestBytes
+                $artifactManifest.target.environmentId = '00000000-0000-0000-0000-000000000999'
+                [IO.File]::WriteAllText(
+                    $artifact.ManifestPath,
+                    (ConvertTo-Json -InputObject $artifactManifest -Depth 10) + "`n",
+                    [Text.UTF8Encoding]::new($false)
+                )
+                Assert-Test (Assert-Throws {
+                    Test-CandidateConsolePr60TargetBoundHtmlArtifact @artifactValidation
+                } 'CANDIDATE_CONSOLE_PR60_HTML_ARTIFACT_TARGET_MISMATCH') `
+                    'Reject an artifact manifest bound to a different target'
+                [IO.File]::WriteAllBytes($artifact.ManifestPath, $originalArtifactManifest)
+                $artifactManifest = [Text.UTF8Encoding]::new($false, $true).GetString(
+                    $originalArtifactManifest
+                ) | ConvertFrom-Json
+                $artifactManifest.writeAllowlist += 'os_/bso/candidate-console-policy.js'
+                [IO.File]::WriteAllText(
+                    $artifact.ManifestPath,
+                    (ConvertTo-Json -InputObject $artifactManifest -Depth 10) + "`n",
+                    [Text.UTF8Encoding]::new($false)
+                )
+                $expandedAllowlistFailure = 'NO_THROW'
+                try {
+                    Test-CandidateConsolePr60TargetBoundHtmlArtifact @artifactValidation
+                } catch { $expandedAllowlistFailure = $_.Exception.Message }
+                Assert-Test ($expandedAllowlistFailure -ceq
+                    'CANDIDATE_CONSOLE_PR60_HTML_ARTIFACT_INVALID') `
+                    "Reject an expanded artifact write allowlist (observed: $expandedAllowlistFailure)"
+                [IO.File]::WriteAllBytes($artifact.ManifestPath, $originalArtifactManifest)
+                $artifactManifest = [Text.UTF8Encoding]::new($false, $true).GetString(
+                    $originalArtifactManifest
+                ) | ConvertFrom-Json
+                $artifactManifest.dependencyCacheBindings[0].servedSha256 = 'f' * 64
+                [IO.File]::WriteAllText(
+                    $artifact.ManifestPath,
+                    (ConvertTo-Json -InputObject $artifactManifest -Depth 10) + "`n",
+                    [Text.UTF8Encoding]::new($false)
+                )
+                $dependencyMismatch = $null
+                try {
+                    Test-CandidateConsolePr60TargetBoundHtmlArtifact @artifactValidation
+                } catch { $dependencyMismatch = $_.Exception.Message }
+                Assert-Test ($dependencyMismatch -ceq
+                    'CANDIDATE_CONSOLE_PR60_HTML_ARTIFACT_DEPENDENCY_MISMATCH') `
+                    'Reject dependency pins that differ from the signed installed baseline'
+                [IO.File]::WriteAllBytes($artifact.ManifestPath, $originalArtifactManifest)
+
                 $wrongPolicyManifestPath = Join-Path $fixture.Root 'wrong-policy.json'
                 [IO.File]::WriteAllText(
                     $wrongPolicyManifestPath,

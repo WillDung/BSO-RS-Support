@@ -472,6 +472,14 @@ try {
         $deployer.Contains('Read-only PR60 Candidate Console LIVE rollback capture') -and
         $deployer.Contains("candidateConsoleReleaseVersion -notin @('2.2C', 'PR60', 'PR60-CANCEL-FIX')")) `
         'Require verified rollback capture and fail closed on partial publish readback'
+    Assert-Test ($deployer.Contains('[string]$Pr60HtmlArtifactManifestPath') -and
+        $deployer.Contains('Assert-CandidateConsolePr60TargetBoundHtmlArtifact') -and
+        $deployer.Contains('$pr60HtmlArtifact.HtmlPath') -and
+        $deployer.Contains('$pr60HtmlArtifact.HtmlSha256') -and
+        $releaseModule.Contains('CANDIDATE_CONSOLE_PR60_HTML_ARTIFACT_TARGET_MISMATCH') -and
+        $releaseModule.Contains('CANDIDATE_CONSOLE_PR60_HTML_ARTIFACT_DEPENDENCY_MISMATCH') -and
+        $releaseModule.Contains('ONLY_ENVIRONMENT_AND_POLICY_CACHE_TOKENS_REPLACED')) `
+        'Consume only a versioned target-bound artifact under the existing PR60 write and apply checks'
 
     Write-Output "Candidate Console PR60 tests passed: $passed"
 } finally {

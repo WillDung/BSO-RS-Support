@@ -1963,16 +1963,16 @@
     if (!requiresTrustedScheduleAvailability()) return;
     invalidateRound1Availability();
     const manual = isManualRound1Scheduling();
-    $("save-schedule").textContent = manual ? "Save Manual Schedule" : "Save Schedule";
+    schedulingControl("save-schedule").textContent = manual ? "Save Manual Schedule" : "Save Schedule";
     for (const id of ["scheduling-time", "scheduling-end-time"]) {
-      $(`${id}-field`).hidden = !manual;
-      $(id).required = manual;
-      $(id).disabled = busy || !manual;
+      schedulingControl(`${id}-field`).hidden = !manual;
+      schedulingControl(id).required = manual;
+      schedulingControl(id).disabled = busy || !manual;
     }
-    $("scheduling-manual-warning").hidden = !manual;
-    $("scheduling-availability").hidden = manual;
-    $("scheduling-slot-field").hidden = manual;
-    $("scheduling-slot").required = !manual;
+    schedulingControl("scheduling-manual-warning").hidden = !manual;
+    schedulingControl("scheduling-availability").hidden = manual;
+    schedulingControl("scheduling-slot-field").hidden = manual;
+    schedulingControl("scheduling-slot").required = !manual;
     round1SelectionChanged();
   }
 
@@ -2375,7 +2375,7 @@
   }
 
   function hasAuthorizedRound1Reference(selectId) {
-    const select = $(selectId);
+    const select = schedulingControl(selectId);
     let value;
     try { value = normalizeGuid(select.value).toLowerCase(); }
     catch (error) {
@@ -2410,7 +2410,7 @@
       messages.push("Select Online or Offline.");
     }
 
-    const date = $("scheduling-date").value;
+    const date = schedulingControl("scheduling-date").value;
     const localToday = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
     const dateValue = new Date(`${date}T12:00:00+07:00`);
     const validDate = /^\d{4}-\d{2}-\d{2}$/.test(date) && Number.isFinite(dateValue.getTime()) &&
@@ -2464,54 +2464,54 @@
   function selectRound1Slot() {
     const slot = selectedDisplayedRound1Slot();
     const localTime = (value) => new Date(Date.parse(value) + 7 * 3600000).toISOString().slice(11, 16);
-    $("scheduling-time").value = slot ? localTime(slot.startUtc) : "";
-    $("scheduling-end-time").value = slot ? localTime(slot.endUtc) : "";
+    schedulingControl("scheduling-time").value = slot ? localTime(slot.startUtc) : "";
+    schedulingControl("scheduling-end-time").value = slot ? localTime(slot.endUtc) : "";
     updateRound1AvailabilityControls();
   }
 
   function configureSchedulingAvailability() {
     const required = requiresTrustedScheduleAvailability();
-    $("scheduling-method").value = "automatic";
-    $("scheduling-method-field").hidden = !required;
-    $("scheduling-manual-warning").hidden = true;
-    $("scheduling-validation-status").hidden = true;
+    schedulingControl("scheduling-method").value = "automatic";
+    schedulingControl("scheduling-method-field").hidden = !required;
+    schedulingControl("scheduling-manual-warning").hidden = true;
+    schedulingControl("scheduling-validation-status").hidden = true;
     invalidateRound1Availability(true);
-    $("scheduling-time-field").hidden = required;
-    $("scheduling-end-time-field").hidden = required;
+    schedulingControl("scheduling-time-field").hidden = required;
+    schedulingControl("scheduling-end-time-field").hidden = required;
     for (const id of ["scheduling-time", "scheduling-end-time"]) {
-      $(id).disabled = required;
-      $(id).required = !required;
+      schedulingControl(id).disabled = required;
+      schedulingControl(id).required = !required;
     }
-    $("scheduling-location-label").textContent = "Meeting Room";
-    $("scheduling-location-field").hidden = true;
-    $("scheduling-location").required = false;
-    $("scheduling-location").value = "";
-    $("scheduling-availability").hidden = !required;
-    $("scheduling-slot-field").hidden = !required;
-    $("scheduling-slot").required = required;
-    $("scheduling-slot").disabled = true;
-    $("save-schedule").textContent = "Save Schedule";
+    schedulingControl("scheduling-location-label").textContent = "Meeting Room";
+    schedulingControl("scheduling-location-field").hidden = true;
+    schedulingControl("scheduling-location").required = false;
+    schedulingControl("scheduling-location").value = "";
+    schedulingControl("scheduling-availability").hidden = !required;
+    schedulingControl("scheduling-slot-field").hidden = !required;
+    schedulingControl("scheduling-slot").required = required;
+    schedulingControl("scheduling-slot").disabled = true;
+    schedulingControl("save-schedule").textContent = "Save Schedule";
     setRound1AvailabilityState(ROUND1_AVAILABILITY_STATE.idle,
       "Waiting for inputs. Select an interview type, date and authorized Interviewer / TA.");
-    $("scheduling-booking-confirm").disabled = true;
-    $("scheduling-dev-note").hidden = false;
-    $("scheduling-dev-note").textContent = required
+    schedulingControl("scheduling-booking-confirm").disabled = true;
+    schedulingControl("scheduling-dev-note").hidden = false;
+    schedulingControl("scheduling-dev-note").textContent = required
       ? "Saves the ATSugg schedule only. No Outlook meeting or email invitation is created."
       : "Manual schedule evidence only. No calendar availability check or calendar booking is performed.";
     if (required) {
       const assignedTa = selectedCandidate[TABLES.candidate.assignedTa];
-      $("scheduling-ta").value = typeof assignedTa === "string" ? assignedTa.toLowerCase() : "";
+      schedulingControl("scheduling-ta").value = typeof assignedTa === "string" ? assignedTa.toLowerCase() : "";
     }
   }
 
   function round1InterviewTypeChanged() {
     const offline = selectedRound1InterviewType() === "offline";
-    $("scheduling-location-field").hidden = !offline;
-    $("scheduling-location").required = offline;
-    if (!offline) $("scheduling-location").value = "";
+    schedulingControl("scheduling-location-field").hidden = !offline;
+    schedulingControl("scheduling-location").required = offline;
+    if (!offline) schedulingControl("scheduling-location").value = "";
     if (!requiresTrustedScheduleAvailability()) {
       invalidateRound1Availability(false, isManualRound1Scheduling());
-      $("scheduling-dev-note").textContent = offline
+      schedulingControl("scheduling-dev-note").textContent = offline
         ? "Manual schedule evidence only. No calendar availability check or calendar booking is performed."
         : "Online scheduling is disabled until the data-model and authorized booking contracts are approved.";
       updateRound1AvailabilityControls();
@@ -2521,7 +2521,7 @@
   }
 
   function showSchedulingPanel(mode = "new") {
-    if (busy || !selectedCandidate) return;
+    if (busy || !selectedCandidate || !schedulingPanel.isConnected) return;
     if (mode === "reschedule" ? !canManageSchedule() :
         $("schedule-round1-button").hidden ||
         selectedCandidate[TABLES.candidate.status] !== STATUS.waitingManualScheduling ||
@@ -2539,22 +2539,22 @@
     scheduleMode = mode === "reschedule"
       ? "reschedule"
       : (proposedSchedule ? "promote" : "new");
-    $("scheduling-form").reset();
+    schedulingControl("scheduling-form").reset();
     configureSchedulingAvailability();
-    $("scheduling-reason").required = scheduleMode === "reschedule";
-    $("scheduling-reason-field").hidden = scheduleMode !== "reschedule";
-    $("scheduling-heading").textContent = scheduleMode === "reschedule"
+    schedulingControl("scheduling-reason").required = scheduleMode === "reschedule";
+    schedulingControl("scheduling-reason-field").hidden = scheduleMode !== "reschedule";
+    schedulingControl("scheduling-heading").textContent = scheduleMode === "reschedule"
       ? "Reschedule Round 1"
       : scheduleMode === "promote"
         ? "Confirm Proposed Round 1 Schedule"
         : "Schedule Round 1";
-    $("scheduling-candidate").value =
+    schedulingControl("scheduling-candidate").value =
       `${selectedCandidate[TABLES.candidate.number] || ""} ${selectedCandidate[TABLES.candidate.name] || ""}`.trim();
-    $("scheduling-panel").hidden = false;
+    schedulingPanel.hidden = false;
     $("cancellation-panel").hidden = true;
     setBusy(false);
-    $("scheduling-panel").scrollIntoView({ behavior: "smooth", block: "center" });
-    $(requiresTrustedScheduleAvailability() ? "scheduling-location" : "scheduling-ta").focus();
+    schedulingPanel.scrollIntoView({ behavior: "smooth", block: "center" });
+    schedulingControl(requiresTrustedScheduleAvailability() ? "scheduling-location" : "scheduling-ta").focus();
     if (requiresTrustedScheduleAvailability() && scheduleMode !== "reschedule") void loadRound1SchedulingCapabilities();
   }
 
@@ -2565,7 +2565,7 @@
     }
     $("cancellation-form").reset();
     $("cancellation-panel").hidden = false;
-    $("scheduling-panel").hidden = true;
+    schedulingPanel.hidden = true;
     setBusy(false);
     $("cancellation-panel").scrollIntoView({ behavior: "smooth", block: "center" });
     $("cancellation-reason").focus();
@@ -2851,8 +2851,7 @@
   }
 
   function isSchedulingPresentationActive() {
-    const panel = $("scheduling-panel");
-    return Boolean(panel && panel.isConnected && !panel.hidden);
+    return schedulingPanel.isConnected && !schedulingPanel.hidden;
   }
 
   async function saveNormalRound1Schedule() {
@@ -2912,10 +2911,10 @@
         showNotice("Schedule not saved. The selected slot is no longer available; select a current verified slot.", true);
         return;
       }
-      $("scheduling-slot").value = selectedStart;
+      schedulingControl("scheduling-slot").value = selectedStart;
     }
     const timeWindow = manual ? selection : slot;
-    const notes = manual ? $("scheduling-notes").value : $("scheduling-notes").value.trim();
+    const notes = manual ? schedulingControl("scheduling-notes").value : schedulingControl("scheduling-notes").value.trim();
     const correlationId = manual ? newCorrelationId() : round1Availability.evidence.queryId;
     let submitted = false;
     let confirmed = false;
@@ -2960,8 +2959,8 @@
           (saved[0][interview.notes] || "") !== (notes.trim() ? notes : "")) throw new Error("SCHEDULE_PERSISTENCE_NOT_CONFIRMED");
       confirmed = true;
       invalidateRound1Availability(true);
-      $("scheduling-form").reset();
-      $("scheduling-panel").hidden = true;
+      schedulingControl("scheduling-form").reset();
+      schedulingPanel.hidden = true;
       scheduleMode = "new";
       showNotice(manual
         ? "Manual Scheduling \u2014 availability not checked. Round 1 Scheduled in ATSugg only; no Outlook meeting or invitation was created."
@@ -3001,8 +3000,8 @@
       showNotice("Scheduling is unavailable for this candidate under the configured data mode.", true);
       return;
     }
-    const start = localDateTime($("scheduling-date").value, $("scheduling-time").value);
-    const end = localDateTime($("scheduling-date").value, $("scheduling-end-time").value);
+    const start = localDateTime(schedulingControl("scheduling-date").value, schedulingControl("scheduling-time").value);
+    const end = localDateTime(schedulingControl("scheduling-date").value, schedulingControl("scheduling-end-time").value);
     if (!start || !end || start.getTime() <= Date.now() || end <= start) {
       showNotice("Choose a future date and an End Time later than the Start Time on the same date.", true);
       return;
@@ -3011,7 +3010,7 @@
     let expectedStatus = STATUS.round1Scheduled;
     const inputs = {};
     if (scheduleMode === "reschedule") {
-      const reason = $("scheduling-reason").value.trim();
+      const reason = schedulingControl("scheduling-reason").value.trim();
       if (!reason) {
         showNotice("Enter a Reschedule Reason.", true);
         return;
@@ -3026,21 +3025,21 @@
 
     setBusy(true);
     try {
-      const ta = await getActiveReference("os_sr_ta", $("scheduling-ta").value);
-      const location = await getActiveReference("os_sr_loc", $("scheduling-location").value);
+      const ta = await getActiveReference("os_sr_ta", schedulingControl("scheduling-ta").value);
+      const location = await getActiveReference("os_sr_loc", schedulingControl("scheduling-location").value);
       inputs.InterviewerId = ta.id;
       inputs.LocationId = location.id;
       inputs.StartAt = start.toISOString();
       inputs.EndAt = end.toISOString();
-      inputs.Notes = $("scheduling-notes").value.trim() || undefined;
+      inputs.Notes = schedulingControl("scheduling-notes").value.trim() || undefined;
       const { result } = await invokeCandidateCore(action, {
         CandidateId: candidateId,
         ExpectedStatus: selectedCandidate[c.status],
         ...inputs
       });
       assertCandidateCoreStatus(result, expectedStatus);
-      $("scheduling-form").reset();
-      $("scheduling-panel").hidden = true;
+      schedulingControl("scheduling-form").reset();
+      schedulingPanel.hidden = true;
       scheduleMode = "new";
       await refreshCoreCandidate(candidateId);
       showNotice(action === "RequestReschedule"
@@ -3099,8 +3098,8 @@
       showNotice("Round 1 can be scheduled only from Waiting Manual Scheduling.", true);
       return;
     }
-    const start = localDateTime($("scheduling-date").value, $("scheduling-time").value);
-    const end = localDateTime($("scheduling-date").value, $("scheduling-end-time").value);
+    const start = localDateTime(schedulingControl("scheduling-date").value, schedulingControl("scheduling-time").value);
+    const end = localDateTime(schedulingControl("scheduling-date").value, schedulingControl("scheduling-end-time").value);
     if (!start || !end || start.getTime() <= Date.now() || end <= start) {
       showNotice("Choose a future date and an End Time later than the Start Time on the same date.", true);
       return;
@@ -3143,8 +3142,8 @@
         showNotice("Round 1 schedule state changed or is ambiguous. No schedule was written; reconcile the Candidate state.", true);
         return;
       }
-      const ta = await getActiveReference("os_sr_ta", $("scheduling-ta").value);
-      const location = await getActiveReference("os_sr_loc", $("scheduling-location").value);
+      const ta = await getActiveReference("os_sr_ta", schedulingControl("scheduling-ta").value);
+      const location = await getActiveReference("os_sr_loc", schedulingControl("scheduling-location").value);
       const userId = currentUserId();
       const changedAt = new Date().toISOString();
       const payload = {
@@ -3158,7 +3157,7 @@
         [interview.start]: start.toISOString(),
         [interview.end]: end.toISOString()
       };
-      const notes = $("scheduling-notes").value.trim();
+      const notes = schedulingControl("scheduling-notes").value.trim();
       if (notes) payload[interview.notes] = notes;
 
       category = "SCHEDULE_CREATE_FAILED";
@@ -3225,8 +3224,8 @@
       historyCreated = true;
 
       category = "SCHEDULE_REFRESH_FAILED";
-      $("scheduling-form").reset();
-      $("scheduling-panel").hidden = true;
+      schedulingControl("scheduling-form").reset();
+      schedulingPanel.hidden = true;
       if (await refreshCandidates() === false) throw new Error("CANDIDATE_LIST_REFRESH_SUPERSEDED");
       if (!(await openCandidate(candidateId))) {
         throw new Error("DEV_DIRECT_WRITE_SCHEDULE_DETAIL_REFRESH_FAILED");
@@ -3264,9 +3263,9 @@
     const history = TABLES.history;
     const candidateId = normalizeGuid(selectedCandidate[c.id]);
     const previousScheduleId = normalizeGuid(selectedSchedule[interview.id]);
-    const reason = $("scheduling-reason").value.trim();
-    const start = localDateTime($("scheduling-date").value, $("scheduling-time").value);
-    const end = localDateTime($("scheduling-date").value, $("scheduling-end-time").value);
+    const reason = schedulingControl("scheduling-reason").value.trim();
+    const start = localDateTime(schedulingControl("scheduling-date").value, schedulingControl("scheduling-time").value);
+    const end = localDateTime(schedulingControl("scheduling-date").value, schedulingControl("scheduling-end-time").value);
     if (!reason) {
       showNotice("Enter a Reschedule Reason.", true);
       return;
@@ -3312,8 +3311,8 @@
         return;
       }
 
-      const ta = await getActiveReference("os_sr_ta", $("scheduling-ta").value);
-      const location = await getActiveReference("os_sr_loc", $("scheduling-location").value);
+      const ta = await getActiveReference("os_sr_ta", schedulingControl("scheduling-ta").value);
+      const location = await getActiveReference("os_sr_loc", schedulingControl("scheduling-location").value);
       const userId = currentUserId();
       const changedAt = new Date().toISOString();
       category = "RESCHEDULE_OLD_SCHEDULE_UPDATE_FAILED";
@@ -3352,7 +3351,7 @@
         [interview.start]: start.toISOString(),
         [interview.end]: end.toISOString()
       };
-      const notes = $("scheduling-notes").value.trim();
+      const notes = schedulingControl("scheduling-notes").value.trim();
       if (notes) payload[interview.notes] = notes;
 
       category = "RESCHEDULE_PROPOSAL_CREATE_FAILED";
@@ -3411,8 +3410,8 @@
       historyCreated = true;
 
       category = "RESCHEDULE_REFRESH_FAILED";
-      $("scheduling-form").reset();
-      $("scheduling-panel").hidden = true;
+      schedulingControl("scheduling-form").reset();
+      schedulingPanel.hidden = true;
       scheduleMode = "new";
       if (await refreshCandidates() === false) throw new Error("CANDIDATE_LIST_REFRESH_SUPERSEDED");
       if (!(await openCandidate(candidateId))) {
@@ -4523,8 +4522,9 @@
       }
     });
     const forceSubmit = (buttonId, formId) => {
-      const button = $(buttonId);
-      const form = $(formId);
+      const lookup = formId === "scheduling-form" ? schedulingControl : $;
+      const button = lookup(buttonId);
+      const form = lookup(formId);
       button.addEventListener("click", (event) => {
         if (button.disabled || busy) return;
         event.preventDefault();
@@ -4548,18 +4548,21 @@
     $("edit-candidate-button").addEventListener("click", showEditCandidatePanel);
     $("edit-candidate-form").addEventListener("submit", updateCandidateThroughCore);
     $("call-form").addEventListener("submit", recordCall);
-    $("scheduling-form").addEventListener("submit", createSchedule);
+    schedulingControl("scheduling-form").addEventListener("submit", createSchedule);
+    const activeSchedulingHandler = (handler) => (event) => {
+      if (isSchedulingPresentationActive()) handler(event);
+    };
     for (const id of ["scheduling-interview-type-online", "scheduling-interview-type-offline"]) {
-      $(id).addEventListener("change", round1InterviewTypeChanged);
+      schedulingControl(id).addEventListener("change", activeSchedulingHandler(round1InterviewTypeChanged));
     }
     for (const id of ["scheduling-location", "scheduling-date", "scheduling-ta"]) {
-      $(id).addEventListener("input", round1SelectionChanged);
-      $(id).addEventListener("change", round1SelectionChanged);
+      schedulingControl(id).addEventListener("input", activeSchedulingHandler(round1SelectionChanged));
+      schedulingControl(id).addEventListener("change", activeSchedulingHandler(round1SelectionChanged));
     }
-    $("scheduling-slot").addEventListener("change", selectRound1Slot);
-    $("scheduling-method").addEventListener("change", round1SchedulingMethodChanged);
+    schedulingControl("scheduling-slot").addEventListener("change", activeSchedulingHandler(selectRound1Slot));
+    schedulingControl("scheduling-method").addEventListener("change", activeSchedulingHandler(round1SchedulingMethodChanged));
     for (const id of ["scheduling-time", "scheduling-end-time"]) {
-      $(id).addEventListener("input", updateRound1AvailabilityControls);
+      schedulingControl(id).addEventListener("input", activeSchedulingHandler(updateRound1AvailabilityControls));
     }
     $("cancellation-form").addEventListener("submit", cancelRound1);
     $("interview-result-form").addEventListener("submit", recordInterviewResult);

@@ -231,6 +231,48 @@ test("actual scheduling Console: manual, unavailable provider and delayed respon
     browser = await chromium.launch({ executablePath: "/usr/bin/chromium", headless: true,
       args: ["--disable-background-networking", "--disable-crash-reporter"], timeout: 10000 });
 
+    await t.test("detached scheduling controls reject events and survive refresh and remount", async () => {
+      const h = await openConsole(browser, async (body) => {
+        if (body.ActionType === "GetRound1SchedulingCapabilities") return { json: reply(capability()) };
+        throw new Error(`Unexpected action ${body.ActionType}`);
+      });
+      try {
+        const p = h.page;
+        await openCandidate(p);
+        await openSchedule(p);
+        await p.waitForFunction(() => !document.querySelector("#scheduling-manual-option").disabled);
+        const initialRequests = h.requests.length;
+        await p.evaluate(() => {
+          const panel = document.getElementById("scheduling-panel");
+          window.heldSchedule = { panel, parent: panel.parentNode, next: panel.nextSibling };
+          panel.remove();
+          for (const id of ["scheduling-method", "scheduling-date", "scheduling-ta", "scheduling-location",
+            "scheduling-interview-type-offline", "scheduling-slot"]) {
+            panel.querySelector(`#${id}`).dispatchEvent(new Event("change", { bubbles: true }));
+          }
+          panel.querySelector("#scheduling-form").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+          document.getElementById("refresh-button").click();
+        });
+        await p.locator("#schedule-round1-button").waitFor({ state: "visible" });
+        await p.waitForFunction(() => document.getElementById("refresh-button").disabled === false);
+        assert.equal(h.requests.length, initialRequests);
+        assert.equal(await p.evaluate(() => window.heldSchedule.panel.querySelector("#scheduling-time").value), "");
+        await p.evaluate(() => {
+          const { panel, parent, next } = window.heldSchedule;
+          parent.insertBefore(panel, next);
+          delete window.heldSchedule;
+        });
+        await openSchedule(p);
+        await p.waitForFunction(() => !document.querySelector("#scheduling-manual-option").disabled);
+        await fillOffline(p);
+        await p.locator("#scheduling-method").selectOption("manual");
+        await p.locator("#scheduling-time").fill("09:10");
+        await p.locator("#scheduling-end-time").fill("09:25");
+        assert.equal(await p.locator("#save-schedule").isEnabled(), true);
+        assert.equal(h.requests.some(x => ["MarkRound1Scheduled", "RecordManualRound1Schedule"].includes(x.ActionType)), false);
+      } finally { await closeHarness(h); }
+    });
+
     await t.test("pending automatic recheck rejects competing submits and navigation", async () => {
       let availabilityReads = 0, pendingBody;
       const h = await openConsole(browser, async (body, pending) => {

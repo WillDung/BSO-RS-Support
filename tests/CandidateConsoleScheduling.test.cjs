@@ -85,7 +85,7 @@ function harness(singleUserDev = false) {
     AVAILABILITY_POLL_ATTEMPTS: 60,
     currentUserId: () => "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
     newCorrelationId: () => `dddddddd-dddd-4ddd-8ddd-${String(++correlationSequence).padStart(12, "0")}`,
-    $: element, schedulingControl: element,
+    $: element, schedulingControl: element, schedulingPanel: element("scheduling-panel"),
     document: { createElement: (tag) => ({
       tagName: tag.toUpperCase(), dataset: {}, listeners: new Map(), disabled: false,
       addEventListener(type, listener) {
@@ -251,7 +251,7 @@ test("Interview Type uses a required native radio group with visible selected an
   }
   assert.match(css, /\.segmented-option input:checked\s*\+\s*span/);
   assert.match(css, /\.segmented-option input:focus-visible\s*\+\s*span/);
-  assert.match(source, /for \(const id of \["scheduling-interview-type-online", "scheduling-interview-type-offline"\]\)\s*\{\s*\$\(id\)\.addEventListener\("change", round1InterviewTypeChanged\)/);
+  assert.match(source, /for \(const id of \["scheduling-interview-type-online", "scheduling-interview-type-offline"\]\)\s*\{\s*schedulingControl\(id\)\.addEventListener\("change", activeSchedulingHandler\(round1InterviewTypeChanged\)\)/);
 });
 
 test("Phase 2.2B published release record preserves its immutable 2.2A ancestry", () => {
@@ -1291,7 +1291,7 @@ test("actual required-field events recalculate manual Save without erasing expli
   ui.context.Date = class extends Date {
     static now() { return Date.parse("2026-11-18T05:36:36.815Z"); }
   };
-  const start = source.indexOf('    $("scheduling-form").addEventListener');
+  const start = source.indexOf('    schedulingControl("scheduling-form").addEventListener');
   const end = source.indexOf('    $("cancellation-form").addEventListener', start);
   assert.ok(start >= 0 && end > start);
   vm.runInContext(source.slice(start, end), ui.context);

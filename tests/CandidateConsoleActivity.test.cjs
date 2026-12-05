@@ -21,6 +21,7 @@ class Element {
     this.dataset = {};
     this.style = {};
     this.listeners = {};
+    this.isConnected = true;
     this.className = "";
     this.classList = { add: (value) => { this.className += ` ${value}`; } };
   }
@@ -52,10 +53,11 @@ function harness() {
     activitySection: null, activityGeneration: 0, selectedCandidate: null,
     candidateDetailTargetId: null, callDraftCandidateId: null, detailDraftChanged: false,
     window: { confirm: () => true },
-    currentRows: [], busy: false, selectedSchedule: null, proposedSchedule: null,
+    currentRows: [], busy: false, normalScheduleOwner: null, selectedSchedule: null, proposedSchedule: null,
     scheduleRows: [], referenceMode: "NORMAL", environmentPolicy: { allowed: true, syntheticDataOnly: false },
     callRetryBlockedCandidates: new Set(),
     hideNotice() {}, showNotice() {}, logSafeFailure() {}, invalidateRound1Availability() {},
+    setBusy(value) { this.busy = value; },
     isCandidateAllowedByDataMode: () => true, isCandidateCoreEnabled: () => true,
     canRecordCall: (status) => status === 100010000, showCallPanel() {},
     getLookupName: async () => "", retrieveAll: async () => [],
@@ -710,7 +712,11 @@ test("fresh availability check cannot write after a candidate switch or input ch
     c.round1Selection = () => ({ ...selection });
     c.checkRound1Availability = () => pending.promise;
     c.invokeCandidateCore = async () => { writes++; };
-    vm.runInContext(extract("  async function saveNormalRound1Schedule("), c);
+    vm.runInContext([
+      extract("  function isSchedulingPresentationActive("),
+      extract("  async function saveNormalRound1Schedule("),
+      extract("  async function saveNormalRound1ScheduleOwned(")
+    ].join("\n"), c);
     const save = c.saveNormalRound1Schedule();
     if (change === "switch") { c.activityGeneration++; c.selectedCandidate = null; }
     else selection.roomId = "different-room";
@@ -733,7 +739,11 @@ test("ambiguous schedule state hides and blocks forced scheduling actions", asyn
   assert.notEqual($("scheduling-panel").hidden, false);
   let notices = 0;
   c.showNotice = () => { notices++; };
-  vm.runInContext(extract("  async function createSchedule("), c);
+  $("scheduling-panel").hidden = false;
+  vm.runInContext([
+    extract("  function isSchedulingPresentationActive("),
+    extract("  async function createSchedule(")
+  ].join("\n"), c);
   await c.createSchedule({ preventDefault() {} });
   assert.equal(notices, 0);
 });

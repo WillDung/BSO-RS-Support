@@ -1,5 +1,6 @@
 Set-StrictMode -Version Latest
 Import-Module (Join-Path $PSScriptRoot 'BsoRsPathValidation.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'CandidateConsoleEnvironmentConfiguration.psm1') -Force
 
 $script:CandidateConsoleReleaseNames = @(
     'os_/bso/candidate-console.css',
@@ -1360,46 +1361,14 @@ function Get-CandidateConsolePr60ReleasePlan {
             }
         }
         if ($name -ceq 'os_/bso/candidate-console-environment.js') {
-            $configuration = $row.configuration
-            $configurationProperties = @(
-                'mode', 'environmentId', 'organizationId', 'organizationUrl',
-                'candidateCoreEnabled', 'syntheticDataOnly', 'normalModeEnabled',
-                'devDirectWriteFallbackEnabled', 'diagnosticsMode'
-            )
-            $booleanConfigurationFields = @(
-                'candidateCoreEnabled',
-                'syntheticDataOnly',
-                'normalModeEnabled',
-                'devDirectWriteFallbackEnabled'
-            )
-            $invalidBooleanConfiguration = $null -eq $configuration
-            $operationModeIsValid = $false
-            if ($null -ne $configuration) {
-                if ($null -ne $configuration.PSObject.Properties['candidateOperationMode']) {
-                    $configurationProperties += 'candidateOperationMode'
-                }
-                $invalidBooleanConfiguration = -not (
-                    Test-CandidateConsolePr60PropertyNames `
-                        -Object $configuration `
-                        -ExpectedNames $configurationProperties
-                )
-                $invalidBooleanConfiguration = @($booleanConfigurationFields | Where-Object {
-                    $null -eq $configuration.PSObject.Properties[$_] -or
-                    $configuration.PSObject.Properties[$_].Value -isnot [bool]
-                }).Count -gt 0 -or $invalidBooleanConfiguration
-                $operationModeIsValid =
-                    $null -eq $configuration.PSObject.Properties['candidateOperationMode'] -or
-                    [string]$configuration.candidateOperationMode -ceq 'SingleUserDev'
-            }
-            if ($null -eq $configuration -or
-                $configuration.mode -notin @('DEV', 'TEST', 'PROD') -or
-                [string]$configuration.environmentId -ine $expectedTarget.environmentId -or
-                [string]$configuration.organizationId -ine $expectedTarget.organizationId -or
-                [string]$configuration.organizationUrl.TrimEnd('/') -ine
-                    $expectedTarget.organizationUrl -or
-                $invalidBooleanConfiguration -or
-                [string]$configuration.diagnosticsMode -notin @('OFF', 'SAFE') -or
-                -not $operationModeIsValid) {
+            try {
+                Assert-BsoRsCandidateConsoleConfiguration `
+                    -Configuration $row.configuration `
+                    -ExpectedEnvironmentId ([string]$expectedTarget.environmentId) `
+                    -ExpectedOrganizationId ([string]$expectedTarget.organizationId) `
+                    -ExpectedOrganizationUrl ([string]$expectedTarget.organizationUrl) |
+                    Out-Null
+            } catch {
                 throw 'CANDIDATE_CONSOLE_PR60_INSTALLED_BASELINE_MISMATCH'
             }
         }

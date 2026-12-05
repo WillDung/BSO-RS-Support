@@ -209,7 +209,7 @@ function New-SyntheticSource {
       organizationUrl: "https://synthetic.invalid",
       candidateCoreEnabled: true,
       syntheticDataOnly: true,
-      candidateOperationMode: "SingleUserDev",
+      candidateOperationMode: "BsoSynthetic",
       normalModeEnabled: false,
       devDirectWriteFallbackEnabled: false,
       diagnosticsMode: "OFF"

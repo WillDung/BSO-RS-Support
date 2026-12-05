@@ -1,5 +1,6 @@
 Set-StrictMode -Version Latest
 Import-Module (Join-Path $PSScriptRoot 'BsoRsPathValidation.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'CandidateConsoleEnvironmentConfiguration.psm1') -Force
 
 $script:Pr60ResourceNames = @(
     'os_/bso/candidate-console.html',
@@ -322,6 +323,68 @@ function Write-Pr60ServedFailureDiagnostic {
     }
 }
 
+function Write-Pr60ConfigurationFailureDiagnostic {
+    param(
+        [Parameter(Mandatory)][string]$OutputDirectory,
+        [Parameter(Mandatory)][string]$RepositoryRoot,
+        [Parameter(Mandatory)][string]$ProfileHash,
+        [Parameter(Mandatory)][string]$StageInventoryHash,
+        [Parameter(Mandatory)][object]$State,
+        [Parameter(Mandatory)][object]$ServedResponse,
+        [Parameter(Mandatory)][byte[]]$ServedBytes,
+        [Parameter(Mandatory)][System.Exception]$Exception
+    )
+    $diagnostic = [ordered]@{
+        schemaVersion = 1
+        purpose = 'CANDIDATE_CONSOLE_PR60_CONFIGURATION_FAILURE_DIAGNOSTIC'
+        classification = 'LOCAL_DIAGNOSTIC_ONLY_NOT_EVIDENCE'
+        deploymentEligible = $false
+        applyAuthorized = $false
+        observedAtUtc = [DateTimeOffset]::UtcNow.ToString('o')
+        sourceProfileSha256 = $ProfileHash
+        stageInventorySha256 = $StageInventoryHash
+        configuration = Get-BsoRsCandidateConsoleConfigurationFailureDiagnostic `
+            -Exception $Exception
+        layers = [ordered]@{
+            current = [ordered]@{
+                statusCode = [int]$State.CurrentStatusCode
+                byteLength = [long]$State.CurrentBytes.Length
+                sha256 = [string]$State.CurrentHash
+            }
+            published = [ordered]@{
+                statusCode = [int]$State.PublishedStatusCode
+                byteLength = [long]$State.PublishedBytes.Length
+                sha256 = [string]$State.PublishedHash
+            }
+            served = [ordered]@{
+                statusCode = [int]$ServedResponse.StatusCode
+                byteLength = [long]$ServedBytes.Length
+                sha256 = Get-Pr60Sha256 $ServedBytes
+            }
+        }
+    }
+    $diagnosticBytes = [Text.UTF8Encoding]::new($false).GetBytes(
+        (ConvertTo-Json -InputObject $diagnostic -Depth 10) + "`n"
+    )
+    if ($diagnosticBytes.Length -gt 16384) {
+        throw 'PR60_DIAGNOSTIC_SIZE_LIMIT_EXCEEDED'
+    }
+    $diagnosticPath = [IO.Path]::GetFullPath($OutputDirectory) +
+        '.configuration-diagnostic.json'
+    Assert-Pr60SafeExternalDirectory -Path $diagnosticPath -RepositoryRoot $RepositoryRoot
+    $parent = [IO.Path]::GetDirectoryName($diagnosticPath)
+    $temporary = Join-Path $parent ('.pr60-configuration-diagnostic-' +
+        [guid]::NewGuid().ToString('N'))
+    try {
+        [IO.File]::WriteAllBytes($temporary, $diagnosticBytes)
+        [IO.File]::Move($temporary, $diagnosticPath)
+    } finally {
+        if (Test-Path -LiteralPath $temporary) {
+            Remove-Item -LiteralPath $temporary -Force
+        }
+    }
+}
+
 function Invoke-Pr60Read {
     param(
         [Parameter(Mandatory)][scriptblock]$ReadRequest,
@@ -373,55 +436,17 @@ function Invoke-Pr60Read {
 }
 
 function Get-Pr60Configuration {
-    param([Parameter(Mandatory)][byte[]]$Bytes)
-    $text = [Text.UTF8Encoding]::new($false, $true).GetString($Bytes)
-    $match = [regex]::Match(
-        $text,
-        '(?s)Object\.freeze\(\s*\{(?<fields>.*?)\}\s*\)',
-    [System.Text.RegularExpressions.RegexOptions]::CultureInvariant
+    param(
+        [Parameter(Mandatory)][byte[]]$Bytes,
+        [Parameter(Mandatory)][string]$EnvironmentId,
+        [Parameter(Mandatory)][string]$OrganizationId,
+        [Parameter(Mandatory)][string]$OrganizationUrl
     )
-    if (-not $match.Success) { throw 'PR60_CONFIG_PARSE_FAILED' }
-    $fields = $match.Groups['fields'].Value
-    $values = @{}
-    $pattern = '(?m)^\s*(?<key>[A-Za-z][A-Za-z0-9]*)\s*:\s*(?:"(?<string>[^"\r\n]*)"|(?<boolean>true|false))\s*,?\s*$'
-    foreach ($line in ($fields -split "`n")) {
-        if ([string]::IsNullOrWhiteSpace($line)) { continue }
-        $field = [regex]::Match($line, $pattern)
-        if (-not $field.Success -or $values.ContainsKey($field.Groups['key'].Value)) {
-            throw 'PR60_CONFIG_PARSE_FAILED'
-        }
-        $key = $field.Groups['key'].Value
-        $values[$key] = if ($field.Groups['boolean'].Success) {
-            [bool]::Parse($field.Groups['boolean'].Value)
-        } else {
-            $field.Groups['string'].Value
-        }
-    }
-    $required = @(
-        'mode', 'environmentId', 'organizationId', 'organizationUrl',
-        'candidateCoreEnabled', 'syntheticDataOnly', 'normalModeEnabled',
-        'devDirectWriteFallbackEnabled', 'diagnosticsMode'
-    )
-    $allowed = @($required) + 'candidateOperationMode'
-    if (@($required | Where-Object { -not $values.ContainsKey($_) }).Count -gt 0 -or
-        @($values.Keys | Where-Object { $_ -notin $allowed }).Count -gt 0) {
-        throw 'PR60_CONFIG_PARSE_FAILED'
-    }
-    $configuration = [ordered]@{
-        mode = [string]$values.mode
-        environmentId = [string]$values.environmentId
-        organizationId = [string]$values.organizationId
-        organizationUrl = [string]$values.organizationUrl
-        candidateCoreEnabled = [bool]$values.candidateCoreEnabled
-        syntheticDataOnly = [bool]$values.syntheticDataOnly
-        normalModeEnabled = [bool]$values.normalModeEnabled
-        devDirectWriteFallbackEnabled = [bool]$values.devDirectWriteFallbackEnabled
-        diagnosticsMode = [string]$values.diagnosticsMode
-    }
-    if ($values.ContainsKey('candidateOperationMode')) {
-        $configuration.candidateOperationMode = [string]$values.candidateOperationMode
-    }
-    $configuration
+    ConvertFrom-BsoRsCandidateConsoleConfiguration `
+        -Bytes $Bytes `
+        -ExpectedEnvironmentId $EnvironmentId `
+        -ExpectedOrganizationId $OrganizationId `
+        -ExpectedOrganizationUrl $OrganizationUrl
 }
 
 function Get-Pr60WebResourceRows {
@@ -822,15 +847,23 @@ function Invoke-CandidateConsolePr60BaselineCollection {
             solutionMembershipCount = $members.Count
         }
         if ($name -ceq 'os_/bso/candidate-console-environment.js') {
-            $configuration = Get-Pr60Configuration $servedBytes
-            if ([string]$configuration.environmentId -ine [string]$Target.environmentId -or
-                [string]$configuration.organizationId -ine [string]$Target.organizationId -or
-                [string]$configuration.organizationUrl.TrimEnd('/') -ine $organizationUrl -or
-                [string]$configuration.mode -notin @('DEV', 'TEST', 'PROD') -or
-                [string]$configuration.diagnosticsMode -notin @('OFF', 'SAFE') -or
-                ($configuration.Contains('candidateOperationMode') -and
-                    [string]$configuration.candidateOperationMode -cne 'SingleUserDev')) {
-                throw 'PR60_CONFIGURED_ENVIRONMENT_MISMATCH'
+            try {
+                $configuration = Get-Pr60Configuration `
+                    -Bytes $servedBytes `
+                    -EnvironmentId ([string]$Target.environmentId) `
+                    -OrganizationId ([string]$Target.organizationId) `
+                    -OrganizationUrl $organizationUrl
+            } catch {
+                Write-Pr60ConfigurationFailureDiagnostic `
+                    -OutputDirectory $OutputDirectory `
+                    -RepositoryRoot $RepositoryRoot `
+                    -ProfileHash $profileHash `
+                    -StageInventoryHash ([string]$stage.InventorySha256) `
+                    -State $state `
+                    -ServedResponse $served `
+                    -ServedBytes $servedBytes `
+                    -Exception $_.Exception
+                throw 'PR60_CONFIG_PARSE_FAILED'
             }
             $row.configuration = $configuration
         }

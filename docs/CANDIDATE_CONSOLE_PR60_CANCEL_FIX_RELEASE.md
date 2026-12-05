@@ -290,6 +290,35 @@ headers are reported as unavailable. Diagnostics do not cause retries or
 additional requests, and a failure never produces successful evidence.
 Dataverse row ETags remain mandatory and independent.
 
+### Environment configuration contract
+
+The strict collector accepts the generated
+`const configuration = <JSON>` wrapper and the existing legacy
+`Object.freeze({ ... })` literal wrapper. Both are parsed as bounded data; the
+JavaScript wrapper is never evaluated. The parser rejects duplicate or
+unknown fields, unsupported value types, unsafe target URLs/IDs, and any
+configuration that enables availability or violates the synthetic/dev mode
+policy. Optional fields remain absent when absent; the parser does not inject
+defaults. Collection, discovery evidence validation, and signed installed
+baseline validation use the same schema and target-binding rules.
+
+If parsing, schema validation, or target binding fails after the exact
+environment resource has been read, the collector writes
+`<OutputDirectory>.configuration-diagnostic.json` in the protected external
+parent. It contains only the parser format classification, byte length/hash,
+known-field presence and type, unexpected-field count, and bounded hashes and
+lengths/statuses for current, published, and served bytes. It omits raw
+configuration values, URLs, resource/target IDs, bodies, and credentials. This
+file is marked `LOCAL_DIAGNOSTIC_ONLY_NOT_EVIDENCE`, is not accepted by the
+evidence readers, and cannot authorize deployment or apply. A failed
+configuration check still stops strict collection and produces no baseline.
+
+Run the isolated parser/schema tests with:
+
+```powershell
+pwsh -NoProfile -File tests/CandidateConsoleEnvironmentConfiguration.Tests.ps1
+```
+
 ### Complete read-only observation mode
 
 For diagnosis when the strict discovery collector stops on a served-byte or

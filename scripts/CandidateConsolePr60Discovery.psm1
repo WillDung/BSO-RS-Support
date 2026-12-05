@@ -1,5 +1,6 @@
 Set-StrictMode -Version Latest
 Import-Module (Join-Path $PSScriptRoot 'BsoRsPathValidation.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'CandidateConsoleEnvironmentConfiguration.psm1') -Force
 
 $script:Pr60DiscoveryScopeFields = @(
     'environmentName',
@@ -387,14 +388,14 @@ function Test-CandidateConsolePr60DiscoveryEvidence {
             }
         }
         if ($name -ceq 'os_/bso/candidate-console-environment.js') {
-            $configuration = $resource.configuration
-            if ($null -eq $configuration -or
-                [string]$configuration.environmentId -ine [string]$evidence.target.environmentId -or
-                [string]$configuration.organizationId -ine [string]$evidence.target.organizationId -or
-                [string]$configuration.organizationUrl.TrimEnd('/') -ine
-                    [string]$evidence.target.organizationUrl.TrimEnd('/') -or
-                [string]$configuration.mode -notin @('DEV', 'TEST', 'PROD') -or
-                [string]$configuration.diagnosticsMode -notin @('OFF', 'SAFE')) {
+            try {
+                Assert-BsoRsCandidateConsoleConfiguration `
+                    -Configuration $resource.configuration `
+                    -ExpectedEnvironmentId ([string]$evidence.target.environmentId) `
+                    -ExpectedOrganizationId ([string]$evidence.target.organizationId) `
+                    -ExpectedOrganizationUrl ([string]$evidence.target.organizationUrl) |
+                    Out-Null
+            } catch {
                 throw 'PR60_DISCOVERY_EVIDENCE_CONFIGURATION_INVALID'
             }
         } elseif ($null -ne $resource.configuration) {

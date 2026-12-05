@@ -282,17 +282,25 @@ tr.candidate-row.selected { background: var(--primary-soft); box-shadow: inset 3
   #detail-panel[data-stage="result"] .workspace-grid {
     grid-template-columns: minmax(0, 1fr) minmax(0, 3fr);
     grid-template-rows: minmax(0, 1fr) auto auto;
-    grid-template-areas: "profile schedule" "call schedule" "history history";
+    grid-template-areas: "profile schedule" "call schedule" "history schedule";
   }
   #detail-panel[data-stage="scheduling"] .workspace-call,
   #detail-panel[data-stage="interview"] .workspace-call,
   #detail-panel[data-stage="result"] .workspace-call { max-height: 110px; }
   .workspace-schedule .call-entry-panel { margin-top: 8px; padding-top: 8px; }
   .workspace-schedule > .muted { margin: 4px 0 8px; }
-  #scheduling-form { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 12px; }
+  #scheduling-form { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px 12px; }
   #scheduling-form .field-wide { grid-column: 1 / -1; }
+  #scheduling-form #scheduling-method-field { grid-column: auto; }
+  #scheduling-form #scheduling-selection-summary { grid-column: span 3; }
+  #scheduling-form #scheduling-validation-status { grid-column: span 2; }
+  #scheduling-form p { margin: 0; }
+  #scheduling-form textarea { min-height: 40px; height: 40px; }
   #scheduling-form .segmented-option span { padding: 8px; }
   #scheduling-form .selection-summary { padding: 8px; }
+  #scheduling-panel > .section-heading { margin-bottom: 6px; }
+  #scheduling-panel > .section-heading h3 { margin: 0; }
+  #scheduling-panel > .form-intro { margin-bottom: 8px; }
   .workspace-schedule .transition-actions { margin-top: 8px; }
 }
 

@@ -25,17 +25,17 @@
     panel.setAttribute("aria-label", "Synthetic scheduling workspace");
     panel.innerHTML = `
       <h3>Synthetic scheduling workspace — simulation only</h3>
-      <p>Invented availability and in-memory records only. No calendar event, invitation, email, or provider call is made.</p>
+      <p class="preview-disclaimer">Invented availability and in-memory records only. No calendar event, invitation, email, or provider call is made.</p>
       <p id="preview-candidate"></p>
       <div class="preview-fields">
-        <label>Format <select id="preview-mode"><option value="online">Online — TA</option><option value="offline">Offline — TA + room</option></select></label>
+        <label>Format <select id="preview-mode"><option value="online">Online</option><option value="offline">Offline</option></select></label>
         <label>TA <select id="preview-ta"></select></label>
         <label id="preview-room-label" hidden>Room <select id="preview-room"></select></label>
         <label>Date (UTC+07) <input id="preview-date" type="date"></label>
         <label>Duration <select id="preview-duration"><option value="30">30 min</option><option value="45">45 min</option><option value="60">60 min</option></select></label>
         <label>Invented scenario <select id="preview-availability"><option value="mixed">Mixed</option><option value="free">All free</option><option value="ta-busy">TA busy</option><option value="room-busy">Room busy</option><option value="unknown">Unknown</option></select></label>
       </div>
-      <p>15-minute starts · UTC+07:00. Busy, unknown and incomplete intervals cannot be selected.</p>
+      <p class="preview-grid-help">15-minute starts · UTC+07:00. Busy, unknown and incomplete intervals cannot be selected.</p>
       <div id="preview-grid" aria-label="Synthetic available start times"></div>
       <p id="preview-selection" aria-live="polite">Select a simulated free time.</p>
       <label id="preview-reason-label" hidden>Reschedule reason <input id="preview-reason" maxlength="1000"></label>

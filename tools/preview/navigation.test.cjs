@@ -77,10 +77,22 @@ test("candidate workspace returns to the list without losing unconfirmed drafts"
     await f.locator("#submit-call").click();
     await f.locator("#notice").getByText(/Waiting Manual Scheduling/).waitFor();
     await f.locator("#recruitment-progress").getByText(/Scheduling — Current: Waiting Manual Scheduling/).waitFor();
+    assert.equal(await f.locator("#detail-panel").getAttribute("data-stage"), "scheduling");
+    assert.equal(await f.locator("#call-entry-panel").isVisible(), false);
+    assert.match(await f.locator("#call-summary").innerText(), /Latest recorded call: Answered/);
+    const schedulingGeometry = await f.locator(".workspace-schedule").evaluate(el => {
+      const rect = el.getBoundingClientRect();
+      const grid = el.parentElement.getBoundingClientRect();
+      return { width: rect.width, gridWidth: grid.width, client: el.clientHeight, scroll: el.scrollHeight };
+    });
+    console.log(`scheduling geometry: ${JSON.stringify(schedulingGeometry)}`);
+    assert.ok(schedulingGeometry.width / schedulingGeometry.gridWidth >= 0.70);
     await f.locator("#preview-grid button.free").first().click();
     await f.locator("#preview-book").click();
     await f.locator("#preview-result").getByText(/recorded and read back/).waitFor();
     await f.locator("#recruitment-progress").getByText(/Interview — Current: Round 1 Scheduled/).waitFor();
+    assert.equal(await f.locator("#detail-panel").getAttribute("data-stage"), "interview");
+    assert.match(await f.locator("#call-summary").innerText(), /Latest recorded call: Answered/);
     await f.locator(".workspace-history summary").click();
     assert.match(await f.locator("#status-history-rows").innerText(), /Round 1 Scheduled/);
     assert.deepEqual(external, []);

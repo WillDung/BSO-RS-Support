@@ -1499,6 +1499,8 @@
     $("detail-context").textContent = "";
     $("recruitment-progress").replaceChildren();
     $("call-unavailable").hidden = true;
+    $("call-summary").textContent = "";
+    delete $("detail-panel").dataset.stage;
     $("call-candidate-label").textContent = "";
     $("booking-context-details").replaceChildren();
     if ($("booking-context").open) $("booking-context").close();
@@ -1571,6 +1573,16 @@
       const callAllowed = canRecordCall(candidate[TABLES.candidate.status]);
       $("call-entry-panel").hidden = !callAllowed;
       $("call-unavailable").hidden = callAllowed;
+      const status = candidate[TABLES.candidate.status];
+      $("detail-panel").dataset.stage = status === STATUS.waitingManualScheduling ? "scheduling" :
+        status === STATUS.round1Scheduled ? "interview" :
+        status === STATUS.offerExtended || status === STATUS.candidateFailed ? "result" : "contact";
+      if (!callAllowed) {
+        const latestCall = calls[0];
+        $("call-summary").textContent = latestCall
+          ? `Latest recorded call: ${choiceLabel(latestCall, TABLES.call.outcome, OUTCOME_LABELS)} · ${formatDate(latestCall[TABLES.call.contactedAt])}`
+          : "No recorded call history available.";
+      }
       renderRecruitmentProgress(candidate[TABLES.candidate.status]);
       $("call-candidate-label").textContent =
         `${candidate[TABLES.candidate.number] || ""} ${candidate[TABLES.candidate.name] || ""}`.trim();

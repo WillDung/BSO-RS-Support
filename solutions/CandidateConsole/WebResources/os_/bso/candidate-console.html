@@ -4,11 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Candidate Management</title>
-  <link rel="stylesheet" href="candidate-console.css?v=129210b0c116">
+  <link rel="stylesheet" href="candidate-console.css?v=96be170cd06d">
   <script src="../../ClientGlobalContext.js.aspx"></script>
   <script defer src="candidate-console-environment.js?v=bb4ed7a4e0bc"></script>
   <script defer src="candidate-console-policy.js?v=7969ce5c27f4"></script>
-  <script defer src="candidate-console.js?v=7e73777b3d9a"></script>
+  <script defer src="candidate-console.js?v=d9d623e5e6c7"></script>
 </head>
 <body>
   <main class="shell">
@@ -247,6 +247,7 @@
       <section class="workspace-call" aria-labelledby="call-entry-heading">
       <h3 id="call-entry-heading">Record Call</h3>
       <p id="call-unavailable" class="muted" hidden>Record Call is available only for Need Call Candidate.</p>
+      <p id="call-summary" class="muted" role="status"></p>
       <section id="call-entry-panel" class="call-entry-panel" aria-labelledby="call-entry-heading" hidden>
         <p id="call-candidate-label" class="muted"></p>
         <p class="form-intro">Choose the outcome and add any relevant notes. A successful save is confirmed by the server.</p>
@@ -271,7 +272,7 @@
       </section>
       </section>
       <section class="workspace-schedule" aria-labelledby="workspace-schedule-heading">
-      <h3 id="workspace-schedule-heading">Interview scheduling</h3>
+      <h3 id="workspace-schedule-heading">Interview Scheduling — Round 1</h3>
       <p class="muted">Available actions depend on confirmed Candidate and schedule state.</p>
       <div id="preview-scheduling-mount"></div>
       <div class="form-actions transition-actions">
@@ -294,7 +295,6 @@
       <section id="scheduling-panel" class="call-entry-panel" aria-labelledby="scheduling-heading" hidden>
         <div class="section-heading">
           <div>
-            <p class="eyebrow" data-workflow-label>Candidate Core / os_sr_cact</p>
             <h3 id="scheduling-heading">Schedule Round 1</h3>
           </div>
         </div>
@@ -307,10 +307,7 @@
               <option id="scheduling-manual-option" value="manual" disabled>Manual Scheduling &#8212; availability not checked</option>
             </select>
           </label>
-          <label class="field scheduling-candidate-context">
-            <span>Candidate</span>
-            <input id="scheduling-candidate" readonly>
-          </label>
+          <input id="scheduling-candidate" readonly type="hidden">
           <fieldset id="scheduling-interview-type" class="field scheduling-interview-type-group">
             <legend>Interview Type <b aria-hidden="true">*</b></legend>
             <div class="segmented-control">

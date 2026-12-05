@@ -25,6 +25,7 @@
   const CANDIDATE_PAGE_SIZE = 10;
   const AVAILABILITY_POLL_INTERVAL_MS = 2000;
   const AVAILABILITY_POLL_ATTEMPTS = 60;
+  const OBSERVED_RESCHEDULE_OPERATIONAL = false;
   // Mirrors the Candidate Core RecordCall transition; the server remains authoritative.
   function canRecordCall(status) {
     return status === STATUS.needCall;
@@ -134,6 +135,7 @@
   let scheduleRetryBlockedCandidateId = null;
   let resultRetryBlockedCandidateId = null;
   let observedResultSchedule = null;
+  let observedReschedule = null;
   const callRetryBlockedCandidates = new Set();
   const callSchedulingCorrelations = new Map();
   let currentRows = [];
@@ -408,14 +410,14 @@
         (button.id === "save-schedule" &&
           ((requiresTrustedScheduleAvailability() && !isManualRound1Scheduling() && !selectedVerifiedRound1Slot()) || !selectedCandidate ||
             (scheduleMode === "reschedule"
-              ? !canManageSchedule()
+              ? !canRescheduleSchedule()
               : selectedCandidate[TABLES.candidate.status] !== STATUS.waitingManualScheduling ||
                 Boolean(selectedSchedule)) ||
             scheduleRetryBlockedCandidateId === selectedCandidate[TABLES.candidate.id])) ||
         (button.id === "save-interview-result" &&
           (!selectedCandidate || !canRecordInterviewResult())) ||
         (button.id === "reschedule-round1-button" &&
-          (button.hidden || !canManageSchedule())) ||
+          (button.hidden || !canRescheduleSchedule())) ||
         (button.id === "cancel-round1-button" &&
           (button.hidden || !canManageSchedule())) ||
         (button.id === "confirm-cancellation" &&
@@ -1337,10 +1339,11 @@
       isPendingInterviewResult(selectedSchedule));
     $("reschedule-round1-button").hidden = !canManage;
     $("cancel-round1-button").hidden = !canManage;
-    $("reschedule-round1-button").disabled = busy || !canManage || !isDevFallbackEnabled();
+    $("reschedule-round1-button").disabled = busy || !canRescheduleSchedule();
     $("cancel-round1-button").disabled = busy || !canManage || !isDevFallbackEnabled();
     for (const id of ["reschedule-round1-button", "cancel-round1-button"]) {
-      if (canManage && !isDevFallbackEnabled()) {
+      if (canManage && !isDevFallbackEnabled() &&
+          (id === "cancel-round1-button" || !OBSERVED_RESCHEDULE_OPERATIONAL)) {
         $(id).title = "Unavailable until an authorized schedule-bound action is available.";
       } else {
         $(id).removeAttribute("title");
@@ -1367,7 +1370,18 @@
   }
 
   function canManageSchedule() {
-    return Boolean(isDevFallbackEnabled() && selectedCandidate &&
+    return isDevFallbackEnabled() && hasManageableSchedule();
+  }
+
+  function canRescheduleSchedule() {
+    return Boolean((isDevFallbackEnabled() ||
+      (OBSERVED_RESCHEDULE_OPERATIONAL && referenceMode === "NORMAL" &&
+        environmentPolicy.syntheticDataOnly === false)) &&
+      hasManageableSchedule());
+  }
+
+  function hasManageableSchedule() {
+    return Boolean(selectedCandidate &&
       selectedCandidate[TABLES.candidate.status] === STATUS.round1Scheduled &&
       isCandidateAllowedByDataMode(selectedCandidate) &&
       scheduleRows.filter(isActiveSchedule).length === 1 &&
@@ -1387,6 +1401,7 @@
       if (!isCandidateAllowedByDataMode(candidate)) throw new Error("CONSOLE_CANDIDATE_NOT_AVAILABLE");
       selectedCandidate = candidate;
       observedResultSchedule = null;
+      observedReschedule = null;
       selectedSchedule = null;
       proposedSchedule = null;
       scheduleRows = [];
@@ -1862,12 +1877,25 @@
   }
 
   function updateRound1AvailabilityControls() {
+    if (scheduleMode === "reschedule" && !isDevFallbackEnabled()) {
+      let valid = false;
+      try { manualRound1Selection(); valid = true; }
+      catch (error) {
+        if (error.message !== "MANUAL_SCHEDULE_INPUT_INVALID" &&
+            error.message !== "DEV_DIRECT_WRITE_INVALID_RECORD_REFERENCE") throw error;
+      }
+      $("save-schedule").disabled = busy || !workspaceReady || !referencesReady ||
+        !isCandidateCoreEnabled() || !canRescheduleSchedule() || !observedReschedule ||
+        scheduleRetryBlockedCandidateId === (selectedCandidate && selectedCandidate[TABLES.candidate.id]) ||
+        !valid || !$("scheduling-reason").value.trim();
+      return;
+    }
     if (!requiresTrustedScheduleAvailability()) {
       const selected = selectedCandidate;
       const workflowBlocked = !selected || !isCandidateCoreEnabled() || !workspaceReady || !referencesReady ||
         !isCandidateAllowedByDataMode(selected) ||
         (scheduleMode === "reschedule"
-          ? !canManageSchedule()
+          ? !canRescheduleSchedule()
           : selected[TABLES.candidate.status] !== STATUS.waitingManualScheduling || Boolean(selectedSchedule)) ||
         scheduleRetryBlockedCandidateId === (selected && selected[TABLES.candidate.id]);
       $("save-schedule").disabled = busy || selectedRound1InterviewType() !== "offline" || workflowBlocked;
@@ -2660,7 +2688,7 @@
 
   function showSchedulingPanel(mode = "new") {
     if (busy || !selectedCandidate) return;
-    if (mode === "reschedule" ? !canManageSchedule() :
+    if (mode === "reschedule" ? !canRescheduleSchedule() :
         selectedCandidate[TABLES.candidate.status] !== STATUS.waitingManualScheduling ||
         !isCandidateAllowedByDataMode(selectedCandidate) ||
         scheduleRows.filter(isActiveSchedule).length > 0) {
@@ -2678,6 +2706,13 @@
       : (proposedSchedule ? "promote" : "new");
     $("scheduling-form").reset();
     configureSchedulingAvailability();
+    if (scheduleMode === "reschedule" && !isDevFallbackEnabled()) {
+      $("scheduling-method").value = "manual";
+      $("scheduling-method-field").hidden = true;
+      round1SchedulingMethodChanged();
+      $("scheduling-dev-note").textContent =
+        "Proposes a replacement schedule only. No calendar availability check or booking is performed.";
+    }
     $("scheduling-reason").required = scheduleMode === "reschedule";
     $("scheduling-reason-field").hidden = scheduleMode !== "reschedule";
     $("scheduling-heading").textContent = scheduleMode === "reschedule"
@@ -2815,6 +2850,100 @@
     $("interview-result-panel").hidden = false;
     $("interview-result-panel").scrollIntoView({ behavior: "smooth", block: "center" });
     $("interview-result-choice").focus();
+  }
+
+  async function showReschedulePanel() {
+    if (isDevFallbackEnabled()) return showSchedulingPanel("reschedule");
+    if (busy || !canRescheduleSchedule() ||
+        scheduleRetryBlockedCandidateId === selectedCandidate[TABLES.candidate.id]) return;
+    observedReschedule = null;
+    const candidate = selectedCandidate;
+    const schedule = selectedSchedule;
+    try {
+      const candidateId = normalizeGuid(candidate[TABLES.candidate.id]).toLowerCase();
+      const scheduleId = normalizeGuid(schedule[TABLES.interview.id]).toLowerCase();
+      const etag = typeof schedule["@odata.etag"] === "string"
+        ? /^W\/"([0-9]+)"$/.exec(schedule["@odata.etag"]) : null;
+      if (!etag) throw new Error("OBSERVED_SCHEDULE_CHANGED");
+      setBusy(true);
+      const observed = await sendObservedScheduleV2("os_sr_obsread2", { CandidateId: candidateId });
+      if (selectedCandidate !== candidate || selectedSchedule !== schedule || !canRescheduleSchedule() ||
+          !observed || observed.ResultCode !== "Observed" ||
+          normalizeGuid(observed.CandidateId).toLowerCase() !== candidateId ||
+          normalizeGuid(observed.ScheduleId).toLowerCase() !== scheduleId ||
+          typeof observed.ScheduleVersion !== "string" || observed.ScheduleVersion !== etag[1])
+        throw new Error("OBSERVED_SCHEDULE_CHANGED");
+      observedReschedule = { candidate, schedule, candidateId, scheduleId, version: observed.ScheduleVersion };
+    } catch (error) {
+      logSafeFailure("OBSERVED_SCHEDULE_READ_FAILED", error);
+      showNotice("Reschedule unavailable. Refresh and reconcile the Candidate and Schedule before rescheduling.", true);
+      return;
+    } finally {
+      setBusy(false);
+    }
+    showSchedulingPanel("reschedule");
+  }
+
+  async function rescheduleThroughObservedV2() {
+    if (busy || !selectedCandidate || !canRescheduleSchedule()) return;
+    const observed = observedReschedule;
+    if (!observed || observed.candidate !== selectedCandidate || observed.schedule !== selectedSchedule ||
+        normalizeGuid(selectedCandidate[TABLES.candidate.id]).toLowerCase() !== observed.candidateId ||
+        normalizeGuid(selectedSchedule[TABLES.interview.id]).toLowerCase() !== observed.scheduleId ||
+        selectedSchedule["@odata.etag"] !== `W/"${observed.version}"` ||
+        scheduleRetryBlockedCandidateId === selectedCandidate[TABLES.candidate.id]) {
+      showNotice("Reschedule unavailable. Refresh the Candidate and Schedule before rescheduling.", true);
+      return;
+    }
+    const reason = $("scheduling-reason").value.trim();
+    let selection;
+    try { selection = manualRound1Selection(); }
+    catch (error) {
+      showNotice("Enter a valid future replacement schedule and active references.", true);
+      return;
+    }
+    if (!reason) {
+      showNotice("Enter a Reschedule Reason.", true);
+      return;
+    }
+    const correlationId = newCorrelationId();
+    let submitted = false;
+    setBusy(true);
+    try {
+      const ta = await getActiveReference("os_sr_ta", selection.taId);
+      const location = await getActiveReference("os_sr_loc", selection.roomId);
+      if (selectedCandidate !== observed.candidate || selectedSchedule !== observed.schedule ||
+          !canRescheduleSchedule() || selectedSchedule["@odata.etag"] !== `W/"${observed.version}"`)
+        throw new Error("OBSERVED_SCHEDULE_CHANGED");
+      const response = await sendObservedScheduleV2("os_sr_obsact2", {
+        ActionType: "RequestReschedule", CorrelationId: correlationId,
+        CandidateId: observed.candidateId, ExpectedStatus: STATUS.round1Scheduled,
+        ScheduleId: observed.scheduleId, ScheduleVersion: observed.version,
+        Reason: reason, InterviewerId: ta.id, LocationId: location.id,
+        StartAt: selection.startUtc, EndAt: selection.endUtc,
+        Notes: $("scheduling-notes").value.trim() || undefined
+      }, () => { submitted = true; });
+      if (!response || !["Applied", "DuplicateReplay"].includes(response.ResultCode) ||
+          normalizeGuid(response.CandidateId).toLowerCase() !== observed.candidateId ||
+          normalizeGuid(response.ScheduleId).toLowerCase() !== observed.scheduleId ||
+          normalizeGuid(response.CorrelationId).toLowerCase() !== correlationId.toLowerCase() ||
+          Number(response.PreviousStatus) !== STATUS.round1Scheduled)
+        throw new Error("CANDIDATE_CORE_RESULT_INVALID");
+      normalizeGuid(response.HistoryId);
+      assertCandidateCoreStatus(response, STATUS.needCall);
+      observedReschedule = null;
+      $("scheduling-form").reset();
+      $("scheduling-panel").hidden = true;
+      scheduleMode = "new";
+      await refreshCoreCandidate(observed.candidateId);
+      showNotice("Reschedule saved. The previous Schedule is Superseded, the replacement is Proposed, and the Candidate returned to Need Call Candidate.");
+    } catch (error) {
+      observedReschedule = null;
+      if (submitted) scheduleRetryBlockedCandidateId = observed.candidateId;
+      await reportCandidateCoreFailure("RequestReschedule", observed.candidateId, error, "", correlationId);
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function recordInterviewResultThroughCore(event) {
@@ -3205,6 +3334,10 @@
       event.preventDefault();
       showNotice("Schedule not saved. Online scheduling is disabled until its data-model and authorized booking contracts are approved.", true);
       return;
+    }
+    if (scheduleMode === "reschedule" && !isDevFallbackEnabled()) {
+      event.preventDefault();
+      return rescheduleThroughObservedV2();
     }
     if (requiresTrustedScheduleAvailability()) {
       event.preventDefault();
@@ -4626,7 +4759,7 @@
     }
     $("scheduling-slot").addEventListener("change", selectRound1Slot);
     $("scheduling-method").addEventListener("change", round1SchedulingMethodChanged);
-    for (const id of ["scheduling-time", "scheduling-end-time"]) {
+    for (const id of ["scheduling-time", "scheduling-end-time", "scheduling-reason"]) {
       $(id).addEventListener("input", updateRound1AvailabilityControls);
     }
     $("cancellation-form").addEventListener("submit", cancelRound1);
@@ -4703,7 +4836,7 @@
     $("waiting-status-button").addEventListener("click", moveToWaitingManualScheduling);
     $("schedule-round1-button").addEventListener("click", showSchedulingPanel);
     $("record-interview-result-button").addEventListener("click", showInterviewResultPanel);
-    $("reschedule-round1-button").addEventListener("click", () => showSchedulingPanel("reschedule"));
+    $("reschedule-round1-button").addEventListener("click", () => { void showReschedulePanel(); });
     $("cancel-round1-button").addEventListener("click", showCancellationPanel);
   }
 

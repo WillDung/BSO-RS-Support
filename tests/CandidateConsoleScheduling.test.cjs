@@ -282,7 +282,11 @@ test("Reschedule V2 submits the observed schedule without a legacy write and blo
     ui.context.canRescheduleSchedule = () => true;
     ui.context.selectedCandidate.os_sr_cand_stat = 100010003;
     ui.context.selectedSchedule = { os_sr_intvid: scheduleId, "@odata.etag": 'W/"42"' };
-    ui.context.getActiveReference = async (_, id) => ({ id });
+    ui.context.getActiveReference = async (_, id) => {
+      assert.equal(ui.element("scheduling-notes").disabled, true);
+      ui.element("scheduling-notes").value = "changed during lookup";
+      return { id };
+    };
     const calls = [];
     ui.context.fetch = async (url, options) => {
       const body = JSON.parse(options.body);
@@ -305,6 +309,7 @@ test("Reschedule V2 submits the observed schedule without a legacy write and blo
     ui.element("scheduling-ta").value = ui.taId;
     ui.element("scheduling-location").value = "11111111-1111-4111-8111-111111111111";
     ui.element("scheduling-reason").value = "Synthetic reason";
+    ui.element("scheduling-notes").value = "original notes";
     await ui.context.createSchedule({ preventDefault() {} });
     assert.equal(calls.length, 2);
     assert.equal(calls[1].url, "/api/data/v9.2/os_sr_obsact2");
@@ -312,6 +317,7 @@ test("Reschedule V2 submits the observed schedule without a legacy write and blo
     assert.equal(calls[1].body.ScheduleId, scheduleId);
     assert.equal(calls[1].body.ScheduleVersion, "42");
     assert.equal(calls[1].body.StartAt, "2099-06-01T05:33:00.000Z");
+    assert.equal(calls[1].body.Notes, "original notes");
     assert.equal(ui.requests.length, 0);
     if (uncertain) {
       assert.equal(ui.context.scheduleRetryBlockedCandidateId, candidateId);
@@ -319,6 +325,37 @@ test("Reschedule V2 submits the observed schedule without a legacy write and blo
       assert.equal(calls.length, 2);
     }
   }
+});
+
+test("Reschedule V2 rejects a same-local-day interval crossing a UTC date before dispatch", async () => {
+  const ui = harness();
+  const candidateId = ui.context.selectedCandidate.os_sr_candid;
+  const scheduleId = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+  ui.context.environmentPolicy.syntheticDataOnly = false;
+  ui.context.isDevFallbackEnabled = () => false;
+  ui.context.canRescheduleSchedule = () => true;
+  ui.context.selectedCandidate.os_sr_cand_stat = 100010003;
+  ui.context.selectedSchedule = { os_sr_intvid: scheduleId, "@odata.etag": 'W/"42"' };
+  let calls = 0;
+  ui.context.fetch = async () => {
+    calls++;
+    return { ok: true, text: async () => JSON.stringify({
+      ResultCode: "Observed", CandidateId: candidateId, ScheduleId: scheduleId, ScheduleVersion: "42"
+    }) };
+  };
+  await ui.context.showReschedulePanel();
+  ui.element("scheduling-interview-type-offline").checked = true;
+  ui.element("scheduling-date").value = "2099-06-01";
+  ui.element("scheduling-time").value = "06:30";
+  ui.element("scheduling-end-time").value = "07:30";
+  ui.element("scheduling-ta").value = ui.taId;
+  ui.element("scheduling-location").value = "11111111-1111-4111-8111-111111111111";
+  ui.element("scheduling-reason").value = "Synthetic reason";
+  ui.context.updateRound1AvailabilityControls();
+  assert.equal(ui.element("save-schedule").disabled, true);
+  await ui.context.createSchedule({ preventDefault() {} });
+  assert.equal(calls, 1);
+  assert.equal(ui.context.scheduleRetryBlockedCandidateId, null);
 });
 
 test("Reschedule V2 rejects missing or changed schedule observations without dispatch", async () => {

@@ -1879,11 +1879,17 @@
   function updateRound1AvailabilityControls() {
     if (scheduleMode === "reschedule" && !isDevFallbackEnabled()) {
       let valid = false;
-      try { manualRound1Selection(); valid = true; }
+      try {
+        const selection = manualRound1Selection();
+        valid = selection.startUtc.slice(0, 10) === selection.endUtc.slice(0, 10);
+      }
       catch (error) {
         if (error.message !== "MANUAL_SCHEDULE_INPUT_INVALID" &&
             error.message !== "DEV_DIRECT_WRITE_INVALID_RECORD_REFERENCE") throw error;
       }
+      for (const id of ["scheduling-interview-type-online", "scheduling-interview-type-offline",
+        "scheduling-location", "scheduling-date", "scheduling-ta", "scheduling-time",
+        "scheduling-end-time", "scheduling-reason", "scheduling-notes"]) $(id).disabled = busy;
       $("save-schedule").disabled = busy || !workspaceReady || !referencesReady ||
         !isCandidateCoreEnabled() || !canRescheduleSchedule() || !observedReschedule ||
         scheduleRetryBlockedCandidateId === (selectedCandidate && selectedCandidate[TABLES.candidate.id]) ||
@@ -2906,6 +2912,11 @@
       showNotice("Enter a Reschedule Reason.", true);
       return;
     }
+    if (selection.startUtc.slice(0, 10) !== selection.endUtc.slice(0, 10)) {
+      showNotice("The replacement interval must start and end on the same UTC date.", true);
+      return;
+    }
+    const notes = $("scheduling-notes").value.trim() || undefined;
     const correlationId = newCorrelationId();
     let submitted = false;
     setBusy(true);
@@ -2921,7 +2932,7 @@
         ScheduleId: observed.scheduleId, ScheduleVersion: observed.version,
         Reason: reason, InterviewerId: ta.id, LocationId: location.id,
         StartAt: selection.startUtc, EndAt: selection.endUtc,
-        Notes: $("scheduling-notes").value.trim() || undefined
+        Notes: notes
       }, () => { submitted = true; });
       if (!response || !["Applied", "DuplicateReplay"].includes(response.ResultCode) ||
           normalizeGuid(response.CandidateId).toLowerCase() !== observed.candidateId ||

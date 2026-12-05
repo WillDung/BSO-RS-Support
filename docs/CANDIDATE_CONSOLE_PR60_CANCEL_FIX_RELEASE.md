@@ -266,6 +266,46 @@ reader rejects the discovery document as an installed baseline even if a
 test signer signs its unchanged bytes. Do not change flags or repurpose the
 discovery document as a baseline.
 
+### Offline installed-evidence compatibility review
+
+After discovery has already completed and its protected output has been
+preserved, this separate offline check validates the existing 18 captures
+against the pinned source without repeating discovery or contacting PAC,
+Dataverse, or a provider:
+
+```powershell
+$repo = '<clean tool repository checkout>'
+$stage = '<verified external PR60 cancel-fix stage>'
+$evidence = '<existing protected discovery output directory>'
+pwsh -NoProfile -File (Join-Path $repo 'scripts/Test-BsoRsCandidateConsolePr60OfflineCompatibility.ps1') `
+    -RepositoryRoot $repo -StagePath $stage -EvidenceDirectory $evidence
+if ($LASTEXITCODE -ne 0) { throw 'Offline compatibility review failed; stop for independent review.' }
+```
+
+The check reuses the strict discovery and stage validators, confirms the exact
+three-resource installed write baseline and version pins, and verifies both
+the installed HTML cache tokens against served dependency hashes and the
+pinned-source HTML tokens against source hashes. It checks the Candidate Core
+API contract on pinned JavaScript, the approved policy hash from the existing
+NORMAL-mode release manifest, the target-bound environment configuration
+against its actual captured bytes, and all disabled UI/runtime gates. The
+three read-only dependencies are not compared to the unconfigured source
+template or treated as write targets. Output contains review status, counts,
+and hashes only; it does not print target or operator identifiers.
+
+This command creates no file, baseline, signature, authorization, or
+deployment artifact. Do not prepare an installed baseline from unsigned
+discovery output: the discovery validator intentionally rejects a baseline
+document in that directory. The existing approved detached-CMS process and
+signed-baseline/apply checks remain in force.
+
+**Remaining external policy decision:** the organization’s authorized
+security-policy owner must confirm whether detached CMS signing is mandatory
+for the installed baseline and apply authorization and, if mandatory, identify
+the already-approved signer/trust policy. Until that decision and approved
+trust material are supplied, retain the current detached-signature and
+trusted-signer gates; no alternative trust mechanism is inferred.
+
 ### Failure-only served-response diagnostic
 
 If a served-resource GET fails, returns an empty body, or fails the existing

@@ -7,6 +7,7 @@ Set-StrictMode -Version Latest
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 Import-Module (Join-Path $root 'scripts\CandidateConsolePr60BaselineCollector.psm1') -Force
 Import-Module (Join-Path $root 'scripts\CandidateConsolePr60Discovery.psm1') -Force
+Import-Module (Join-Path $root 'scripts\CandidateConsolePr60OfflineCompatibility.psm1') -Force
 Import-Module (Join-Path $root 'scripts\CandidateConsoleReleaseManifest.psm1') -Force
 $profilePath = Join-Path $root 'docs\CANDIDATE_CONSOLE_PR60_CANCEL_FIX_RELEASE_PROFILE.json'
 $profile = Get-Content -LiteralPath $profilePath -Raw | ConvertFrom-Json
@@ -202,6 +203,9 @@ function New-SyntheticSource {
 (function (global) {
   "use strict";
   Object.defineProperty(global, "BsoRsCandidateConsoleConfiguration", {
+    configurable: false,
+    enumerable: false,
+    writable: false,
     value: Object.freeze({
       mode: "TEST",
       environmentId: "00000000-0000-0000-0000-000000000101",
@@ -921,6 +925,77 @@ foreach ($testCase in $discoveryCases) {
                 -Profile $fixture.Profile -ProfilePath $fixture.ProfilePath -StagePath $fixture.Stage
             Assert-Test ($verified.ResourceCount -eq 6 -and $verified.CaptureCount -eq 18 -and
                 $verified.DeploymentEligible -eq $false) 'Verify complete discovery evidence and capture hashes'
+            $approvedPolicyManifestPath = Join-Path $fixture.Root 'approved-policy.json'
+            $syntheticPolicy = @($evidence.resources | Where-Object {
+                [string]$_.name -ceq 'os_/bso/candidate-console-policy.js'
+            })
+            [IO.File]::WriteAllText(
+                $approvedPolicyManifestPath,
+                (ConvertTo-Json -InputObject ([pscustomobject]@{
+                    resources = @([pscustomobject]@{
+                        name = 'os_/bso/candidate-console-policy.js'
+                        sha256 = [string]$syntheticPolicy[0].servedSha256
+                    })
+                }) -Depth 4),
+                [Text.UTF8Encoding]::new($false)
+            )
+            if ($testCase.Mode -ceq 'Success') {
+                $compatibility = Test-CandidateConsolePr60OfflineCompatibility `
+                    -EvidenceDirectory $evidenceDirectory `
+                    -RepositoryRoot $root `
+                    -Profile $fixture.Profile `
+                    -ProfilePath $fixture.ProfilePath `
+                    -StagePath $fixture.Stage `
+                    -ApprovedPolicyManifestPath $approvedPolicyManifestPath
+                Assert-Test ($compatibility.Result -ceq
+                    'PR60_OFFLINE_COMPATIBILITY_REVIEW_PASSED_NOT_DEPLOYMENT_ELIGIBLE' -and
+                    $compatibility.ResourceCount -eq 6 -and
+                    $compatibility.CaptureCount -eq 18 -and
+                    $compatibility.WriteResourceCount -eq 3 -and
+                    $compatibility.ReadOnlyDependencyCount -eq 3 -and
+                    $compatibility.InstalledWriteBaselineMatched -and
+                    $compatibility.InstalledPolicyPinMatched -and
+                    $compatibility.InstalledAndSourceCacheBindingsMatched -and
+                    $compatibility.CandidateCoreApiContractMatched -and
+                    $compatibility.ConfigurationAndPolicyGatesRemainFailClosed -and
+                    -not $compatibility.BaselinePrepared -and
+                    -not $compatibility.DeploymentEligible -and
+                    -not $compatibility.ApplyAuthorized -and
+                    (Get-ChildItem -LiteralPath $evidenceDirectory -File).Count -eq 19) `
+                    'Review all 18 captures against pinned source and disabled gates without baseline output'
+                $wrongPolicyManifestPath = Join-Path $fixture.Root 'wrong-policy.json'
+                [IO.File]::WriteAllText(
+                    $wrongPolicyManifestPath,
+                    (ConvertTo-Json -InputObject ([pscustomobject]@{
+                        resources = @([pscustomobject]@{
+                            name = 'os_/bso/candidate-console-policy.js'
+                            sha256 = '0' * 64
+                        })
+                    }) -Depth 4),
+                    [Text.UTF8Encoding]::new($false)
+                )
+                Assert-Test (Assert-Throws {
+                    Test-CandidateConsolePr60OfflineCompatibility `
+                        -EvidenceDirectory $evidenceDirectory `
+                        -RepositoryRoot $root `
+                        -Profile $fixture.Profile `
+                        -ProfilePath $fixture.ProfilePath `
+                        -StagePath $fixture.Stage `
+                        -ApprovedPolicyManifestPath $wrongPolicyManifestPath
+                } 'PR60_COMPAT_INSTALLED_POLICY_PIN_MISMATCH') `
+                    'Reject installed policy bytes outside the approved historical policy pin'
+            } elseif ($testCase.Mode -ceq 'PinnedBaselineMismatch') {
+                Assert-Test (Assert-Throws {
+                    Test-CandidateConsolePr60OfflineCompatibility `
+                        -EvidenceDirectory $evidenceDirectory `
+                        -RepositoryRoot $root `
+                        -Profile $fixture.Profile `
+                        -ProfilePath $fixture.ProfilePath `
+                        -StagePath $fixture.Stage `
+                        -ApprovedPolicyManifestPath $approvedPolicyManifestPath
+                } 'PR60_COMPAT_INSTALLED_WRITE_BASELINE_MISMATCH') `
+                    'Reject a discovery capture set that differs from the three-resource installed baseline'
+            }
             if (-not [OperatingSystem]::IsWindows()) {
                 $linkedEvidenceDirectory = Join-Path $fixture.Root 'linked-collection'
                 $null = New-Item -ItemType SymbolicLink -Path $linkedEvidenceDirectory `

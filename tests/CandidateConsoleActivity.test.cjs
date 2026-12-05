@@ -50,6 +50,7 @@ function harness() {
   $("candidate-details").parentNode = new Element("section");
   const context = {
     $, document: { createElement: (tag) => new Element(tag), querySelectorAll: () => [] },
+    schedulingPanel: $("scheduling-panel"), schedulingControl: $,
     activitySection: null, activityGeneration: 0, selectedCandidate: null,
     candidateDetailTargetId: null, callDraftCandidateId: null, detailDraftChanged: false,
     window: { confirm: () => true },

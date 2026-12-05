@@ -221,6 +221,9 @@
   }
 
   const $ = (id) => document.getElementById(id);
+  const schedulingPanel = $("scheduling-panel");
+  const schedulingControl = (id) => id === "scheduling-panel"
+    ? schedulingPanel : schedulingPanel.querySelector(`[id="${id}"]`);
   const globalContext = () => {
     if (typeof GetGlobalContext === "function") return GetGlobalContext();
     if (window.parent && window.parent.Xrm && window.parent.Xrm.Utility) {
@@ -384,9 +387,10 @@
 
   function setBusy(value) {
     busy = value;
-    for (const id of ["candidate-form", "call-form", "scheduling-form"]) {
+    for (const id of ["candidate-form", "call-form"]) {
       $(id).ariaBusy = value ? "true" : "false";
     }
+    schedulingControl("scheduling-form").ariaBusy = value ? "true" : "false";
     $("refresh-button").disabled = value || !isCandidateCoreEnabled();
     $("candidate-search").disabled = value;
     $("candidate-status-filter").disabled = value;
@@ -1507,15 +1511,17 @@
     if ($("booking-context").open) $("booking-context").close();
     for (const id of ["open-booking-context", "edit-candidate-button", "call-entry-panel",
       "waiting-status-button", "schedule-round1-button", "record-interview-result-button",
-      "reschedule-round1-button", "cancel-round1-button", "scheduling-panel",
+      "reschedule-round1-button", "cancel-round1-button",
       "edit-candidate-panel", "interview-result-panel", "cancellation-panel"]) {
       $(id).hidden = true;
     }
     for (const id of ["submit-call", "waiting-status-button", "schedule-round1-button",
       "record-interview-result-button", "reschedule-round1-button", "cancel-round1-button",
-      "save-schedule", "save-interview-result", "confirm-cancellation"]) {
+      "save-interview-result", "confirm-cancellation"]) {
       $(id).disabled = true;
     }
+    schedulingPanel.hidden = true;
+    schedulingControl("save-schedule").disabled = true;
   }
 
   function renderRecruitmentProgress(status) {
@@ -1704,13 +1710,15 @@
     const ids = Array.isArray(selectIds) ? selectIds : [selectIds];
     const labels = Array.isArray(emptyLabels) ? emptyLabels : ids.map(() => emptyLabels);
     if (ids.length !== labels.length) throw new Error("REFERENCE_SELECTOR_CONFIGURATION_INVALID");
-    const selects = ids.map((id) => $(id));
+    const lookupSelect = (id) => id === "scheduling-ta" || id === "scheduling-location"
+      ? schedulingControl(id) : $(id);
+    const selects = ids.map(lookupSelect);
     const generation = referenceGeneration;
     const mode = referenceMode;
     const request = {};
     selects.forEach((select) => referenceRequests.set(select, request));
     const isCurrent = () => generation === referenceGeneration && mode === referenceMode &&
-      selects.every((select) => referenceRequests.get(select) === request && $(select.id) === select);
+      selects.every((select) => referenceRequests.get(select) === request && lookupSelect(select.id) === select);
     const previousValues = selects.map((select) => select.value);
     selects.forEach((select) => {
       select.disabled = true;
@@ -1834,9 +1842,9 @@
   }
 
   function renderRound1SlotGrid() {
-    const grid = $("scheduling-slot-grid");
-    const selectedStart = $("scheduling-slot").value;
-    const intervals = round1GridIntervals($("scheduling-date").value);
+    const grid = schedulingControl("scheduling-slot-grid");
+    const selectedStart = schedulingControl("scheduling-slot").value;
+    const intervals = round1GridIntervals(schedulingControl("scheduling-date").value);
     const state = round1Availability.state;
     const evidence = round1Availability.evidence;
     const hasCurrentEvidence = state === ROUND1_AVAILABILITY_STATE.available &&
@@ -1863,7 +1871,7 @@
       button.setAttribute("aria-pressed", String(selectedStart === interval.startUtc));
       button.addEventListener("click", () => {
         if (button.disabled || !slot) return;
-        $("scheduling-slot").value = slot.startUtc;
+        schedulingControl("scheduling-slot").value = slot.startUtc;
         selectRound1Slot(slot.startUtc);
         renderRound1SlotGrid();
       });
@@ -1873,8 +1881,8 @@
   }
 
   function selectedRound1InterviewType() {
-    if ($("scheduling-interview-type-online").checked) return "online";
-    if ($("scheduling-interview-type-offline").checked) return "offline";
+    if (schedulingControl("scheduling-interview-type-online").checked) return "online";
+    if (schedulingControl("scheduling-interview-type-offline").checked) return "offline";
     return "";
   }
 
@@ -1883,14 +1891,14 @@
       throw new Error("ROUND1_AVAILABILITY_STATE_INVALID");
     }
     round1Availability.state = state;
-    const status = $("scheduling-availability-status");
+    const status = schedulingControl("scheduling-availability-status");
     status.dataset.state = state.toLowerCase();
     status.textContent = message;
     renderRound1SlotGrid();
   }
 
   function isManualRound1Scheduling() {
-    return requiresTrustedScheduleAvailability() && $("scheduling-method").value === "manual";
+    return requiresTrustedScheduleAvailability() && schedulingControl("scheduling-method").value === "manual";
   }
 
   function manualRound1Selection() {
@@ -1904,7 +1912,7 @@
     }
     for (const [key, value, label] of [
       ["candidateId", selectedCandidate && selectedCandidate[TABLES.candidate.id], "Candidate"],
-      ["taId", $("scheduling-ta").value, "Interviewer / TA"]
+      ["taId", schedulingControl("scheduling-ta").value, "Interviewer / TA"]
     ]) {
       try {
         const id = normalizeGuid(value).toLowerCase();
@@ -1917,7 +1925,7 @@
     }
     if (interviewType === "offline") {
       try {
-        const roomId = normalizeGuid($("scheduling-location").value).toLowerCase();
+        const roomId = normalizeGuid(schedulingControl("scheduling-location").value).toLowerCase();
         if (roomId === "00000000-0000-0000-0000-000000000000") messages.push("Select a valid Meeting Room.");
         else selection.roomId = roomId;
       } catch (error) {
@@ -1925,13 +1933,13 @@
         messages.push("Select a valid Meeting Room.");
       }
     }
-    const date = $("scheduling-date").value;
+    const date = schedulingControl("scheduling-date").value;
     const midnight = new Date(`${date}T00:00:00+07:00`);
     const validDate = /^\d{4}-\d{2}-\d{2}$/.test(date) && Number.isFinite(midnight.getTime()) &&
       new Date(midnight.getTime() + 7 * 3600000).toISOString().slice(0, 10) === date;
     if (!validDate) messages.push("Enter a valid Interview Date.");
     const times = ["scheduling-time", "scheduling-end-time"].map((id, index) => {
-      const time = $(id).value;
+      const time = schedulingControl(id).value;
       if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time)) {
         messages.push(`Enter a valid ${index === 0 ? "Start" : "End"} Time.`);
         return null;
@@ -1985,12 +1993,12 @@
     window.clearTimeout(round1Availability.debounceTimer);
     round1Availability.debounceTimer = null;
     if (!preserveManualTimes) {
-      for (const id of ["scheduling-time", "scheduling-end-time"]) $(id).value = "";
+      for (const id of ["scheduling-time", "scheduling-end-time"]) schedulingControl(id).value = "";
     }
-    $("scheduling-slot").value = "";
-    $("scheduling-slot").disabled = true;
-    $("save-schedule").disabled = true;
-    $("scheduling-availability-status").dataset.state = ROUND1_AVAILABILITY_STATE.idle.toLowerCase();
+    schedulingControl("scheduling-slot").value = "";
+    schedulingControl("scheduling-slot").disabled = true;
+    schedulingControl("save-schedule").disabled = true;
+    schedulingControl("scheduling-availability-status").dataset.state = ROUND1_AVAILABILITY_STATE.idle.toLowerCase();
     renderRound1SlotGrid();
   }
 
@@ -1999,7 +2007,7 @@
     const interviewType = selectedRound1InterviewType();
     if (interviewType !== "online" && interviewType !== "offline")
       throw new Error("AVAILABILITY_INTERVIEW_TYPE_INVALID");
-    const date = $("scheduling-date").value;
+    const date = schedulingControl("scheduling-date").value;
     const start = new Date(`${date}T09:00:00+07:00`);
     const end = new Date(`${date}T17:00:00+07:00`);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(start.getTime()) ||
@@ -2010,8 +2018,8 @@
       candidateId: normalizeGuid(selectedCandidate[TABLES.candidate.id]).toLowerCase(),
       actorId: currentUserId().toLowerCase(),
       roomId: interviewType === "online" ? "00000000-0000-0000-0000-000000000000"
-        : normalizeGuid($("scheduling-location").value).toLowerCase(),
-      taId: normalizeGuid($("scheduling-ta").value).toLowerCase(), date, interviewType,
+        : normalizeGuid(schedulingControl("scheduling-location").value).toLowerCase(),
+      taId: normalizeGuid(schedulingControl("scheduling-ta").value).toLowerCase(), date, interviewType,
       startUtc: start.toISOString(), endUtc: end.toISOString()
     };
   }
@@ -2024,7 +2032,7 @@
     try {
       const current = round1Selection();
       if (["candidateId", "actorId", "roomId", "taId", "date"].some((key) => current[key] !== evidence[key])) return null;
-      return evidence.slots.find((slot) => slot.startUtc === $("scheduling-slot").value &&
+      return evidence.slots.find((slot) => slot.startUtc === schedulingControl("scheduling-slot").value &&
         Date.parse(slot.startUtc) > Date.now()) || null;
     } catch (error) {
       if (error.message !== "DEV_DIRECT_WRITE_INVALID_RECORD_REFERENCE" && !error.message.startsWith("AVAILABILITY_")) throw error;
@@ -2040,9 +2048,9 @@
     const type = selectedRound1InterviewType();
     const trustedSummary = requiresTrustedScheduleAvailability();
     const manualSummary = !trustedSummary || isManualRound1Scheduling();
-    const date = $("scheduling-date").value;
+    const date = schedulingControl("scheduling-date").value;
     const selectedLabel = (id) => {
-      const field = $(id);
+      const field = schedulingControl(id);
       if (!field.value) return "";
       const option = Array.from(field.options || []).find((item) => item.value === field.value);
       return option ? option.textContent : "";
@@ -2052,9 +2060,9 @@
     const verified = manualSummary ? null : selectedVerifiedRound1Slot();
     const localTime = (value) => Number.isFinite(Date.parse(value))
       ? new Date(Date.parse(value) + 7 * 3600000).toISOString().slice(11, 16) : "";
-    const start = manualSummary ? $("scheduling-time").value : verified ? localTime(verified.startUtc) : "";
-    const end = manualSummary ? $("scheduling-end-time").value : verified ? localTime(verified.endUtc) : "";
-    const summary = $("scheduling-selection-summary");
+    const start = manualSummary ? schedulingControl("scheduling-time").value : verified ? localTime(verified.startUtc) : "";
+    const end = manualSummary ? schedulingControl("scheduling-end-time").value : verified ? localTime(verified.endUtc) : "";
+    const summary = schedulingControl("scheduling-selection-summary");
     const minutes = (time) => {
       const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(time);
       return match ? Number(match[1]) * 60 + Number(match[2]) : NaN;
@@ -2091,8 +2099,8 @@
           ? !canManageSchedule()
           : selected[TABLES.candidate.status] !== STATUS.waitingManualScheduling || Boolean(selectedSchedule)) ||
         Boolean(selected && scheduleRetryBlockedCandidates.has(selected[TABLES.candidate.id].toLowerCase()));
-      $("save-schedule").disabled = busy || selectedRound1InterviewType() !== "offline" || workflowBlocked;
-      $("scheduling-booking-confirm").disabled = true;
+      schedulingControl("save-schedule").disabled = busy || selectedRound1InterviewType() !== "offline" || workflowBlocked;
+      schedulingControl("scheduling-booking-confirm").disabled = true;
       renderRound1SlotGrid();
       return;
     }
@@ -2110,14 +2118,14 @@
     }
     for (const id of ["scheduling-interview-type-online", "scheduling-interview-type-offline",
       "scheduling-location", "scheduling-date", "scheduling-ta", "scheduling-method", "scheduling-notes"]) {
-      $(id).disabled = busy;
+      schedulingControl(id).disabled = busy;
     }
-    $("scheduling-location").required = selectedRound1InterviewType() === "offline";
-    for (const id of ["scheduling-time", "scheduling-end-time"]) $(id).disabled = busy || !manual;
-    $("scheduling-manual-option").disabled = !round1Availability.manualSchedulingOperational;
-    $("scheduling-slot").disabled = busy || manual || round1Availability.checking ||
+    schedulingControl("scheduling-location").required = selectedRound1InterviewType() === "offline";
+    for (const id of ["scheduling-time", "scheduling-end-time"]) schedulingControl(id).disabled = busy || !manual;
+    schedulingControl("scheduling-manual-option").disabled = !round1Availability.manualSchedulingOperational;
+    schedulingControl("scheduling-slot").disabled = busy || manual || round1Availability.checking ||
       !round1Availability.evidence || round1Availability.evidence.slots.length === 0;
-    $("scheduling-booking-confirm").disabled = true;
+    schedulingControl("scheduling-booking-confirm").disabled = true;
     renderRound1SlotGrid();
     const blockers = [];
     if (selectedRound1InterviewType() === "online") {
@@ -2142,9 +2150,9 @@
     if (manual && !round1Availability.manualSchedulingOperational) {
       blockers.push("Server authorization for manual scheduling has not been confirmed. Reload Candidate details.");
     }
-    $("save-schedule").disabled = blockers.length > 0 ||
+    schedulingControl("save-schedule").disabled = blockers.length > 0 ||
       (manual ? !valid : !selectedVerifiedRound1Slot());
-    const feedback = $("scheduling-validation-status");
+    const feedback = schedulingControl("scheduling-validation-status");
     feedback.hidden = !manual;
     feedback.textContent = manual
       ? [...new Set(blockers.concat(manualMessages))].join(" ") ||
@@ -3718,7 +3726,7 @@
         addOption(operations, "create", "Create Schedule");
       }
       $("booking-interview-type").value = "";
-      $("booking-room").replaceChildren(...Array.from($("scheduling-location").options,
+      $("booking-room").replaceChildren(...Array.from(schedulingControl("scheduling-location").options,
         (option) => option.cloneNode(true)));
       updateBookingContextControls();
       $("booking-context").showModal();

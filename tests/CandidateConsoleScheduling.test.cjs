@@ -85,7 +85,7 @@ function harness(singleUserDev = false) {
     AVAILABILITY_POLL_ATTEMPTS: 60,
     currentUserId: () => "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
     newCorrelationId: () => `dddddddd-dddd-4ddd-8ddd-${String(++correlationSequence).padStart(12, "0")}`,
-    $: element,
+    $: element, schedulingControl: element,
     document: { createElement: (tag) => ({
       tagName: tag.toUpperCase(), dataset: {}, listeners: new Map(), disabled: false,
       addEventListener(type, listener) {

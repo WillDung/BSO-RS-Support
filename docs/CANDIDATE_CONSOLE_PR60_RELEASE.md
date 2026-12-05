@@ -178,39 +178,21 @@ foreach ($file in $expectedFiles.GetEnumerator()) {
 }
 ```
 
-The only signer identifier accepted by the existing verifier is the
-independently approved 40-hex thumbprint supplied out-of-band by the
-organization's authorized trust source. This checks that the already-approved
-certificate is present in the current-user personal store and has a usable
-private key; it does not establish organizational permission, validate a
-certificate chain, or authorize signing. Do not select by subject/name, create
-or install a certificate, export a key, or sign either production evidence
-document with this command:
+The owner reports that the existing Windows inventory found no independently
+authorized signer. Do not repeat certificate inventory, select a certificate
+by subject/name, self-approve trust, create or install a certificate, export a
+key, or sign either production evidence document. The existing verifier
+accepts only an independently authorized 40-hex thumbprint; a thumbprint or
+certificate capability alone does not establish organizational permission.
+With no authorized signer available under existing rights, stop CMS-dependent
+baseline preparation and PR60 deployment preflight here.
 
-```powershell
-$approvedSignerThumbprint = '<40-hex thumbprint from the authorized trust source>'
-$approvedSignerThumbprint = ($approvedSignerThumbprint -replace '\s', '').ToUpperInvariant()
-if ($approvedSignerThumbprint -cnotmatch '^[0-9A-F]{40}$') {
-    throw 'An independently approved CMS signer thumbprint is required.'
-}
-$signerMatches = @(
-    Get-ChildItem -LiteralPath 'Cert:\CurrentUser\My' -ErrorAction Stop |
-        Where-Object {
-            (($_.Thumbprint -replace '\s', '').ToUpperInvariant()) -ceq
-                $approvedSignerThumbprint
-        }
-)
-if ($signerMatches.Count -ne 1) {
-    throw 'The approved signer must resolve to exactly one current-user certificate.'
-}
-$signer = $signerMatches[0]
-$now = [DateTime]::UtcNow
-if (-not $signer.HasPrivateKey -or $now -lt $signer.NotBefore.ToUniversalTime() -or
-    $now -ge $signer.NotAfter.ToUniversalTime()) {
-    throw 'The approved signer certificate is unavailable, expired, or not yet valid.'
-}
-$signer | Format-List Subject, Thumbprint, NotBefore, NotAfter, HasPrivateKey
-```
+The detached-CMS check is a project-specific PR60 evidence gate in this
+runbook and the verifier; reviewed repository sources do not establish that
+CMS is an organization-wide requirement. The `signingAllowed=false` setting
+in [`RELEASE_UPDATER_CONTRACT.json`](RELEASE_UPDATER_CONTRACT.json) governs
+the existing `pac plugin push` package updater, not a general CMS policy.
+Conversely, no policy silence authorizes bypassing the PR60 gate.
 
 Exercise detached signing and the existing PR60 verifier only with the
 repository's synthetic fixture. It creates a transient self-signed test
@@ -233,17 +215,23 @@ thumbprint; it does not establish the signer's organizational authority.
 There is deliberately no repository command to turn unsigned discovery into
 an installed baseline, or to sign the baseline or apply authorization.
 `Test-BsoRsCandidateConsolePr60OfflineCompatibility.ps1` explicitly produces
-no baseline. The supported canonical preparation path remains the separately
-approved evidence process: it must assemble the exact installed-baseline
-schema above from the already captured target evidence, preserve the original
-JSON bytes, have them independently reviewed, and provide that JSON and its
-detached `.p7s` externally. Do not copy, rename, or sign
+no baseline. No canonical baseline-preparation process or authorized signer
+is established in the reviewed repository or available under the owner's
+existing-rights constraint. Do not copy, rename, or sign
 `discovery-evidence.json` as an installed baseline. Do not create an
-apply-authorization document or signature for this read-only handoff.
-Absence of the approved evidence process or signer is a stop condition, not
-permission to invent one. No repeat discovery is requested here; the existing
-read-only preflight below performs the fresh target reads and row-ETag checks
-required by the deployer contract.
+apply-authorization document or signature for this read-only handoff. No
+existing documented alternative is evidenced as authorized for this frozen
+PR60 artifact. The historical
+[Phase 2.2C release manifest](CANDIDATE_CONSOLE_PHASE_2_2C_RELEASE_MANIFEST.json)
+is marked `PUBLISHED` and pins a different three-resource payload; that
+historical scope does not authorize substituting its path for the frozen PR60
+artifact. Do not invoke another deployer or a direct WebResource path to evade
+the current gate. Accordingly, the preflight command below is conditional
+documentation for a future context where the already-approved signed
+baseline and trusted signer are supplied through an existing authorized
+process; it cannot be run under the current constraints. No repeat discovery,
+certificate inventory, PKI/IT request, or new signing infrastructure is
+proposed.
 
 ```powershell
 $installedBaseline = Join-Path $evidenceRoot 'pr60-installed-baseline.json'

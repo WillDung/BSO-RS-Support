@@ -11,7 +11,7 @@ $script:Pr60ResourceNames = @(
 )
 
 function Get-Pr60Sha256 {
-    param([Parameter(Mandatory)][byte[]]$Bytes)
+    param([Parameter(Mandatory)][AllowEmptyCollection()][byte[]]$Bytes)
     [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($Bytes)).ToLowerInvariant()
 }
 
@@ -111,21 +111,26 @@ function Get-Pr60HeaderValue {
 
 function Get-Pr60HeaderClassification {
     param([AllowNull()][object]$Headers)
+    $headersAvailable = $null -ne $Headers
     $contentType = Get-Pr60HeaderValue -Headers $Headers -Name 'Content-Type'
     $mimeType = if ([string]::IsNullOrWhiteSpace($contentType)) {
         ''
     } else {
         ($contentType -split ';', 2)[0].Trim().ToLowerInvariant()
     }
-    $contentTypeClass = switch -Exact ($mimeType) {
-        'text/html' { 'HTML' }
-        'text/css' { 'CSS' }
-        { $_ -in @('application/javascript', 'text/javascript', 'application/ecmascript', 'text/ecmascript') } {
-            'JAVASCRIPT'
+    $contentTypeClass = if (-not $headersAvailable) {
+        'UNAVAILABLE'
+    } else {
+        switch -Exact ($mimeType) {
+            'text/html' { 'HTML' }
+            'text/css' { 'CSS' }
+            { $_ -in @('application/javascript', 'text/javascript', 'application/ecmascript', 'text/ecmascript') } {
+                'JAVASCRIPT'
+            }
+            'application/json' { 'JSON' }
+            '' { 'MISSING' }
+            default { 'OTHER' }
         }
-        'application/json' { 'JSON' }
-        '' { 'MISSING' }
-        default { 'OTHER' }
     }
     $encoding = Get-Pr60HeaderValue -Headers $Headers -Name 'Content-Encoding'
     $encodingClasses = @()
@@ -152,10 +157,25 @@ function Get-Pr60HeaderClassification {
         $contentLength = $parsedLength
     }
     [ordered]@{
+        etagPresent = if (-not $headersAvailable) {
+            $null
+        } else {
+            -not [string]::IsNullOrWhiteSpace(
+                (Get-Pr60HeaderValue -Headers $Headers -Name 'ETag')
+            )
+        }
         contentTypeClass = $contentTypeClass
-        contentEncodingHeaderPresent = -not [string]::IsNullOrWhiteSpace($encoding)
+        contentEncodingHeaderPresent = if (-not $headersAvailable) {
+            $null
+        } else {
+            -not [string]::IsNullOrWhiteSpace($encoding)
+        }
         contentEncodingClasses = @($encodingClasses)
-        contentLengthHeaderPresent = -not [string]::IsNullOrWhiteSpace($lengthValue)
+        contentLengthHeaderPresent = if (-not $headersAvailable) {
+            $null
+        } else {
+            -not [string]::IsNullOrWhiteSpace($lengthValue)
+        }
         contentLength = $contentLength
     }
 }
@@ -170,7 +190,7 @@ function Write-Pr60ServedFailureDiagnostic {
         [Parameter(Mandatory)][string]$FailureCategory,
         [Parameter(Mandatory)][object]$State,
         [AllowNull()][object]$ServedResponse,
-        [AllowNull()][byte[]]$ServedBytes,
+        [AllowNull()][AllowEmptyCollection()][byte[]]$ServedBytes,
         [AllowNull()][object]$HttpStatusCode,
         [AllowNull()][string]$PreviousServedHash,
         [AllowNull()][string]$PreviousServedETag,
@@ -185,6 +205,10 @@ function Write-Pr60ServedFailureDiagnostic {
         $null -ne $ServedResponse.PSObject.Properties['Headers']) {
         $ServedResponse.Headers
     } else { $null }
+    $safeHeaderClassification = if ($null -ne $ServedResponse -and
+        $null -ne $ServedResponse.PSObject.Properties['DiagnosticHeaders']) {
+        $ServedResponse.DiagnosticHeaders
+    } else { $null }
     $status = $null
     $parsedStatus = 0
     if ([int]::TryParse([string]$HttpStatusCode, [ref]$parsedStatus) -and
@@ -195,14 +219,20 @@ function Write-Pr60ServedFailureDiagnostic {
         $parsedStatus -ge 100 -and $parsedStatus -le 599) {
         $status = $parsedStatus
     }
-    $etagPresent = if ($null -eq $headers) {
+    $etagPresent = if ($null -ne $safeHeaderClassification) {
+        [bool]$safeHeaderClassification.etagPresent
+    } elseif ($null -eq $headers) {
         $null
     } else {
         -not [string]::IsNullOrWhiteSpace(
             (Get-Pr60HeaderValue -Headers $headers -Name 'ETag')
         )
     }
-    $headerClassification = Get-Pr60HeaderClassification -Headers $headers
+    $headerClassification = if ($null -ne $safeHeaderClassification) {
+        $safeHeaderClassification
+    } else {
+        Get-Pr60HeaderClassification -Headers $headers
+    }
     $diagnostic = [ordered]@{
         schemaVersion = 1
         purpose = 'CANDIDATE_CONSOLE_PR60_SERVED_FAILURE_DIAGNOSTIC'
@@ -224,13 +254,13 @@ function Write-Pr60ServedFailureDiagnostic {
                 byteLength = [long]$State.CurrentBytes.Length
                 sha256 = [string]$State.CurrentHash
                 rowETagPresent = -not [string]::IsNullOrWhiteSpace([string]$State.CurrentETag)
-                responseStatusCode = 200
+                responseStatusCode = [int]$State.CurrentStatusCode
             }
             published = [ordered]@{
                 byteLength = [long]$State.PublishedBytes.Length
                 sha256 = [string]$State.PublishedHash
                 rowETagPresent = -not [string]::IsNullOrWhiteSpace([string]$State.PublishedETag)
-                responseStatusCode = 200
+                responseStatusCode = [int]$State.PublishedStatusCode
             }
             served = [ordered]@{
                 byteLength = if ($null -eq $ServedBytes) { $null } else { [long]$ServedBytes.Length }
@@ -319,7 +349,12 @@ function Invoke-Pr60Read {
             $correlationId -ne [Guid]::Empty) {
             $diagnostic += ":CORRELATION_$($correlationId.ToString('D'))"
         }
-        throw $diagnostic
+        $failure = [InvalidOperationException]::new($diagnostic)
+        $failure.Data['Pr60Response'] = [pscustomobject]@{
+            StatusCode = $statusCode
+            DiagnosticHeaders = Get-Pr60HeaderClassification -Headers $response.Headers
+        }
+        throw $failure
     }
     if ($null -ne $RequestAudit) {
         $RequestAudit.Add([pscustomobject]@{
@@ -423,6 +458,8 @@ function Get-Pr60WebResourceRows {
     [pscustomobject]@{
         Current = $current
         Published = $published
+        CurrentStatusCode = [int]$currentResponse.StatusCode
+        PublishedStatusCode = [int]$publishedResponse.StatusCode
         CurrentBytes = $currentBytes
         PublishedBytes = $publishedBytes
         CurrentHash = Get-Pr60Sha256 $currentBytes
@@ -664,7 +701,11 @@ function Invoke-CandidateConsolePr60BaselineCollection {
             $served = Invoke-Pr60Read $ReadRequest "served:$name" `
                 $servedUri.AbsoluteUri $requestAudit
         } catch {
-            $readError = $_.Exception.Message
+            $readFailure = $_
+            $readError = $readFailure.Exception.Message
+            $failureResponse = if ($readFailure.Exception.Data.Contains('Pr60Response')) {
+                $readFailure.Exception.Data['Pr60Response']
+            } else { $null }
             $statusMatch = [regex]::Match(
                 $readError,
                 '^PR60_READ_FAILED:served:[^:]+:HTTP_(?<status>[0-9]{3})(?:$|:)'
@@ -689,7 +730,7 @@ function Invoke-CandidateConsolePr60BaselineCollection {
                 -ResourceName $name `
                 -FailureCategory $failureCategory `
                 -State $state `
-                -ServedResponse $null `
+                -ServedResponse $failureResponse `
                 -ServedBytes $null `
                 -HttpStatusCode $statusCode `
                 -TransportFailure $transportFailure
@@ -840,7 +881,11 @@ function Invoke-CandidateConsolePr60BaselineCollection {
             $freshServed = Invoke-Pr60Read $ReadRequest "served-recheck:$name" `
                 $before.ServedUri $requestAudit
         } catch {
-            $readError = $_.Exception.Message
+            $readFailure = $_
+            $readError = $readFailure.Exception.Message
+            $failureResponse = if ($readFailure.Exception.Data.Contains('Pr60Response')) {
+                $readFailure.Exception.Data['Pr60Response']
+            } else { $null }
             $statusMatch = [regex]::Match(
                 $readError,
                 '^PR60_READ_FAILED:served-recheck:[^:]+:HTTP_(?<status>[0-9]{3})(?:$|:)'
@@ -864,7 +909,7 @@ function Invoke-CandidateConsolePr60BaselineCollection {
                     'SERVED_READBACK_UNAVAILABLE'
                 }) `
                 -State $before.State `
-                -ServedResponse $null `
+                -ServedResponse $failureResponse `
                 -ServedBytes $null `
                 -HttpStatusCode $statusCode `
                 -PreviousServedHash $before.ServedHash `

@@ -192,6 +192,7 @@ $repo = '<clean checkout containing this runbook and scripts>'
 $stage = '<verified external path>\ux-c05-staging-pr60-cancel-fix'
 $scopePath = '<protected external path>\pr60-target-scope.json'
 $output = '<protected external path>\pr60-discovery-<new-run-name>'
+$diagnostic = "${output}.served-diagnostic.json"
 
 # Create this JSON outside the repository from independently confirmed target records.
 $scope = [ordered]@{
@@ -208,7 +209,12 @@ if (Test-Path -LiteralPath $output) { throw 'Use a new empty external output pat
 
 pwsh -NoProfile -File (Join-Path $repo 'scripts/Discover-BsoRsCandidateConsolePr60Baseline.ps1') `
     -RepositoryRoot $repo -StagePath $stage -ScopePath $scopePath -OutputDirectory $output
-if ($LASTEXITCODE -ne 0) { throw 'Read-only discovery failed; stop for review.' }
+if ($LASTEXITCODE -ne 0) {
+    if (Test-Path -LiteralPath $diagnostic) {
+        Write-Output "Failure-only served diagnostic: $diagnostic"
+    }
+    throw 'Read-only discovery failed; stop for review.'
+}
 
 pwsh -NoProfile -File (Join-Path $repo 'scripts/Test-BsoRsCandidateConsolePr60Discovery.ps1') `
     -RepositoryRoot $repo -StagePath $stage -EvidenceDirectory $output
@@ -256,6 +262,31 @@ GET-only request evidence, and disabled gates. The existing signed-evidence
 reader rejects the discovery document as an installed baseline even if a
 test signer signs its unchanged bytes. Do not change flags or repurpose the
 discovery document as a baseline.
+
+### Failure-only served-response diagnostic
+
+If a served-resource GET fails, returns an empty body, or fails the existing
+served-bytes/HTTP-ETag consistency check, the collector writes
+`<OutputDirectory>.served-diagnostic.json` beside the requested output path.
+Use a protected external parent directory for both paths. This bounded JSON
+is explicitly `LOCAL_DIAGNOSTIC_ONLY_NOT_EVIDENCE`, has
+`deploymentEligible: false` and `applyAuthorized: false`, and is not accepted
+as discovery, signed-baseline, rollback, or apply evidence. It does not create
+the requested evidence directory or contain resource bytes, raw ETag values,
+URLs, target identifiers, response bodies, or credentials.
+
+The report separates current/published Dataverse row-ETag presence from the
+served HTTP ETag-presence indicator. It records current, published, and
+served byte lengths and SHA-256 values, response status when received,
+byte-match booleans, and allowlisted content-type/content-encoding
+classifications. Missing HTTP ETag is reported as distinct from a served-byte
+mismatch; it remains a stop condition under the current collector gate. No
+ETag is inferred or fabricated. On transport failure, HTTP status and response
+headers are reported as unavailable. Diagnostics do not cause retries or
+additional requests, and a failure never produces successful evidence. Any
+future change to whether a served HTTP ETag is required needs a separate owner
+decision; this diagnostic change does not relax that check or the independent
+Dataverse row-ETag checks.
 
 An authorized reviewer must independently reconcile the scope, captures,
 served bytes, app/solution membership, and target records. Only after that

@@ -69,6 +69,7 @@ function harness(singleUserDev = false) {
       _os_sr_cand_ta_value: taId },
     selectedSchedule: null, proposedSchedule: null, scheduleRows: [],
     scheduleMode: "new", scheduleRetryBlockedCandidateId: null,
+    resultRetryBlockedCandidateId: null, observedResultSchedule: null,
     round1Availability: { generation: 0, capabilityGeneration: 0, providerOperational: false,
       availabilityRequestEnabled: false, manualSchedulingOperational: false,
       checking: false, evidence: null, expiryTimer: null,
@@ -119,7 +120,9 @@ function harness(singleUserDev = false) {
   vm.runInContext([
     extract("  const STATUS = {", "\n  };"),
     extract("  const TABLES = {", "\n  };"),
+    extract("  const INTERVIEW_RESULT = {", "\n  };"),
     'TABLES.candidate.id = "os_sr_candid";',
+    'TABLES.interview.id = "os_sr_intvid";',
     extract("  const ROUND1_AVAILABILITY_STATE = Object.freeze({", "\n  });"),
     extract("  const ROUND1_AVAILABILITY_DEBOUNCE_MS = 300;", "\n"),
     extract("  function addOption("),
@@ -127,6 +130,11 @@ function harness(singleUserDev = false) {
     extract("  function normalizeGuid("),
     extract("  function sameOptionalGuid("),
     extract("  function assertCandidateCoreStatus("),
+    extract("  function isPendingInterviewResult("),
+    extract("  function canRecordInterviewResult("),
+    extract("  async function sendObservedScheduleV2("),
+    extract("  async function showInterviewResultPanel("),
+    extract("  async function recordInterviewResultThroughCore("),
     extract("  function requiresTrustedScheduleAvailability("),
     extract("  function canRequestRound1Availability("),
     extract("  function selectedRound1InterviewType("),
@@ -156,6 +164,104 @@ function harness(singleUserDev = false) {
   return { context, element, notices, requests, reads, dialogs, errors, timers, timerRecords,
     clearedTimers, fireTimer, taId };
 }
+
+test("Result uses the observed schedule V2 contract and never falls back to V1", async () => {
+  const ui = harness();
+  const scheduleId = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+  const candidateId = ui.context.selectedCandidate.os_sr_candid;
+  ui.context.selectedCandidate.os_sr_cand_stat = 100010003;
+  ui.context.selectedSchedule = { os_sr_intvid: scheduleId, "@odata.etag": 'W/"42"',
+    os_sr_intv_res: 100000000 };
+  const calls = [];
+  ui.context.fetch = async (url, options) => {
+    calls.push({ url, body: JSON.parse(options.body) });
+    const result = calls.length === 1
+      ? { ResultCode: "Observed", CandidateId: candidateId, ScheduleId: scheduleId, ScheduleVersion: "42" }
+      : { ResultCode: "Applied", CurrentStatus: 100010004, PreviousStatus: 100010003,
+        CandidateId: candidateId, ScheduleId: scheduleId, CorrelationId: calls[1].body.CorrelationId,
+        HistoryId: "ffffffff-ffff-4fff-8fff-ffffffffffff" };
+    return { ok: true, text: async () => JSON.stringify(result) };
+  };
+  await ui.context.showInterviewResultPanel();
+  assert.equal(ui.element("interview-result-panel").hidden, false);
+  ui.element("interview-result-choice").value = "100000001";
+  await ui.context.recordInterviewResultThroughCore({ preventDefault() {} });
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].url, "/api/data/v9.2/os_sr_obsread2");
+  assert.equal(calls[1].url, "/api/data/v9.2/os_sr_obsact2");
+  assert.equal(calls[1].body.ActionType, "RecordPass");
+  assert.equal(calls[1].body.CandidateId, candidateId);
+  assert.equal(calls[1].body.ScheduleId, scheduleId);
+  assert.equal(calls[1].body.ScheduleVersion, "42");
+  assert.equal(ui.requests.length, 0);
+});
+
+test("Result rejects missing, stale and changed observations without a write", async () => {
+  for (const scenario of ["missing-etag", "stale-version", "wrong-schedule", "candidate-switch"]) {
+    const ui = harness();
+    const scheduleId = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+    const candidateId = ui.context.selectedCandidate.os_sr_candid;
+    ui.context.selectedCandidate.os_sr_cand_stat = 100010003;
+    ui.context.selectedSchedule = { os_sr_intvid: scheduleId, os_sr_intv_res: 100000000,
+      "@odata.etag": scenario === "missing-etag" ? undefined : 'W/"42"' };
+    let reads = 0;
+    ui.context.fetch = async () => {
+      reads++;
+      if (scenario === "candidate-switch")
+        ui.context.selectedCandidate = { os_sr_candid: "ffffffff-ffff-4fff-8fff-ffffffffffff", os_sr_cand_stat: 100010003 };
+      return { ok: true, text: async () => JSON.stringify({
+        ResultCode: "Observed", CandidateId: candidateId,
+        ScheduleId: scenario === "wrong-schedule" ? "ffffffff-ffff-4fff-8fff-ffffffffffff" : scheduleId,
+        ScheduleVersion: scenario === "stale-version" ? "43" : "42"
+      }) };
+    };
+    await ui.context.showInterviewResultPanel();
+    assert.equal(ui.context.observedResultSchedule, null, scenario);
+    assert.equal(reads, scenario === "missing-etag" ? 0 : 1, scenario);
+    assert.equal(ui.requests.length, 0, scenario);
+  }
+});
+
+test("uncertain Result dispatch requires reconciliation and cannot be resubmitted", async () => {
+  const ui = harness();
+  const candidateId = ui.context.selectedCandidate.os_sr_candid;
+  const scheduleId = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+  ui.context.selectedCandidate.os_sr_cand_stat = 100010003;
+  ui.context.selectedSchedule = { os_sr_intvid: scheduleId, os_sr_intv_res: 100000000,
+    "@odata.etag": 'W/"42"' };
+  let calls = 0;
+  ui.context.fetch = async () => {
+    calls++;
+    if (calls === 2) throw new Error("SYNTHETIC_NETWORK_FAILURE");
+    return { ok: true, text: async () => JSON.stringify({
+      ResultCode: "Observed", CandidateId: candidateId, ScheduleId: scheduleId, ScheduleVersion: "42"
+    }) };
+  };
+  await ui.context.showInterviewResultPanel();
+  ui.element("interview-result-choice").value = "100000001";
+  await ui.context.recordInterviewResultThroughCore({ preventDefault() {} });
+  assert.equal(ui.context.resultRetryBlockedCandidateId, candidateId);
+  assert.equal(ui.context.observedResultSchedule, null);
+  await ui.context.recordInterviewResultThroughCore({ preventDefault() {} });
+  assert.equal(calls, 2);
+});
+
+test("unsupported schedule management cannot invoke legacy actions in the Core release path", () => {
+  const context = {
+    selectedCandidate: { status: 1 }, selectedSchedule: { result: 0 },
+    scheduleRows: [{ status: 1 }], STATUS: { round1Scheduled: 1 },
+    TABLES: { candidate: { status: "status" }, interview: { status: "status" } },
+    SCHEDULE_STATUS: { proposed: 2 },
+    isDevFallbackEnabled: () => false, isCandidateAllowedByDataMode: () => true,
+    isActiveSchedule: () => true, isKnownScheduleState: () => true,
+    isPendingInterviewResult: () => true
+  };
+  vm.createContext(context);
+  vm.runInContext(extract("  function canManageSchedule("), context);
+  assert.equal(context.canManageSchedule(), false);
+  context.isDevFallbackEnabled = () => true;
+  assert.equal(context.canManageSchedule(), true);
+});
 
 test("scheduling controls follow the unified order with one date and disabled booking confirmation", () => {
   const positions = [

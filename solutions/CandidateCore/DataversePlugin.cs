@@ -99,6 +99,137 @@ namespace os_sr_cact
     }
 #endif
 
+    // Independent source-only V2 entrypoints; no registration is implied.
+    public sealed class ObservedRound1V2 : IPlugin
+    {
+        public void Execute(IServiceProvider serviceProvider)
+        {
+            var context = (IPluginExecutionContext)serviceProvider.GetService(typeof(IPluginExecutionContext));
+            var trace = (ITracingService)serviceProvider.GetService(typeof(ITracingService));
+            try
+            {
+                var read = context.MessageName == "os_sr_obsread2";
+                if ((!read && context.MessageName != "os_sr_obsact2") || context.Stage != 30 ||
+                    context.Mode != 0 || !context.IsInTransaction || context.Depth != 1 ||
+                    context.InitiatingUserId == Guid.Empty || context.UserId != context.InitiatingUserId ||
+                    context.OrganizationId == Guid.Empty)
+                    throw new OperationError("UNSUPPORTED_EXECUTION_CONTEXT");
+                var input = context.InputParameters;
+                var allowed = read
+                    ? new[] { "CandidateId" }
+                    : new[] { "ActionType", "CorrelationId", "CandidateId", "ExpectedStatus",
+                        "ResultNotes", "ScheduleId", "ScheduleVersion" };
+                if (input.Keys.Any(key => !allowed.Contains(key, StringComparer.Ordinal)))
+                    throw new OperationError("OBSERVED_INPUT_REJECTED");
+                var candidateId = RequiredGuid(input, "CandidateId");
+                ActionRequest? request = null;
+                Guid scheduleId = Guid.Empty;
+                if (!read)
+                {
+                    if (!input.TryGetValue("ActionType", out var actionValue) ||
+                        !(actionValue is string action) ||
+                        (action != "RecordPass" && action != "RecordFail"))
+                        throw new OperationError("UNSUPPORTED_SCHEDULE_CONTRACT");
+                    scheduleId = RequiredGuid(input, "ScheduleId");
+                    if (!input.TryGetValue("ScheduleVersion", out var versionValue) ||
+                        !(versionValue is string version))
+                        throw new OperationError("INVALID_OBSERVED_SCHEDULE");
+                    var fields = input.Where(pair => pair.Key != "ScheduleId" && pair.Key != "ScheduleVersion")
+                        .ToDictionary(pair => pair.Key, pair => (object?)pair.Value, StringComparer.Ordinal);
+                    request = ActionRequest.ForObservedScheduleV2(context.InitiatingUserId, fields,
+                        scheduleId, version, DateTime.UtcNow);
+                    if (request.ExpectedStatus != ActionRequest.Scheduled)
+                        throw new OperationError("STALE_EXPECTED_STATUS");
+                }
+
+                var factory = (IOrganizationServiceFactory)serviceProvider.GetService(typeof(IOrganizationServiceFactory));
+                var system = factory.CreateOrganizationService(null);
+                RequireReadAccess(system, context.InitiatingUserId,
+                    new EntityReference("os_sr_cand", candidateId), "CANDIDATE_READ_ACCESS_REQUIRED");
+                var found = read
+                    ? FindAuthorizedSchedule(system, context.InitiatingUserId, candidateId)
+                    : scheduleId;
+                if (!read) RequireReadAccess(system, context.InitiatingUserId,
+                    new EntityReference("os_sr_intv", scheduleId), "SCHEDULE_READ_ACCESS_REQUIRED");
+
+                var caller = factory.CreateOrganizationService(context.InitiatingUserId);
+                var store = new DataverseStore(system, context, trace, request?.Action ?? "ObservedReadV2",
+                    _ => { }, new AsyncRound1AvailabilityProvider(caller, context.InitiatingUserId),
+                    observedScheduleAuthorization: id =>
+                    {
+                        if (id != found) throw new OperationError("STALE_OBSERVED_SCHEDULE");
+                        RequireReadAccess(system, context.InitiatingUserId,
+                            new EntityReference("os_sr_intv", id), "SCHEDULE_READ_ACCESS_REQUIRED");
+                    });
+                if (read)
+                {
+                    var observation = CandidateOperation.ReadObservedScheduleV2(candidateId, store);
+                    if (observation.ScheduleId != found) throw new OperationError("STALE_OBSERVED_SCHEDULE");
+                    context.OutputParameters["ResultCode"] = "Observed";
+                    context.OutputParameters["CandidateId"] = observation.CandidateId;
+                    context.OutputParameters["ScheduleId"] = observation.ScheduleId;
+                    context.OutputParameters["ScheduleVersion"] = observation.Version;
+                    return;
+                }
+                var result = CandidateOperation.Execute(request!, store);
+                if (!result.Previous.HasValue || !result.HistoryId.HasValue)
+                    throw new OperationError("RECEIPT_INTEGRITY_FAILURE");
+                context.OutputParameters["ResultCode"] = result.Replay ? "DuplicateReplay" : "Applied";
+                context.OutputParameters["CandidateId"] = result.CandidateId;
+                context.OutputParameters["PreviousStatus"] = result.Previous.Value;
+                context.OutputParameters["CurrentStatus"] = result.Current;
+                context.OutputParameters["ScheduleId"] = scheduleId;
+                context.OutputParameters["HistoryId"] = result.HistoryId.Value;
+                context.OutputParameters["CorrelationId"] = request!.Correlation;
+            }
+            catch (OperationError error)
+            {
+                throw new InvalidPluginExecutionException(error.Message, error);
+            }
+            catch (FaultException<OrganizationServiceFault>)
+            {
+                throw new InvalidPluginExecutionException("DATAVERSE_OPERATION_REJECTED");
+            }
+        }
+
+        private static Guid RequiredGuid(ParameterCollection input, string name)
+        {
+            if (!input.TryGetValue(name, out var value) || !(value is Guid id) || id == Guid.Empty)
+                throw new OperationError("OBSERVED_INPUT_REJECTED");
+            return id;
+        }
+
+        private static Guid FindAuthorizedSchedule(IOrganizationService service, Guid actor, Guid candidate)
+        {
+            var query = new QueryExpression("os_sr_intv") { ColumnSet = new ColumnSet(false), TopCount = 2 };
+            query.Criteria.AddCondition("os_sr_intv_cand", ConditionOperator.Equal, candidate);
+            query.Criteria.AddCondition("os_sr_intv_rnd", ConditionOperator.Equal, ActionRequest.Round1);
+            var active = new FilterExpression(LogicalOperator.Or);
+            active.AddCondition("os_sr_intv_stat", ConditionOperator.Null);
+            active.AddCondition("os_sr_intv_stat", ConditionOperator.Equal, ActionRequest.ScheduleActive);
+            query.Criteria.AddFilter(active);
+            var rows = service.RetrieveMultiple(query);
+            if (rows.MoreRecords || rows.Entities.Count != 1 || rows.Entities[0].Id == Guid.Empty)
+                throw new OperationError("ACTIVE_SCHEDULE_REQUIRED");
+            var id = rows.Entities[0].Id;
+            RequireReadAccess(service, actor, new EntityReference("os_sr_intv", id),
+                "SCHEDULE_READ_ACCESS_REQUIRED");
+            return id;
+        }
+
+        private static void RequireReadAccess(IOrganizationService service, Guid actor,
+            EntityReference target, string rejection)
+        {
+            var access = (RetrievePrincipalAccessResponse)service.Execute(new RetrievePrincipalAccessRequest
+            {
+                Principal = new EntityReference("systemuser", actor),
+                Target = target
+            });
+            if ((access.AccessRights & AccessRights.ReadAccess) == 0)
+                throw new OperationError(rejection);
+        }
+    }
+
     public sealed class ApplyCandidateAction : IPlugin
     {
         private readonly IManualReservationBoundary? manualReservationBoundary;
@@ -759,6 +890,7 @@ namespace os_sr_cact
         private readonly Action<string> stageChanged;
         private readonly IRound1AvailabilityProvider availabilityProvider;
         private readonly SyntheticIsolation? isolation;
+        private readonly Action<Guid>? observedScheduleAuthorization;
 
         public DataverseStore(
             IOrganizationService systemService,
@@ -767,7 +899,8 @@ namespace os_sr_cact
             string action,
             Action<string> stageChanged,
             IRound1AvailabilityProvider availabilityProvider,
-            SyntheticIsolation? isolation = null)
+            SyntheticIsolation? isolation = null,
+            Action<Guid>? observedScheduleAuthorization = null)
         {
             this.systemService = systemService;
             this.context = context;
@@ -776,6 +909,7 @@ namespace os_sr_cact
             this.stageChanged = stageChanged;
             this.availabilityProvider = availabilityProvider;
             this.isolation = isolation;
+            this.observedScheduleAuthorization = observedScheduleAuthorization;
         }
 
         public void RequireTransaction()
@@ -1079,12 +1213,16 @@ namespace os_sr_cact
         private InterviewScheduleState? ReadUniqueSchedule(
             QueryExpression query, string ambiguityCode, int[] acceptedStatuses)
         {
-            var identities = ExecuteAtStage("CC_READ_INTERVIEW_SCHEDULE_IDS",
-                () => systemService.RetrieveMultiple(query)).Entities;
+            var resultPage = ExecuteAtStage("CC_READ_INTERVIEW_SCHEDULE_IDS",
+                () => systemService.RetrieveMultiple(query));
+            if (observedScheduleAuthorization != null && resultPage.MoreRecords)
+                throw new OperationError(ambiguityCode);
+            var identities = resultPage.Entities;
             if (identities.Count == 0) return null;
             foreach (var identity in identities)
             {
                 if (identity.Id == Guid.Empty) throw new OperationError("SCHEDULE_INTEGRITY_FAILURE");
+                observedScheduleAuthorization?.Invoke(identity.Id);
                 EnsureCallerReadAccess(identity.ToEntityReference());
             }
             if (identities.Count > 1) throw new OperationError(ambiguityCode);

@@ -84,6 +84,7 @@ internal static partial class Program
         ApiTransactionAndAuthorization();
         ApiIntentFailureRollsBackGrant();
         ReceiptRecoveryTests();
+        ObservedV2Tests();
         Console.WriteLine($"PASS: {assertions} runtime-dispatcher assertions");
     }
 

@@ -133,6 +133,7 @@
   let scheduleMode = "new";
   let scheduleRetryBlockedCandidateId = null;
   let resultRetryBlockedCandidateId = null;
+  let observedResultSchedule = null;
   const callRetryBlockedCandidates = new Set();
   const callSchedulingCorrelations = new Map();
   let currentRows = [];
@@ -551,6 +552,37 @@
       throw new Error("CANDIDATE_CORE_RESULT_INVALID");
     }
     return { correlationId, result };
+  }
+
+  async function sendObservedScheduleV2(endpoint, values, onDispatch) {
+    if (!isCandidateCoreEnabled() || referenceMode !== "NORMAL" ||
+        environmentPolicy.syntheticDataOnly || !workspaceReady || !referencesReady ||
+        !["os_sr_obsread2", "os_sr_obsact2"].includes(endpoint)) {
+      throw new Error("OBSERVED_SCHEDULE_UNAVAILABLE");
+    }
+    const body = JSON.stringify(values);
+    if (onDispatch) onDispatch();
+    const response = await fetch(`/api/data/v9.2/${endpoint}`, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: {
+        Accept: "application/json",
+        "Content-Type": "application/json; charset=utf-8",
+        "OData-MaxVersion": "4.0",
+        "OData-Version": "4.0"
+      },
+      body
+    });
+    const text = await response.text();
+    let result;
+    try { result = text ? JSON.parse(text) : null; }
+    catch { throw new Error("OBSERVED_SCHEDULE_RESPONSE_INVALID"); }
+    if (!response.ok) {
+      const error = new Error("OBSERVED_SCHEDULE_REQUEST_REJECTED");
+      error.httpStatus = response.status;
+      throw error;
+    }
+    return result;
   }
 
   async function readSingleUserDevRecords(tableLogicalName) {
@@ -1305,8 +1337,15 @@
       isPendingInterviewResult(selectedSchedule));
     $("reschedule-round1-button").hidden = !canManage;
     $("cancel-round1-button").hidden = !canManage;
-    $("reschedule-round1-button").disabled = busy || !canManage;
-    $("cancel-round1-button").disabled = busy || !canManage;
+    $("reschedule-round1-button").disabled = busy || !canManage || !isDevFallbackEnabled();
+    $("cancel-round1-button").disabled = busy || !canManage || !isDevFallbackEnabled();
+    for (const id of ["reschedule-round1-button", "cancel-round1-button"]) {
+      if (canManage && !isDevFallbackEnabled()) {
+        $(id).title = "Unavailable until an authorized schedule-bound action is available.";
+      } else {
+        $(id).removeAttribute("title");
+      }
+    }
   }
 
   function isActiveSchedule(schedule) {
@@ -1328,7 +1367,7 @@
   }
 
   function canManageSchedule() {
-    return Boolean(selectedCandidate &&
+    return Boolean(isDevFallbackEnabled() && selectedCandidate &&
       selectedCandidate[TABLES.candidate.status] === STATUS.round1Scheduled &&
       isCandidateAllowedByDataMode(selectedCandidate) &&
       scheduleRows.filter(isActiveSchedule).length === 1 &&
@@ -1347,6 +1386,7 @@
         await retrieveCandidateRecord(candidateId);
       if (!isCandidateAllowedByDataMode(candidate)) throw new Error("CONSOLE_CANDIDATE_NOT_AVAILABLE");
       selectedCandidate = candidate;
+      observedResultSchedule = null;
       selectedSchedule = null;
       proposedSchedule = null;
       scheduleRows = [];
@@ -2732,8 +2772,43 @@
       resultRetryBlockedCandidateId !== selectedCandidate[TABLES.candidate.id]);
   }
 
-  function showInterviewResultPanel() {
+  async function showInterviewResultPanel() {
     if (busy || !canRecordInterviewResult()) return;
+    observedResultSchedule = null;
+    const candidate = selectedCandidate;
+    const schedule = selectedSchedule;
+    let candidateId, scheduleId;
+    try {
+      candidateId = normalizeGuid(candidate[TABLES.candidate.id]).toLowerCase();
+      scheduleId = normalizeGuid(schedule[TABLES.interview.id]).toLowerCase();
+    } catch {
+      showNotice("Result unavailable. Refresh the Candidate and Schedule before recording a result.", true);
+      return;
+    }
+    const etag = typeof schedule["@odata.etag"] === "string"
+      ? /^W\/"([0-9]+)"$/.exec(schedule["@odata.etag"]) : null;
+    if (!etag) {
+      showNotice("Result unavailable. Refresh the Candidate and Schedule before recording a result.", true);
+      return;
+    }
+    setBusy(true);
+    try {
+      const observed = await sendObservedScheduleV2("os_sr_obsread2", { CandidateId: candidateId });
+      if (selectedCandidate !== candidate || selectedSchedule !== schedule || !canRecordInterviewResult() ||
+          !observed || observed.ResultCode !== "Observed" ||
+          normalizeGuid(observed.CandidateId).toLowerCase() !== candidateId ||
+          normalizeGuid(observed.ScheduleId).toLowerCase() !== scheduleId ||
+          typeof observed.ScheduleVersion !== "string" || observed.ScheduleVersion !== etag[1]) {
+        throw new Error("OBSERVED_SCHEDULE_CHANGED");
+      }
+      observedResultSchedule = { candidate, schedule, candidateId, scheduleId, version: observed.ScheduleVersion };
+    } catch (error) {
+      logSafeFailure("OBSERVED_SCHEDULE_READ_FAILED", error);
+      showNotice("Result unavailable. Refresh and reconcile the Candidate and Schedule before recording a result.", true);
+      return;
+    } finally {
+      setBusy(false);
+    }
     $("interview-result-form").reset();
     $("interview-result-candidate").textContent =
       `${selectedCandidate[TABLES.candidate.number] || ""} ${selectedCandidate[TABLES.candidate.name] || ""}`.trim();
@@ -2748,6 +2823,14 @@
     hideNotice();
     const c = TABLES.candidate;
     const candidateId = normalizeGuid(selectedCandidate[c.id]);
+    const observed = observedResultSchedule;
+    if (!observed || observed.candidate !== selectedCandidate || observed.schedule !== selectedSchedule ||
+        observed.candidateId !== candidateId.toLowerCase() ||
+        normalizeGuid(selectedSchedule[TABLES.interview.id]).toLowerCase() !== observed.scheduleId ||
+        selectedSchedule["@odata.etag"] !== `W/"${observed.version}"`) {
+      showNotice("Result unavailable. Refresh the Candidate and Schedule before recording a result.", true);
+      return;
+    }
     const result = Number($("interview-result-choice").value);
     if (!isCandidateCoreEnabled() || !isCandidateAllowedByDataMode(selectedCandidate)) {
       showNotice("Interview results are unavailable for this candidate under the configured data mode.", true);
@@ -2763,13 +2846,25 @@
       ? STATUS.offerExtended
       : STATUS.candidateFailed;
     setBusy(true);
+    const correlationId = newCorrelationId();
+    let submitted = false;
     try {
-      const { result: response } = await invokeCandidateCore(action, {
+      const response = await sendObservedScheduleV2("os_sr_obsact2", {
+        ActionType: action, CorrelationId: correlationId,
         CandidateId: candidateId,
         ExpectedStatus: STATUS.round1Scheduled,
+        ScheduleId: observed.scheduleId, ScheduleVersion: observed.version,
         ResultNotes: $("interview-result-notes").value.trim() || undefined
-      });
+      }, () => { submitted = true; });
+      if (!response || !["Applied", "DuplicateReplay"].includes(response.ResultCode) ||
+          normalizeGuid(response.CandidateId).toLowerCase() !== observed.candidateId ||
+          normalizeGuid(response.ScheduleId).toLowerCase() !== observed.scheduleId ||
+          normalizeGuid(response.CorrelationId).toLowerCase() !== correlationId.toLowerCase() ||
+          Number(response.PreviousStatus) !== STATUS.round1Scheduled)
+        throw new Error("CANDIDATE_CORE_RESULT_INVALID");
+      normalizeGuid(response.HistoryId);
       assertCandidateCoreStatus(response, expectedStatus);
+      observedResultSchedule = null;
       $("interview-result-form").reset();
       $("interview-result-panel").hidden = true;
       await refreshCoreCandidate(candidateId);
@@ -2777,7 +2872,9 @@
         ? "Round 1 result saved: Pass. Candidate moved to Offer Extended."
         : "Round 1 result saved: Fail. Candidate moved to Candidate Failed.");
     } catch (error) {
-      await reportCandidateCoreFailure(action, candidateId, error);
+      observedResultSchedule = null;
+      if (submitted) resultRetryBlockedCandidateId = candidateId;
+      await reportCandidateCoreFailure(action, candidateId, error, "", correlationId);
     } finally {
       setBusy(false);
     }

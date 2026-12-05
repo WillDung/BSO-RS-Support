@@ -1127,7 +1127,412 @@ function Invoke-CandidateConsolePr60BaselineCollection {
     }
 }
 
+function Invoke-CandidateConsolePr60ObservationCollection {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][object]$Profile,
+        [Parameter(Mandatory)][string]$ProfilePath,
+        [Parameter(Mandatory)][string]$StagePath,
+        [Parameter(Mandatory)][object]$Target,
+        [Parameter(Mandatory)][string]$TargetIdentitySha256,
+        [Parameter(Mandatory)][string]$RepositoryRoot,
+        [Parameter(Mandatory)][string]$OutputDirectory,
+        [Parameter(Mandatory)][scriptblock]$ReadRequest,
+        [Parameter(Mandatory)][object]$OperatorIdentity
+    )
+    Import-Module (Join-Path $PSScriptRoot 'CandidateConsoleReleaseManifest.psm1') -Force
+    Assert-CandidateConsolePr60SourcePins -Manifest $Profile
+    if ($Profile.deploymentEligible -ne $false -or
+        [string]$Profile.status -cne 'SOURCE_PINNED_BLOCKED' -or
+        [string]$TargetIdentitySha256 -cnotmatch '^[0-9a-f]{64}$' -or
+        [string]$OperatorIdentity.pacUserId -cnotmatch '^[0-9a-fA-F-]{36}$' -or
+        [string]$OperatorIdentity.azTenantId -cnotmatch '^[0-9a-fA-F-]{36}$' -or
+        [string]$OperatorIdentity.delegatedAccountSha256 -cnotmatch '^[0-9a-f]{64}$') {
+        throw 'PR60_OBSERVATION_PROFILE_OR_IDENTITY_INVALID'
+    }
+    $stage = Test-CandidateConsolePr60Stage -StagePath $StagePath -StageManifest $Profile.stage
+    $profileHash = (Get-FileHash -LiteralPath $ProfilePath -Algorithm SHA256).Hash.ToLowerInvariant()
+    $targetFields = @(
+        'environmentName', 'environmentId', 'organizationUrl',
+        'organizationId', 'appUniqueName', 'appId', 'solutionUniqueName'
+    )
+    if ([string]::Join('|', @($Target.PSObject.Properties.Name | Sort-Object -CaseSensitive)) -cne
+            [string]::Join('|', @($targetFields | Sort-Object -CaseSensitive)) -or
+        [string]$Target.environmentName -cne [string]$Profile.environmentName -or
+        [string]$Target.appUniqueName -cne [string]$Profile.appUniqueName -or
+        [string]$Target.solutionUniqueName -cne [string]$Profile.solutionUniqueName) {
+        throw 'PR60_OBSERVATION_SCOPE_PROFILE_MISMATCH'
+    }
+    foreach ($field in @('environmentId', 'organizationId', 'appId')) {
+        $parsed = [Guid]::Empty
+        if (-not [Guid]::TryParse([string]$Target.$field, [ref]$parsed) -or
+            $parsed -eq [Guid]::Empty) {
+            throw 'PR60_OBSERVATION_SCOPE_ID_INVALID'
+        }
+    }
+    $origin = $null
+    if (-not [Uri]::TryCreate([string]$Target.organizationUrl, [UriKind]::Absolute, [ref]$origin) -or
+        $origin.Scheme -cne 'https' -or $origin.AbsolutePath -cne '/' -or
+        $origin.Query -or $origin.Fragment -or $origin.UserInfo) {
+        throw 'PR60_OBSERVATION_ORIGIN_INVALID'
+    }
+    $organizationUrl = $origin.AbsoluteUri.TrimEnd('/')
+    $apiRoot = "$organizationUrl/api/data/v9.2/"
+    Assert-Pr60SafeExternalDirectory -Path $OutputDirectory -RepositoryRoot $RepositoryRoot
+
+    $requestAudit = [System.Collections.Generic.List[object]]::new()
+    $who = (Invoke-Pr60Read $ReadRequest 'whoami' "${apiRoot}WhoAmI" $requestAudit).Json
+    if ([string]$who.OrganizationId -ine [string]$Target.organizationId) {
+        throw 'PR60_COLLECTION_ORGANIZATION_MISMATCH'
+    }
+    if ([string]$who.UserId -ine [string]$OperatorIdentity.pacUserId) {
+        throw 'PR60_DISCOVERY_WHOAMI_USER_MISMATCH'
+    }
+    $solutionFilter = [Uri]::EscapeDataString("uniquename eq '$($Target.solutionUniqueName)'")
+    $solutions = (Invoke-Pr60Read $ReadRequest 'solution' (
+        "${apiRoot}solutions?%24select=solutionid,uniquename&%24filter=$solutionFilter"
+    ) $requestAudit).Json
+    $solutionRows = @($solutions.value | Where-Object {
+        [string]$_.uniquename -ceq [string]$Target.solutionUniqueName
+    })
+    if ($solutionRows.Count -ne 1) { throw 'PR60_COLLECTION_SOLUTION_MISSING_OR_AMBIGUOUS' }
+    $solutionId = [Guid]::Empty
+    if (-not [Guid]::TryParse([string]$solutionRows[0].solutionid, [ref]$solutionId) -or
+        $solutionId -eq [Guid]::Empty) {
+        throw 'PR60_COLLECTION_SOLUTION_ID_INVALID'
+    }
+    $appFilter = [Uri]::EscapeDataString("uniquename eq '$($Target.appUniqueName)'")
+    $apps = (Invoke-Pr60Read $ReadRequest 'app' (
+        "${apiRoot}appmodules?%24select=appmoduleid,uniquename,statecode&%24filter=$appFilter"
+    ) $requestAudit).Json
+    $appRows = @($apps.value | Where-Object {
+        [string]$_.uniquename -ceq [string]$Target.appUniqueName -and
+        [string]$_.appmoduleid -ieq [string]$Target.appId
+    })
+    if ($appRows.Count -ne 1 -or [int]$appRows[0].statecode -ne 0) {
+        throw 'PR60_COLLECTION_APP_MISSING_OR_AMBIGUOUS'
+    }
+    $appMembership = (Invoke-Pr60Read $ReadRequest 'app-membership' (
+        "${apiRoot}solutioncomponents?%24select=objectid,componenttype&%24filter=_solutionid_value%20eq%20$solutionId%20and%20objectid%20eq%20$($Target.appId)"
+    ) $requestAudit).Json
+    $appMembers = @($appMembership.value | Where-Object {
+        [int]$_.componenttype -eq 80 -and [string]$_.objectid -ieq [string]$Target.appId
+    })
+    if ($appMembers.Count -ne 1) {
+        throw 'PR60_DISCOVERY_APP_SOLUTION_MEMBERSHIP_MISMATCH'
+    }
+
+    $resourceIds = @{}
+    $uniqueResourceIds = [System.Collections.Generic.HashSet[string]]::new(
+        [StringComparer]::OrdinalIgnoreCase
+    )
+    $uniqueResourceUniqueIds = [System.Collections.Generic.HashSet[string]]::new(
+        [StringComparer]::OrdinalIgnoreCase
+    )
+    foreach ($name in $script:Pr60ResourceNames) {
+        $nameFilter = [Uri]::EscapeDataString("name eq '$name'")
+        $rows = (Invoke-Pr60Read $ReadRequest "identity:$name" (
+            "${apiRoot}webresourceset?%24select=webresourceid,webresourceidunique,name&%24filter=$nameFilter"
+        ) $requestAudit).Json
+        $matches = @($rows.value | Where-Object { [string]$_.name -ceq $name })
+        if ($matches.Count -ne 1) { throw "PR60_RESOURCE_MISSING_OR_AMBIGUOUS:$name" }
+        $resourceId = [Guid]::Empty
+        $uniqueId = [Guid]::Empty
+        if (-not [Guid]::TryParse([string]$matches[0].webresourceid, [ref]$resourceId) -or
+            -not [Guid]::TryParse([string]$matches[0].webresourceidunique, [ref]$uniqueId) -or
+            $resourceId -eq [Guid]::Empty -or $uniqueId -eq [Guid]::Empty -or
+            -not $uniqueResourceIds.Add($resourceId.ToString()) -or
+            -not $uniqueResourceUniqueIds.Add($uniqueId.ToString())) {
+            throw "PR60_RESOURCE_IDENTITY_AMBIGUOUS:$name"
+        }
+        $resourceIds[$name] = [pscustomobject]@{
+            Id = $resourceId.ToString()
+            UniqueId = $uniqueId.ToString()
+        }
+    }
+    foreach ($name in $script:Pr60ResourceNames) {
+        $identity = $resourceIds[$name]
+        $membershipFilter = [Uri]::EscapeDataString(
+            "_solutionid_value eq $solutionId and objectid eq $($identity.Id)"
+        )
+        $membership = (Invoke-Pr60Read $ReadRequest "membership:$name" (
+            "${apiRoot}solutioncomponents?%24select=objectid,componenttype&%24filter=$membershipFilter"
+        ) $requestAudit).Json
+        $members = @($membership.value | Where-Object {
+            [int]$_.componenttype -eq 61 -and [string]$_.objectid -ieq [string]$identity.Id
+        })
+        if ($members.Count -ne 1) { throw "PR60_SOLUTION_MEMBERSHIP_MISMATCH:$name" }
+    }
+
+    $snapshotRecords = @{}
+    foreach ($name in $script:Pr60ResourceNames) {
+        $snapshotRecords[$name] = [System.Collections.Generic.List[object]]::new()
+    }
+    $overallObservations = @(
+        [pscustomobject]@{ Number = 1; Label = 'initial' },
+        [pscustomobject]@{ Number = 2; Label = 'readback' }
+    )
+    foreach ($observation in $overallObservations) {
+        $states = @{}
+        foreach ($name in $script:Pr60ResourceNames) {
+            $states[$name] = Get-Pr60WebResourceRows $ReadRequest $apiRoot $name `
+                ([string]$resourceIds[$name].Id) $requestAudit
+            foreach ($stateRow in @(
+                    $states[$name].Current,
+                    $states[$name].Published
+                )) {
+                if ([string]$stateRow.webresourceidunique -ine
+                    [string]$resourceIds[$name].UniqueId) {
+                    throw "PR60_RESOURCE_IDENTITY_MISMATCH:$name"
+                }
+            }
+        }
+        $cacheBindings = @{}
+        foreach ($name in $script:Pr60ResourceNames) {
+            $state = $states[$name]
+            $cacheBindingSource = 'CURRENT_HASH_FALLBACK'
+            $cacheKey = $state.CurrentHash.Substring(0, 12)
+            if ($cacheBindings.ContainsKey($name)) {
+                $cacheKey = [string]$cacheBindings[$name]
+                $cacheBindingSource = 'SERVED_HTML_REFERENCE'
+            }
+            $servedUri = [Uri]::new($origin, "/WebResources/${name}?v=$cacheKey")
+            if ($servedUri.Scheme -cne 'https' -or
+                $servedUri.Authority -ine $origin.Authority -or
+                $servedUri.UserInfo -or $servedUri.Fragment) {
+                throw 'PR60_OBSERVATION_SERVED_ORIGIN_INVALID'
+            }
+            $served = Invoke-Pr60Read $ReadRequest `
+                "served-observation:$($observation.Number):$name" `
+                $servedUri.AbsoluteUri $requestAudit
+            $servedBytes = [byte[]]$served.Bytes
+            $servedHash = Get-Pr60Sha256 $servedBytes
+            $servedEtag = Get-Pr60HeaderValue -Headers $served.Headers -Name 'ETag'
+            $findings = [System.Collections.Generic.List[string]]::new()
+            if ($state.CurrentHash -cne $state.PublishedHash) {
+                $findings.Add('CURRENT_PUBLISHED_BYTES_MISMATCH')
+            }
+            if ($servedHash -cne $state.PublishedHash) {
+                $findings.Add('SERVED_PUBLISHED_BYTES_MISMATCH')
+            }
+            if ([string]::IsNullOrWhiteSpace($servedEtag)) {
+                $findings.Add('SERVED_HTTP_ETAG_MISSING')
+            }
+            if ([string]::IsNullOrWhiteSpace($state.CurrentETag)) {
+                $findings.Add('CURRENT_ROW_ETAG_MISSING')
+            }
+            if ([string]::IsNullOrWhiteSpace($state.PublishedETag)) {
+                $findings.Add('PUBLISHED_ROW_ETAG_MISSING')
+            }
+            if ($servedBytes.Length -eq 0) {
+                $findings.Add('SERVED_RESPONSE_EMPTY')
+            }
+            $headersClassified = Get-Pr60HeaderClassification -Headers $served.Headers
+            $record = [pscustomobject]@{
+                Number = [int]$observation.Number
+                Label = [string]$observation.Label
+                ObservedAtUtc = [DateTimeOffset]::UtcNow.ToString('o')
+                Current = [pscustomobject]@{
+                    StatusCode = [int]$state.CurrentStatusCode
+                    ByteLength = [long]$state.CurrentBytes.Length
+                    Sha256 = [string]$state.CurrentHash
+                    Version = [string]$state.Current.versionnumber
+                    RowETagPresent = -not [string]::IsNullOrWhiteSpace([string]$state.CurrentETag)
+                }
+                Published = [pscustomobject]@{
+                    StatusCode = [int]$state.PublishedStatusCode
+                    ByteLength = [long]$state.PublishedBytes.Length
+                    Sha256 = [string]$state.PublishedHash
+                    Version = [string]$state.Published.versionnumber
+                    RowETagPresent = -not [string]::IsNullOrWhiteSpace([string]$state.PublishedETag)
+                }
+                Served = [pscustomobject]@{
+                    StatusCode = [int]$served.StatusCode
+                    ByteLength = [long]$servedBytes.Length
+                    Sha256 = $servedHash
+                    HttpETagPresent = -not [string]::IsNullOrWhiteSpace($servedEtag)
+                    Headers = $headersClassified
+                    CacheBindingSource = $cacheBindingSource
+                }
+                Findings = @($findings)
+                Internal = [pscustomobject]@{
+                    CurrentETag = [string]$state.CurrentETag
+                    PublishedETag = [string]$state.PublishedETag
+                    ServedETag = [string]$servedEtag
+                    CurrentBytes = [string]$state.CurrentHash
+                    PublishedBytes = [string]$state.PublishedHash
+                    ServedBytes = [string]$servedHash
+                    CacheKey = $cacheKey
+                }
+            }
+            $snapshotRecords[$name].Add($record)
+
+            if ($name -ceq 'os_/bso/candidate-console.html') {
+                try {
+                    $html = [Text.UTF8Encoding]::new($false, $true).GetString($servedBytes)
+                    foreach ($assetName in @(
+                            'os_/bso/candidate-console-environment.js',
+                            'os_/bso/candidate-console-policy.js',
+                            'os_/bso/candidate-console.css',
+                            'os_/bso/candidate-console.js'
+                        )) {
+                        $asset = [regex]::Escape($assetName.Split('/')[-1])
+                        $reference = [regex]::Matches(
+                            $html,
+                            "(?i)(?:src|href)=`"$asset\?v=([0-9a-f]{12})`""
+                        )
+                        if ($reference.Count -ne 1) {
+                            $findings.Add("HTML_CACHE_BINDING_UNAVAILABLE:$assetName")
+                            continue
+                        }
+                        $cacheBindings[$assetName] = $reference[0].Groups[1].Value
+                    }
+                } catch {
+                    $findings.Add('HTML_CACHE_BINDINGS_UNREADABLE')
+                }
+                $record.Findings = @($findings)
+            }
+        }
+    }
+    if ($requestAudit.Count -ne 52 -or
+        @($requestAudit | Where-Object { $_.method -cne 'GET' }).Count -ne 0 -or
+        @($requestAudit | Where-Object { $_.kind -like 'served-observation:1:*' }).Count -ne 6 -or
+        @($requestAudit | Where-Object { $_.kind -like 'served-observation:2:*' }).Count -ne 6) {
+        throw 'PR60_OBSERVATION_TRANSPORT_AUDIT_INVALID'
+    }
+
+    $resourceResults = [System.Collections.Generic.List[object]]::new()
+    $consistentCount = 0
+    $changedCount = 0
+    foreach ($name in $script:Pr60ResourceNames) {
+        $observations = @($snapshotRecords[$name])
+        if ($observations.Count -ne 2) { throw 'PR60_OBSERVATION_INCOMPLETE' }
+        $first = $observations[0]
+        $second = $observations[1]
+        $changes = [ordered]@{
+            currentBytesChanged = $first.Internal.CurrentBytes -cne $second.Internal.CurrentBytes
+            currentRowETagChanged = $first.Internal.CurrentETag -cne $second.Internal.CurrentETag
+            currentVersionChanged = [string]$first.Current.Version -cne [string]$second.Current.Version
+            publishedBytesChanged = $first.Internal.PublishedBytes -cne $second.Internal.PublishedBytes
+            publishedRowETagChanged = $first.Internal.PublishedETag -cne $second.Internal.PublishedETag
+            publishedVersionChanged = [string]$first.Published.Version -cne [string]$second.Published.Version
+            servedBytesChanged = $first.Internal.ServedBytes -cne $second.Internal.ServedBytes
+            servedHttpETagChanged = $first.Internal.ServedETag -cne $second.Internal.ServedETag
+            cacheBindingChanged = $first.Internal.CacheKey -cne $second.Internal.CacheKey
+        }
+        $changed = @($changes.Values | Where-Object { $_ }).Count -gt 0
+        if ($changed) { $changedCount++ }
+        $findings = [System.Collections.Generic.List[string]]::new()
+        foreach ($item in $observations) {
+            foreach ($finding in $item.Findings) {
+                $findings.Add("OBSERVATION_$($item.Number):$finding")
+            }
+        }
+        if ($changed) { $findings.Add('CHANGED_BETWEEN_OBSERVATIONS') }
+        $consistent = $findings.Count -eq 0
+        if ($consistent) { $consistentCount++ }
+        $resourceResults.Add([ordered]@{
+            name = $name
+            complete = $true
+            consistency = if ($consistent) { 'CONSISTENT' } else { 'INCONSISTENT' }
+            changedBetweenObservations = $changed
+            changes = $changes
+            observations = @($observations | ForEach-Object {
+                [ordered]@{
+                    number = $_.Number
+                    label = $_.Label
+                    observedAtUtc = $_.ObservedAtUtc
+                    current = $_.Current
+                    published = $_.Published
+                    served = $_.Served
+                    findings = @($_.Findings)
+                }
+            })
+            findings = @($findings)
+        })
+    }
+    if ($resourceResults.Count -ne $script:Pr60ResourceNames.Count) {
+        throw 'PR60_OBSERVATION_INCOMPLETE'
+    }
+    $evidence = [ordered]@{
+        schemaVersion = 1
+        purpose = 'CANDIDATE_CONSOLE_PR60_READ_ONLY_OBSERVATION'
+        classification = 'UNSIGNED_DIAGNOSTIC_ONLY_NOT_EVIDENCE'
+        deploymentEligible = $false
+        applyAuthorized = $false
+        promotionAllowed = $false
+        collectedAtUtc = [DateTimeOffset]::UtcNow.ToString('o')
+        scopeFileSha256 = $TargetIdentitySha256
+        sourceProfileSha256 = $profileHash
+        stageInventorySha256 = [string]$stage.InventorySha256
+        completeness = [ordered]@{
+            complete = $true
+            resourceCountExpected = 6
+            resourceCountObserved = $resourceResults.Count
+            observationsPerResource = 2
+        }
+        consistency = [ordered]@{
+            resourceCountConsistent = $consistentCount
+            resourceCountInconsistent = $resourceResults.Count - $consistentCount
+            changedDuringCollectionCount = $changedCount
+        }
+        identityChecks = [ordered]@{
+            pacAndAzScopeVerifiedByEntrypoint = $true
+            whoAmIOrganizationMatchedScope = $true
+            whoAmIUserMatchedPac = $true
+            appAndSolutionMembershipVerified = $true
+            allSixResourceIdentitiesAndMembershipsVerified = $true
+        }
+        transport = [ordered]@{
+            allowedMethod = 'GET'
+            requestCount = $requestAudit.Count
+            nonGetRequestCount = 0
+            redirectsAllowed = $false
+            retriesAllowed = $false
+            observationReadCount = 12
+            requests = @($requestAudit)
+        }
+        findings = @($resourceResults | ForEach-Object {
+            [pscustomobject]@{ resource = $_.name; codes = @($_.findings) }
+        })
+        resources = @($resourceResults)
+    }
+    $evidenceBytes = [Text.UTF8Encoding]::new($false).GetBytes(
+        (ConvertTo-Json -InputObject $evidence -Depth 20) + "`n"
+    )
+    if ($evidenceBytes.Length -gt 65536) {
+        throw 'PR60_OBSERVATION_SIZE_LIMIT_EXCEEDED'
+    }
+    $parent = [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($OutputDirectory))
+    $temporary = Join-Path $parent ('.pr60-observation-' + [guid]::NewGuid().ToString('N'))
+    $null = [IO.Directory]::CreateDirectory($temporary)
+    try {
+        [IO.File]::WriteAllBytes((Join-Path $temporary 'observation-diagnostic.json'), $evidenceBytes)
+        [IO.Directory]::Move($temporary, [IO.Path]::GetFullPath($OutputDirectory))
+    } catch {
+        if (Test-Path -LiteralPath $temporary) {
+            Remove-Item -LiteralPath $temporary -Recurse -Force
+        }
+        throw
+    }
+    [pscustomobject]@{
+        Result = 'UNSIGNED_OBSERVATION_DIAGNOSTIC_COMPLETE_NOT_DEPLOYMENT_ELIGIBLE'
+        ResourceCount = $resourceResults.Count
+        ObservationCount = [int]($resourceResults.Count * 2)
+        Complete = $true
+        ConsistentResourceCount = $consistentCount
+        ChangedResourceCount = $changedCount
+        EvidenceSha256 = Get-Pr60Sha256 $evidenceBytes
+        ProfileSha256 = $profileHash
+        StageInventorySha256 = [string]$stage.InventorySha256
+        OutputDirectory = [IO.Path]::GetFullPath($OutputDirectory)
+        DeploymentEligible = $false
+        ApplyAuthorized = $false
+    }
+}
+
 Export-ModuleMember -Function @(
     'ConvertTo-CandidateConsolePr60ReadResponse',
-    'Invoke-CandidateConsolePr60BaselineCollection'
+    'Invoke-CandidateConsolePr60BaselineCollection',
+    'Invoke-CandidateConsolePr60ObservationCollection'
 )

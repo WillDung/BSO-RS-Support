@@ -122,6 +122,26 @@ function Get-ExpectedSyntheticRequestUri {
             }
         }
     }
+    if ($kind -match '^served-observation:(\d):(.+)$') {
+        $name = $Matches[2]
+        $cacheKey = (Get-TestHash $Fixture.State[$name].Bytes).Substring(0, 12)
+        if ($name -cne 'os_/bso/candidate-console.html') {
+            $html = [Text.UTF8Encoding]::new($false, $true).GetString(
+                $Fixture.State['os_/bso/candidate-console.html'].Bytes
+            )
+            $asset = [regex]::Escape($name.Split('/')[-1])
+            $reference = [regex]::Match(
+                $html,
+                "(?i)(?:src|href)=`"$asset\?v=([0-9a-f]{12})`""
+            )
+            if ($reference.Success) { $cacheKey = $reference.Groups[1].Value }
+        }
+        $uri = [Uri]::new(
+            [Uri]'https://synthetic.invalid',
+            "/WebResources/${name}?v=$cacheKey"
+        )
+        return $uri.AbsoluteUri
+    }
     throw "SYNTHETIC_REQUEST_KIND_UNEXPECTED:$kind"
 }
 
@@ -252,6 +272,8 @@ function New-SyntheticSource {
 
 function New-Transport {
     param([Parameter(Mandatory)][object]$Fixture)
+    $buildExpectedUri = ${function:Get-ExpectedSyntheticRequestUri}
+    $resourceNamesForTransport = @($resourceNames)
     $transportState = [pscustomobject]@{
         RequestCount = @{}
         WriteCount = 0
@@ -265,7 +287,7 @@ function New-Transport {
         $kind = [string]$Request.Kind
         if (-not $transportState.RequestCount.ContainsKey($kind)) { $transportState.RequestCount[$kind] = 0 }
         $transportState.RequestCount[$kind]++
-        $expectedUri = Get-ExpectedSyntheticRequestUri `
+        $expectedUri = & $buildExpectedUri `
             -Request $Request -Fixture $Fixture -TransportState $transportState
         if ([string]$Request.Uri -cne $expectedUri) {
             $transportState.InvalidUriCount++
@@ -280,14 +302,15 @@ function New-Transport {
         }
         $httpStatus = switch -Exact ($Fixture.Mode) {
             'Denied' { if ($kind -ceq 'published:os_/bso/candidate-console.css') { 403 } else { 0 } }
-            'Http400' { if ($kind -ceq "identity:$($resourceNames[0])") { 400 } else { 0 } }
-            'Http401' { if ($kind -ceq "identity:$($resourceNames[0])") { 401 } else { 0 } }
-            'Http403' { if ($kind -ceq "identity:$($resourceNames[0])") { 403 } else { 0 } }
-            'Http404' { if ($kind -ceq "identity:$($resourceNames[0])") { 404 } else { 0 } }
-            'Http429' { if ($kind -ceq "identity:$($resourceNames[0])") { 429 } else { 0 } }
-            'Http500' { if ($kind -ceq "identity:$($resourceNames[0])") { 500 } else { 0 } }
-            'Http502' { if ($kind -ceq "identity:$($resourceNames[0])") { 502 } else { 0 } }
-            'Http503' { if ($kind -ceq "identity:$($resourceNames[0])") { 503 } else { 0 } }
+            'ObservationHttp403' { if ($kind -ceq "identity:$($resourceNamesForTransport[0])") { 403 } else { 0 } }
+            'Http400' { if ($kind -ceq "identity:$($resourceNamesForTransport[0])") { 400 } else { 0 } }
+            'Http401' { if ($kind -ceq "identity:$($resourceNamesForTransport[0])") { 401 } else { 0 } }
+            'Http403' { if ($kind -ceq "identity:$($resourceNamesForTransport[0])") { 403 } else { 0 } }
+            'Http404' { if ($kind -ceq "identity:$($resourceNamesForTransport[0])") { 404 } else { 0 } }
+            'Http429' { if ($kind -ceq "identity:$($resourceNamesForTransport[0])") { 429 } else { 0 } }
+            'Http500' { if ($kind -ceq "identity:$($resourceNamesForTransport[0])") { 500 } else { 0 } }
+            'Http502' { if ($kind -ceq "identity:$($resourceNamesForTransport[0])") { 502 } else { 0 } }
+            'Http503' { if ($kind -ceq "identity:$($resourceNamesForTransport[0])") { 503 } else { 0 } }
             default { 0 }
         }
         if ($httpStatus -gt 0) {
@@ -320,6 +343,7 @@ function New-Transport {
         $json = $null
         $bytes = [byte[]]@()
         $etag = 'W/"500"'
+        $headers = $null
         if ($kind -ceq 'whoami') {
             $json = [pscustomobject]@{
                 OrganizationId = $Fixture.Target.organizationId
@@ -354,8 +378,8 @@ function New-Transport {
                 webresourceid = $row.webResourceId
                 webresourceidunique = $row.webResourceIdUnique
             })
-            if ($Fixture.Mode -ceq 'MissingResource' -and $name -ceq $resourceNames[0]) { $value = @() }
-            if ($Fixture.Mode -ceq 'AmbiguousResource' -and $name -ceq $resourceNames[0]) { $value += $value[0] }
+            if ($Fixture.Mode -ceq 'MissingResource' -and $name -ceq $resourceNamesForTransport[0]) { $value = @() }
+            if ($Fixture.Mode -ceq 'AmbiguousResource' -and $name -ceq $resourceNamesForTransport[0]) { $value += $value[0] }
             $json = [pscustomobject]@{ value = $value }
         } elseif ($kind.StartsWith('current:', [StringComparison]::Ordinal) -or
             $kind.StartsWith('published:', [StringComparison]::Ordinal)) {
@@ -364,7 +388,7 @@ function New-Transport {
             $version = $state.Version
             $rowBytes = $state.Bytes
             if ($Fixture.Mode -ceq 'DraftDrift' -and $kind.StartsWith('current:', [StringComparison]::Ordinal) -and
-                $name -ceq $resourceNames[0]) {
+                $name -ceq $resourceNamesForTransport[0]) {
                 $rowBytes = [Text.Encoding]::UTF8.GetBytes('changed draft')
             }
             if ($Fixture.Mode -ceq 'EtagVersionChange' -and
@@ -396,6 +420,42 @@ function New-Transport {
             if ($Fixture.Mode -ceq 'MissingMembership') { $members = @() }
             if ($Fixture.Mode -ceq 'AmbiguousMembership') { $members += $members[0] }
             $json = [pscustomobject]@{ value = $members }
+        } elseif ($kind.StartsWith('served-observation:', [StringComparison]::Ordinal)) {
+            if ($Fixture.Mode -ceq 'ObservationTransportFailure' -and
+                $kind -ceq "served-observation:2:$($resourceNamesForTransport[2])") {
+                throw 'PR60_OBSERVATION_READ_TRANSPORT_FAILED'
+            }
+            $parts = $kind -split ':', 3
+            $number = [int]$parts[1]
+            $name = $parts[2]
+            $bytes = [byte[]]$Fixture.State[$name].Bytes
+            $servedEtag = 'W/"synthetic-served-etag"'
+            if ($Fixture.Mode -ceq 'ObservationChanging' -and
+                $number -eq 2 -and $name -ceq $resourceNamesForTransport[1]) {
+                $bytes = $bytes + [Text.Encoding]::UTF8.GetBytes('changed between observations')
+                $servedEtag = 'W/"changed-served-etag"'
+            }
+            if ($Fixture.Mode -ceq 'ObservationMixed') {
+                if ($number -eq 1 -and $name -ceq $resourceNamesForTransport[0]) {
+                    $bytes = [Text.Encoding]::UTF8.GetBytes('changed availability')
+                } elseif ($number -eq 1 -and $name -ceq $resourceNamesForTransport[1]) {
+                    $servedEtag = ''
+                } elseif ($number -eq 1 -and $name -ceq $resourceNamesForTransport[2]) {
+                    $bytes = [byte[]]@()
+                } elseif ($number -eq 1 -and $name -ceq $resourceNamesForTransport[3]) {
+                    $bytes = $bytes + [Text.Encoding]::UTF8.GetBytes('changed css')
+                } elseif ($number -eq 1 -and $name -ceq $resourceNamesForTransport[4]) {
+                    $bytes = $bytes + [Text.Encoding]::UTF8.GetBytes(' ')
+                } elseif ($number -eq 2 -and $name -ceq $resourceNamesForTransport[5]) {
+                    $bytes = $bytes + [Text.Encoding]::UTF8.GetBytes('changed javascript')
+                }
+            }
+            $headers = @{
+                ETag = $servedEtag
+                'Content-Type' = 'application/octet-stream'
+                'Content-Encoding' = 'identity'
+                'Content-Length' = [string]$bytes.Length
+            }
         } elseif ($kind.StartsWith('served:', [StringComparison]::Ordinal) -or
             $kind.StartsWith('served-recheck:', [StringComparison]::Ordinal)) {
             if ($Fixture.Mode -ceq 'Redirect' -and $kind.StartsWith('served:', [StringComparison]::Ordinal)) {
@@ -422,7 +482,7 @@ function New-Transport {
                 $transportState.ServedUriMismatchCount++
             }
             $bytes = $Fixture.State[$name].Bytes
-            if ($Fixture.Mode -ceq 'ServedDrift' -and $kind -ceq "served:$($resourceNames[0])") {
+            if ($Fixture.Mode -ceq 'ServedDrift' -and $kind -ceq "served:$($resourceNamesForTransport[0])") {
                 $bytes = [Text.Encoding]::UTF8.GetBytes('changed served')
             }
             if ($Fixture.Mode -ceq 'ServedRecheckDrift' -and
@@ -453,7 +513,7 @@ function New-Transport {
             $servedEtag = $null
             $contentEncoding = $null
         }
-        $headers = @{ ETag = $etag; 'Cache-Control' = 'no-cache' }
+        if ($null -eq $headers) { $headers = @{ ETag = $etag; 'Cache-Control' = 'no-cache' } }
         if ($kind.StartsWith('served:', [StringComparison]::Ordinal) -or
             $kind.StartsWith('served-recheck:', [StringComparison]::Ordinal)) {
             $headers.ETag = $servedEtag
@@ -506,6 +566,35 @@ function Invoke-TestCollection {
             Join-Path $Fixture.Root 'collection'
         }) `
         -ReadRequest $Transport
+}
+
+function Invoke-TestObservationCollection {
+    param(
+        [Parameter(Mandatory)][object]$Fixture,
+        [Parameter(Mandatory)][scriptblock]$Transport,
+        [string]$OutputPath
+    )
+    $target = [pscustomobject]@{
+        environmentName = $Fixture.Target.environmentName
+        environmentId = $Fixture.Target.environmentId
+        organizationUrl = $Fixture.Target.organizationUrl
+        organizationId = $Fixture.Target.organizationId
+        appUniqueName = $Fixture.Target.appUniqueName
+        appId = $Fixture.Target.appId
+        solutionUniqueName = $Fixture.Target.solutionUniqueName
+    }
+    Invoke-CandidateConsolePr60ObservationCollection `
+        -Profile $Fixture.Profile `
+        -ProfilePath $Fixture.ProfilePath `
+        -StagePath $Fixture.Stage `
+        -Target $target `
+        -TargetIdentitySha256 ('a' * 64) `
+        -RepositoryRoot $root `
+        -OutputDirectory $(if ($OutputPath) { $OutputPath } else {
+            Join-Path $Fixture.Root 'observation'
+        }) `
+        -ReadRequest $Transport `
+        -OperatorIdentity $Fixture.Operator
 }
 
 $modes = @(
@@ -1032,6 +1121,183 @@ foreach ($testCase in $discoveryCases) {
                         'Record exact empty-body length and SHA-256 without normalizing content'
                 }
             }
+
+            $observationCases = @(
+                @{ Mode = 'Success'; Error = $null },
+                @{ Mode = 'ObservationMixed'; Error = $null },
+                @{ Mode = 'ObservationChanging'; Error = $null },
+                @{ Mode = 'WrongWhoAmIUser'; Error = 'PR60_DISCOVERY_WHOAMI_USER_MISMATCH' },
+                @{ Mode = 'ObservationHttp403'; Error = 'PR60_READ_FAILED:identity:os_/bso/candidate-console-availability.js:HTTP_403:CODE_0x8004f001:CORRELATION_50000000-0000-0000-0000-000000000101' },
+                @{ Mode = 'ObservationTransportFailure'; Error = 'PR60_OBSERVATION_READ_TRANSPORT_FAILED' }
+            )
+            foreach ($testCase in $observationCases) {
+                $fixture = New-SyntheticSource -Mode $testCase.Mode
+                try {
+                    $transport = New-Transport -Fixture $fixture
+                    if ($null -eq $testCase.Error) {
+                        $result = Invoke-TestObservationCollection -Fixture $fixture `
+                            -Transport $transport.Handler
+                        $evidencePath = Join-Path $fixture.Root 'observation\observation-diagnostic.json'
+                        $evidenceText = Get-Content -LiteralPath $evidencePath -Raw
+                        $evidence = $evidenceText | ConvertFrom-Json
+                        Assert-Test ($result.Result -ceq
+                            'UNSIGNED_OBSERVATION_DIAGNOSTIC_COMPLETE_NOT_DEPLOYMENT_ELIGIBLE' -and
+                            $result.ResourceCount -eq 6 -and $result.ObservationCount -eq 12 -and
+                            $result.Complete -and -not $result.DeploymentEligible -and
+                            -not $result.ApplyAuthorized) `
+                            "Complete read-only observations for $($testCase.Mode)"
+                        Assert-Test ($evidence.purpose -ceq 'CANDIDATE_CONSOLE_PR60_READ_ONLY_OBSERVATION' -and
+                            $evidence.classification -ceq 'UNSIGNED_DIAGNOSTIC_ONLY_NOT_EVIDENCE' -and
+                            -not $evidence.deploymentEligible -and -not $evidence.applyAuthorized -and
+                            -not $evidence.promotionAllowed -and $evidence.completeness.complete -and
+                            $evidence.completeness.resourceCountObserved -eq 6 -and
+                            @($evidence.resources | Where-Object {
+                                @($_.observations).Count -ne 2
+                            }).Count -eq 0 -and
+                            @(Get-ChildItem -LiteralPath (Split-Path -Parent $evidencePath) -File).Count -eq 1) `
+                            "Keep complete observations distinct from release evidence for $($testCase.Mode)"
+                        Assert-Test (([int](@($transport.State.RequestCount.Values |
+                                Measure-Object -Sum).Sum)) -eq 52 -and
+                            $transport.State.WriteCount -eq 0 -and
+                            $transport.State.InvalidUriCount -eq 0 -and
+                            $evidence.transport.requestCount -eq 52 -and
+                            $evidence.transport.nonGetRequestCount -eq 0 -and
+                            $evidence.transport.observationReadCount -eq 12 -and
+                            @($evidence.transport.requests | Where-Object { $_.method -cne 'GET' }).Count -eq 0 -and
+                            @($evidence.transport.requests | Where-Object {
+                                $_.kind -like 'served-observation:1:*'
+                            }).Count -eq 6 -and
+                            @($evidence.transport.requests | Where-Object {
+                                $_.kind -like 'served-observation:2:*'
+                            }).Count -eq 6) `
+                            "Use the exact 52-request GET-only allowlist for $($testCase.Mode)"
+                        Assert-Test ($evidenceText -notmatch
+                            'SYNTHETIC PRIVATE MESSAGE|Bearer|synthetic-served-etag|changed availability|changed between observations') `
+                            "Exclude response bodies, raw ETags, and credentials from $($testCase.Mode)"
+
+                        $resources = @{}
+                        foreach ($resource in $evidence.resources) { $resources[$resource.name] = $resource }
+                        if ($testCase.Mode -ceq 'Success') {
+                            Assert-Test ($evidence.consistency.resourceCountConsistent -eq 6 -and
+                                $evidence.consistency.resourceCountInconsistent -eq 0 -and
+                                @($evidence.findings | Where-Object { $_.codes.Count -gt 0 }).Count -eq 0) `
+                                'Classify complete matching observations as consistent'
+
+                            $unsafeObservationPath = Join-Path $root 'ux-c05-observation-output-test'
+                            Assert-Test (Assert-Throws {
+                                Invoke-TestObservationCollection -Fixture $fixture `
+                                    -Transport $transport.Handler -OutputPath $unsafeObservationPath
+                            } 'PR60_COLLECTION_OUTPUT_MUST_BE_OUTSIDE_REPOSITORY') `
+                                'Refuse observation output inside the repository'
+                            $existingObservationPath = Join-Path $fixture.Root 'existing-observation'
+                            $null = [IO.Directory]::CreateDirectory($existingObservationPath)
+                            Assert-Test (Assert-Throws {
+                                Invoke-TestObservationCollection -Fixture $fixture `
+                                    -Transport $transport.Handler -OutputPath $existingObservationPath
+                            } 'PR60_COLLECTION_OUTPUT_ALREADY_EXISTS') `
+                                'Refuse to overwrite existing observation output'
+                            if (-not [OperatingSystem]::IsWindows()) {
+                                $linkedObservationParent = Join-Path $fixture.Root 'linked-observation-parent'
+                                $null = New-Item -ItemType SymbolicLink -Path $linkedObservationParent `
+                                    -Target $fixture.Root
+                                Assert-Test (Assert-Throws {
+                                    Invoke-TestObservationCollection -Fixture $fixture `
+                                        -Transport $transport.Handler `
+                                        -OutputPath (Join-Path $linkedObservationParent 'new-output')
+                                } 'PR60_COLLECTION_LINKED_PATH_REJECTED') `
+                                    'Reject observation output through a linked parent'
+                                Remove-Item -LiteralPath $linkedObservationParent -Force
+                            }
+
+                            $certificateRequest = [Security.Cryptography.X509Certificates.CertificateRequest]::new(
+                                'CN=synthetic observation-only test signer',
+                                [Security.Cryptography.RSA]::Create(2048),
+                                [Security.Cryptography.HashAlgorithmName]::SHA256,
+                                [Security.Cryptography.RSASignaturePadding]::Pkcs1
+                            )
+                            $certificate = $certificateRequest.CreateSelfSigned(
+                                [DateTimeOffset]::UtcNow.AddMinutes(-1),
+                                [DateTimeOffset]::UtcNow.AddHours(1)
+                            )
+                            $content = [IO.File]::ReadAllBytes($evidencePath)
+                            $cms = [Security.Cryptography.Pkcs.SignedCms]::new(
+                                [Security.Cryptography.Pkcs.ContentInfo]::new($content),
+                                $true
+                            )
+                            $cms.ComputeSignature([Security.Cryptography.Pkcs.CmsSigner]::new($certificate))
+                            $signaturePath = "$evidencePath.p7s"
+                            [IO.File]::WriteAllBytes($signaturePath, $cms.Encode())
+                            $baselineRejection = $null
+                            try {
+                                Read-CandidateConsolePr60SignedEvidence `
+                                    -EvidencePath $evidencePath -SignaturePath $signaturePath `
+                                    -TrustedSignerThumbprint $certificate.Thumbprint `
+                                    -RepositoryRoot $root `
+                                    -Purpose 'CANDIDATE_CONSOLE_PR60_INSTALLED_BASELINE'
+                            } catch {
+                                $baselineRejection = $_.Exception.Message
+                            }
+                            Assert-Test ($baselineRejection -ceq
+                                'CANDIDATE_CONSOLE_PR60_SIGNED_EVIDENCE_INVALID') `
+                                'Reject even signed observation diagnostics as baseline evidence'
+                        } elseif ($testCase.Mode -ceq 'ObservationMixed') {
+                            Assert-Test ($evidence.completeness.complete -and
+                                $evidence.consistency.resourceCountInconsistent -eq 6 -and
+                                $resources[$resourceNames[0]].findings -contains
+                                    'OBSERVATION_1:SERVED_PUBLISHED_BYTES_MISMATCH' -and
+                                $resources[$resourceNames[1]].findings -contains
+                                    'OBSERVATION_1:SERVED_HTTP_ETAG_MISSING' -and
+                                $resources[$resourceNames[2]].findings -contains
+                                    'OBSERVATION_1:SERVED_RESPONSE_EMPTY' -and
+                                $resources[$resourceNames[3]].findings -contains
+                                    'OBSERVATION_1:SERVED_PUBLISHED_BYTES_MISMATCH' -and
+                                $resources[$resourceNames[4]].findings -contains
+                                    'OBSERVATION_1:SERVED_PUBLISHED_BYTES_MISMATCH' -and
+                                $resources[$resourceNames[5]].findings -contains
+                                    'OBSERVATION_2:SERVED_PUBLISHED_BYTES_MISMATCH') `
+                                'Report per-resource bytes, ETag, and empty-body inconsistencies without blocking observations'
+                        } else {
+                            Assert-Test ($evidence.completeness.complete -and
+                                $evidence.consistency.changedDuringCollectionCount -eq 1 -and
+                                $resources[$resourceNames[1]].changedBetweenObservations -and
+                                $resources[$resourceNames[1]].findings -contains
+                                    'CHANGED_BETWEEN_OBSERVATIONS' -and
+                                $evidence.consistency.resourceCountInconsistent -eq 1) `
+                                'Distinguish a complete but changing observation from an incomplete collection'
+                        }
+                    } else {
+                        $thrown = $null
+                        try { Invoke-TestObservationCollection -Fixture $fixture -Transport $transport.Handler | Out-Null }
+                        catch { $thrown = $_.Exception.Message }
+                        if ($thrown -cne $testCase.Error) {
+                            throw "Expected $($testCase.Error); received $thrown"
+                        }
+                        Assert-Test ($thrown -ceq $testCase.Error) `
+                            "Stop collection on $($testCase.Mode)"
+                        Assert-Test (-not (Test-Path -LiteralPath (Join-Path $fixture.Root 'observation'))) `
+                            "Do not emit incomplete observations for $($testCase.Mode)"
+                        Assert-Test ($transport.State.WriteCount -eq 0) `
+                            "Do not mutate target during $($testCase.Mode)"
+                    }
+                } finally {
+                    if (Test-Path -LiteralPath $fixture.Root) {
+                        Remove-Item -LiteralPath $fixture.Root -Recurse -Force
+                    }
+                }
+            }
+
+            Assert-Test ((Get-Content -LiteralPath (Join-Path $root 'scripts\Deploy-BsoRsCandidateConsole.ps1') -Raw) `
+                -match 'Get-CandidateConsolePr60ReleasePlan') `
+                'Keep observation diagnostics outside the deployer release-plan path'
+            $discoveryEntrypoint = Get-Content -LiteralPath (
+                Join-Path $root 'scripts\Discover-BsoRsCandidateConsolePr60Baseline.ps1'
+            ) -Raw
+            Assert-Test ($discoveryEntrypoint.Contains('if ($ObservationOnly)') -and
+                $discoveryEntrypoint.Contains('Invoke-CandidateConsolePr60ObservationCollection') -and
+                $discoveryEntrypoint.Contains('Invoke-CandidateConsolePr60BaselineCollection') -and
+                $discoveryEntrypoint.Contains('-DiscoveryOnly')) `
+                'Route explicit observation mode separately and retain strict default discovery'
+            Write-Output "PASS: $passed PR60 baseline collector, discovery, and observation checks"
             Assert-Test ($transport.State.WriteCount -eq 0) `
                 "No mutation requests for $($testCase.Mode)"
         }

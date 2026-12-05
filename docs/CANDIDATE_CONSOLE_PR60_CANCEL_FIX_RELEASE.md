@@ -288,6 +288,72 @@ future change to whether a served HTTP ETag is required needs a separate owner
 decision; this diagnostic change does not relax that check or the independent
 Dataverse row-ETag checks.
 
+### Complete read-only observation mode
+
+For diagnosis when the strict discovery collector stops on a served-byte or
+served-ETag inconsistency, the same authenticated entrypoint has an explicit
+`-ObservationOnly` mode. It first validates the external scope, PAC/Az identity,
+WhoAmI, app/solution membership, and all six exact WebResource identities and
+memberships. It then reads current, published, and served layers twice for
+each resource. A successful collection is marked complete even when byte,
+ETag, empty-body, or between-read findings make one or more resources
+inconsistent. Identity, authorization, origin, or transport failure stops the
+collection and writes no output; there are no retries or substituted bytes.
+
+Use a new protected external output directory. The diagnostic records request
+kinds/statuses, resource names, and the external scope-file hash, but no target
+identifiers, request URLs, resource bodies, raw ETags, response bodies, or
+credentials; handle and share it as sensitive operational evidence:
+
+```powershell
+$repo = '<this clean repository checkout>'
+$stage = '<verified external PR60 cancel-fix stage>'
+$scope = '<external independently confirmed scope.json>'
+$output = '<protected external path>\pr60-observation-review'
+if (Test-Path -LiteralPath $output) { throw 'Use a new observation output path.' }
+pwsh -NoProfile -File (Join-Path $repo 'scripts/Discover-BsoRsCandidateConsolePr60Baseline.ps1') `
+    -RepositoryRoot $repo `
+    -StagePath $stage `
+    -ScopePath $scope `
+    -OutputDirectory $output `
+    -ObservationOnly
+if ($LASTEXITCODE -ne 0) { throw 'Observation collection failed; stop for review.' }
+```
+
+The sole output is `observation-diagnostic.json` with purpose
+`CANDIDATE_CONSOLE_PR60_READ_ONLY_OBSERVATION`,
+`deploymentEligible: false`, `applyAuthorized: false`, and
+`promotionAllowed: false`. It is not discovery qualification, an installed
+baseline, rollback evidence, apply authorization, or deployer input—even if
+someone signs the diagnostic. Completeness and consistency are separate:
+transport/identity failures produce no complete report, while a complete
+report can enumerate inconsistencies for every resource. The switch leaves
+the default strict discovery behavior unchanged.
+
+### Separate release-policy decisions
+
+- **CMS signatures:** the release tooling requires a trusted detached-CMS
+  signature for installed-baseline evidence and a separate signed apply
+  authorization. The reviewed project rules do not establish the
+  organization’s signer-provisioning/approval policy or resolve the reported
+  historical unsigned-package versus protected-key build discrepancy. Obtain
+  the authorized policy and signer inputs independently; do not downgrade a
+  gate, select a local certificate, or export private keys.
+- **Served HTTP ETag:** the current strict collector treats an absent served
+  HTTP ETag as a stop condition; this is separate from Dataverse row ETags.
+  The reviewed project rules do not establish an organization-level
+  requirement for that HTTP header. Keep the gate unchanged until an owner
+  records a decision; observation diagnostics report presence only and do not
+  invent or infer an ETag.
+
+Synthetic validation for this source change passed: collector/discovery/
+observation checks 1,102; PR60 cancel-fix preflight 8; PR60 release verifier
+25; Console scheduling 41/41. The exact detached-source stage inventory was
+verified at
+`91bc07651fd6800c6c4826fe974c4ae501b88bff01466be8b8b6f12e0a37cd59`.
+These are offline synthetic checks, not target evidence or a runtime claim;
+the agent made no PAC, tenant, provider, or deployment request.
+
 An authorized reviewer must independently reconcile the scope, captures,
 served bytes, app/solution membership, and target records. Only after that
 review may the operator use the existing approved process to create the exact

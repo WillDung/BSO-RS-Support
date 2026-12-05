@@ -4,7 +4,8 @@ param(
     [Parameter(Mandatory)][string]$RepositoryRoot,
     [Parameter(Mandatory)][string]$StagePath,
     [Parameter(Mandatory)][string]$ScopePath,
-    [Parameter(Mandatory)][string]$OutputDirectory
+    [Parameter(Mandatory)][string]$OutputDirectory,
+    [switch]$ObservationOnly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -99,16 +100,31 @@ $readRequest = {
     [pscustomobject]$result
 }.GetNewClosure()
 
-$result = Invoke-CandidateConsolePr60BaselineCollection `
-    -Profile $profile `
-    -ProfilePath $profilePath `
-    -StagePath $StagePath `
-    -Target $target `
-    -TargetIdentitySha256 $scopeEvidence.ScopeSha256 `
-    -RepositoryRoot $repository `
-    -OutputDirectory $OutputDirectory `
-    -ReadRequest $readRequest `
-    -DiscoveryOnly `
-    -OperatorIdentity $operatorIdentity
-Write-Output $result
-Write-Output 'Unsigned discovery evidence only. No baseline signature, apply authorization, or deployment eligibility was produced.'
+if ($ObservationOnly) {
+    $result = Invoke-CandidateConsolePr60ObservationCollection `
+        -Profile $profile `
+        -ProfilePath $profilePath `
+        -StagePath $StagePath `
+        -Target $target `
+        -TargetIdentitySha256 $scopeEvidence.ScopeSha256 `
+        -RepositoryRoot $repository `
+        -OutputDirectory $OutputDirectory `
+        -ReadRequest $readRequest `
+        -OperatorIdentity $operatorIdentity
+    Write-Output $result
+    Write-Output 'Unsigned read-only observation diagnostics only; not discovery qualification, signed baseline, apply authorization, or deployment eligibility.'
+} else {
+    $result = Invoke-CandidateConsolePr60BaselineCollection `
+        -Profile $profile `
+        -ProfilePath $profilePath `
+        -StagePath $StagePath `
+        -Target $target `
+        -TargetIdentitySha256 $scopeEvidence.ScopeSha256 `
+        -RepositoryRoot $repository `
+        -OutputDirectory $OutputDirectory `
+        -ReadRequest $readRequest `
+        -DiscoveryOnly `
+        -OperatorIdentity $operatorIdentity
+    Write-Output $result
+    Write-Output 'Unsigned discovery evidence only. No baseline signature, apply authorization, or deployment eligibility was produced.'
+}

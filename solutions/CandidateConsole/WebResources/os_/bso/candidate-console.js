@@ -127,13 +127,20 @@
   };
 
   let selectedCandidate = null;
+  let candidateDetailTargetId = null;
+  let detailDraftChanged = false;
+  let callDraftCandidateId = null;
+  let activityGeneration = 0;
+  let activitySection = null;
   let selectedSchedule = null;
   let proposedSchedule = null;
   let scheduleRows = [];
   let scheduleMode = "new";
-  let scheduleRetryBlockedCandidateId = null;
-  let resultRetryBlockedCandidateId = null;
+  let normalScheduleOwner = null;
+  const scheduleRetryBlockedCandidates = new Set();
+  const resultRetryBlockedCandidates = new Set();
   const callRetryBlockedCandidates = new Set();
+  let candidateCreateRetryBlocked = false;
   const callSchedulingCorrelations = new Map();
   let currentRows = [];
   let candidatePageRequests = [null];
@@ -141,6 +148,7 @@
   let candidateTotalCount = null;
   let candidateHasNextPage = false;
   let candidateListRequestId = 0;
+  let candidatePageNavigationRequestId = null;
   let candidateSearchTimer = null;
   let busy = false;
   let syntheticQueryBlocked = false;
@@ -213,6 +221,9 @@
   }
 
   const $ = (id) => document.getElementById(id);
+  const schedulingPanel = $("scheduling-panel");
+  const schedulingControl = (id) => id === "scheduling-panel"
+    ? schedulingPanel : schedulingPanel.querySelector(`[id="${id}"]`);
   const globalContext = () => {
     if (typeof GetGlobalContext === "function") return GetGlobalContext();
     if (window.parent && window.parent.Xrm && window.parent.Xrm.Utility) {
@@ -352,9 +363,9 @@
 
   function failureMessage(category, partial = false) {
     const messages = {
-      CANDIDATE_CREATE_FAILED: "Candidate create failed or its outcome is uncertain. The list was refreshed; verify before trying again.",
-      CANDIDATE_READBACK_FAILED: "Candidate was created, but readback failed. Refresh to reconcile before trying again.",
-      CALL_LOG_CREATE_FAILED: "Call Log create failed or its outcome is uncertain. Current data was refreshed; verify before trying again.",
+      CANDIDATE_CREATE_FAILED: "Candidate create failed or its outcome is uncertain. Authoritatively reconcile the outcome before retrying; a list refresh or reload alone does not confirm it.",
+      CANDIDATE_READBACK_FAILED: "Candidate was created, but readback failed. Authoritatively reconcile the outcome before retrying; a refresh or reload alone does not confirm it.",
+      CALL_LOG_CREATE_FAILED: "Call Log create failed or its outcome is uncertain. Authoritatively reconcile the outcome before retrying; a refresh or reload alone does not confirm it.",
       CANDIDATE_STATUS_UPDATE_FAILED: "Candidate status update failed after the Call Log write. Partial DEV data may exist; current data was refreshed.",
       STATUS_HISTORY_CREATE_FAILED: "Status History create failed after the Candidate status update. Partial DEV data exists; current data was refreshed.",
       CANDIDATE_READ_FAILED: "Candidate could not be read before the call. Current data was refreshed.",
@@ -376,13 +387,21 @@
 
   function setBusy(value) {
     busy = value;
+    for (const id of ["candidate-form", "call-form"]) {
+      $(id).ariaBusy = value ? "true" : "false";
+    }
+    schedulingControl("scheduling-form").ariaBusy = value ? "true" : "false";
     $("refresh-button").disabled = value || !isCandidateCoreEnabled();
     $("candidate-search").disabled = value;
     $("candidate-status-filter").disabled = value;
+    $("call-outcome").disabled = value;
+    $("call-notes").disabled = value;
     $("refresh-references").disabled = value || environmentPolicy.allowed !== true;
     $("close-create-candidate").disabled = value;
+    $("close-detail").disabled = value;
     document.querySelectorAll("button[data-action]").forEach((button) => {
       button.disabled = value || !referencesReady || !workspaceReady || !isCandidateCoreEnabled() ||
+        (button.id === "create-button" && candidateCreateRetryBlocked) ||
         (button.id === "submit-call" &&
           (!selectedCandidate || !canRecordCall(selectedCandidate[TABLES.candidate.status]) ||
             callRetryBlockedCandidates.has(selectedCandidate[TABLES.candidate.id].toLowerCase()))) ||
@@ -391,7 +410,7 @@
           (button.hidden || !selectedCandidate ||
             selectedCandidate[TABLES.candidate.status] !== STATUS.waitingManualScheduling ||
             Boolean(selectedSchedule) ||
-            scheduleRetryBlockedCandidateId === selectedCandidate[TABLES.candidate.id])) ||
+            scheduleRetryBlockedCandidates.has(selectedCandidate[TABLES.candidate.id].toLowerCase()))) ||
         (button.id === "record-interview-result-button" &&
           (button.hidden || !canRecordInterviewResult())) ||
         (button.id === "save-schedule" &&
@@ -400,7 +419,7 @@
               ? !canManageSchedule()
               : selectedCandidate[TABLES.candidate.status] !== STATUS.waitingManualScheduling ||
                 Boolean(selectedSchedule)) ||
-            scheduleRetryBlockedCandidateId === selectedCandidate[TABLES.candidate.id])) ||
+            scheduleRetryBlockedCandidates.has(selectedCandidate[TABLES.candidate.id].toLowerCase()))) ||
         (button.id === "save-interview-result" &&
           (!selectedCandidate || !canRecordInterviewResult())) ||
         (button.id === "reschedule-round1-button" &&
@@ -410,6 +429,9 @@
         (button.id === "confirm-cancellation" &&
           (!selectedCandidate || !canManageSchedule()));
     });
+    $("create-button").title = candidateCreateRetryBlocked
+      ? "A previous creation is uncertain. Reconcile it before starting a new session."
+      : "";
     updateCandidatePagination();
     updateRound1AvailabilityControls();
   }
@@ -632,7 +654,7 @@
   }
 
   async function refreshCoreCandidate(candidateId) {
-    await refreshCandidates();
+    if (await refreshCandidates() === false) throw new Error("CANDIDATE_LIST_REFRESH_SUPERSEDED");
     if (!(await openCandidate(candidateId))) {
       throw new Error("CANDIDATE_CORE_DETAIL_REFRESH_FAILED");
     }
@@ -653,21 +675,30 @@
     }
     const diagnostic = details.length ? ` (${details.join("; ")})` : "";
     try {
-      await refreshCandidates();
-      if (candidateId) await openCandidate(candidateId);
+      if (await refreshCandidates() === false) throw new Error("CANDIDATE_LIST_REFRESH_SUPERSEDED");
+      if (candidateId && !(await openCandidate(candidateId))) {
+        throw new Error("CANDIDATE_CORE_DETAIL_RECONCILIATION_FAILED");
+      }
     } catch (reconcileError) {
       logSafeFailure("CANDIDATE_CORE_RECONCILIATION_FAILED", reconcileError);
+      if (candidateId && (String(candidateDetailTargetId || "").toLowerCase() === candidateId.toLowerCase() ||
+          (selectedCandidate && String(selectedCandidate[TABLES.candidate.id] || "").toLowerCase() === candidateId.toLowerCase()))) {
+        activityGeneration++;
+        clearCandidateDetail(true);
+      }
       showNotice(`${action} failed or its outcome is uncertain. Current server state could not be fully refreshed; do not retry until it is reconciled.${diagnostic}`, true);
       return;
     }
     if (action === "CreateCandidate" && error &&
         typeof error.operationFailure === "string" &&
-        error.operationFailure.startsWith("AUTHORIZATION:")) {
+        error.operationFailure.startsWith("AUTHORIZATION:") && !candidateCreateRetryBlocked) {
       showNotice("Candidate creation was rejected by server authorization. Contact an administrator; no Candidate was created.", true);
       return;
     }
-    const message = partialFailureMessage ||
-      `${action} failed or its outcome is uncertain. Current server state was refreshed; verify it before retrying.`;
+    const message = (action === "CreateCandidate" && candidateCreateRetryBlocked
+      ? "Candidate creation may have been submitted. Creation is blocked for this session; authoritatively reconcile the outcome before retrying. Reload alone does not confirm it."
+      : partialFailureMessage) ||
+      `${action} failed or its outcome is uncertain. Authoritatively reconcile the outcome before retrying; a refresh or reload alone does not confirm it.`;
     showNotice(`${message}${diagnostic}`, true);
   }
 
@@ -872,6 +903,43 @@
     return cell;
   }
 
+  function candidateStatusBadge(record, attribute) {
+    const badge = document.createElement("span");
+    const classes = {
+      [STATUS.needCall]: "status-badge--need-call",
+      [STATUS.answered]: "status-badge--answered",
+      [STATUS.waitingManualScheduling]: "status-badge--waiting",
+      [STATUS.round1Scheduled]: "status-badge--scheduled",
+      [STATUS.offerExtended]: "status-badge--offer",
+      [STATUS.candidateFailed]: "status-badge--failed"
+    };
+    badge.className = `status-badge ${classes[record[attribute]] || "status-badge--unknown"}`;
+    badge.textContent = choiceLabel(record, attribute, STATUS_LABELS) || "Unknown";
+    return badge;
+  }
+
+  function setCandidateListMessage(message) {
+    const row = document.createElement("tr");
+    const cell = appendCell(row, message);
+    cell.colSpan = 11;
+    cell.className = "empty";
+    $("candidate-rows").replaceChildren(row);
+  }
+
+  function setHistoryMessage(message) {
+    for (const [id, columns] of [
+      ["call-history-rows", 3],
+      ["status-history-rows", 4],
+      ["schedule-history-rows", 12]
+    ]) {
+      const row = document.createElement("tr");
+      const cell = appendCell(row, message);
+      cell.colSpan = columns;
+      cell.className = "empty";
+      $(id).replaceChildren(row);
+    }
+  }
+
   function renderCandidateRows(rows) {
     currentRows = rows;
     const body = $("candidate-rows");
@@ -891,6 +959,7 @@
     for (const candidate of rows) {
       const row = document.createElement("tr");
       row.className = "candidate-row";
+      row.dataset.candidateId = candidate[TABLES.candidate.id];
       row.tabIndex = 0;
       if (selectedCandidate && selectedCandidate[TABLES.candidate.id] === candidate[TABLES.candidate.id]) {
         row.classList.add("selected");
@@ -899,6 +968,7 @@
         if (!busy) openCandidate(candidate[TABLES.candidate.id]);
       });
       row.addEventListener("keydown", (event) => {
+        if (event.target !== row) return;
         if (event.key === "Enter" || event.key === " ") {
           event.preventDefault();
           if (!busy) openCandidate(candidate[TABLES.candidate.id]);
@@ -911,7 +981,7 @@
       appendCell(row, formatted(candidate, TABLES.candidate.position));
       appendCell(row, formatted(candidate, TABLES.candidate.source));
       appendCell(row, formatted(candidate, TABLES.candidate.assignedTa));
-      appendCell(row, choiceLabel(candidate, TABLES.candidate.status, STATUS_LABELS));
+      appendCell(row, "").appendChild(candidateStatusBadge(candidate, TABLES.candidate.status));
       appendCell(row, formatted(candidate, "_ownerid_value"));
       appendCell(row, formatDate(candidate.createdon));
       const actions = document.createElement("td");
@@ -1038,9 +1108,11 @@
         ? `Page ${candidatePageNumber}`
         : `Page ${candidatePageNumber} of ${pageCount} (${total} candidates)`;
     $("candidate-previous-page").disabled =
-      busy || candidatePageNumber <= 1 || !isCandidateCoreEnabled();
+      busy || candidatePageNavigationRequestId === candidateListRequestId ||
+      candidatePageNumber <= 1 || !isCandidateCoreEnabled();
     $("candidate-next-page").disabled =
-      busy || !candidateHasNextPage || !isCandidateCoreEnabled();
+      busy || candidatePageNavigationRequestId === candidateListRequestId ||
+      !candidateHasNextPage || !isCandidateCoreEnabled();
   }
 
   async function refreshCandidates({ resetPage = false } = {}) {
@@ -1062,12 +1134,13 @@
         ? await readSingleUserDevCandidatePage(searchText, statusFilter, candidatePageNumber)
         : await readNormalCandidatePage(searchText, statusFilter, pageRequest);
     } catch (error) {
+      if (requestId !== candidateListRequestId) return false;
       if (environmentPolicy.allowed === true && environmentPolicy.syntheticDataOnly) {
         blockSyntheticQuery();
       }
       throw error;
     }
-    if (requestId !== candidateListRequestId) return;
+    if (requestId !== candidateListRequestId) return false;
     requireSyntheticCandidates(page.rows);
     candidateHasNextPage = page.hasNextPage;
     if (page.totalCount !== null) candidateTotalCount = page.totalCount;
@@ -1077,6 +1150,7 @@
     }
     renderCandidateRows(page.rows.filter(isCandidateAllowedByDataMode));
     updateCandidatePagination();
+    return true;
   }
 
   function addDetailItem(container, label, value) {
@@ -1130,7 +1204,7 @@
     return record[primaryName] || "";
   }
 
-  async function renderCandidateDetails(candidate) {
+  async function renderCandidateDetails(candidate, generation = activityGeneration) {
     const details = $("candidate-details");
     details.replaceChildren();
     const lookups = await Promise.all([
@@ -1138,11 +1212,15 @@
       getLookupName("os_sr_csrc", candidate[TABLES.candidate.source]),
       getLookupName("os_sr_ta", candidate[TABLES.candidate.assignedTa])
     ]);
+    if (generation !== activityGeneration) return;
+    $("detail-context").textContent = [candidate[TABLES.candidate.number], lookups[0],
+      STATUS_LABELS[candidate[TABLES.candidate.status]] || "Unknown status"].filter(Boolean).join(" · ");
     addDetailItem(details, "Candidate Number", candidate[TABLES.candidate.number]);
     addDetailItem(details, "Candidate Name", candidate[TABLES.candidate.name]);
     addDetailItem(details, "Email", candidate[TABLES.candidate.email]);
     addDetailItem(details, "Phone", candidate[TABLES.candidate.phone]);
-    addDetailItem(details, "Status", choiceLabel(candidate, TABLES.candidate.status, STATUS_LABELS));
+    addDetailItem(details, "Status", "");
+    details.lastElementChild.lastElementChild.appendChild(candidateStatusBadge(candidate, TABLES.candidate.status));
     addDetailItem(details, "Position", lookups[0]);
     addDetailItem(details, "Candidate Source", lookups[1]);
     addDetailItem(details, "Assigned TA", lookups[2]);
@@ -1151,12 +1229,13 @@
     addDetailItem(details, "Created On", formatDate(candidate.createdon));
   }
 
-  async function renderCallHistory(candidateId) {
+  async function renderCallHistory(candidateId, generation = activityGeneration) {
     const c = TABLES.call;
     const rows = await retrieveAll(c.logicalName,
       `?$select=${[c.id, c.outcome, c.contactedAt, c.notes, c.reference].join(",")}` +
       `&$filter=${encodeURIComponent(relatedCandidateFilter(c, candidateId))}` +
       `&$orderby=${c.contactedAt} desc`);
+    if (generation !== activityGeneration) return rows;
     const body = $("call-history-rows");
     body.replaceChildren();
     if (!rows.length) {
@@ -1165,7 +1244,7 @@
       cell.colSpan = 3;
       cell.className = "empty";
       body.appendChild(row);
-      return;
+      return rows;
     }
     for (const call of rows) {
       const row = document.createElement("tr");
@@ -1174,14 +1253,16 @@
       appendCell(row, call[c.notes]).style.whiteSpace = "pre-wrap";
       body.appendChild(row);
     }
+    return rows;
   }
 
-  async function renderStatusHistory(candidateId) {
+  async function renderStatusHistory(candidateId, generation = activityGeneration) {
     const h = TABLES.history;
     const rows = await retrieveAll(h.logicalName,
       `?$select=${[h.id, h.previous, h.current, h.changedAt, h.reason, "createdon"].join(",")}` +
       `&$filter=${encodeURIComponent(relatedCandidateFilter(h, candidateId))}` +
       `&$orderby=${h.changedAt} desc`);
+    if (generation !== activityGeneration) return rows;
     const body = $("status-history-rows");
     body.replaceChildren();
     if (!rows.length) {
@@ -1190,7 +1271,7 @@
       cell.colSpan = 4;
       cell.className = "empty";
       body.appendChild(row);
-      return;
+      return rows;
     }
     for (const history of rows) {
       const row = document.createElement("tr");
@@ -1200,15 +1281,17 @@
       appendCell(row, history[h.reason]);
       body.appendChild(row);
     }
+    return rows;
   }
 
-  async function renderSchedulingDetails(candidateId) {
+  async function renderSchedulingDetails(candidateId, generation = activityGeneration) {
     const interview = TABLES.interview;
     const rows = await retrieveAll(interview.logicalName,
       `?$select=${[interview.id, interview.round, interview.start, interview.end, interview.notes, interview.ta, interview.location, interview.result, interview.resultRecordedAt, interview.resultNotes, interview.status, interview.reason, interview.changedAt, "createdon"].join(",")}` +
       `&$filter=${encodeURIComponent(relatedCandidateFilter(interview, candidateId,
         `${interview.round} eq ${interview.round1}`))}` +
       `&$orderby=createdon desc`);
+    if (generation !== activityGeneration) return rows;
     const body = $("schedule-history-rows");
     body.replaceChildren();
     scheduleRows = rows;
@@ -1228,6 +1311,7 @@
         getLookupName("os_sr_ta", schedule[interview.ta]),
         getLookupName("os_sr_loc", schedule[interview.location])
       ])));
+      if (generation !== activityGeneration) return rows;
       rows.forEach((schedule, index) => {
         const row = document.createElement("tr");
         appendCell(row, choiceLabel(schedule, interview.round, { [interview.round1]: "Round 1" }));
@@ -1252,6 +1336,14 @@
         body.appendChild(warning);
       }
     }
+    return rows;
+  }
+
+  function updateCandidateScheduleActions(candidateId) {
+    const interview = TABLES.interview;
+    const activeSchedules = scheduleRows.filter(isActiveSchedule);
+    const proposedSchedules = scheduleRows.filter((row) => row[interview.status] === SCHEDULE_STATUS.proposed);
+    const unknownScheduleStates = scheduleRows.some((row) => !isKnownScheduleState(row));
     const canSchedule = selectedCandidate &&
       selectedCandidate[TABLES.candidate.status] === STATUS.waitingManualScheduling &&
       isCandidateAllowedByDataMode(selectedCandidate) &&
@@ -1260,7 +1352,7 @@
       !unknownScheduleStates;
     $("schedule-round1-button").hidden = !canSchedule;
     $("schedule-round1-button").disabled = busy || !canSchedule ||
-      scheduleRetryBlockedCandidateId === candidateId;
+      scheduleRetryBlockedCandidates.has(candidateId.toLowerCase());
     const canRecord = selectedCandidate &&
       selectedCandidate[TABLES.candidate.status] === STATUS.round1Scheduled &&
       isCandidateAllowedByDataMode(selectedCandidate) &&
@@ -1268,20 +1360,21 @@
       proposedSchedules.length === 0 &&
       !unknownScheduleStates &&
       isPendingInterviewResult(selectedSchedule) &&
-      resultRetryBlockedCandidateId !== candidateId;
+      !scheduleRetryBlockedCandidates.has(candidateId.toLowerCase()) &&
+      !resultRetryBlockedCandidates.has(candidateId.toLowerCase());
     $("record-interview-result-button").hidden = !canRecord;
     $("record-interview-result-button").disabled = busy || !canRecord;
     if (canRecord) {
       $("record-interview-result-button").removeAttribute("title");
-    } else if (resultRetryBlockedCandidateId === candidateId) {
-      $("record-interview-result-button").title = "A previous submission needs reconciliation. Reload and verify the persisted result before another action.";
+    } else if (resultRetryBlockedCandidates.has(candidateId.toLowerCase())) {
+      $("record-interview-result-button").title = "A previous submission needs authoritative reconciliation before another action; reload alone does not confirm the outcome.";
     } else {
       $("record-interview-result-button").removeAttribute("title");
     }
     if (selectedSchedule) {
       $("schedule-round1-button").title = "An active Round 1 schedule already exists.";
-    } else if (scheduleRetryBlockedCandidateId === candidateId) {
-      $("schedule-round1-button").title = "A previous submission needs reconciliation. Reload before trying again.";
+    } else if (scheduleRetryBlockedCandidates.has(candidateId.toLowerCase())) {
+      $("schedule-round1-button").title = "A previous submission needs authoritative reconciliation before retrying; reload alone does not confirm the outcome.";
     } else {
       $("schedule-round1-button").removeAttribute("title");
     }
@@ -1291,11 +1384,78 @@
       activeSchedules.length === 1 &&
       proposedSchedules.length === 0 &&
       !unknownScheduleStates &&
+      !scheduleRetryBlockedCandidates.has(candidateId.toLowerCase()) &&
+      !resultRetryBlockedCandidates.has(candidateId.toLowerCase()) &&
       isPendingInterviewResult(selectedSchedule));
     $("reschedule-round1-button").hidden = !canManage;
     $("cancel-round1-button").hidden = !canManage;
     $("reschedule-round1-button").disabled = busy || !canManage;
     $("cancel-round1-button").disabled = busy || !canManage;
+  }
+
+  function activityContainer() {
+    if (!activitySection) {
+      activitySection = document.createElement("section");
+      activitySection.className = "activity-timeline";
+      const heading = document.createElement("h3");
+      heading.textContent = "Activity timeline";
+      const content = document.createElement("div");
+      content.className = "activity-timeline__content";
+      content.setAttribute("role", "status");
+      activitySection.append(heading, content);
+      $("activity-mount").appendChild(activitySection);
+    }
+    return activitySection.lastElementChild;
+  }
+
+  function renderActivityTimeline(calls, history, schedules) {
+    const events = [];
+    function add(timestamp, type, label) {
+      if (typeof timestamp !== "string" || !timestamp.trim()) return;
+      const time = Date.parse(timestamp);
+      if (!Number.isFinite(time)) return;
+      events.push({ timestamp, time, type, label });
+    }
+    const c = TABLES.call, h = TABLES.history, i = TABLES.interview;
+    for (const call of calls) {
+      add(call[c.contactedAt], "call", `Call: ${choiceLabel(call, c.outcome, OUTCOME_LABELS) || "Unknown outcome"}`);
+    }
+    for (const entry of history) {
+      const previous = choiceLabel(entry, h.previous, STATUS_LABELS) || "Unknown";
+      const current = choiceLabel(entry, h.current, STATUS_LABELS) || "Unknown";
+      add(entry[h.changedAt] || entry.createdon, "status", `Status: ${previous} → ${current}`);
+    }
+    for (const schedule of schedules) {
+      add(schedule.createdon, "interview", "Round 1 schedule record created");
+      add(schedule[i.changedAt], "interview", `Round 1 schedule state: ${scheduleStatusLabel(schedule) || "Unknown"}`);
+      if (schedule[i.result] != null && schedule[i.result] !== INTERVIEW_RESULT.pending) {
+        add(schedule[i.resultRecordedAt], "interview",
+          `Round 1 result: ${choiceLabel(schedule, i.result, INTERVIEW_RESULT_LABELS) || "Unknown"}`);
+      }
+    }
+    events.sort((a, b) => b.time - a.time);
+    const content = activityContainer();
+    content.replaceChildren();
+    if (!events.length) {
+      content.textContent = "No dated activity available.";
+      return;
+    }
+    const list = document.createElement("ol");
+    list.className = "activity-timeline__list";
+    for (const event of events) {
+      const item = document.createElement("li");
+      item.className = `activity-timeline__item activity-timeline__item--${event.type}`;
+      const label = document.createElement("span");
+      label.className = "activity-timeline__label";
+      label.textContent = event.label;
+      const time = document.createElement("time");
+      time.className = "activity-timeline__time";
+      time.dateTime = event.timestamp;
+      time.textContent = formatDate(event.timestamp);
+      item.append(label, time);
+      list.appendChild(item);
+    }
+    content.appendChild(list);
   }
 
   function isActiveSchedule(schedule) {
@@ -1324,58 +1484,133 @@
       !scheduleRows.some((row) => !isKnownScheduleState(row)) &&
       !scheduleRows.some((row) => row[TABLES.interview.status] === SCHEDULE_STATUS.proposed) &&
       selectedSchedule &&
+      !scheduleRetryBlockedCandidates.has(selectedCandidate[TABLES.candidate.id].toLowerCase()) &&
+      !resultRetryBlockedCandidates.has(selectedCandidate[TABLES.candidate.id].toLowerCase()) &&
       isPendingInterviewResult(selectedSchedule));
   }
 
-  async function openCandidate(candidateId) {
-    hideNotice();
+  function clearCandidateDetail(preserveCallDraft = false) {
+    if (!preserveCallDraft) {
+      $("call-form").reset();
+      callDraftCandidateId = null;
+    }
+    selectedCandidate = null;
+    selectedSchedule = null;
+    proposedSchedule = null;
+    scheduleRows = [];
     invalidateRound1Availability(true);
-    $("open-booking-context").hidden = true;
+    $("candidate-details").replaceChildren();
+    $("detail-heading").textContent = "Candidate";
+    $("detail-context").textContent = "";
+    $("recruitment-progress").replaceChildren();
+    $("call-unavailable").hidden = true;
+    $("call-summary").textContent = "";
+    delete $("detail-panel").dataset.stage;
+    $("call-candidate-label").textContent = "";
+    $("booking-context-details").replaceChildren();
+    if ($("booking-context").open) $("booking-context").close();
+    for (const id of ["open-booking-context", "edit-candidate-button", "call-entry-panel",
+      "waiting-status-button", "schedule-round1-button", "record-interview-result-button",
+      "reschedule-round1-button", "cancel-round1-button",
+      "edit-candidate-panel", "interview-result-panel", "cancellation-panel"]) {
+      $(id).hidden = true;
+    }
+    for (const id of ["submit-call", "waiting-status-button", "schedule-round1-button",
+      "record-interview-result-button", "reschedule-round1-button", "cancel-round1-button",
+      "save-interview-result", "confirm-cancellation"]) {
+      $(id).disabled = true;
+    }
+    schedulingPanel.hidden = true;
+    schedulingControl("save-schedule").disabled = true;
+  }
+
+  function renderRecruitmentProgress(status) {
+    const stages = ["Candidate", "Contact", "Scheduling", "Interview", "Result"];
+    const currentByStatus = {
+      [STATUS.needCall]: 1,
+      [STATUS.answered]: 1,
+      [STATUS.waitingManualScheduling]: 2,
+      [STATUS.round1Scheduled]: 3,
+      [STATUS.offerExtended]: 4,
+      [STATUS.candidateFailed]: 4
+    };
+    const current = currentByStatus[status];
+    const progress = $("recruitment-progress");
+    progress.replaceChildren();
+    for (const [index, label] of stages.entries()) {
+      const step = document.createElement("li");
+      const state = current === undefined ? "Unknown" :
+        index < current ? "Completed" : index === current ? "Current" : "Pending";
+      step.className = `recruitment-step recruitment-step--${state.toLowerCase()}`;
+      if (state === "Current") step.setAttribute("aria-current", "step");
+      step.textContent = `${state === "Completed" ? "✓ " : ""}${label} — ${state}`;
+      if (index === current) step.textContent += `: ${STATUS_LABELS[status]}`;
+      progress.appendChild(step);
+    }
+  }
+
+  async function openCandidate(candidateId) {
+    const generation = ++activityGeneration;
+    candidateDetailTargetId = candidateId;
+    hideNotice();
+    clearCandidateDetail(callDraftCandidateId === candidateId);
+    callDraftCandidateId = candidateId;
+    $("candidate-list-panel").hidden = true;
+    $("open-create-candidate").hidden = true;
+    $("detail-panel").hidden = false;
+    $("detail-heading").textContent = "Loading candidate…";
+    setHistoryMessage("Loading history…");
+    activityContainer().textContent = "Loading activity…";
     try {
-      const candidate = currentRows.find((row) => row[TABLES.candidate.id] === candidateId) ||
-        await retrieveCandidateRecord(candidateId);
+      const candidate = await retrieveCandidateRecord(candidateId);
+      if (generation !== activityGeneration) return false;
       if (!isCandidateAllowedByDataMode(candidate)) throw new Error("CONSOLE_CANDIDATE_NOT_AVAILABLE");
-      selectedCandidate = candidate;
-      selectedSchedule = null;
-      proposedSchedule = null;
-      scheduleRows = [];
-      $("scheduling-panel").hidden = true;
-      $("edit-candidate-panel").hidden = true;
-      $("edit-candidate-button").hidden = !isCandidateAllowedByDataMode(candidate);
-      $("interview-result-panel").hidden = true;
-      $("cancellation-panel").hidden = true;
-      $("schedule-round1-button").hidden = true;
-      $("record-interview-result-button").hidden = true;
-      $("reschedule-round1-button").hidden = true;
-      $("cancel-round1-button").hidden = true;
       $("detail-heading").textContent = candidate[TABLES.candidate.name] || "Candidate";
       $("detail-panel").hidden = false;
+      renderCandidateRows(currentRows);
+      const [, calls, history, schedules] = await Promise.all([
+        renderCandidateDetails(candidate, generation),
+        renderCallHistory(candidateId, generation),
+        renderStatusHistory(candidateId, generation),
+        renderSchedulingDetails(candidateId, generation)
+      ]);
+      if (generation !== activityGeneration) return false;
+      selectedCandidate = candidate;
+      $("edit-candidate-button").hidden = false;
       const callAllowed = canRecordCall(candidate[TABLES.candidate.status]);
       $("call-entry-panel").hidden = !callAllowed;
+      $("call-unavailable").hidden = callAllowed;
+      const status = candidate[TABLES.candidate.status];
+      $("detail-panel").dataset.stage = status === STATUS.waitingManualScheduling ? "scheduling" :
+        status === STATUS.round1Scheduled ? "interview" :
+        status === STATUS.offerExtended || status === STATUS.candidateFailed ? "result" : "contact";
+      if (!callAllowed) {
+        const latestCall = calls[0];
+        $("call-summary").textContent = latestCall
+          ? `Latest recorded call: ${choiceLabel(latestCall, TABLES.call.outcome, OUTCOME_LABELS)} · ${formatDate(latestCall[TABLES.call.contactedAt])}`
+          : "No recorded call history available.";
+      }
+      renderRecruitmentProgress(candidate[TABLES.candidate.status]);
       $("call-candidate-label").textContent =
         `${candidate[TABLES.candidate.number] || ""} ${candidate[TABLES.candidate.name] || ""}`.trim();
-      $("submit-call").disabled = busy || !callAllowed;
+      $("submit-call").disabled = busy || !callAllowed ||
+        callRetryBlockedCandidates.has(candidateId.toLowerCase());
       const canMoveToWaiting = candidate[TABLES.candidate.status] === STATUS.answered;
-      const canSchedule = candidate[TABLES.candidate.status] === STATUS.waitingManualScheduling &&
-        isCandidateAllowedByDataMode(candidate);
       $("waiting-status-button").hidden = !canMoveToWaiting;
       $("waiting-status-button").disabled = busy || !canMoveToWaiting;
-      $("schedule-round1-button").hidden = !canSchedule;
-      $("schedule-round1-button").disabled = busy || !canSchedule;
-      $("record-interview-result-button").hidden = true;
-      $("interview-result-panel").hidden = true;
+      updateCandidateScheduleActions(candidateId);
       renderCandidateRows(currentRows);
-      await Promise.all([
-        renderCandidateDetails(candidate),
-        renderCallHistory(candidateId),
-        renderStatusHistory(candidateId),
-        renderSchedulingDetails(candidateId)
-      ]);
+      renderActivityTimeline(calls, history, schedules);
       $("open-booking-context").hidden = referenceMode !== "NORMAL" || environmentPolicy.syntheticDataOnly;
       $("interview-result-panel").hidden = true;
       $("detail-panel").scrollIntoView({ behavior: "smooth", block: "start" });
       return true;
     } catch {
+      if (generation !== activityGeneration) return false;
+      activityGeneration++;
+      clearCandidateDetail(true);
+      setHistoryMessage("History could not be loaded.");
+      activityContainer().textContent = "Activity could not be loaded.";
       logSafeFailure("DEV_DIRECT_WRITE_CANDIDATE_DETAIL_READ_FAILED");
       showNotice("Candidate details could not be loaded. Refresh and try again.", true);
       return false;
@@ -1385,13 +1620,18 @@
   async function reconcileAfterFailure(candidateId) {
     let reconciled = true;
     try {
-      await refreshCandidates();
+      if (await refreshCandidates() === false) throw new Error("CANDIDATE_LIST_REFRESH_SUPERSEDED");
     } catch (error) {
       reconciled = false;
       logSafeFailure("DEV_DIRECT_WRITE_RECONCILIATION_FAILED", error);
     }
     const id = candidateId || (selectedCandidate && selectedCandidate[TABLES.candidate.id]);
-    if (id && !(await openCandidate(id))) reconciled = false;
+    if (reconciled && id && !(await openCandidate(id))) reconciled = false;
+    if (!reconciled && id && (String(candidateDetailTargetId || "").toLowerCase() === id.toLowerCase() ||
+        (selectedCandidate && String(selectedCandidate[TABLES.candidate.id] || "").toLowerCase() === id.toLowerCase()))) {
+      activityGeneration++;
+      clearCandidateDetail(true);
+    }
     return reconciled;
   }
 
@@ -1470,13 +1710,15 @@
     const ids = Array.isArray(selectIds) ? selectIds : [selectIds];
     const labels = Array.isArray(emptyLabels) ? emptyLabels : ids.map(() => emptyLabels);
     if (ids.length !== labels.length) throw new Error("REFERENCE_SELECTOR_CONFIGURATION_INVALID");
-    const selects = ids.map((id) => $(id));
+    const lookupSelect = (id) => id === "scheduling-ta" || id === "scheduling-location"
+      ? schedulingControl(id) : $(id);
+    const selects = ids.map(lookupSelect);
     const generation = referenceGeneration;
     const mode = referenceMode;
     const request = {};
     selects.forEach((select) => referenceRequests.set(select, request));
     const isCurrent = () => generation === referenceGeneration && mode === referenceMode &&
-      selects.every((select) => referenceRequests.get(select) === request && $(select.id) === select);
+      selects.every((select) => referenceRequests.get(select) === request && lookupSelect(select.id) === select);
     const previousValues = selects.map((select) => select.value);
     selects.forEach((select) => {
       select.disabled = true;
@@ -1600,9 +1842,9 @@
   }
 
   function renderRound1SlotGrid() {
-    const grid = $("scheduling-slot-grid");
-    const selectedStart = $("scheduling-slot").value;
-    const intervals = round1GridIntervals($("scheduling-date").value);
+    const grid = schedulingControl("scheduling-slot-grid");
+    const selectedStart = schedulingControl("scheduling-slot").value;
+    const intervals = round1GridIntervals(schedulingControl("scheduling-date").value);
     const state = round1Availability.state;
     const evidence = round1Availability.evidence;
     const hasCurrentEvidence = state === ROUND1_AVAILABILITY_STATE.available &&
@@ -1629,7 +1871,7 @@
       button.setAttribute("aria-pressed", String(selectedStart === interval.startUtc));
       button.addEventListener("click", () => {
         if (button.disabled || !slot) return;
-        $("scheduling-slot").value = slot.startUtc;
+        schedulingControl("scheduling-slot").value = slot.startUtc;
         selectRound1Slot(slot.startUtc);
         renderRound1SlotGrid();
       });
@@ -1639,8 +1881,8 @@
   }
 
   function selectedRound1InterviewType() {
-    if ($("scheduling-interview-type-online").checked) return "online";
-    if ($("scheduling-interview-type-offline").checked) return "offline";
+    if (schedulingControl("scheduling-interview-type-online").checked) return "online";
+    if (schedulingControl("scheduling-interview-type-offline").checked) return "offline";
     return "";
   }
 
@@ -1649,14 +1891,14 @@
       throw new Error("ROUND1_AVAILABILITY_STATE_INVALID");
     }
     round1Availability.state = state;
-    const status = $("scheduling-availability-status");
+    const status = schedulingControl("scheduling-availability-status");
     status.dataset.state = state.toLowerCase();
     status.textContent = message;
     renderRound1SlotGrid();
   }
 
   function isManualRound1Scheduling() {
-    return requiresTrustedScheduleAvailability() && $("scheduling-method").value === "manual";
+    return requiresTrustedScheduleAvailability() && schedulingControl("scheduling-method").value === "manual";
   }
 
   function manualRound1Selection() {
@@ -1670,7 +1912,7 @@
     }
     for (const [key, value, label] of [
       ["candidateId", selectedCandidate && selectedCandidate[TABLES.candidate.id], "Candidate"],
-      ["taId", $("scheduling-ta").value, "Interviewer / TA"]
+      ["taId", schedulingControl("scheduling-ta").value, "Interviewer / TA"]
     ]) {
       try {
         const id = normalizeGuid(value).toLowerCase();
@@ -1683,7 +1925,7 @@
     }
     if (interviewType === "offline") {
       try {
-        const roomId = normalizeGuid($("scheduling-location").value).toLowerCase();
+        const roomId = normalizeGuid(schedulingControl("scheduling-location").value).toLowerCase();
         if (roomId === "00000000-0000-0000-0000-000000000000") messages.push("Select a valid Meeting Room.");
         else selection.roomId = roomId;
       } catch (error) {
@@ -1691,13 +1933,13 @@
         messages.push("Select a valid Meeting Room.");
       }
     }
-    const date = $("scheduling-date").value;
+    const date = schedulingControl("scheduling-date").value;
     const midnight = new Date(`${date}T00:00:00+07:00`);
     const validDate = /^\d{4}-\d{2}-\d{2}$/.test(date) && Number.isFinite(midnight.getTime()) &&
       new Date(midnight.getTime() + 7 * 3600000).toISOString().slice(0, 10) === date;
     if (!validDate) messages.push("Enter a valid Interview Date.");
     const times = ["scheduling-time", "scheduling-end-time"].map((id, index) => {
-      const time = $(id).value;
+      const time = schedulingControl(id).value;
       if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time)) {
         messages.push(`Enter a valid ${index === 0 ? "Start" : "End"} Time.`);
         return null;
@@ -1721,16 +1963,16 @@
     if (!requiresTrustedScheduleAvailability()) return;
     invalidateRound1Availability();
     const manual = isManualRound1Scheduling();
-    $("save-schedule").textContent = manual ? "Save Manual Schedule" : "Save Schedule";
+    schedulingControl("save-schedule").textContent = manual ? "Save Manual Schedule" : "Save Schedule";
     for (const id of ["scheduling-time", "scheduling-end-time"]) {
-      $(`${id}-field`).hidden = !manual;
-      $(id).required = manual;
-      $(id).disabled = busy || !manual;
+      schedulingControl(`${id}-field`).hidden = !manual;
+      schedulingControl(id).required = manual;
+      schedulingControl(id).disabled = busy || !manual;
     }
-    $("scheduling-manual-warning").hidden = !manual;
-    $("scheduling-availability").hidden = manual;
-    $("scheduling-slot-field").hidden = manual;
-    $("scheduling-slot").required = !manual;
+    schedulingControl("scheduling-manual-warning").hidden = !manual;
+    schedulingControl("scheduling-availability").hidden = manual;
+    schedulingControl("scheduling-slot-field").hidden = manual;
+    schedulingControl("scheduling-slot").required = !manual;
     round1SelectionChanged();
   }
 
@@ -1751,12 +1993,12 @@
     window.clearTimeout(round1Availability.debounceTimer);
     round1Availability.debounceTimer = null;
     if (!preserveManualTimes) {
-      for (const id of ["scheduling-time", "scheduling-end-time"]) $(id).value = "";
+      for (const id of ["scheduling-time", "scheduling-end-time"]) schedulingControl(id).value = "";
     }
-    $("scheduling-slot").value = "";
-    $("scheduling-slot").disabled = true;
-    $("save-schedule").disabled = true;
-    $("scheduling-availability-status").dataset.state = ROUND1_AVAILABILITY_STATE.idle.toLowerCase();
+    schedulingControl("scheduling-slot").value = "";
+    schedulingControl("scheduling-slot").disabled = true;
+    schedulingControl("save-schedule").disabled = true;
+    schedulingControl("scheduling-availability-status").dataset.state = ROUND1_AVAILABILITY_STATE.idle.toLowerCase();
     renderRound1SlotGrid();
   }
 
@@ -1765,7 +2007,7 @@
     const interviewType = selectedRound1InterviewType();
     if (interviewType !== "online" && interviewType !== "offline")
       throw new Error("AVAILABILITY_INTERVIEW_TYPE_INVALID");
-    const date = $("scheduling-date").value;
+    const date = schedulingControl("scheduling-date").value;
     const start = new Date(`${date}T09:00:00+07:00`);
     const end = new Date(`${date}T17:00:00+07:00`);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(start.getTime()) ||
@@ -1776,8 +2018,8 @@
       candidateId: normalizeGuid(selectedCandidate[TABLES.candidate.id]).toLowerCase(),
       actorId: currentUserId().toLowerCase(),
       roomId: interviewType === "online" ? "00000000-0000-0000-0000-000000000000"
-        : normalizeGuid($("scheduling-location").value).toLowerCase(),
-      taId: normalizeGuid($("scheduling-ta").value).toLowerCase(), date, interviewType,
+        : normalizeGuid(schedulingControl("scheduling-location").value).toLowerCase(),
+      taId: normalizeGuid(schedulingControl("scheduling-ta").value).toLowerCase(), date, interviewType,
       startUtc: start.toISOString(), endUtc: end.toISOString()
     };
   }
@@ -1790,7 +2032,7 @@
     try {
       const current = round1Selection();
       if (["candidateId", "actorId", "roomId", "taId", "date"].some((key) => current[key] !== evidence[key])) return null;
-      return evidence.slots.find((slot) => slot.startUtc === $("scheduling-slot").value &&
+      return evidence.slots.find((slot) => slot.startUtc === schedulingControl("scheduling-slot").value &&
         Date.parse(slot.startUtc) > Date.now()) || null;
     } catch (error) {
       if (error.message !== "DEV_DIRECT_WRITE_INVALID_RECORD_REFERENCE" && !error.message.startsWith("AVAILABILITY_")) throw error;
@@ -1803,6 +2045,52 @@
   }
 
   function updateRound1AvailabilityControls() {
+    const type = selectedRound1InterviewType();
+    const trustedSummary = requiresTrustedScheduleAvailability();
+    const manualSummary = !trustedSummary || isManualRound1Scheduling();
+    const date = schedulingControl("scheduling-date").value;
+    const selectedLabel = (id) => {
+      const field = schedulingControl(id);
+      if (!field.value) return "";
+      const option = Array.from(field.options || []).find((item) => item.value === field.value);
+      return option ? option.textContent : "";
+    };
+    const room = type === "offline" ? selectedLabel("scheduling-location") : "";
+    const interviewer = selectedLabel("scheduling-ta");
+    const verified = manualSummary ? null : selectedVerifiedRound1Slot();
+    const localTime = (value) => Number.isFinite(Date.parse(value))
+      ? new Date(Date.parse(value) + 7 * 3600000).toISOString().slice(11, 16) : "";
+    const start = manualSummary ? schedulingControl("scheduling-time").value : verified ? localTime(verified.startUtc) : "";
+    const end = manualSummary ? schedulingControl("scheduling-end-time").value : verified ? localTime(verified.endUtc) : "";
+    const summary = schedulingControl("scheduling-selection-summary");
+    const minutes = (time) => {
+      const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(time);
+      return match ? Number(match[1]) * 60 + Number(match[2]) : NaN;
+    };
+    const localStart = !trustedSummary ? new Date(`${date}T${start}:00`) : null;
+    const localEnd = !trustedSummary ? new Date(`${date}T${end}:00`) : null;
+    const duration = manualSummary ? trustedSummary ? minutes(end) - minutes(start) :
+      (localEnd.getTime() - localStart.getTime()) / 60000 :
+      verified ? (Date.parse(verified.endUtc) - Date.parse(verified.startUtc)) / 60000 : NaN;
+    const timeZone = trustedSummary ? "UTC+07:00" : "browser local time";
+    if (!type || !date || !interviewer || (type === "offline" && !room) ||
+        (!verified && !manualSummary) || (manualSummary && (!start || !end))) {
+      summary.textContent = `Selection incomplete. Times are interpreted in ${timeZone}.`;
+    } else if (!Number.isFinite(minutes(start)) || !Number.isFinite(minutes(end)) ||
+        !Number.isFinite(duration) || duration <= 0 ||
+        (!trustedSummary && [localStart, localEnd].some((value) =>
+          value.getFullYear() !== Number(date.slice(0, 4)) ||
+          value.getMonth() !== Number(date.slice(5, 7)) - 1 ||
+          value.getDate() !== Number(date.slice(8, 10))))) {
+      summary.textContent = `Selection invalid. End time must be after start time. Times are interpreted in ${timeZone}.`;
+    } else {
+      const localClock = (value) => `${String(value.getHours()).padStart(2, "0")}:${String(value.getMinutes()).padStart(2, "0")}`;
+      const actualStart = trustedSummary ? start : localClock(localStart);
+      const actualEnd = trustedSummary ? end : localClock(localEnd);
+      const adjusted = actualStart !== start || actualEnd !== end
+        ? `; entered ${start}–${end}, adjusted for local clock transition` : "";
+      summary.textContent = `${manualSummary ? "Manual scheduling — availability not checked" : "Verified selected slot"}: ${type === "offline" ? `Offline, ${room}` : "Online"}, ${interviewer}, ${date} ${actualStart}–${actualEnd} (${timeZone}${adjusted}). Duration: ${duration} ${duration === 1 ? "minute" : "minutes"}.`;
+    }
     if (!requiresTrustedScheduleAvailability()) {
       const selected = selectedCandidate;
       const workflowBlocked = !selected || !isCandidateCoreEnabled() || !workspaceReady || !referencesReady ||
@@ -1810,9 +2098,9 @@
         (scheduleMode === "reschedule"
           ? !canManageSchedule()
           : selected[TABLES.candidate.status] !== STATUS.waitingManualScheduling || Boolean(selectedSchedule)) ||
-        scheduleRetryBlockedCandidateId === (selected && selected[TABLES.candidate.id]);
-      $("save-schedule").disabled = busy || selectedRound1InterviewType() !== "offline" || workflowBlocked;
-      $("scheduling-booking-confirm").disabled = true;
+        Boolean(selected && scheduleRetryBlockedCandidates.has(selected[TABLES.candidate.id].toLowerCase()));
+      schedulingControl("save-schedule").disabled = busy || selectedRound1InterviewType() !== "offline" || workflowBlocked;
+      schedulingControl("scheduling-booking-confirm").disabled = true;
       renderRound1SlotGrid();
       return;
     }
@@ -1830,14 +2118,14 @@
     }
     for (const id of ["scheduling-interview-type-online", "scheduling-interview-type-offline",
       "scheduling-location", "scheduling-date", "scheduling-ta", "scheduling-method", "scheduling-notes"]) {
-      $(id).disabled = busy;
+      schedulingControl(id).disabled = busy;
     }
-    $("scheduling-location").required = selectedRound1InterviewType() === "offline";
-    for (const id of ["scheduling-time", "scheduling-end-time"]) $(id).disabled = busy || !manual;
-    $("scheduling-manual-option").disabled = !round1Availability.manualSchedulingOperational;
-    $("scheduling-slot").disabled = busy || manual || round1Availability.checking ||
+    schedulingControl("scheduling-location").required = selectedRound1InterviewType() === "offline";
+    for (const id of ["scheduling-time", "scheduling-end-time"]) schedulingControl(id).disabled = busy || !manual;
+    schedulingControl("scheduling-manual-option").disabled = !round1Availability.manualSchedulingOperational;
+    schedulingControl("scheduling-slot").disabled = busy || manual || round1Availability.checking ||
       !round1Availability.evidence || round1Availability.evidence.slots.length === 0;
-    $("scheduling-booking-confirm").disabled = true;
+    schedulingControl("scheduling-booking-confirm").disabled = true;
     renderRound1SlotGrid();
     const blockers = [];
     if (selectedRound1InterviewType() === "online") {
@@ -1853,7 +2141,7 @@
       if (selectedCandidate[TABLES.candidate.status] !== STATUS.waitingManualScheduling) {
         blockers.push("Candidate must be in Waiting Manual Scheduling.");
       }
-      if (scheduleRetryBlockedCandidateId === selectedCandidate[TABLES.candidate.id]) {
+      if (scheduleRetryBlockedCandidates.has(selectedCandidate[TABLES.candidate.id].toLowerCase())) {
         blockers.push("A previous Schedule request needs reconciliation before another save.");
       }
     }
@@ -1862,9 +2150,9 @@
     if (manual && !round1Availability.manualSchedulingOperational) {
       blockers.push("Server authorization for manual scheduling has not been confirmed. Reload Candidate details.");
     }
-    $("save-schedule").disabled = blockers.length > 0 ||
+    schedulingControl("save-schedule").disabled = blockers.length > 0 ||
       (manual ? !valid : !selectedVerifiedRound1Slot());
-    const feedback = $("scheduling-validation-status");
+    const feedback = schedulingControl("scheduling-validation-status");
     feedback.hidden = !manual;
     feedback.textContent = manual
       ? [...new Set(blockers.concat(manualMessages))].join(" ") ||
@@ -2001,10 +2289,11 @@
     throw new Error("AVAILABILITY_TIMEOUT");
   }
 
-  async function checkRound1Availability() {
-    if (busy || round1Availability.checking || !canRequestRound1Availability() ||
+  async function checkRound1Availability(owner = null) {
+    const ownsPendingSchedule = owner !== null && owner === normalScheduleOwner;
+    if ((busy && !ownsPendingSchedule) || round1Availability.checking || !canRequestRound1Availability() ||
         !requiresTrustedScheduleAvailability()) return;
-    const inputState = round1AvailabilityInputState();
+    const inputState = round1AvailabilityInputState(ownsPendingSchedule);
     if (!inputState.complete || isManualRound1Scheduling()) {
       setRound1AvailabilityState(ROUND1_AVAILABILITY_STATE.waitingForInputs, inputState.message);
       updateRound1AvailabilityControls();
@@ -2076,14 +2365,17 @@
   }
 
   function round1SelectionChanged() {
-    if (!requiresTrustedScheduleAvailability()) return;
+    if (!requiresTrustedScheduleAvailability()) {
+      updateRound1AvailabilityControls();
+      return;
+    }
     invalidateRound1Availability(false, isManualRound1Scheduling());
     if (!isManualRound1Scheduling()) scheduleRound1Availability();
     updateRound1AvailabilityControls();
   }
 
   function hasAuthorizedRound1Reference(selectId) {
-    const select = $(selectId);
+    const select = schedulingControl(selectId);
     let value;
     try { value = normalizeGuid(select.value).toLowerCase(); }
     catch (error) {
@@ -2094,7 +2386,7 @@
       typeof option.value === "string" && option.value.toLowerCase() === value && !option.disabled);
   }
 
-  function round1AvailabilityInputState() {
+  function round1AvailabilityInputState(ownsPendingSchedule = false) {
     const messages = [];
     const interviewType = selectedRound1InterviewType();
     if (selectedCandidate) {
@@ -2107,18 +2399,18 @@
     if (!selectedCandidate || !isCandidateCoreEnabled() || !isCandidateAllowedByDataMode(selectedCandidate) ||
         selectedCandidate[TABLES.candidate.status] !== STATUS.waitingManualScheduling ||
         scheduleMode === "reschedule" || selectedSchedule ||
-        scheduleRetryBlockedCandidateId === (selectedCandidate && selectedCandidate[TABLES.candidate.id])) {
+        (selectedCandidate && scheduleRetryBlockedCandidates.has(selectedCandidate[TABLES.candidate.id].toLowerCase()))) {
       messages.push("A valid Candidate in Waiting Manual Scheduling is required.");
     }
     if (!workspaceReady) messages.push("The Candidate workspace is not ready.");
     if (!referencesReady) messages.push("Authorized Room and Interviewer references are not ready.");
-    if (busy) messages.push("Wait for the current operation to finish.");
+    if (busy && !ownsPendingSchedule) messages.push("Wait for the current operation to finish.");
     if (isManualRound1Scheduling()) messages.push("Manual Scheduling does not request availability.");
     if (interviewType !== "online" && interviewType !== "offline") {
       messages.push("Select Online or Offline.");
     }
 
-    const date = $("scheduling-date").value;
+    const date = schedulingControl("scheduling-date").value;
     const localToday = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
     const dateValue = new Date(`${date}T12:00:00+07:00`);
     const validDate = /^\d{4}-\d{2}-\d{2}$/.test(date) && Number.isFinite(dateValue.getTime()) &&
@@ -2172,54 +2464,54 @@
   function selectRound1Slot() {
     const slot = selectedDisplayedRound1Slot();
     const localTime = (value) => new Date(Date.parse(value) + 7 * 3600000).toISOString().slice(11, 16);
-    $("scheduling-time").value = slot ? localTime(slot.startUtc) : "";
-    $("scheduling-end-time").value = slot ? localTime(slot.endUtc) : "";
+    schedulingControl("scheduling-time").value = slot ? localTime(slot.startUtc) : "";
+    schedulingControl("scheduling-end-time").value = slot ? localTime(slot.endUtc) : "";
     updateRound1AvailabilityControls();
   }
 
   function configureSchedulingAvailability() {
     const required = requiresTrustedScheduleAvailability();
-    $("scheduling-method").value = "automatic";
-    $("scheduling-method-field").hidden = !required;
-    $("scheduling-manual-warning").hidden = true;
-    $("scheduling-validation-status").hidden = true;
+    schedulingControl("scheduling-method").value = "automatic";
+    schedulingControl("scheduling-method-field").hidden = !required;
+    schedulingControl("scheduling-manual-warning").hidden = true;
+    schedulingControl("scheduling-validation-status").hidden = true;
     invalidateRound1Availability(true);
-    $("scheduling-time-field").hidden = required;
-    $("scheduling-end-time-field").hidden = required;
+    schedulingControl("scheduling-time-field").hidden = required;
+    schedulingControl("scheduling-end-time-field").hidden = required;
     for (const id of ["scheduling-time", "scheduling-end-time"]) {
-      $(id).disabled = required;
-      $(id).required = !required;
+      schedulingControl(id).disabled = required;
+      schedulingControl(id).required = !required;
     }
-    $("scheduling-location-label").textContent = "Meeting Room";
-    $("scheduling-location-field").hidden = true;
-    $("scheduling-location").required = false;
-    $("scheduling-location").value = "";
-    $("scheduling-availability").hidden = !required;
-    $("scheduling-slot-field").hidden = !required;
-    $("scheduling-slot").required = required;
-    $("scheduling-slot").disabled = true;
-    $("save-schedule").textContent = "Save Schedule";
+    schedulingControl("scheduling-location-label").textContent = "Meeting Room";
+    schedulingControl("scheduling-location-field").hidden = true;
+    schedulingControl("scheduling-location").required = false;
+    schedulingControl("scheduling-location").value = "";
+    schedulingControl("scheduling-availability").hidden = !required;
+    schedulingControl("scheduling-slot-field").hidden = !required;
+    schedulingControl("scheduling-slot").required = required;
+    schedulingControl("scheduling-slot").disabled = true;
+    schedulingControl("save-schedule").textContent = "Save Schedule";
     setRound1AvailabilityState(ROUND1_AVAILABILITY_STATE.idle,
       "Waiting for inputs. Select an interview type, date and authorized Interviewer / TA.");
-    $("scheduling-booking-confirm").disabled = true;
-    $("scheduling-dev-note").hidden = false;
-    $("scheduling-dev-note").textContent = required
+    schedulingControl("scheduling-booking-confirm").disabled = true;
+    schedulingControl("scheduling-dev-note").hidden = false;
+    schedulingControl("scheduling-dev-note").textContent = required
       ? "Saves the ATSugg schedule only. No Outlook meeting or email invitation is created."
       : "Manual schedule evidence only. No calendar availability check or calendar booking is performed.";
     if (required) {
       const assignedTa = selectedCandidate[TABLES.candidate.assignedTa];
-      $("scheduling-ta").value = typeof assignedTa === "string" ? assignedTa.toLowerCase() : "";
+      schedulingControl("scheduling-ta").value = typeof assignedTa === "string" ? assignedTa.toLowerCase() : "";
     }
   }
 
   function round1InterviewTypeChanged() {
     const offline = selectedRound1InterviewType() === "offline";
-    $("scheduling-location-field").hidden = !offline;
-    $("scheduling-location").required = offline;
-    if (!offline) $("scheduling-location").value = "";
+    schedulingControl("scheduling-location-field").hidden = !offline;
+    schedulingControl("scheduling-location").required = offline;
+    if (!offline) schedulingControl("scheduling-location").value = "";
     if (!requiresTrustedScheduleAvailability()) {
       invalidateRound1Availability(false, isManualRound1Scheduling());
-      $("scheduling-dev-note").textContent = offline
+      schedulingControl("scheduling-dev-note").textContent = offline
         ? "Manual schedule evidence only. No calendar availability check or calendar booking is performed."
         : "Online scheduling is disabled until the data-model and authorized booking contracts are approved.";
       updateRound1AvailabilityControls();
@@ -2229,8 +2521,9 @@
   }
 
   function showSchedulingPanel(mode = "new") {
-    if (busy || !selectedCandidate) return;
+    if (busy || !selectedCandidate || !schedulingPanel.isConnected) return;
     if (mode === "reschedule" ? !canManageSchedule() :
+        $("schedule-round1-button").hidden ||
         selectedCandidate[TABLES.candidate.status] !== STATUS.waitingManualScheduling ||
         !isCandidateAllowedByDataMode(selectedCandidate) ||
         scheduleRows.filter(isActiveSchedule).length > 0) {
@@ -2239,29 +2532,29 @@
         : "Schedule Round 1 is available only in Waiting Manual Scheduling with no active schedule.", true);
       return;
     }
-    if (scheduleRetryBlockedCandidateId === selectedCandidate[TABLES.candidate.id]) {
-      showNotice("A previous Round 1 schedule submission needs reconciliation. Refresh or reload before trying again.", true);
+    if (scheduleRetryBlockedCandidates.has(selectedCandidate[TABLES.candidate.id].toLowerCase())) {
+      showNotice("A previous Round 1 schedule submission needs authoritative reconciliation before retrying; refresh or reload alone does not confirm the outcome.", true);
       return;
     }
     scheduleMode = mode === "reschedule"
       ? "reschedule"
       : (proposedSchedule ? "promote" : "new");
-    $("scheduling-form").reset();
+    schedulingControl("scheduling-form").reset();
     configureSchedulingAvailability();
-    $("scheduling-reason").required = scheduleMode === "reschedule";
-    $("scheduling-reason-field").hidden = scheduleMode !== "reschedule";
-    $("scheduling-heading").textContent = scheduleMode === "reschedule"
+    schedulingControl("scheduling-reason").required = scheduleMode === "reschedule";
+    schedulingControl("scheduling-reason-field").hidden = scheduleMode !== "reschedule";
+    schedulingControl("scheduling-heading").textContent = scheduleMode === "reschedule"
       ? "Reschedule Round 1"
       : scheduleMode === "promote"
         ? "Confirm Proposed Round 1 Schedule"
         : "Schedule Round 1";
-    $("scheduling-candidate").value =
+    schedulingControl("scheduling-candidate").value =
       `${selectedCandidate[TABLES.candidate.number] || ""} ${selectedCandidate[TABLES.candidate.name] || ""}`.trim();
-    $("scheduling-panel").hidden = false;
+    schedulingPanel.hidden = false;
     $("cancellation-panel").hidden = true;
     setBusy(false);
-    $("scheduling-panel").scrollIntoView({ behavior: "smooth", block: "center" });
-    $(requiresTrustedScheduleAvailability() ? "scheduling-location" : "scheduling-ta").focus();
+    schedulingPanel.scrollIntoView({ behavior: "smooth", block: "center" });
+    schedulingControl(requiresTrustedScheduleAvailability() ? "scheduling-location" : "scheduling-ta").focus();
     if (requiresTrustedScheduleAvailability() && scheduleMode !== "reschedule") void loadRound1SchedulingCapabilities();
   }
 
@@ -2272,7 +2565,8 @@
     }
     $("cancellation-form").reset();
     $("cancellation-panel").hidden = false;
-    $("scheduling-panel").hidden = true;
+    schedulingPanel.hidden = true;
+    setBusy(false);
     $("cancellation-panel").scrollIntoView({ behavior: "smooth", block: "center" });
     $("cancellation-reason").focus();
   }
@@ -2336,7 +2630,8 @@
       selectedSchedule &&
       isActiveSchedule(selectedSchedule) &&
       isPendingInterviewResult(selectedSchedule) &&
-      resultRetryBlockedCandidateId !== selectedCandidate[TABLES.candidate.id]);
+      !resultRetryBlockedCandidates.has(selectedCandidate[TABLES.candidate.id].toLowerCase()) &&
+      !scheduleRetryBlockedCandidates.has(selectedCandidate[TABLES.candidate.id].toLowerCase()));
   }
 
   function showInterviewResultPanel() {
@@ -2355,6 +2650,8 @@
     hideNotice();
     const c = TABLES.candidate;
     const candidateId = normalizeGuid(selectedCandidate[c.id]);
+    const interview = TABLES.interview;
+    const scheduleId = normalizeGuid(selectedSchedule[interview.id]);
     const result = Number($("interview-result-choice").value);
     if (!isCandidateCoreEnabled() || !isCandidateAllowedByDataMode(selectedCandidate)) {
       showNotice("Interview results are unavailable for this candidate under the configured data mode.", true);
@@ -2369,21 +2666,32 @@
     const expectedStatus = result === INTERVIEW_RESULT.pass
       ? STATUS.offerExtended
       : STATUS.candidateFailed;
+    const notes = $("interview-result-notes").value.trim();
     setBusy(true);
+    let submitted = false;
     try {
       const { result: response } = await invokeCandidateCore(action, {
         CandidateId: candidateId,
         ExpectedStatus: STATUS.round1Scheduled,
-        ResultNotes: $("interview-result-notes").value.trim() || undefined
-      });
+        ResultNotes: notes || undefined
+      }, newCorrelationId(), () => { submitted = true; });
       assertCandidateCoreStatus(response, expectedStatus);
+      await refreshCoreCandidate(candidateId);
+      if (!selectedCandidate || normalizeGuid(selectedCandidate[c.id]) !== candidateId ||
+          selectedCandidate[c.status] !== expectedStatus || !selectedSchedule ||
+          normalizeGuid(selectedSchedule[interview.id]) !== scheduleId ||
+          selectedSchedule[interview.result] !== result ||
+          String(selectedSchedule[interview.resultNotes] ?? "").replace(/\r\n/g, "\n") !==
+            notes.replace(/\r\n/g, "\n")) {
+        throw new Error("INTERVIEW_RESULT_READBACK_MISMATCH");
+      }
       $("interview-result-form").reset();
       $("interview-result-panel").hidden = true;
-      await refreshCoreCandidate(candidateId);
       showNotice(result === INTERVIEW_RESULT.pass
         ? "Round 1 result saved: Pass. Candidate moved to Offer Extended."
         : "Round 1 result saved: Fail. Candidate moved to Candidate Failed.");
     } catch (error) {
+      if (submitted) resultRetryBlockedCandidates.add(candidateId.toLowerCase());
       await reportCandidateCoreFailure(action, candidateId, error);
     } finally {
       setBusy(false);
@@ -2513,7 +2821,7 @@
       category = "INTERVIEW_RESULT_REFRESH_FAILED";
       $("interview-result-form").reset();
       $("interview-result-panel").hidden = true;
-      await refreshCandidates();
+      if (await refreshCandidates() === false) throw new Error("CANDIDATE_LIST_REFRESH_SUPERSEDED");
       if (!(await openCandidate(candidateId))) {
         throw new Error("DEV_DIRECT_WRITE_INTERVIEW_RESULT_DETAIL_REFRESH_FAILED");
       }
@@ -2522,7 +2830,7 @@
         : "Round 1 result saved: Fail. Candidate moved to Candidate Failed.");
     } catch (error) {
       logSafeFailure(`DEV_DIRECT_WRITE_${category}`, error);
-      if (resultUpdateAttempted) resultRetryBlockedCandidateId = candidateId;
+      if (resultUpdateAttempted) resultRetryBlockedCandidates.add(candidateId.toLowerCase());
       const reconciled = await reconcileAfterFailure(candidateId);
       let message;
       if (!resultUpdateAttempted) {
@@ -2542,7 +2850,12 @@
     }
   }
 
+  function isSchedulingPresentationActive() {
+    return schedulingPanel.isConnected && !schedulingPanel.hidden;
+  }
+
   async function saveNormalRound1Schedule() {
+    if (busy || normalScheduleOwner || !isSchedulingPresentationActive() || $("schedule-round1-button").hidden) return;
     const manual = isManualRound1Scheduling();
     let slot = manual ? null : selectedVerifiedRound1Slot();
     let selection;
@@ -2559,33 +2872,67 @@
         !selectedCandidate || !isCandidateAllowedByDataMode(selectedCandidate) ||
         selectedCandidate[TABLES.candidate.status] !== STATUS.waitingManualScheduling ||
         Boolean(selectedSchedule) || scheduleMode === "reschedule" ||
-        scheduleRetryBlockedCandidateId === selectedCandidate[TABLES.candidate.id]) {
+        scheduleRetryBlockedCandidates.has(selectedCandidate[TABLES.candidate.id].toLowerCase())) {
       showNotice("Schedule not saved. Select a current verified Room + TA slot, or explicitly choose authorized Manual Scheduling with valid times.", true);
       return;
     }
+    const owner = { candidate: selectedCandidate, generation: activityGeneration };
+    normalScheduleOwner = owner;
+    try {
+      setBusy(true);
+      await saveNormalRound1ScheduleOwned(owner, manual, slot, selection);
+    } finally {
+      if (normalScheduleOwner === owner) {
+        normalScheduleOwner = null;
+        setBusy(false);
+      }
+    }
+  }
+
+  async function saveNormalRound1ScheduleOwned(owner, manual, slot, selection) {
     const action = manual ? "RecordManualRound1Schedule" : "MarkRound1Scheduled";
     if (!manual) {
+      const candidate = selectedCandidate;
       const selectedStart = slot.startUtc;
-      const refreshedEvidence = await checkRound1Availability();
+      const refreshedEvidence = await checkRound1Availability(owner);
+      if (normalScheduleOwner !== owner || !isSchedulingPresentationActive() || selectedCandidate !== candidate ||
+          owner.generation !== activityGeneration ||
+          isManualRound1Scheduling() || !isCandidateCoreEnabled() || !workspaceReady || !referencesReady ||
+          !isCandidateAllowedByDataMode(candidate) ||
+          candidate[TABLES.candidate.status] !== STATUS.waitingManualScheduling ||
+          selectedSchedule || scheduleMode === "reschedule" ||
+          scheduleRetryBlockedCandidates.has(candidate[TABLES.candidate.id].toLowerCase())) return;
+      let current;
+      try { current = round1Selection(); } catch { return; }
+      if (["candidateId", "actorId", "roomId", "taId", "date", "interviewType"]
+          .some((key) => current[key] !== selection[key])) return;
       slot = refreshedEvidence?.slots.find((candidate) => candidate.startUtc === selectedStart) || null;
       if (!slot) {
         showNotice("Schedule not saved. The selected slot is no longer available; select a current verified slot.", true);
         return;
       }
-      $("scheduling-slot").value = selectedStart;
+      schedulingControl("scheduling-slot").value = selectedStart;
     }
     const timeWindow = manual ? selection : slot;
-    const notes = manual ? $("scheduling-notes").value : $("scheduling-notes").value.trim();
+    const notes = manual ? schedulingControl("scheduling-notes").value : schedulingControl("scheduling-notes").value.trim();
     const correlationId = manual ? newCorrelationId() : round1Availability.evidence.queryId;
     let submitted = false;
     let confirmed = false;
     hideNotice();
-    setBusy(true);
     try {
       await Promise.all([
         getActiveReference("os_sr_ta", selection.taId),
         getActiveReference("os_sr_loc", selection.roomId)
       ]);
+      if (normalScheduleOwner !== owner || !isSchedulingPresentationActive() ||
+          selectedCandidate !== owner.candidate ||
+          activityGeneration !== owner.generation || !isCandidateCoreEnabled() ||
+          !workspaceReady || !referencesReady || !isCandidateAllowedByDataMode(selectedCandidate) ||
+          selectedCandidate[TABLES.candidate.status] !== STATUS.waitingManualScheduling ||
+          selectedSchedule || scheduleMode === "reschedule" ||
+          scheduleRetryBlockedCandidates.has(selection.candidateId.toLowerCase())) {
+        throw new Error("SCHEDULE_CONTEXT_CHANGED");
+      }
       if (manual) {
         const current = manualRound1Selection();
         if (!isManualRound1Scheduling() || ["candidateId", "roomId", "taId", "date", "startUtc", "endUtc"]
@@ -2612,37 +2959,32 @@
           (saved[0][interview.notes] || "") !== (notes.trim() ? notes : "")) throw new Error("SCHEDULE_PERSISTENCE_NOT_CONFIRMED");
       confirmed = true;
       invalidateRound1Availability(true);
-      $("scheduling-form").reset();
-      $("scheduling-panel").hidden = true;
+      schedulingControl("scheduling-form").reset();
+      schedulingPanel.hidden = true;
       scheduleMode = "new";
       showNotice(manual
         ? "Manual Scheduling \u2014 availability not checked. Round 1 Scheduled in ATSugg only; no Outlook meeting or invitation was created."
         : "Round 1 Scheduled. ATSugg record saved; no Outlook meeting or invitation was created.");
     } catch (error) {
-      if (submitted) scheduleRetryBlockedCandidateId = selection.candidateId;
+      if (submitted) scheduleRetryBlockedCandidates.add(selection.candidateId.toLowerCase());
       await reportCandidateCoreFailure(action, selection.candidateId, error,
         submitted ? "Schedule persistence or refresh could not be confirmed. Reconcile the current Schedule and Status History before retrying."
           : "Schedule was not submitted. Review the selection, active references and application authorization before trying again.",
         correlationId);
-    } finally {
-      setBusy(false);
     }
     if (confirmed) {
-      setBusy(true);
       try {
         await xrm().Navigation.openAlertDialog({ text: "Schedule saved successfully." });
       } catch (error) {
         logSafeFailure("SCHEDULE_SUCCESS_DIALOG_FAILED", error);
         showNotice("Schedule saved successfully, but the success dialog could not be displayed.", true);
-      } finally {
-        setBusy(false);
       }
     }
   }
 
   async function createScheduleThroughCore(event) {
     event.preventDefault();
-    if (busy || !selectedCandidate) return;
+    if (busy || !isSchedulingPresentationActive() || !selectedCandidate) return;
     if (selectedRound1InterviewType() !== "offline") {
       showNotice("Schedule not saved. Online scheduling is disabled until its data-model and authorized booking contracts are approved.", true);
       return;
@@ -2658,8 +3000,8 @@
       showNotice("Scheduling is unavailable for this candidate under the configured data mode.", true);
       return;
     }
-    const start = localDateTime($("scheduling-date").value, $("scheduling-time").value);
-    const end = localDateTime($("scheduling-date").value, $("scheduling-end-time").value);
+    const start = localDateTime(schedulingControl("scheduling-date").value, schedulingControl("scheduling-time").value);
+    const end = localDateTime(schedulingControl("scheduling-date").value, schedulingControl("scheduling-end-time").value);
     if (!start || !end || start.getTime() <= Date.now() || end <= start) {
       showNotice("Choose a future date and an End Time later than the Start Time on the same date.", true);
       return;
@@ -2668,7 +3010,7 @@
     let expectedStatus = STATUS.round1Scheduled;
     const inputs = {};
     if (scheduleMode === "reschedule") {
-      const reason = $("scheduling-reason").value.trim();
+      const reason = schedulingControl("scheduling-reason").value.trim();
       if (!reason) {
         showNotice("Enter a Reschedule Reason.", true);
         return;
@@ -2683,21 +3025,21 @@
 
     setBusy(true);
     try {
-      const ta = await getActiveReference("os_sr_ta", $("scheduling-ta").value);
-      const location = await getActiveReference("os_sr_loc", $("scheduling-location").value);
+      const ta = await getActiveReference("os_sr_ta", schedulingControl("scheduling-ta").value);
+      const location = await getActiveReference("os_sr_loc", schedulingControl("scheduling-location").value);
       inputs.InterviewerId = ta.id;
       inputs.LocationId = location.id;
       inputs.StartAt = start.toISOString();
       inputs.EndAt = end.toISOString();
-      inputs.Notes = $("scheduling-notes").value.trim() || undefined;
+      inputs.Notes = schedulingControl("scheduling-notes").value.trim() || undefined;
       const { result } = await invokeCandidateCore(action, {
         CandidateId: candidateId,
         ExpectedStatus: selectedCandidate[c.status],
         ...inputs
       });
       assertCandidateCoreStatus(result, expectedStatus);
-      $("scheduling-form").reset();
-      $("scheduling-panel").hidden = true;
+      schedulingControl("scheduling-form").reset();
+      schedulingPanel.hidden = true;
       scheduleMode = "new";
       await refreshCoreCandidate(candidateId);
       showNotice(action === "RequestReschedule"
@@ -2711,6 +3053,14 @@
   }
 
   async function createSchedule(event) {
+    if (!isSchedulingPresentationActive()) {
+      event.preventDefault();
+      return;
+    }
+    if (scheduleMode !== "reschedule" && $("schedule-round1-button").hidden) {
+      event.preventDefault();
+      return;
+    }
     if (selectedRound1InterviewType() !== "offline") {
       event.preventDefault();
       showNotice("Schedule not saved. Online scheduling is disabled until its data-model and authorized booking contracts are approved.", true);
@@ -2748,14 +3098,14 @@
       showNotice("Round 1 can be scheduled only from Waiting Manual Scheduling.", true);
       return;
     }
-    const start = localDateTime($("scheduling-date").value, $("scheduling-time").value);
-    const end = localDateTime($("scheduling-date").value, $("scheduling-end-time").value);
+    const start = localDateTime(schedulingControl("scheduling-date").value, schedulingControl("scheduling-time").value);
+    const end = localDateTime(schedulingControl("scheduling-date").value, schedulingControl("scheduling-end-time").value);
     if (!start || !end || start.getTime() <= Date.now() || end <= start) {
       showNotice("Choose a future date and an End Time later than the Start Time on the same date.", true);
       return;
     }
-    if (selectedSchedule || scheduleRetryBlockedCandidateId === candidateId) {
-      showNotice("A previous Round 1 schedule submission needs reconciliation. Refresh or reload before trying again.", true);
+    if (selectedSchedule || scheduleRetryBlockedCandidates.has(candidateId.toLowerCase())) {
+      showNotice("An active Round 1 schedule exists or a previous submission needs authoritative reconciliation. Do not retry based on refresh or reload alone.", true);
       return;
     }
 
@@ -2792,8 +3142,8 @@
         showNotice("Round 1 schedule state changed or is ambiguous. No schedule was written; reconcile the Candidate state.", true);
         return;
       }
-      const ta = await getActiveReference("os_sr_ta", $("scheduling-ta").value);
-      const location = await getActiveReference("os_sr_loc", $("scheduling-location").value);
+      const ta = await getActiveReference("os_sr_ta", schedulingControl("scheduling-ta").value);
+      const location = await getActiveReference("os_sr_loc", schedulingControl("scheduling-location").value);
       const userId = currentUserId();
       const changedAt = new Date().toISOString();
       const payload = {
@@ -2807,7 +3157,7 @@
         [interview.start]: start.toISOString(),
         [interview.end]: end.toISOString()
       };
-      const notes = $("scheduling-notes").value.trim();
+      const notes = schedulingControl("scheduling-notes").value.trim();
       if (notes) payload[interview.notes] = notes;
 
       category = "SCHEDULE_CREATE_FAILED";
@@ -2874,9 +3224,9 @@
       historyCreated = true;
 
       category = "SCHEDULE_REFRESH_FAILED";
-      $("scheduling-form").reset();
-      $("scheduling-panel").hidden = true;
-      await refreshCandidates();
+      schedulingControl("scheduling-form").reset();
+      schedulingPanel.hidden = true;
+      if (await refreshCandidates() === false) throw new Error("CANDIDATE_LIST_REFRESH_SUPERSEDED");
       if (!(await openCandidate(candidateId))) {
         throw new Error("DEV_DIRECT_WRITE_SCHEDULE_DETAIL_REFRESH_FAILED");
       }
@@ -2885,7 +3235,7 @@
         : "Round 1 schedule saved and Candidate moved to Round 1 Scheduled.");
     } catch (error) {
       logSafeFailure(`DEV_DIRECT_WRITE_${category}`, error);
-      if (scheduleCreateAttempted) scheduleRetryBlockedCandidateId = candidateId;
+      if (scheduleCreateAttempted) scheduleRetryBlockedCandidates.add(candidateId.toLowerCase());
       const reconciled = await reconcileAfterFailure(candidateId);
       let message;
       if (!scheduleCreateAttempted) {
@@ -2913,9 +3263,9 @@
     const history = TABLES.history;
     const candidateId = normalizeGuid(selectedCandidate[c.id]);
     const previousScheduleId = normalizeGuid(selectedSchedule[interview.id]);
-    const reason = $("scheduling-reason").value.trim();
-    const start = localDateTime($("scheduling-date").value, $("scheduling-time").value);
-    const end = localDateTime($("scheduling-date").value, $("scheduling-end-time").value);
+    const reason = schedulingControl("scheduling-reason").value.trim();
+    const start = localDateTime(schedulingControl("scheduling-date").value, schedulingControl("scheduling-time").value);
+    const end = localDateTime(schedulingControl("scheduling-date").value, schedulingControl("scheduling-end-time").value);
     if (!reason) {
       showNotice("Enter a Reschedule Reason.", true);
       return;
@@ -2961,8 +3311,8 @@
         return;
       }
 
-      const ta = await getActiveReference("os_sr_ta", $("scheduling-ta").value);
-      const location = await getActiveReference("os_sr_loc", $("scheduling-location").value);
+      const ta = await getActiveReference("os_sr_ta", schedulingControl("scheduling-ta").value);
+      const location = await getActiveReference("os_sr_loc", schedulingControl("scheduling-location").value);
       const userId = currentUserId();
       const changedAt = new Date().toISOString();
       category = "RESCHEDULE_OLD_SCHEDULE_UPDATE_FAILED";
@@ -3001,7 +3351,7 @@
         [interview.start]: start.toISOString(),
         [interview.end]: end.toISOString()
       };
-      const notes = $("scheduling-notes").value.trim();
+      const notes = schedulingControl("scheduling-notes").value.trim();
       if (notes) payload[interview.notes] = notes;
 
       category = "RESCHEDULE_PROPOSAL_CREATE_FAILED";
@@ -3060,10 +3410,10 @@
       historyCreated = true;
 
       category = "RESCHEDULE_REFRESH_FAILED";
-      $("scheduling-form").reset();
-      $("scheduling-panel").hidden = true;
+      schedulingControl("scheduling-form").reset();
+      schedulingPanel.hidden = true;
       scheduleMode = "new";
-      await refreshCandidates();
+      if (await refreshCandidates() === false) throw new Error("CANDIDATE_LIST_REFRESH_SUPERSEDED");
       if (!(await openCandidate(candidateId))) {
         throw new Error("DEV_DIRECT_WRITE_RESCHEDULE_DETAIL_REFRESH_FAILED");
       }
@@ -3071,7 +3421,7 @@
     } catch (error) {
       logSafeFailure(`DEV_DIRECT_WRITE_${category}`, error);
       if (scheduleUpdateAttempted || proposalCreateAttempted) {
-        scheduleRetryBlockedCandidateId = candidateId;
+        scheduleRetryBlockedCandidates.add(candidateId.toLowerCase());
       }
       const reconciled = await reconcileAfterFailure(candidateId);
       let message;
@@ -3236,14 +3586,14 @@
       category = "CANCELLATION_REFRESH_FAILED";
       $("cancellation-form").reset();
       $("cancellation-panel").hidden = true;
-      await refreshCandidates();
+      if (await refreshCandidates() === false) throw new Error("CANDIDATE_LIST_REFRESH_SUPERSEDED");
       if (!(await openCandidate(candidateId))) {
         throw new Error("DEV_DIRECT_WRITE_CANCELLATION_DETAIL_REFRESH_FAILED");
       }
       showNotice("Round 1 schedule cancelled and preserved. Candidate returned to Need Call Candidate.");
     } catch (error) {
       logSafeFailure(`DEV_DIRECT_WRITE_${category}`, error);
-      if (scheduleUpdateAttempted) scheduleRetryBlockedCandidateId = candidateId;
+      if (scheduleUpdateAttempted) scheduleRetryBlockedCandidates.add(candidateId.toLowerCase());
       const reconciled = await reconcileAfterFailure(candidateId);
       let message;
       if (!scheduleUpdateAttempted) {
@@ -3279,7 +3629,8 @@
       showNotice("Record Call is available only when the Candidate status is Need Call Candidate.", true);
       return;
     }
-    if (await openCandidate(candidate[TABLES.candidate.id])) {
+    if (await openCandidate(candidate[TABLES.candidate.id]) &&
+        selectedCandidate && selectedCandidate[TABLES.candidate.id] === candidate[TABLES.candidate.id]) {
       $("call-entry-panel").scrollIntoView({ behavior: "smooth", block: "center" });
       $("call-outcome").focus();
     }
@@ -3374,11 +3725,12 @@
         addOption(operations, "create", "Create Schedule");
       }
       $("booking-interview-type").value = "";
-      $("booking-room").replaceChildren(...Array.from($("scheduling-location").options,
+      $("booking-room").replaceChildren(...Array.from(schedulingControl("scheduling-location").options,
         (option) => option.cloneNode(true)));
       updateBookingContextControls();
       $("booking-context").showModal();
     } catch (error) {
+      if (selected !== selectedCandidate) return;
       logSafeFailure("BOOKING_CONTEXT_READ_FAILED", error);
       showNotice("Booking context could not be verified. Reload the Candidate details and check that Assigned TA and the current schedule are accessible.", true);
     } finally {
@@ -3406,7 +3758,7 @@
 
   async function createCandidateThroughCore(event) {
     event.preventDefault();
-    if (busy || $("candidate-create-panel").hidden || $("create-button").disabled) return;
+    if (busy || candidateCreateRetryBlocked || $("candidate-create-panel").hidden || $("create-button").disabled) return;
     hideNotice();
     const candidateName = $("candidate-name").value.trim();
     const candidateEmail = $("candidate-email").value.trim();
@@ -3450,12 +3802,15 @@
       if (source) inputs.CandidateSourceId = source.id;
       if (assignedTa) inputs.AssignedTaId = assignedTa.id;
       coreInvoked = true;
-      const { result } = await invokeCandidateCore("CreateCandidate", inputs, correlationId);
+      const { result } = await invokeCandidateCore("CreateCandidate", inputs, correlationId, () => {
+        candidateCreateRetryBlocked = true;
+      });
       candidateId = normalizeGuid(result.CreatedCandidateId);
       if (typeof result.CandidateNumber !== "string" ||
           !result.CandidateNumber.trim() || result.CandidateNumber.length > 100) {
         throw new Error("CANDIDATE_CORE_CREATE_RESPONSE_INVALID");
       }
+      candidateCreateRetryBlocked = false;
       returnToCandidateList();
       $("candidate-search").value = "";
       $("candidate-status-filter").value = "";
@@ -3475,6 +3830,10 @@
       showNotice(`Candidate ${result.CandidateNumber} created successfully through Candidate Core.`);
     } catch (error) {
       if (coreInvoked) {
+        if (error && typeof error.operationFailure === "string" &&
+            error.operationFailure.startsWith("AUTHORIZATION:")) {
+          candidateCreateRetryBlocked = false;
+        }
         await reportCandidateCoreFailure("CreateCandidate", candidateId, error);
       } else {
         logSafeFailure("CANDIDATE_CORE_REFERENCE_REVALIDATION_FAILED", error);
@@ -3488,7 +3847,7 @@
   async function createCandidate(event) {
     if (!isDevFallbackEnabled()) return createCandidateThroughCore(event);
     event.preventDefault();
-    if (busy || $("candidate-create-panel").hidden || $("create-button").disabled) return;
+    if (busy || candidateCreateRetryBlocked || $("candidate-create-panel").hidden || $("create-button").disabled) return;
     hideNotice();
     const candidateName = $("candidate-name").value.trim();
     const candidateEmail = $("candidate-email").value.trim();
@@ -3543,6 +3902,7 @@
           `/${assignedTa.entitySetName}(${assignedTa.id})`;
       }
       writeDispatched = true;
+      candidateCreateRetryBlocked = true;
       const result = await xrm().WebApi.createRecord(c.logicalName, payload);
       candidateId = result && typeof result.id === "string" ? normalizeGuid(result.id) : null;
       candidateCreated = Boolean(candidateId);
@@ -3560,11 +3920,12 @@
           !candidate[c.number]) {
         throw new Error("DEV_DIRECT_WRITE_CANDIDATE_READBACK_INVALID");
       }
+      candidateCreateRetryBlocked = false;
       returnToCandidateList();
       $("candidate-search").value = "";
       $("candidate-status-filter").value = "";
       category = "CANDIDATE_LIST_REFRESH_FAILED";
-      await refreshCandidates();
+      if (await refreshCandidates() === false) throw new Error("CANDIDATE_LIST_REFRESH_SUPERSEDED");
       category = "CANDIDATE_DETAIL_READ_FAILED";
       if (!(await openCandidate(candidate[c.id]))) {
         throw new Error("DEV_DIRECT_WRITE_CANDIDATE_DETAIL_READ_FAILED");
@@ -3579,9 +3940,12 @@
       logSafeFailure(`DEV_DIRECT_WRITE_${category}`, error);
       const reconciled = await reconcileAfterFailure(candidateId);
       const message = candidateCreated && category === "CANDIDATE_READBACK_FAILED"
-        ? "Candidate was created, but readback failed. Refresh to reconcile before trying again."
+        ? "Candidate was created, but readback failed. Authoritatively reconcile the outcome before retrying; a refresh or reload alone does not confirm it."
         : failureMessage(category, candidateCreated);
-      showNotice(reconciled ? message : `${message} Reconciliation did not fully complete.`, true);
+      const blocked = candidateCreateRetryBlocked
+        ? " Creation is blocked for this session; authoritatively reconcile the outcome before retrying. Reload alone does not confirm it."
+        : "";
+      showNotice(`${message}${reconciled ? "" : " Server-state refresh was incomplete."}${blocked}`, true);
     } finally {
       setBusy(false);
     }
@@ -3878,6 +4242,10 @@
       showNotice("DEV direct write is limited to [SYNTHETIC-E2E] candidates with .invalid email addresses.", true);
       return;
     }
+    if (callRetryBlockedCandidates.has(candidateId.toLowerCase())) {
+      showNotice("A previous Call submission failed or is uncertain. Reconcile Call history before recording another Call; do not resubmit.", true);
+      return;
+    }
     const outcome = Number($("call-outcome").value);
     if (![OUTCOME.noAnswer, OUTCOME.answered, OUTCOME.callBackRequested].includes(outcome)) {
       showNotice("Choose a supported DEV call outcome.", true);
@@ -3914,6 +4282,7 @@
       const notes = $("call-notes").value.trim();
       if (notes) payload[call.notes] = notes;
 
+      callRetryBlockedCandidates.add(candidateId.toLowerCase());
       await xrm().WebApi.createRecord(call.logicalName, payload);
       callCreated = true;
 
@@ -3937,13 +4306,14 @@
         };
         await xrm().WebApi.createRecord(history.logicalName, historyPayload);
       }
-      $("call-notes").value = "";
       category = "CANDIDATE_LIST_REFRESH_FAILED";
-      await refreshCandidates();
+      if (await refreshCandidates() === false) throw new Error("CANDIDATE_LIST_REFRESH_SUPERSEDED");
       category = "CANDIDATE_DETAIL_READ_FAILED";
       if (!(await openCandidate(candidateId))) {
         throw new Error("DEV_DIRECT_WRITE_CANDIDATE_DETAIL_READ_FAILED");
       }
+      $("call-form").reset();
+      callRetryBlockedCandidates.delete(candidateId.toLowerCase());
       showNotice(outcome === OUTCOME.answered && previousStatus !== STATUS.needCall
         ? "Call recorded. Candidate status was preserved because it was not Need Call Candidate."
         : "Call recorded successfully.");
@@ -3952,7 +4322,7 @@
       const reconciled = await reconcileAfterFailure(candidateId);
       const partial = callCreated || statusUpdated;
       const message = failureMessage(category, partial);
-      showNotice(reconciled ? message : `${message} Reconciliation did not fully complete.`, true);
+      showNotice(reconciled ? message : `${message} Server-state refresh was incomplete.`, true);
     } finally {
       setBusy(false);
     }
@@ -4056,7 +4426,7 @@
       });
 
       category = "CANDIDATE_LIST_REFRESH_FAILED";
-      await refreshCandidates();
+      if (await refreshCandidates() === false) throw new Error("CANDIDATE_LIST_REFRESH_SUPERSEDED");
       category = "CANDIDATE_DETAIL_READ_FAILED";
       if (!(await openCandidate(candidateId))) {
         throw new Error("DEV_DIRECT_WRITE_CANDIDATE_DETAIL_READ_FAILED");
@@ -4073,7 +4443,59 @@
     }
   }
 
+  function bindInlineValidation() {
+    const fields = ["candidate-name", "candidate-email", "candidate-cv-url", "call-outcome"];
+    const message = (id) => {
+      const field = $(id);
+      const value = field.value.trim();
+      if (id === "candidate-name" && !value) return "Candidate Name is required.";
+      if (id === "candidate-email" && !value) return "Candidate Email is required.";
+      if (id === "candidate-email" && field.validity && field.validity.typeMismatch) return "Enter a valid email address.";
+      if (id === "candidate-cv-url" && !isValidCandidateCvUrl(value))
+        return "Enter an HTTPS URL without embedded credentials.";
+      if (id === "call-outcome" &&
+          ![OUTCOME.noAnswer, OUTCOME.answered, OUTCOME.callBackRequested].includes(Number(value)))
+        return "Choose a supported call outcome.";
+      if (field.validity && !field.validity.valid) return field.validationMessage || "Check this field.";
+      return "";
+    };
+    const display = (id) => {
+      const text = message(id);
+      $(`${id}-error`).textContent = text;
+      if (text) $(id).setAttribute("aria-invalid", "true");
+      else $(id).removeAttribute("aria-invalid");
+      return !text;
+    };
+    for (const id of fields) {
+      $(id).addEventListener("invalid", () => display(id));
+      for (const event of ["input", "change"]) {
+        $(id).addEventListener(event, () => {
+          if ($(`${id}-error`).textContent) display(id);
+        });
+      }
+    }
+    for (const [formId, ids] of [
+      ["candidate-form", fields.slice(0, 3)], ["call-form", ["call-outcome"]]
+    ]) {
+      $(formId).addEventListener("submit", (event) => {
+        const invalid = ids.filter((id) => !display(id));
+        if (invalid.length) {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          $(invalid[0]).focus();
+        }
+      });
+      $(formId).addEventListener("reset", () => {
+        for (const id of ids) {
+          $(`${id}-error`).textContent = "";
+          $(id).removeAttribute("aria-invalid");
+        }
+      });
+    }
+  }
+
   function bindEvents() {
+    bindInlineValidation();
     $("open-booking-context").addEventListener("click", showBookingContext);
     $("close-booking-context").addEventListener("click", () => $("booking-context").close());
     $("booking-context").addEventListener("close", () => {
@@ -4100,8 +4522,9 @@
       }
     });
     const forceSubmit = (buttonId, formId) => {
-      const button = $(buttonId);
-      const form = $(formId);
+      const lookup = formId === "scheduling-form" ? schedulingControl : $;
+      const button = lookup(buttonId);
+      const form = lookup(formId);
       button.addEventListener("click", (event) => {
         if (button.disabled || busy) return;
         event.preventDefault();
@@ -4125,18 +4548,21 @@
     $("edit-candidate-button").addEventListener("click", showEditCandidatePanel);
     $("edit-candidate-form").addEventListener("submit", updateCandidateThroughCore);
     $("call-form").addEventListener("submit", recordCall);
-    $("scheduling-form").addEventListener("submit", createSchedule);
+    schedulingControl("scheduling-form").addEventListener("submit", createSchedule);
+    const activeSchedulingHandler = (handler) => (event) => {
+      if (isSchedulingPresentationActive()) handler(event);
+    };
     for (const id of ["scheduling-interview-type-online", "scheduling-interview-type-offline"]) {
-      $(id).addEventListener("change", round1InterviewTypeChanged);
+      schedulingControl(id).addEventListener("change", activeSchedulingHandler(round1InterviewTypeChanged));
     }
     for (const id of ["scheduling-location", "scheduling-date", "scheduling-ta"]) {
-      $(id).addEventListener("input", round1SelectionChanged);
-      $(id).addEventListener("change", round1SelectionChanged);
+      schedulingControl(id).addEventListener("input", activeSchedulingHandler(round1SelectionChanged));
+      schedulingControl(id).addEventListener("change", activeSchedulingHandler(round1SelectionChanged));
     }
-    $("scheduling-slot").addEventListener("change", selectRound1Slot);
-    $("scheduling-method").addEventListener("change", round1SchedulingMethodChanged);
+    schedulingControl("scheduling-slot").addEventListener("change", activeSchedulingHandler(selectRound1Slot));
+    schedulingControl("scheduling-method").addEventListener("change", activeSchedulingHandler(round1SchedulingMethodChanged));
     for (const id of ["scheduling-time", "scheduling-end-time"]) {
-      $(id).addEventListener("input", updateRound1AvailabilityControls);
+      schedulingControl(id).addEventListener("input", activeSchedulingHandler(updateRound1AvailabilityControls));
     }
     $("cancellation-form").addEventListener("submit", cancelRound1);
     $("interview-result-form").addEventListener("submit", recordInterviewResult);
@@ -4169,10 +4595,13 @@
       });
     });
     const changeCandidatePage = async (delta) => {
-      if (busy || (delta < 0 && candidatePageNumber <= 1) ||
+      if (busy || candidatePageNavigationRequestId === candidateListRequestId ||
+          (delta < 0 && candidatePageNumber <= 1) ||
           (delta > 0 && !candidateHasNextPage)) return;
       const previousPage = candidatePageNumber;
       candidatePageNumber += delta;
+      const navigationRequestId = candidateListRequestId + 1;
+      candidatePageNavigationRequestId = navigationRequestId;
       try {
         await refreshCandidates();
       } catch (error) {
@@ -4180,34 +4609,83 @@
         updateCandidatePagination();
         logSafeFailure("CANDIDATE_LIST_PAGE_FAILED", error);
         showNotice("Candidate list page could not be loaded.", true);
+      } finally {
+        if (candidatePageNavigationRequestId === navigationRequestId) {
+          candidatePageNavigationRequestId = null;
+          updateCandidatePagination();
+        }
       }
     };
     $("candidate-previous-page").addEventListener("click", () => changeCandidatePage(-1));
     $("candidate-next-page").addEventListener("click", () => changeCandidatePage(1));
     $("refresh-button").addEventListener("click", async () => {
+      if (busy) return;
       hideNotice();
+      const candidateId = selectedCandidate && selectedCandidate[TABLES.candidate.id] || candidateDetailTargetId;
+      const generation = ++activityGeneration;
+      clearCandidateDetail(true);
+      setHistoryMessage("Loading history…");
+      activityContainer().textContent = "Loading activity…";
       try {
-        await refreshCandidates();
-        if (selectedCandidate) await openCandidate(selectedCandidate[TABLES.candidate.id]);
+        const refreshed = await refreshCandidates();
+        if (generation !== activityGeneration) return;
+        if (refreshed === false) {
+          candidateDetailTargetId = null;
+          clearCandidateDetail(true);
+          $("detail-panel").hidden = true;
+          setHistoryMessage("Select a candidate.");
+          activityContainer().textContent = "Select a candidate.";
+        } else if (candidateId) {
+          await openCandidate(candidateId);
+        } else {
+          setHistoryMessage("Select a candidate.");
+          activityContainer().textContent = "Select a candidate.";
+        }
       } catch {
-        showNotice("Candidate list could not be refreshed.", true);
+        if (generation === activityGeneration) {
+          setHistoryMessage("History could not be loaded.");
+          activityContainer().textContent = "Activity could not be loaded.";
+          showNotice("Candidate list could not be refreshed.", true);
+        }
       }
     });
+    $("detail-panel").addEventListener("input", (event) => {
+      if (event.isTrusted && event.target.matches("input, select, textarea")) detailDraftChanged = true;
+    });
+    $("detail-panel").addEventListener("change", (event) => {
+      if (event.isTrusted && event.target.matches("input, select, textarea")) detailDraftChanged = true;
+    });
+    $("booking-context").addEventListener("input", (event) => {
+      if (event.isTrusted && event.target.matches("input, select, textarea")) detailDraftChanged = true;
+    });
+    $("booking-context").addEventListener("change", (event) => {
+      if (event.isTrusted && event.target.matches("input, select, textarea")) detailDraftChanged = true;
+    });
+    $("detail-panel").addEventListener("click", (event) => {
+      if (event.isTrusted && event.target.closest('button[aria-pressed="true"]')) detailDraftChanged = true;
+    });
     $("close-detail").addEventListener("click", () => {
+      if (busy) return;
+      if (detailDraftChanged && !window.confirm("Discard unsaved Candidate form changes and return to the list?")) return;
+      detailDraftChanged = false;
+      const candidateId = selectedCandidate && selectedCandidate[TABLES.candidate.id] || candidateDetailTargetId;
+      activityGeneration++;
+      candidateDetailTargetId = null;
+      clearCandidateDetail();
       $("detail-panel").hidden = true;
-      $("call-entry-panel").hidden = true;
-      $("edit-candidate-panel").hidden = true;
-      $("waiting-status-button").hidden = true;
-      $("schedule-round1-button").hidden = true;
-      $("record-interview-result-button").hidden = true;
-      $("reschedule-round1-button").hidden = true;
-      $("cancel-round1-button").hidden = true;
-      $("scheduling-panel").hidden = true;
-      $("cancellation-panel").hidden = true;
-      $("interview-result-panel").hidden = true;
-      selectedCandidate = null;
-      selectedSchedule = null;
+      $("candidate-list-panel").hidden = false;
+      $("open-create-candidate").hidden = false;
+      setHistoryMessage("");
+      activityContainer().replaceChildren();
       renderCandidateRows(currentRows);
+      const row = Array.from($("candidate-rows").children)
+        .find((item) => item.dataset.candidateId === candidateId);
+      if (row) {
+        row.classList.add("selected");
+        row.focus();
+      } else {
+        $("list-heading").focus();
+      }
     });
     $("waiting-status-button").addEventListener("click", moveToWaitingManualScheduling);
     $("schedule-round1-button").addEventListener("click", showSchedulingPanel);
@@ -4277,6 +4755,7 @@
       await loadCandidateWorkspace();
     } catch (error) {
       logSafeFailure("NORMAL_REFERENCE_INITIALIZATION_FAILED", error);
+      setCandidateListMessage("Candidate data is unavailable.");
       showNotice("NORMAL reference options could not be loaded. Check access and use Refresh reference options to retry.", true);
     } finally {
       setBusy(false);
@@ -4299,6 +4778,7 @@
         const message = rejection
           ? `Candidate Management is blocked: server-side synthetic isolation rejected this scope (${rejection[1]}). No Candidate data was loaded; contact support to reconcile the scoped DEV records.`
           : "Candidate Management is blocked until server-side synthetic data isolation is established: the verifier is unavailable or rejected this scope.";
+        setCandidateListMessage("Candidate data is unavailable.");
         showNotice(message, true);
         return;
       }
@@ -4309,6 +4789,7 @@
       document.querySelectorAll("button[data-action]").forEach((button) => {
         button.disabled = true;
       });
+      setCandidateListMessage("Candidate data is unavailable.");
       showNotice(environmentPolicy.allowed === true && environmentPolicy.syntheticDataOnly
         ? "Candidate Management is blocked until server-side synthetic data isolation is established."
         : environmentPolicy.reason === "BLOCK_UNRECOGNIZED_ENVIRONMENT"
@@ -4348,11 +4829,7 @@
       document.querySelectorAll("button[data-action]").forEach((button) => {
         button.disabled = true;
       });
-      const row = document.createElement("tr");
-      const cell = appendCell(row, "Candidate data is unavailable.");
-      cell.colSpan = 11;
-      cell.className = "empty";
-      $("candidate-rows").replaceChildren(row);
+      setCandidateListMessage("Candidate data is unavailable.");
     }
   }
 

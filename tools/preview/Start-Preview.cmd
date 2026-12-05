@@ -1,0 +1,10 @@
+@echo off
+setlocal DisableDelayedExpansion
+where /q node.exe
+if errorlevel 1 (
+  echo Node.js 22 or later was not found on PATH. Use an approved existing installation.
+  exit /b 1
+)
+
+node.exe -e "const major=Number(process.versions.node.split('.')[0]); if(major<22){console.error('Node.js 22 or later is required; found '+process.versions.node);process.exit(1)} const http=require('node:http'), spawn=require('node:child_process').spawn; let server; try { server=require(process.argv[1]).createServer() } catch(e) { console.error('Cannot load the preview server:',e.message);process.exit(1) } const port=process.env.PREVIEW_PORT===undefined?4178:Number(process.env.PREVIEW_PORT); if(!Number.isInteger(port)||port<0||port>65535){console.error('Invalid PREVIEW_PORT. Use a port from 0 to 65535.');process.exit(1)} server.on('error',e=>{if(e.code==='EADDRINUSE') console.error('Preview port '+port+' is in use. Stop the other server yourself or set PREVIEW_PORT to a free port; no process was terminated.'); else console.error('Preview server error:',e.message);process.exit(1)}); server.listen(port,'127.0.0.1',()=>{const actual=server.address().port, url='http://127.0.0.1:'+actual+'/'; let done=false; const fail=()=>{if(done)return;done=true;console.error('Preview readiness check failed; browser was not opened.');process.exit(1)}; const req=http.get(url,res=>{if(res.statusCode!==200){res.resume();fail();return} res.on('error',fail);res.on('end',()=>{if(done)return;done=true;console.log('OFFLINE PREVIEW SYNTHETIC DATA: '+url);console.log('Memory only; no backend, availability, booking, email, or persistence. Ctrl+C to stop.');console.log('Use synthetic data only. The Console PROD badges are a local simulation.');const opener=spawn(require('node:path').join(process.env.SystemRoot,'System32','rundll32.exe'),['url.dll,FileProtocolHandler',url],{stdio:'ignore',windowsHide:true});opener.on('error',()=>console.error('Could not open the browser. Open the URL above manually.'));opener.unref()});res.resume()});req.setTimeout(5000,()=>req.destroy());req.on('error',fail)})" "%~dp0server.cjs"
+exit /b %errorlevel%

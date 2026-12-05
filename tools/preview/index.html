@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Offline synthetic preview</title><link rel="stylesheet" href="/preview.css"></head>
+<body>
+<header><strong>OFFLINE PREVIEW SYNTHETIC DATA</strong>
+<p>Simulation only; PROD badges are not a production connection. No backend, calendar booking, email or verified availability. Reload resets memory.</p>
+</header>
+<iframe title="Candidate Management offline preview" src="/os_/bso/candidate-console.html" sandbox="allow-scripts allow-same-origin allow-forms allow-modals"></iframe>
+<details class="illustration-reference">
+<summary>Optional separate scheduling illustration</summary>
+<main id="illustration" aria-labelledby="illustration-title">
+  <div class="illustration-shell">
+    <div class="illustration-banner"><span aria-hidden="true">✦</span> SYNTHETIC · ILLUSTRATIVE ONLY</div>
+    <div class="illustration-heading">
+      <div>
+        <p class="eyebrow">A separate design exploration</p>
+        <h1 id="illustration-title">A clearer way to find time.</h1>
+        <p>Explore a scheduling concept with invented scenarios. This illustration is separate from the Console above and does not read or change its state.</p>
+      </div>
+      <div class="demo-badge"><span aria-hidden="true">◈</span> Independent preview<br><small>Nothing is saved or sent</small></div>
+    </div>
+    <div class="illustration-layout">
+      <section class="setup-card" aria-labelledby="setup-title">
+        <div class="card-heading"><span class="step-number">01</span><div><h2 id="setup-title">Set the scene</h2><p>Choose invented details for this illustration.</p></div></div>
+        <fieldset class="mode-field"><legend>Interview format</legend>
+          <div class="mode-options">
+            <label><input type="radio" name="illustration-mode" value="online" checked><span><b>Online</b><small>TA only</small></span></label>
+            <label><input type="radio" name="illustration-mode" value="offline"><span><b>Offline</b><small>TA + room</small></span></label>
+          </div>
+        </fieldset>
+        <label class="field" for="illustration-ta">TA <select id="illustration-ta"><option>Synthetic TA A</option><option>Synthetic TA B</option></select></label>
+        <label class="field" id="illustration-room-field" for="illustration-room" hidden>Room <select id="illustration-room"><option>Synthetic Room A</option><option>Synthetic Room B</option></select></label>
+        <div class="field-row">
+          <label class="field" for="illustration-date">Date <input id="illustration-date" type="date" value="2026-12-07"></label>
+          <label class="field" for="illustration-duration">Duration <select id="illustration-duration"><option value="30">30 min</option><option value="45">45 min</option><option value="60">60 min</option></select></label>
+        </div>
+        <label class="field" for="illustration-scenario">Invented scenario <select id="illustration-scenario"><option value="mixed">Mixed example</option><option value="free">All free</option><option value="ta-busy">TA busy</option><option value="room-busy">Room busy</option><option value="unknown">Availability unknown</option></select></label>
+        <p class="setup-note">These are invented patterns, not calendar checks. Unknown is never treated as free.</p>
+      </section>
+      <section class="calendar-card" aria-labelledby="calendar-title">
+        <div class="calendar-heading">
+          <div><p class="eyebrow">15-minute intervals · example day</p><h2 id="calendar-title">Explore the day</h2><p id="illustration-summary"></p></div>
+          <span class="timezone">Illustrative times · UTC+07:00</span>
+        </div>
+        <div class="legend" aria-label="Availability legend"><span><i class="dot free"></i> Free</span><span><i class="dot busy"></i> Busy</span><span><i class="dot unknown"></i> Unknown</span><span><i class="dot selected"></i> Selected</span></div>
+        <p class="grid-help" id="illustration-grid-help">Select a start time. Status covers the full selected duration.</p>
+        <div id="illustration-grid" class="time-grid" aria-label="Illustrative start times" aria-describedby="illustration-grid-help"></div>
+        <div class="selection-panel">
+          <div><p class="selection-label">YOUR EXAMPLE SELECTION</p><p id="illustration-selection" aria-live="polite">Select a time to explore its status.</p></div>
+          <button type="button" id="illustration-book" disabled>Simulate booking</button>
+        </div>
+        <p id="illustration-result" class="result" role="status">No simulation selected. No real booking or invitation will be made.</p>
+      </section>
+    </div>
+    <p class="illustration-footer">Illustration only · No live availability, calendar event, booking, email, or invitation.</p>
+  </div>
+</main>
+</details>
+<script src="/illustration.js" defer></script>
+</body></html>

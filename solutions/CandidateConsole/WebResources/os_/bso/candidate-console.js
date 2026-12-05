@@ -136,6 +136,7 @@
   let proposedSchedule = null;
   let scheduleRows = [];
   let scheduleMode = "new";
+  let normalScheduleOwner = null;
   const scheduleRetryBlockedCandidates = new Set();
   const resultRetryBlockedCandidates = new Set();
   const callRetryBlockedCandidates = new Set();
@@ -2280,10 +2281,11 @@
     throw new Error("AVAILABILITY_TIMEOUT");
   }
 
-  async function checkRound1Availability() {
-    if (busy || round1Availability.checking || !canRequestRound1Availability() ||
+  async function checkRound1Availability(owner = null) {
+    const ownsPendingSchedule = owner !== null && owner === normalScheduleOwner;
+    if ((busy && !ownsPendingSchedule) || round1Availability.checking || !canRequestRound1Availability() ||
         !requiresTrustedScheduleAvailability()) return;
-    const inputState = round1AvailabilityInputState();
+    const inputState = round1AvailabilityInputState(ownsPendingSchedule);
     if (!inputState.complete || isManualRound1Scheduling()) {
       setRound1AvailabilityState(ROUND1_AVAILABILITY_STATE.waitingForInputs, inputState.message);
       updateRound1AvailabilityControls();
@@ -2376,7 +2378,7 @@
       typeof option.value === "string" && option.value.toLowerCase() === value && !option.disabled);
   }
 
-  function round1AvailabilityInputState() {
+  function round1AvailabilityInputState(ownsPendingSchedule = false) {
     const messages = [];
     const interviewType = selectedRound1InterviewType();
     if (selectedCandidate) {
@@ -2394,7 +2396,7 @@
     }
     if (!workspaceReady) messages.push("The Candidate workspace is not ready.");
     if (!referencesReady) messages.push("Authorized Room and Interviewer references are not ready.");
-    if (busy) messages.push("Wait for the current operation to finish.");
+    if (busy && !ownsPendingSchedule) messages.push("Wait for the current operation to finish.");
     if (isManualRound1Scheduling()) messages.push("Manual Scheduling does not request availability.");
     if (interviewType !== "online" && interviewType !== "offline") {
       messages.push("Select Online or Offline.");
@@ -2841,7 +2843,7 @@
   }
 
   async function saveNormalRound1Schedule() {
-    if ($("schedule-round1-button").hidden) return;
+    if (busy || normalScheduleOwner || $("schedule-round1-button").hidden) return;
     const manual = isManualRound1Scheduling();
     let slot = manual ? null : selectedVerifiedRound1Slot();
     let selection;
@@ -2862,14 +2864,27 @@
       showNotice("Schedule not saved. Select a current verified Room + TA slot, or explicitly choose authorized Manual Scheduling with valid times.", true);
       return;
     }
+    const owner = { candidate: selectedCandidate, generation: activityGeneration };
+    normalScheduleOwner = owner;
+    try {
+      setBusy(true);
+      await saveNormalRound1ScheduleOwned(owner, manual, slot, selection);
+    } finally {
+      if (normalScheduleOwner === owner) {
+        normalScheduleOwner = null;
+        setBusy(false);
+      }
+    }
+  }
+
+  async function saveNormalRound1ScheduleOwned(owner, manual, slot, selection) {
     const action = manual ? "RecordManualRound1Schedule" : "MarkRound1Scheduled";
     if (!manual) {
       const candidate = selectedCandidate;
-      const generation = typeof activityGeneration === "undefined" ? null : activityGeneration;
       const selectedStart = slot.startUtc;
-      const refreshedEvidence = await checkRound1Availability();
-      if (busy || selectedCandidate !== candidate ||
-          (generation !== null && generation !== activityGeneration) ||
+      const refreshedEvidence = await checkRound1Availability(owner);
+      if (normalScheduleOwner !== owner || selectedCandidate !== candidate ||
+          owner.generation !== activityGeneration ||
           isManualRound1Scheduling() || !isCandidateCoreEnabled() || !workspaceReady || !referencesReady ||
           !isCandidateAllowedByDataMode(candidate) ||
           candidate[TABLES.candidate.status] !== STATUS.waitingManualScheduling ||
@@ -2892,12 +2907,19 @@
     let submitted = false;
     let confirmed = false;
     hideNotice();
-    setBusy(true);
     try {
       await Promise.all([
         getActiveReference("os_sr_ta", selection.taId),
         getActiveReference("os_sr_loc", selection.roomId)
       ]);
+      if (normalScheduleOwner !== owner || selectedCandidate !== owner.candidate ||
+          activityGeneration !== owner.generation || !isCandidateCoreEnabled() ||
+          !workspaceReady || !referencesReady || !isCandidateAllowedByDataMode(selectedCandidate) ||
+          selectedCandidate[TABLES.candidate.status] !== STATUS.waitingManualScheduling ||
+          selectedSchedule || scheduleMode === "reschedule" ||
+          scheduleRetryBlockedCandidates.has(selection.candidateId.toLowerCase())) {
+        throw new Error("SCHEDULE_CONTEXT_CHANGED");
+      }
       if (manual) {
         const current = manualRound1Selection();
         if (!isManualRound1Scheduling() || ["candidateId", "roomId", "taId", "date", "startUtc", "endUtc"]
@@ -2936,18 +2958,13 @@
         submitted ? "Schedule persistence or refresh could not be confirmed. Reconcile the current Schedule and Status History before retrying."
           : "Schedule was not submitted. Review the selection, active references and application authorization before trying again.",
         correlationId);
-    } finally {
-      setBusy(false);
     }
     if (confirmed) {
-      setBusy(true);
       try {
         await xrm().Navigation.openAlertDialog({ text: "Schedule saved successfully." });
       } catch (error) {
         logSafeFailure("SCHEDULE_SUCCESS_DIALOG_FAILED", error);
         showNotice("Schedule saved successfully, but the success dialog could not be displayed.", true);
-      } finally {
-        setBusy(false);
       }
     }
   }

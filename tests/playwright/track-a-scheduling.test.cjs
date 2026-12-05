@@ -191,6 +191,28 @@ function deferred(pending, correlationId) {
   });
 }
 
+function syntheticAvailable(body) {
+  const start = Date.parse(body.StartAt);
+  const intervals = Array.from({ length: 16 }, (_, index) => {
+    const time = start + index * 1800000;
+    return { startUtc: new Date(time).toISOString(),
+      endUtc: new Date(time + 1800000).toISOString(), state: index === 0 ? "Free" : "Unknown" };
+  });
+  return { schemaVersion: 1, state: "Ready", queryId: body.CorrelationId,
+    correlationId: body.CorrelationId, candidateId: body.CandidateId, actorId: actor,
+    roomId: body.LocationId, taId: body.InterviewerId,
+    date: new Date(start + 7 * 3600000).toISOString().slice(0, 10),
+    interviewType: "Offline", timeZone: "SE Asia Standard Time",
+    requestedCalendars: [{ role: "TA", referenceId: body.InterviewerId },
+      { role: "Room", referenceId: body.LocationId }],
+    coverageStatus: "Complete", providerStatus: "VerifiedFreeBusy", intervals,
+    evidenceId: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+    observedAtUtc: new Date(Date.now() - 1000).toISOString(),
+    expiresAtUtc: new Date(Date.now() + 60000).toISOString(),
+    slots: [{ startUtc: intervals[0].startUtc, endUtc: intervals[0].endUtc,
+      evidenceCorrelationId: body.CorrelationId }] };
+}
+
 async function releaseResponse(page, release, response) {
   release(response);
   await page.waitForFunction((id) => window.consumedCoreResponses.includes(id), release.correlationId);
@@ -208,6 +230,49 @@ test("actual scheduling Console: manual, unavailable provider and delayed respon
   try {
     browser = await chromium.launch({ executablePath: "/usr/bin/chromium", headless: true,
       args: ["--disable-background-networking", "--disable-crash-reporter"], timeout: 10000 });
+
+    await t.test("pending automatic recheck rejects competing submits and navigation", async () => {
+      let availabilityReads = 0, pendingBody;
+      const h = await openConsole(browser, async (body, pending) => {
+        if (body.ActionType === "GetRound1SchedulingCapabilities") {
+          return { json: reply({ ...capability(true), providerOperational: true }) };
+        }
+        if (body.ActionType === "GetRound1Availability") {
+          availabilityReads++;
+          if (availabilityReads === 1) return { json: reply(syntheticAvailable(body)) };
+          pendingBody = body;
+          return deferred(pending, body.CorrelationId);
+        }
+        if (body.ActionType === "MarkRound1Scheduled") {
+          return { status: 503, json: { error: { code: "0x80040265" } } };
+        }
+        throw new Error(`Unexpected action ${body.ActionType}`);
+      });
+      try {
+        const p = h.page;
+        await openCandidate(p);
+        await openSchedule(p);
+        await p.waitForFunction(() => !document.querySelector("#scheduling-manual-option").disabled);
+        await fillOffline(p);
+        await p.locator("#scheduling-slot-grid button:not(:disabled)").first().click();
+        await p.locator("#save-schedule").click();
+        await p.waitForFunction(() => document.querySelector("#scheduling-form").getAttribute("aria-busy") === "true");
+        assert.equal(h.pending.size, 1);
+        await p.evaluate(() => {
+          document.querySelector("#scheduling-form").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+          document.querySelector("#close-detail").click();
+        });
+        assert.equal(await p.locator("#detail-panel").isVisible(), true);
+        assert.equal(h.requests.filter(x => x.ActionType === "MarkRound1Scheduled").length, 0);
+        await releaseResponse(p, [...h.pending][0], { json: reply(syntheticAvailable(pendingBody)) });
+        await p.locator("#notice").getByText(/Schedule persistence or refresh could not be confirmed/).waitFor();
+        const writes = h.requests.filter(x => x.ActionType === "MarkRound1Scheduled");
+        assert.equal(writes.length, 1);
+        assert.equal(writes[0].CandidateId, candidates[0].os_sr_candid);
+        assert.equal(writes[0].InterviewerId, ta[0]);
+        assert.equal(writes[0].LocationId, rooms[0]);
+      } finally { await closeHarness(h); }
+    });
 
     await t.test("provider unavailable, Online and Offline fail closed; manual server rejection is not success", async () => {
       const h = await openConsole(browser, async (body) => {

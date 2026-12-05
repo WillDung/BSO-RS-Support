@@ -5,10 +5,95 @@ const { spawn } = require("node:child_process");
 const path = require("node:path");
 const { chromium } = require("playwright");
 
-test("candidate workspace returns to the list without losing unconfirmed drafts", { timeout: 60000 }, async () => {
+test("candidate workspace returns to the list without losing unconfirmed drafts", { timeout: 60000 }, async (t) => {
   const server = spawn(process.execPath, ["tools/preview/server.cjs"], {
     cwd: path.resolve(__dirname, "../.."), env: { ...process.env, PREVIEW_PORT: "0" },
     stdio: ["ignore", "pipe", "pipe"]
+  });
+
+  await t.test("pending manual scheduling blocks a competing synthetic booking", { timeout: 60000 }, async () => {
+    const server = spawn(process.execPath, ["tools/preview/server.cjs"], {
+      cwd: path.resolve(__dirname, "../.."), env: { ...process.env, PREVIEW_PORT: "0" },
+      stdio: ["ignore", "pipe", "pipe"]
+    });
+    let browser;
+    try {
+      const port = await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error("preview startup timed out")), 10000);
+        let output = "";
+        server.stdout.on("data", chunk => {
+          output += chunk;
+          const match = output.match(/http:\/\/127\.0\.0\.1:(\d+)\//);
+          if (match) { clearTimeout(timer); resolve(match[1]); }
+        });
+        server.once("error", reject);
+        server.once("exit", code => reject(new Error(`preview exited ${code}`)));
+      });
+      const origin = `http://127.0.0.1:${port}`;
+      browser = await chromium.launch({ executablePath: "/usr/bin/chromium", args: ["--no-sandbox"] });
+      const context = await browser.newContext({ serviceWorkers: "block" });
+      const external = [];
+      await context.route("**/*", route => {
+        if (new URL(route.request().url()).origin !== origin) {
+          external.push(route.request().url());
+          return route.abort();
+        }
+        return route.continue();
+      });
+      const page = await context.newPage();
+      page.setDefaultTimeout(10000);
+      page.on("dialog", dialog => dialog.accept());
+      await page.goto(origin);
+      const f = page.frameLocator("iframe");
+      const row = f.locator("#candidate-rows tr.candidate-row").first();
+      await row.waitFor();
+      const id = await row.getAttribute("data-candidate-id");
+      await row.click();
+      await f.locator("#call-outcome").selectOption("100010000");
+      await f.locator("#submit-call").click();
+      await f.locator("#notice").getByText(/Waiting Manual Scheduling/).waitFor();
+      await f.locator("#preview-grid button.free").first().click();
+      await f.locator('label:has(#scheduling-interview-type-offline)').click();
+      const date = new Date(Date.now() + 14 * 86400000);
+      while ([0, 6].includes(date.getUTCDay())) date.setUTCDate(date.getUTCDate() + 1);
+      await f.locator("#scheduling-date").fill(date.toISOString().slice(0, 10));
+      await f.locator("#scheduling-ta").selectOption("33333333-3333-4333-8333-333333333333");
+      await f.locator("#scheduling-location").selectOption("44444444-4444-4444-8444-444444444444");
+      await f.locator("#scheduling-method").selectOption("manual");
+      await f.locator("#scheduling-time").fill("09:10");
+      await f.locator("#scheduling-end-time").fill("09:25");
+      const frame = page.frames().find(item => item.url().includes("candidate-console.html"));
+      await frame.evaluate(() => {
+        const original = Xrm.WebApi.retrieveRecord;
+        window.manualReferencePending = false;
+        const barrier = new Promise(resolve => { window.releaseManualReference = resolve; });
+        Xrm.WebApi.retrieveRecord = async (...args) => {
+          if (args[0] === "os_sr_ta" && !window.manualReferencePending) {
+            window.manualReferencePending = true;
+            await barrier;
+          }
+          return original(...args);
+        };
+      });
+      await f.locator("#save-schedule").click();
+      await frame.waitForFunction(() => window.manualReferencePending);
+      await f.locator("#preview-selection").getByText(/another Console operation/).waitFor();
+      assert.equal(await f.locator("#preview-book").isDisabled(), true);
+      await frame.evaluate(() => document.getElementById("preview-book").dispatchEvent(
+        new MouseEvent("click", { bubbles: true })));
+      const before = await frame.evaluate(id => window.previewFixture.snapshot(id), id);
+      assert.equal(before.schedules.length, 0);
+      await frame.evaluate(() => window.releaseManualReference());
+      await f.locator("#notice").getByText(/Manual Scheduling.*availability not checked/).waitFor();
+      const after = await frame.evaluate(id => window.previewFixture.snapshot(id), id);
+      assert.equal(after.schedules.length, 1);
+      assert.equal(after.schedules[0]._os_sr_intv_cand_value, id);
+      assert.deepEqual(external, []);
+      await context.close();
+    } finally {
+      if (browser) await browser.close();
+      server.kill("SIGTERM");
+    }
   });
   let browser;
   try {

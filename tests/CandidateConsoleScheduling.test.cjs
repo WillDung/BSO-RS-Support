@@ -59,7 +59,8 @@ function harness(singleUserDev = false) {
   }
   let correlationSequence = 0;
   const context = {
-    busy: false, referencesReady: true, workspaceReady: true,
+    busy: false, normalScheduleOwner: null, activityGeneration: 0,
+    referencesReady: true, workspaceReady: true,
     referenceMode: singleUserDev ? "CONFIGURED" : "NORMAL",
     environmentPolicy: { allowed: true, syntheticDataOnly: singleUserDev,
       candidateOperationMode: singleUserDev ? "SingleUserDev" : "BsoSynthetic" },
@@ -138,7 +139,7 @@ function harness(singleUserDev = false) {
       "selectRound1Slot", "round1InterviewTypeChanged"].map((name) => extract(`  function ${name}(`)),
     ...["readRound1Availability", "loadRound1SchedulingCapabilities", "pollRound1Availability",
       "checkRound1Availability",
-      "saveNormalRound1Schedule"].map((name) => extract(`  async function ${name}(`)),
+      "saveNormalRound1Schedule", "saveNormalRound1ScheduleOwned"].map((name) => extract(`  async function ${name}(`)),
     extract("  function configureSchedulingAvailability("),
     extract("  function setBusy("),
     extract("  function showSchedulingPanel("),
@@ -896,6 +897,36 @@ test("confirmed save sends exact refs, derived times and Notes, then verifies re
   await ui.context.createSchedule({ preventDefault() {} });
   assert.equal(ui.requests.length, 1);
   assert.equal(ui.dialogs.length, 1);
+});
+
+test("pending automatic recheck owns scheduling and rejects competing submits or changed candidate", async () => {
+  for (const changeCandidate of [false, true]) {
+    const ui = harness();
+    const selection = readySelection(ui);
+    ui.context.reply = (_, inputs, correlationId) => envelope(selection, correlationId);
+    await ui.context.checkRound1Availability();
+    ui.element("scheduling-slot").value = ui.context.round1Availability.evidence.slots[0].startUtc;
+    let release;
+    ui.context.reply = (_, inputs, correlationId) => new Promise(resolve => {
+      release = () => resolve(envelope(selection, correlationId));
+    });
+    const pending = ui.context.createSchedule({ preventDefault() {} });
+    assert.equal(ui.context.busy, true);
+    assert.ok(ui.context.normalScheduleOwner);
+    await ui.context.createSchedule({ preventDefault() {} });
+    await ui.context.createScheduleThroughCore({ preventDefault() {} });
+    assert.equal(ui.requests.length, 0);
+    if (changeCandidate) {
+      ui.context.activityGeneration++;
+      ui.context.selectedCandidate = { ...ui.context.selectedCandidate,
+        os_sr_candid: "ffffffff-ffff-4fff-8fff-ffffffffffff" };
+    }
+    release();
+    await pending;
+    assert.equal(ui.requests.length, changeCandidate ? 0 : 1);
+    assert.equal(ui.context.busy, false);
+    assert.equal(ui.context.normalScheduleOwner, null);
+  }
 });
 
 test("HTTP failure or mismatched persisted schedule never shows success and blocks blind resubmission", async () => {

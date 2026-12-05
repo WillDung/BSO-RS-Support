@@ -27,6 +27,9 @@
       <p id="preview-result" role="status" tabindex="-1">No simulation submitted.</p>`;
     document.getElementById("preview-scheduling-mount").appendChild(panel);
     const el = id => panel.querySelector(`#preview-${id}`);
+    const nativeForm = document.getElementById("scheduling-form");
+    const nativeBusy = () => !nativeForm || !nativeForm.isConnected ||
+      nativeForm.getAttribute("aria-busy") === "true";
     const controls = ["mode", "ta", "room", "date", "duration", "availability"].map(el);
     let candidateId = null, snapshot = null, selected = null, slots = [], generation = 0, pending = false;
     let lastResult = null, focusResultCandidate = null;
@@ -64,6 +67,10 @@
       el("grid").replaceChildren();
       el("room-label").hidden = el("mode").value !== "offline";
       if (!candidateId || !snapshot) return;
+      if (nativeBusy()) {
+        el("selection").textContent = "Simulation unavailable while another Console operation is in progress.";
+        return;
+      }
       if (snapshot.coreUncertain) {
         el("selection").textContent = "Simulation blocked: an outcome is uncertain or session safety storage is unavailable. Refresh or reload is not reconciliation; do not retry.";
         return;
@@ -129,7 +136,7 @@
       control.addEventListener("change", render);
     });
     el("book").addEventListener("click", () => {
-      if (!selected || !snapshot || !candidateId || pending || detail.hidden ||
+      if (!selected || !snapshot || !candidateId || pending || detail.hidden || nativeBusy() ||
           snapshot.coreUncertain) return;
       const id = candidateId;
       const returnFocus = document.activeElement === el("book");
@@ -198,6 +205,7 @@
     }, true);
     new MutationObserver(synchronize).observe(rows, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
     new MutationObserver(synchronize).observe(detail, { attributes: true, attributeFilter: ["hidden"] });
+    if (nativeForm) new MutationObserver(render).observe(nativeForm, { attributes: true, attributeFilter: ["aria-busy"] });
     synchronize();
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);

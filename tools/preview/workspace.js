@@ -7,7 +7,9 @@
     const mount = document.getElementById("preview-scheduling-mount");
     const nativePanel = document.getElementById("scheduling-panel");
     const nativeForm = document.getElementById("scheduling-form");
-    if (!mount || !nativePanel || !nativeForm) return;
+    const nativeTransitions = ["schedule-round1-button", "reschedule-round1-button"]
+      .map(id => document.getElementById(id));
+    if (!mount || !nativePanel || !nativeForm || nativeTransitions.some(button => !button)) return;
     const nativeAnchor = document.createComment("preview native scheduling anchor");
     nativePanel.after(nativeAnchor);
     const switcher = document.createElement("label");
@@ -103,6 +105,8 @@
         nativeAnchor.before(nativePanel);
       }
       composition = desired;
+      for (const button of nativeTransitions) button.inert = composition === "synthetic";
+      mount.parentElement.dataset.previewComposition = composition;
       method.value = composition;
       switchStatus.textContent = composition === "native"
         ? "Console scheduling selected." : "Synthetic simulation selected; no provider booking.";

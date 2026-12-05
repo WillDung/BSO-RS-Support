@@ -102,6 +102,18 @@ test("exclusive composition resets native callbacks and preserves ownership and 
     await f.locator("#preview-composition").selectOption("synthetic");
     await f.locator("#preview-candidate").getByText("CAND-SYNTHETIC-01").waitFor();
     assert.deepEqual(await surfaceCounts(), [0, 1, 1]);
+    assert.equal(await f.locator("#schedule-round1-button").isVisible(), false);
+    assert.equal(await f.locator("#schedule-round1-button").evaluate(button => button.inert), true);
+    assert.equal(await f.locator("#reschedule-round1-button").evaluate(button => button.inert), true);
+    await f.locator("#preview-composition").focus();
+    await page.keyboard.press("Tab");
+    assert.notEqual(await frame.evaluate(() => document.activeElement?.id), "schedule-round1-button");
+    await frame.evaluate(() => {
+      document.getElementById("schedule-round1-button").focus();
+      document.getElementById("schedule-round1-button").click();
+      document.getElementById("reschedule-round1-button").click();
+    });
+    assert.notEqual(await frame.evaluate(() => document.activeElement?.id), "schedule-round1-button");
     await frame.evaluate(() => window.nativePanel.querySelector("#scheduling-form").dispatchEvent(
       new Event("submit", { bubbles: true, cancelable: true })));
     await frame.evaluate(() => new Promise((resolve, reject) => {
@@ -117,6 +129,8 @@ test("exclusive composition resets native callbacks and preserves ownership and 
     await f.locator("#preview-composition").selectOption("native");
     await frame.waitForFunction(() => !!document.querySelector("#detail-panel").dataset.stage);
     assert.deepEqual(await surfaceCounts(), [1, 0, 1]);
+    assert.equal(await f.locator("#schedule-round1-button").isVisible(), true);
+    assert.equal(await f.locator("#schedule-round1-button").evaluate(button => button.inert), false);
     await f.locator("#schedule-round1-button").click();
     await frame.waitForFunction(() => window.capabilityReads.length === 2);
     await frame.evaluate(() => window.capabilityReads[0]());
@@ -170,6 +184,8 @@ test("exclusive composition resets native callbacks and preserves ownership and 
     await f.locator("#close-detail").click();
     await rows.nth(1).click();
     await f.locator("#preview-candidate").getByText("CAND-SYNTHETIC-02").waitFor();
+    assert.equal(await f.locator("#schedule-round1-button").evaluate(button => button.inert), true);
+    assert.equal(await f.locator("#reschedule-round1-button").evaluate(button => button.inert), true);
     await frame.evaluate(() => window.previewButton.dispatchEvent(new MouseEvent("click", { bubbles: true })));
     await f.locator("#close-detail").click();
     await rows.nth(0).click();

@@ -475,6 +475,44 @@ test("actual scheduling Console: manual, unavailable provider and delayed respon
         } finally { await closeHarness(h); }
       });
     }
+
+    for (const changed of ["method", "generation", "candidate-return"]) {
+      await t.test(`late successful availability cannot revive stale ${changed}`, async () => {
+        const h = await openConsole(browser, async (body, pending) => {
+          if (body.ActionType === "GetRound1SchedulingCapabilities") return { json: reply(capability(true, true)) };
+          if (body.ActionType === "GetRound1Availability") return deferred(pending, body.CorrelationId);
+          throw new Error(`Unexpected action ${body.ActionType}`);
+        });
+        try {
+          const p = h.page;
+          await openCandidate(p);
+          await openSchedule(p);
+          await p.waitForFunction(() => !document.querySelector("#scheduling-manual-option").disabled);
+          await fillOffline(p);
+          await p.waitForFunction(() => document.querySelector("#scheduling-availability-status").textContent.includes("Checking availability"));
+          const request = h.requests.find(x => x.ActionType === "GetRound1Availability");
+          const original = [...h.pending][0];
+          if (changed === "method") await p.locator("#scheduling-method").selectOption("manual");
+          if (changed === "generation") {
+            await p.locator("#scheduling-date").fill(futureWeekday(14));
+            await p.locator("#scheduling-date").fill(futureWeekday());
+          }
+          if (changed === "candidate-return") {
+            await openCandidate(p, 1);
+            await openSchedule(p);
+            await openCandidate(p, 0);
+            await openSchedule(p);
+            await p.waitForFunction(() => !document.querySelector("#scheduling-manual-option").disabled);
+          }
+          const previous = await p.locator("#scheduling-availability-status").textContent();
+          await releaseResponse(p, original, { json: reply(syntheticAvailable(request)) });
+          assert.equal(await p.locator("#scheduling-availability-status").textContent(), previous);
+          await noSlots(p);
+          assert.equal(await p.locator("#save-schedule").isDisabled(), true);
+          assert.equal(h.requests.filter(x => ["MarkRound1Scheduled", "RecordManualRound1Schedule"].includes(x.ActionType)).length, 0);
+        } finally { await closeHarness(h); }
+      });
+    }
   } finally {
     if (browser) await browser.close();
   }

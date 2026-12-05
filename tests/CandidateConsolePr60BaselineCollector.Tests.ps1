@@ -402,6 +402,10 @@ function New-Transport {
                 return [pscustomobject]@{ StatusCode = 302; Headers = @{}; Json = $null; Bytes = @() }
             }
             $name = $kind.Substring($kind.IndexOf(':') + 1)
+            if ($Fixture.Mode -ceq 'ServedTransportFailure' -and
+                $kind -ceq 'served:os_/bso/candidate-console.html') {
+                throw 'PR60_DISCOVERY_READ_TRANSPORT_FAILED:served:os_/bso/candidate-console.html'
+            }
             if ($kind.StartsWith('served:', [StringComparison]::Ordinal)) {
                 $transportState.ServedUris[$name] = [string]$Request.Uri
             } elseif ($transportState.ServedUris[$name] -cne [string]$Request.Uri) {
@@ -411,10 +415,41 @@ function New-Transport {
             if ($Fixture.Mode -ceq 'ServedDrift' -and $kind -ceq "served:$($resourceNames[0])") {
                 $bytes = [Text.Encoding]::UTF8.GetBytes('changed served')
             }
+            if ($name -ceq 'os_/bso/candidate-console.html' -and
+                $kind.StartsWith('served:', [StringComparison]::Ordinal)) {
+                if ($Fixture.Mode -in @(
+                        'ServedBytesMismatchEtagPresent',
+                        'ServedBothMismatchMissingEtag'
+                    )) {
+                    $bytes = [Text.Encoding]::UTF8.GetBytes('changed served html')
+                }
+                if ($Fixture.Mode -ceq 'ServedEmpty') { $bytes = [byte[]]@() }
+                $servedEtag = if ($Fixture.Mode -in @(
+                        'ServedEtagMissingBytesMatch',
+                        'ServedBothMismatchMissingEtag'
+                    )) { '' } else { 'W/"synthetic-served-etag"' }
+                $contentEncoding = if ($Fixture.Mode -ceq 'ServedBytesMismatchEtagPresent') {
+                    'gzip'
+                } else { 'identity' }
+            } else {
+                $servedEtag = 'W/"synthetic-served-etag"'
+                $contentEncoding = 'identity'
+            }
+        } else {
+            $servedEtag = $null
+            $contentEncoding = $null
+        }
+        $headers = @{ ETag = $etag; 'Cache-Control' = 'no-cache' }
+        if ($kind.StartsWith('served:', [StringComparison]::Ordinal) -or
+            $kind.StartsWith('served-recheck:', [StringComparison]::Ordinal)) {
+            $headers.ETag = $servedEtag
+            $headers['Content-Type'] = 'text/html; charset=utf-8'
+            $headers['Content-Encoding'] = $contentEncoding
+            $headers['Content-Length'] = [string]$bytes.Length
         }
         [pscustomobject]@{
             StatusCode = 200
-            Headers = @{ ETag = $etag; 'Cache-Control' = 'no-cache' }
+            Headers = $headers
             Json = $json
             Bytes = $bytes
             ErrorCode = $null
@@ -698,6 +733,11 @@ $discoveryCases = @(
     @{ Mode = 'PinnedBaselineMismatch'; Error = $null },
     @{ Mode = 'DraftDrift'; Error = 'PR60_DRAFT_OR_VERSION_DRIFT:os_/bso/candidate-console-availability.js' },
     @{ Mode = 'ServedDrift'; Error = 'PR60_SERVED_OR_ETAG_DRIFT:os_/bso/candidate-console-availability.js' },
+    @{ Mode = 'ServedBytesMismatchEtagPresent'; Error = 'PR60_SERVED_OR_ETAG_DRIFT:os_/bso/candidate-console.html' },
+    @{ Mode = 'ServedEtagMissingBytesMatch'; Error = 'PR60_SERVED_OR_ETAG_DRIFT:os_/bso/candidate-console.html' },
+    @{ Mode = 'ServedBothMismatchMissingEtag'; Error = 'PR60_SERVED_OR_ETAG_DRIFT:os_/bso/candidate-console.html' },
+    @{ Mode = 'ServedEmpty'; Error = 'PR60_SERVED_RESOURCE_EMPTY:os_/bso/candidate-console.html' },
+    @{ Mode = 'ServedTransportFailure'; Error = 'PR60_DISCOVERY_READ_TRANSPORT_FAILED:served:os_/bso/candidate-console.html' },
     @{ Mode = 'EtagVersionChange'; Error = 'PR60_RESOURCE_CHANGED_DURING_COLLECTION:os_/bso/candidate-console.html' },
     @{ Mode = 'Redirect'; Error = 'PR60_READ_FAILED:served:os_/bso/candidate-console.html:HTTP_302' },
     @{ Mode = 'Denied'; Error = 'PR60_READ_FAILED:published:os_/bso/candidate-console.css:HTTP_403:CODE_0x8004f001:CORRELATION_50000000-0000-0000-0000-000000000101' }
@@ -848,6 +888,80 @@ foreach ($testCase in $discoveryCases) {
                 "Sanitize HTTP diagnostics for $($testCase.Mode)"
             Assert-Test (-not (Test-Path -LiteralPath (Join-Path $fixture.Root 'collection'))) `
                 "No partial discovery evidence for $($testCase.Mode)"
+            if ($testCase.Mode -in @(
+                    'ServedBytesMismatchEtagPresent',
+                    'ServedEtagMissingBytesMatch',
+                    'ServedBothMismatchMissingEtag',
+                    'ServedEmpty',
+                    'ServedTransportFailure'
+                )) {
+                $diagnosticPath = Join-Path $fixture.Root 'collection.served-diagnostic.json'
+                Assert-Test (Test-Path -LiteralPath $diagnosticPath) `
+                    "Write failure-only diagnostic for $($testCase.Mode)"
+                $diagnosticText = Get-Content -LiteralPath $diagnosticPath -Raw
+                $diagnostic = $diagnosticText | ConvertFrom-Json
+                $expectedEtagPresent = $testCase.Mode -notin @(
+                    'ServedEtagMissingBytesMatch',
+                    'ServedBothMismatchMissingEtag'
+                )
+                $expectedBytesMatch = $testCase.Mode -in @(
+                    'ServedEtagMissingBytesMatch',
+                    'ServedEmpty'
+                )
+                if ($testCase.Mode -ceq 'ServedTransportFailure') {
+                    $expectedEtagPresent = $null
+                    $expectedBytesMatch = $null
+                }
+                $expectedFailure = switch -Exact ($testCase.Mode) {
+                    'ServedBytesMismatchEtagPresent' { 'SERVED_BYTES_MISMATCH' }
+                    'ServedEtagMissingBytesMatch' { 'SERVED_ETAG_MISSING' }
+                    'ServedBothMismatchMissingEtag' { 'SERVED_BYTES_MISMATCH_AND_ETAG_MISSING' }
+                    'ServedEmpty' { 'SERVED_RESPONSE_EMPTY' }
+                    'ServedTransportFailure' { 'SERVED_TRANSPORT_FAILURE' }
+                }
+                Assert-Test ($diagnostic.purpose -ceq
+                    'CANDIDATE_CONSOLE_PR60_SERVED_FAILURE_DIAGNOSTIC' -and
+                    $diagnostic.classification -ceq 'LOCAL_DIAGNOSTIC_ONLY_NOT_EVIDENCE' -and
+                    $diagnostic.deploymentEligible -eq $false -and
+                    $diagnostic.applyAuthorized -eq $false -and
+                    $diagnostic.resource -ceq 'os_/bso/candidate-console.html' -and
+                    $diagnostic.failureCategory -ceq $expectedFailure -and
+                    $diagnostic.request.method -ceq 'GET' -and
+                    $diagnostic.request.responseStatusCode -eq
+                        $(if ($testCase.Mode -ceq 'ServedTransportFailure') { $null } else { 200 }) -and
+                    $diagnostic.layers.current.sha256 -ceq
+                        (Get-TestHash $fixture.State['os_/bso/candidate-console.html'].Bytes) -and
+                    $diagnostic.layers.published.sha256 -ceq
+                        (Get-TestHash $fixture.State['os_/bso/candidate-console.html'].Bytes) -and
+                    $diagnostic.layers.current.rowETagPresent -and
+                    $diagnostic.layers.published.rowETagPresent -and
+                    $diagnostic.layers.served.httpETagPresent -eq $expectedEtagPresent -and
+                    $diagnostic.comparisons.servedBytesMatchPublished -eq $expectedBytesMatch) `
+                    "Distinguish safe served failure dimensions for $($testCase.Mode)"
+                Assert-Test ($diagnostic.layers.served.headers.contentTypeClass -ceq 'HTML' -and
+                    $diagnostic.layers.served.headers.contentEncodingHeaderPresent -eq
+                        ($testCase.Mode -ne 'ServedTransportFailure') -and
+                    ($diagnostic.layers.served.headers.contentEncodingClasses -contains
+                        $(if ($testCase.Mode -ceq 'ServedBytesMismatchEtagPresent') {
+                            'GZIP'
+                        } elseif ($testCase.Mode -eq 'ServedTransportFailure') {
+                            $null
+                        } else { 'IDENTITY' }))) `
+                    "Classify response headers without retaining their raw values for $($testCase.Mode)"
+                Assert-Test ($diagnosticText -notmatch
+                    'synthetic\.invalid|synthetic-served-etag|changed served html|Bearer|00000000-0000-0000-0000-00000000010[123]') `
+                    "Exclude URLs, raw ETags, response bodies, credentials, and target IDs for $($testCase.Mode)"
+                Assert-Test ($transport.State.RequestCount["served:os_/bso/candidate-console.html"] -eq 1 -and
+                    $transport.State.RequestCount.Keys.Count -eq 9 -and
+                    $transport.State.WriteCount -eq 0) `
+                    "Use one served GET and no mutation for $($testCase.Mode)"
+                if ($testCase.Mode -ceq 'ServedEmpty') {
+                    Assert-Test ($diagnostic.layers.served.byteLength -eq 0 -and
+                        $diagnostic.layers.served.sha256 -ceq
+                            (Get-TestHash ([byte[]]@()))) `
+                        'Record exact empty-body length and SHA-256 without normalizing content'
+                }
+            }
             Assert-Test ($transport.State.WriteCount -eq 0) `
                 "No mutation requests for $($testCase.Mode)"
         }

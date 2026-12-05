@@ -98,6 +98,194 @@ function Assert-Pr60SafeExternalDirectory {
     }
 }
 
+function Get-Pr60HeaderValue {
+    param(
+        [AllowNull()][object]$Headers,
+        [Parameter(Mandatory)][string]$Name
+    )
+    if ($null -eq $Headers) { return $null }
+    try { $value = $Headers[$Name] } catch { return $null }
+    if ($null -eq $value) { return $null }
+    [string]::Join(',', @($value | ForEach-Object { [string]$_ }))
+}
+
+function Get-Pr60HeaderClassification {
+    param([AllowNull()][object]$Headers)
+    $contentType = Get-Pr60HeaderValue -Headers $Headers -Name 'Content-Type'
+    $mimeType = if ([string]::IsNullOrWhiteSpace($contentType)) {
+        ''
+    } else {
+        ($contentType -split ';', 2)[0].Trim().ToLowerInvariant()
+    }
+    $contentTypeClass = switch -Exact ($mimeType) {
+        'text/html' { 'HTML' }
+        'text/css' { 'CSS' }
+        { $_ -in @('application/javascript', 'text/javascript', 'application/ecmascript', 'text/ecmascript') } {
+            'JAVASCRIPT'
+        }
+        'application/json' { 'JSON' }
+        '' { 'MISSING' }
+        default { 'OTHER' }
+    }
+    $encoding = Get-Pr60HeaderValue -Headers $Headers -Name 'Content-Encoding'
+    $encodingClasses = @()
+    if (-not [string]::IsNullOrWhiteSpace($encoding)) {
+        $encodingClasses = @($encoding -split ',' | ForEach-Object {
+            switch -Exact ($_.Trim().ToLowerInvariant()) {
+                'identity' { 'IDENTITY' }
+                'gzip' { 'GZIP' }
+                'br' { 'BROTLI' }
+                'deflate' { 'DEFLATE' }
+                default { 'OTHER' }
+            }
+        })
+    }
+    $lengthValue = Get-Pr60HeaderValue -Headers $Headers -Name 'Content-Length'
+    $contentLength = $null
+    $parsedLength = [long]0
+    if ([long]::TryParse(
+            $lengthValue,
+            [Globalization.NumberStyles]::None,
+            [Globalization.CultureInfo]::InvariantCulture,
+            [ref]$parsedLength
+        ) -and $parsedLength -ge 0) {
+        $contentLength = $parsedLength
+    }
+    [ordered]@{
+        contentTypeClass = $contentTypeClass
+        contentEncodingHeaderPresent = -not [string]::IsNullOrWhiteSpace($encoding)
+        contentEncodingClasses = @($encodingClasses)
+        contentLengthHeaderPresent = -not [string]::IsNullOrWhiteSpace($lengthValue)
+        contentLength = $contentLength
+    }
+}
+
+function Write-Pr60ServedFailureDiagnostic {
+    param(
+        [Parameter(Mandatory)][string]$OutputDirectory,
+        [Parameter(Mandatory)][string]$RepositoryRoot,
+        [Parameter(Mandatory)][string]$ProfileHash,
+        [Parameter(Mandatory)][string]$StageInventoryHash,
+        [Parameter(Mandatory)][string]$ResourceName,
+        [Parameter(Mandatory)][string]$FailureCategory,
+        [Parameter(Mandatory)][object]$State,
+        [AllowNull()][object]$ServedResponse,
+        [AllowNull()][byte[]]$ServedBytes,
+        [AllowNull()][object]$HttpStatusCode,
+        [AllowNull()][string]$PreviousServedHash,
+        [AllowNull()][string]$PreviousServedETag,
+        [bool]$TransportFailure = $false
+    )
+    if ($ResourceName -cnotin $script:Pr60ResourceNames) {
+        throw 'PR60_DIAGNOSTIC_RESOURCE_INVALID'
+    }
+    $servedHash = $null
+    if ($null -ne $ServedBytes) { $servedHash = Get-Pr60Sha256 $ServedBytes }
+    $headers = if ($null -ne $ServedResponse -and
+        $null -ne $ServedResponse.PSObject.Properties['Headers']) {
+        $ServedResponse.Headers
+    } else { $null }
+    $status = $null
+    $parsedStatus = 0
+    if ([int]::TryParse([string]$HttpStatusCode, [ref]$parsedStatus) -and
+        $parsedStatus -ge 100 -and $parsedStatus -le 599) {
+        $status = $parsedStatus
+    } elseif ($null -ne $ServedResponse -and
+        [int]::TryParse([string]$ServedResponse.StatusCode, [ref]$parsedStatus) -and
+        $parsedStatus -ge 100 -and $parsedStatus -le 599) {
+        $status = $parsedStatus
+    }
+    $etagPresent = if ($null -eq $headers) {
+        $null
+    } else {
+        -not [string]::IsNullOrWhiteSpace(
+            (Get-Pr60HeaderValue -Headers $headers -Name 'ETag')
+        )
+    }
+    $headerClassification = Get-Pr60HeaderClassification -Headers $headers
+    $diagnostic = [ordered]@{
+        schemaVersion = 1
+        purpose = 'CANDIDATE_CONSOLE_PR60_SERVED_FAILURE_DIAGNOSTIC'
+        classification = 'LOCAL_DIAGNOSTIC_ONLY_NOT_EVIDENCE'
+        deploymentEligible = $false
+        applyAuthorized = $false
+        observedAtUtc = [DateTimeOffset]::UtcNow.ToString('o')
+        sourceProfileSha256 = $ProfileHash
+        stageInventorySha256 = $StageInventoryHash
+        resource = $ResourceName
+        failureCategory = $FailureCategory
+        request = [ordered]@{
+            method = 'GET'
+            responseStatusCode = $status
+            transportFailure = $TransportFailure
+        }
+        layers = [ordered]@{
+            current = [ordered]@{
+                byteLength = [long]$State.CurrentBytes.Length
+                sha256 = [string]$State.CurrentHash
+                rowETagPresent = -not [string]::IsNullOrWhiteSpace([string]$State.CurrentETag)
+                responseStatusCode = 200
+            }
+            published = [ordered]@{
+                byteLength = [long]$State.PublishedBytes.Length
+                sha256 = [string]$State.PublishedHash
+                rowETagPresent = -not [string]::IsNullOrWhiteSpace([string]$State.PublishedETag)
+                responseStatusCode = 200
+            }
+            served = [ordered]@{
+                byteLength = if ($null -eq $ServedBytes) { $null } else { [long]$ServedBytes.Length }
+                sha256 = $servedHash
+                httpETagPresent = $etagPresent
+                responseStatusCode = $status
+                headers = $headerClassification
+            }
+        }
+        comparisons = [ordered]@{
+            servedBytesMatchCurrent = if ($null -eq $servedHash) {
+                $null
+            } else {
+                $servedHash -ceq [string]$State.CurrentHash
+            }
+            servedBytesMatchPublished = if ($null -eq $servedHash) {
+                $null
+            } else {
+                $servedHash -ceq [string]$State.PublishedHash
+            }
+            servedHttpETagPresent = $etagPresent
+            servedBytesMatchPreviousObservation = if ([string]::IsNullOrWhiteSpace($PreviousServedHash) -or
+                $null -eq $servedHash) {
+                $null
+            } else {
+                $servedHash -ceq $PreviousServedHash
+            }
+            servedHttpETagMatchesPreviousObservation = if ([string]::IsNullOrWhiteSpace($PreviousServedETag) -or
+                $null -eq $etagPresent) {
+                $null
+            } else {
+                [string](Get-Pr60HeaderValue -Headers $headers -Name 'ETag') -ceq $PreviousServedETag
+            }
+        }
+    }
+    $diagnosticBytes = [Text.UTF8Encoding]::new($false).GetBytes(
+        (ConvertTo-Json -InputObject $diagnostic -Depth 10) + "`n"
+    )
+    if ($diagnosticBytes.Length -gt 16384) {
+        throw 'PR60_DIAGNOSTIC_SIZE_LIMIT_EXCEEDED'
+    }
+    $diagnosticPath = [IO.Path]::GetFullPath($OutputDirectory) + '.served-diagnostic.json'
+    Assert-Pr60SafeExternalDirectory -Path $diagnosticPath -RepositoryRoot $RepositoryRoot
+    $parent = [IO.Path]::GetDirectoryName($diagnosticPath)
+    $temporary = Join-Path $parent ('.pr60-served-diagnostic-' + [guid]::NewGuid().ToString('N'))
+    try {
+        [IO.File]::WriteAllBytes($temporary, $diagnosticBytes)
+        [IO.File]::Move($temporary, $diagnosticPath)
+    } finally {
+        if (Test-Path -LiteralPath $temporary) {
+            Remove-Item -LiteralPath $temporary -Force
+        }
+    }
+}
+
 function Invoke-Pr60Read {
     param(
         [Parameter(Mandatory)][scriptblock]$ReadRequest,
@@ -472,13 +660,81 @@ function Invoke-CandidateConsolePr60BaselineCollection {
             $servedUri.UserInfo -or $servedUri.Fragment) {
             throw 'PR60_SERVED_RESOURCE_ORIGIN_INVALID'
         }
-        $served = Invoke-Pr60Read $ReadRequest "served:$name" `
-            $servedUri.AbsoluteUri $requestAudit
+        try {
+            $served = Invoke-Pr60Read $ReadRequest "served:$name" `
+                $servedUri.AbsoluteUri $requestAudit
+        } catch {
+            $readError = $_.Exception.Message
+            $statusMatch = [regex]::Match(
+                $readError,
+                '^PR60_READ_FAILED:served:[^:]+:HTTP_(?<status>[0-9]{3})(?:$|:)'
+            )
+            $statusCode = if ($statusMatch.Success) {
+                [int]$statusMatch.Groups['status'].Value
+            } else { $null }
+            $transportFailure = $readError -match
+                '^PR60_DISCOVERY_READ_TRANSPORT_FAILED:served:|^PR60_READ_FAILED:served:[^:]+:NO_RESPONSE$'
+            $failureCategory = if ($transportFailure) {
+                'SERVED_TRANSPORT_FAILURE'
+            } elseif ($null -ne $statusCode) {
+                'SERVED_HTTP_FAILURE'
+            } else {
+                'SERVED_RESPONSE_UNAVAILABLE'
+            }
+            Write-Pr60ServedFailureDiagnostic `
+                -OutputDirectory $OutputDirectory `
+                -RepositoryRoot $RepositoryRoot `
+                -ProfileHash $profileHash `
+                -StageInventoryHash ([string]$stage.InventorySha256) `
+                -ResourceName $name `
+                -FailureCategory $failureCategory `
+                -State $state `
+                -ServedResponse $null `
+                -ServedBytes $null `
+                -HttpStatusCode $statusCode `
+                -TransportFailure $transportFailure
+            throw $readError
+        }
         $servedBytes = [byte[]]$served.Bytes
-        if ($servedBytes.Length -eq 0) { throw "PR60_SERVED_RESOURCE_EMPTY:$name" }
+        if ($servedBytes.Length -eq 0) {
+            Write-Pr60ServedFailureDiagnostic `
+                -OutputDirectory $OutputDirectory `
+                -RepositoryRoot $RepositoryRoot `
+                -ProfileHash $profileHash `
+                -StageInventoryHash ([string]$stage.InventorySha256) `
+                -ResourceName $name `
+                -FailureCategory 'SERVED_RESPONSE_EMPTY' `
+                -State $state `
+                -ServedResponse $served `
+                -ServedBytes $servedBytes `
+                -HttpStatusCode ([int]$served.StatusCode)
+            throw "PR60_SERVED_RESOURCE_EMPTY:$name"
+        }
         $servedHash = Get-Pr60Sha256 $servedBytes
-        if ($servedHash -cne $state.PublishedHash -or
-            [string]::IsNullOrWhiteSpace([string]$served.Headers['ETag'])) {
+        $servedEtagPresent = -not [string]::IsNullOrWhiteSpace(
+            (Get-Pr60HeaderValue -Headers $served.Headers -Name 'ETag')
+        )
+        $servedBytesMatchPublished = $servedHash -ceq $state.PublishedHash
+        if (-not $servedBytesMatchPublished -or -not $servedEtagPresent) {
+            $failureCategory = if (-not $servedBytesMatchPublished -and
+                -not $servedEtagPresent) {
+                'SERVED_BYTES_MISMATCH_AND_ETAG_MISSING'
+            } elseif (-not $servedBytesMatchPublished) {
+                'SERVED_BYTES_MISMATCH'
+            } else {
+                'SERVED_ETAG_MISSING'
+            }
+            Write-Pr60ServedFailureDiagnostic `
+                -OutputDirectory $OutputDirectory `
+                -RepositoryRoot $RepositoryRoot `
+                -ProfileHash $profileHash `
+                -StageInventoryHash ([string]$stage.InventorySha256) `
+                -ResourceName $name `
+                -FailureCategory $failureCategory `
+                -State $state `
+                -ServedResponse $served `
+                -ServedBytes $servedBytes `
+                -HttpStatusCode ([int]$served.StatusCode)
             throw "PR60_SERVED_OR_ETAG_DRIFT:$name"
         }
         $byName[$name] = [pscustomobject]@{
@@ -580,11 +836,60 @@ function Invoke-CandidateConsolePr60BaselineCollection {
             $fresh.PublishedETag -cne $before.State.PublishedETag) {
             throw "PR60_RESOURCE_CHANGED_DURING_COLLECTION:$name"
         }
-        $freshServed = Invoke-Pr60Read $ReadRequest "served-recheck:$name" `
-            $before.ServedUri $requestAudit
+        try {
+            $freshServed = Invoke-Pr60Read $ReadRequest "served-recheck:$name" `
+                $before.ServedUri $requestAudit
+        } catch {
+            $readError = $_.Exception.Message
+            $statusMatch = [regex]::Match(
+                $readError,
+                '^PR60_READ_FAILED:served-recheck:[^:]+:HTTP_(?<status>[0-9]{3})(?:$|:)'
+            )
+            $statusCode = if ($statusMatch.Success) {
+                [int]$statusMatch.Groups['status'].Value
+            } else { $null }
+            $transportFailure = $readError -match
+                '^PR60_DISCOVERY_READ_TRANSPORT_FAILED:served-recheck:|^PR60_READ_FAILED:served-recheck:[^:]+:NO_RESPONSE$'
+            Write-Pr60ServedFailureDiagnostic `
+                -OutputDirectory $OutputDirectory `
+                -RepositoryRoot $RepositoryRoot `
+                -ProfileHash $profileHash `
+                -StageInventoryHash ([string]$stage.InventorySha256) `
+                -ResourceName $name `
+                -FailureCategory $(if ($transportFailure) {
+                    'SERVED_READBACK_TRANSPORT_FAILURE'
+                } elseif ($null -ne $statusCode) {
+                    'SERVED_READBACK_HTTP_FAILURE'
+                } else {
+                    'SERVED_READBACK_UNAVAILABLE'
+                }) `
+                -State $before.State `
+                -ServedResponse $null `
+                -ServedBytes $null `
+                -HttpStatusCode $statusCode `
+                -PreviousServedHash $before.ServedHash `
+                -PreviousServedETag $before.ServedETag `
+                -TransportFailure $transportFailure
+            throw $readError
+        }
         $freshServedBytes = [byte[]]$freshServed.Bytes
-        if ((Get-Pr60Sha256 $freshServedBytes) -cne $before.ServedHash -or
-            [string]$freshServed.Headers['ETag'] -cne $before.ServedETag) {
+        $freshServedHash = Get-Pr60Sha256 $freshServedBytes
+        $freshServedETag = Get-Pr60HeaderValue -Headers $freshServed.Headers -Name 'ETag'
+        if ($freshServedHash -cne $before.ServedHash -or
+            [string]$freshServedETag -cne $before.ServedETag) {
+            Write-Pr60ServedFailureDiagnostic `
+                -OutputDirectory $OutputDirectory `
+                -RepositoryRoot $RepositoryRoot `
+                -ProfileHash $profileHash `
+                -StageInventoryHash ([string]$stage.InventorySha256) `
+                -ResourceName $name `
+                -FailureCategory 'SERVED_READBACK_DRIFT' `
+                -State $before.State `
+                -ServedResponse $freshServed `
+                -ServedBytes $freshServedBytes `
+                -HttpStatusCode ([int]$freshServed.StatusCode) `
+                -PreviousServedHash $before.ServedHash `
+                -PreviousServedETag $before.ServedETag
             throw "PR60_SERVED_RESOURCE_CHANGED_DURING_COLLECTION:$name"
         }
     }

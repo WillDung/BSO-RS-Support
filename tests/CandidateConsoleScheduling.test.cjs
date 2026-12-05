@@ -43,7 +43,7 @@ function harness(singleUserDev = false) {
   const taId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
   function element(id) {
     if (!elements.has(id)) elements.set(id, {
-      id, value: "", checked: false, children: [], options: [], hidden: false, disabled: false,
+      id, value: "", checked: false, children: [], options: [], hidden: false, disabled: false, isConnected: true,
       dataset: {}, replaceChildren(...children) { this.children = children; },
       appendChild(child) { this.children.push(child); },
       listeners: new Map(),
@@ -140,6 +140,7 @@ function harness(singleUserDev = false) {
     ...["readRound1Availability", "loadRound1SchedulingCapabilities", "pollRound1Availability",
       "checkRound1Availability",
       "saveNormalRound1Schedule", "saveNormalRound1ScheduleOwned"].map((name) => extract(`  async function ${name}(`)),
+    extract("  function isSchedulingPresentationActive("),
     extract("  function configureSchedulingAvailability("),
     extract("  function setBusy("),
     extract("  function showSchedulingPanel("),

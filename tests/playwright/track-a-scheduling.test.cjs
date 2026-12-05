@@ -305,6 +305,21 @@ test("actual scheduling Console: manual, unavailable provider and delayed respon
         await p.locator("#scheduling-end-time").fill("09:25");
         assert.equal(await p.locator("#save-schedule").isEnabled(), true);
         assert.match(await p.locator("#scheduling-manual-warning").textContent(), /availability not checked/i);
+        const prevented = await p.evaluate(() => {
+          const panel = document.getElementById("scheduling-panel");
+          const form = document.getElementById("scheduling-form");
+          const submit = () => !form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+          panel.hidden = true;
+          const hidden = submit();
+          panel.hidden = false;
+          const parent = panel.parentNode, next = panel.nextSibling;
+          panel.remove();
+          const detached = submit();
+          parent.insertBefore(panel, next);
+          return { hidden, detached };
+        });
+        assert.deepEqual(prevented, { hidden: true, detached: true });
+        assert.equal(h.requests.filter(x => x.ActionType === "RecordManualRound1Schedule").length, 0);
         await p.locator("#save-schedule").click();
         await p.locator("#notice").getByText(/Schedule persistence or refresh could not be confirmed/).waitFor();
         const mutations = h.requests.filter(x => x.ActionType === "RecordManualRound1Schedule");

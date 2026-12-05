@@ -2842,8 +2842,13 @@
     }
   }
 
+  function isSchedulingPresentationActive() {
+    const panel = $("scheduling-panel");
+    return Boolean(panel && panel.isConnected && !panel.hidden);
+  }
+
   async function saveNormalRound1Schedule() {
-    if (busy || normalScheduleOwner || $("schedule-round1-button").hidden) return;
+    if (busy || normalScheduleOwner || !isSchedulingPresentationActive() || $("schedule-round1-button").hidden) return;
     const manual = isManualRound1Scheduling();
     let slot = manual ? null : selectedVerifiedRound1Slot();
     let selection;
@@ -2883,7 +2888,7 @@
       const candidate = selectedCandidate;
       const selectedStart = slot.startUtc;
       const refreshedEvidence = await checkRound1Availability(owner);
-      if (normalScheduleOwner !== owner || selectedCandidate !== candidate ||
+      if (normalScheduleOwner !== owner || !isSchedulingPresentationActive() || selectedCandidate !== candidate ||
           owner.generation !== activityGeneration ||
           isManualRound1Scheduling() || !isCandidateCoreEnabled() || !workspaceReady || !referencesReady ||
           !isCandidateAllowedByDataMode(candidate) ||
@@ -2912,7 +2917,8 @@
         getActiveReference("os_sr_ta", selection.taId),
         getActiveReference("os_sr_loc", selection.roomId)
       ]);
-      if (normalScheduleOwner !== owner || selectedCandidate !== owner.candidate ||
+      if (normalScheduleOwner !== owner || !isSchedulingPresentationActive() ||
+          selectedCandidate !== owner.candidate ||
           activityGeneration !== owner.generation || !isCandidateCoreEnabled() ||
           !workspaceReady || !referencesReady || !isCandidateAllowedByDataMode(selectedCandidate) ||
           selectedCandidate[TABLES.candidate.status] !== STATUS.waitingManualScheduling ||
@@ -2971,7 +2977,7 @@
 
   async function createScheduleThroughCore(event) {
     event.preventDefault();
-    if (busy || !selectedCandidate) return;
+    if (busy || !isSchedulingPresentationActive() || !selectedCandidate) return;
     if (selectedRound1InterviewType() !== "offline") {
       showNotice("Schedule not saved. Online scheduling is disabled until its data-model and authorized booking contracts are approved.", true);
       return;
@@ -3040,6 +3046,10 @@
   }
 
   async function createSchedule(event) {
+    if (!isSchedulingPresentationActive()) {
+      event.preventDefault();
+      return;
+    }
     if (scheduleMode !== "reschedule" && $("schedule-round1-button").hidden) {
       event.preventDefault();
       return;

@@ -227,6 +227,7 @@ test("integrated synthetic workspace follows the selected candidate", { timeout:
         const page = await context.newPage();
         page.setDefaultTimeout(10000);
         page.on("pageerror", error => errors.push(error.message));
+        page.on("dialog", dialog => dialog.accept());
         await page.goto(origin);
         const f = page.frameLocator("iframe");
         const shot = async name => {
@@ -264,8 +265,10 @@ test("integrated synthetic workspace follows the selected candidate", { timeout:
         }, candidate(1));
         await f.locator("#candidate-rows tr.candidate-row").nth(0).click();
         await frame.waitForFunction(() => window.delayedCandidateStarted);
+        await f.locator("#close-detail").click();
         await f.locator("#candidate-rows tr.candidate-row").nth(1).click();
         await f.locator("#preview-candidate").getByText("CAND-SYNTHETIC-02", { exact: false }).waitFor();
+        await f.locator("#close-detail").click();
         await f.locator("#candidate-rows tr.candidate-row").nth(0).click();
         await f.locator("#preview-candidate").getByText("CAND-SYNTHETIC-01", { exact: false }).waitFor();
         await frame.evaluate(() => window.releaseCandidateRead());
@@ -303,7 +306,7 @@ test("integrated synthetic workspace follows the selected candidate", { timeout:
           });
         });
         assert.ok(ratios.every(ratio => ratio >= 4.5), `slot text contrast: ${ratios}`);
-        assert.equal(await f.getByLabel("Format").count(), 1);
+        assert.equal(await f.locator("#preview-workspace").getByLabel("Format").count(), 1);
         assert.equal(await f.locator("#preview-ta").evaluate(el => el.labels[0].firstChild.textContent.trim()), "TA");
         assert.equal(await f.locator("#preview-result").getAttribute("role"), "status");
         await f.locator("#preview-availability").focus();
@@ -369,10 +372,12 @@ test("integrated synthetic workspace follows the selected candidate", { timeout:
         await f.locator("#preview-action-scenario").selectOption("denied");
         await f.locator("#preview-book").click();
         await f.locator("#preview-result").getByText(/rejected without changes/i).waitFor();
+        await f.locator("#close-detail").click();
         await f.locator("#candidate-search").fill("CAND-SYNTHETIC-02");
         await f.locator("#candidate-rows tr.candidate-row").getByText("CAND-SYNTHETIC-02", { exact: true }).waitFor();
         await f.locator("#candidate-rows tr.candidate-row").first().click();
         await f.locator("#preview-candidate").getByText("CAND-SYNTHETIC-02", { exact: false }).waitFor();
+        await f.locator("#close-detail").click();
         await f.locator("#candidate-search").fill("CAND-SYNTHETIC-01");
         await f.locator("#candidate-rows tr.candidate-row").getByText("CAND-SYNTHETIC-01", { exact: true }).waitFor();
         await f.locator("#candidate-rows tr.candidate-row").first().click();
@@ -388,7 +393,9 @@ test("integrated synthetic workspace follows the selected candidate", { timeout:
         assert.equal(moved.schedules.length, 2);
         assert.equal(moved.receipts.length, 2);
         assert.equal(moved.candidate.os_sr_cand_stat, 100010000);
+        await f.locator("#recruitment-progress").getByText(/Contact — Current: Need Call Candidate/).waitFor();
         assert.equal((await frame.evaluate(id => window.previewFixture.snapshot(id), candidate(2))).schedules.length, 0);
+        await f.locator("#close-detail").click();
         await f.locator("#candidate-search").fill("CAND-SYNTHETIC-02");
         await f.locator("#candidate-rows tr.candidate-row").getByText("CAND-SYNTHETIC-02", { exact: true }).waitFor();
         await f.locator("#candidate-rows tr.candidate-row").first().click();
@@ -412,9 +419,12 @@ test("integrated synthetic workspace follows the selected candidate", { timeout:
         await f.locator("#notice").getByText(/schedule cancelled and preserved/).waitFor();
         const cancelled = await secondSnapshot();
         assert.equal(cancelled.candidate.os_sr_cand_stat, 100010000);
+        await f.locator("#recruitment-progress").getByText(/Contact — Current: Need Call Candidate/).waitFor();
         assert.equal(cancelled.schedules.find(row => row.os_sr_intvid === offline.activeScheduleId).os_sr_intv_stat, 100000002);
+        await f.locator(".workspace-history summary").click();
         await f.locator("#status-history-rows").scrollIntoViewIfNeeded();
         await shot("history");
+        await f.locator("#close-detail").click();
         await f.locator("#candidate-search").fill("CAND-SYNTHETIC-03");
         await f.locator("#candidate-rows tr.candidate-row").getByText("CAND-SYNTHETIC-03", { exact: true }).waitFor();
         await f.locator("#candidate-rows tr.candidate-row").first().click();

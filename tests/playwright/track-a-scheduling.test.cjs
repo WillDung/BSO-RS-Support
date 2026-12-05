@@ -138,6 +138,7 @@ async function openConsole(browser, handleAction) {
   });
   const page = await context.newPage();
   page.setDefaultTimeout(5000);
+  page.on("dialog", dialog => dialog.accept());
   page.on("pageerror", (error) => errors.push(error.message));
   try {
     await page.goto(`${origin}/os_/bso/candidate-console.html`, { waitUntil: "load", timeout: 10000 });
@@ -150,6 +151,9 @@ async function openConsole(browser, handleAction) {
 }
 
 async function openCandidate(page, index = 0) {
+  if (await page.locator("#detail-panel").isVisible()) {
+    await page.locator("#close-detail").click();
+  }
   await page.locator("#candidate-rows tr.candidate-row").nth(index).focus();
   await page.keyboard.press("Enter");
   await page.locator("#schedule-round1-button").waitFor({ state: "visible" });

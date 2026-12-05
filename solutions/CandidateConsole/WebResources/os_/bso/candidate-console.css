@@ -73,6 +73,19 @@ tr.candidate-row.selected { background: #e8f3fb; box-shadow: inset 3px 0 #155e9a
 .detail-item { min-width: 0; }
 .detail-item dt { margin-bottom: 4px; color: #64707b; font-size: 12px; }
 .detail-item dd { margin: 0; overflow-wrap: anywhere; font-size: 14px; }
+.recruitment-progress h3 { margin: 0 0 8px; }
+#recruitment-progress { display: flex; gap: 8px; margin: 0 0 16px; padding: 0; list-style: none; }
+.recruitment-step { position: relative; flex: 1; min-width: 0; padding: 10px; border: 1px solid var(--border); border-radius: 8px; text-align: center; font-size: 12px; }
+.recruitment-step:not(:last-child)::after { position: absolute; top: 50%; left: 100%; width: 9px; border-top: 2px solid var(--border-strong); content: ""; }
+.recruitment-step--completed { color: #166534; background: #dcfce7; }
+.recruitment-step--current { color: #1e40af; border-color: var(--primary); background: #dbeafe; font-weight: 600; }
+.recruitment-step--unknown { color: var(--secondary); }
+.workspace-grid { display: grid; gap: 16px; }
+.workspace-grid > section { min-width: 0; }
+.workspace-profile .detail-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.workspace-history { min-width: 0; padding: 12px; border: 1px solid var(--border); border-radius: 8px; }
+.workspace-history summary { cursor: pointer; font-weight: 600; }
+.workspace-call .call-entry-panel { margin-top: 8px; padding-top: 8px; }
 .history-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
 .call-entry-panel { margin-top: 24px; padding-top: 20px; border-top: 1px solid #e1e5ea; }
 .transition-actions { margin-top: 18px; }
@@ -227,6 +240,10 @@ tr.candidate-row.selected { background: var(--primary-soft); box-shadow: inset 3
   .page-header { flex: none; margin-bottom: 12px; }
   .page-badges { margin-top: 6px; }
   .dev-badge { padding: 4px 10px; }
+  .shell:has(#detail-panel:not([hidden])) .page-header > div { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+  .shell:has(#detail-panel:not([hidden])) .page-header .eyebrow { margin: 0; }
+  .shell:has(#detail-panel:not([hidden])) .page-header h1 { font-size: 18px; }
+  .shell:has(#detail-panel:not([hidden])) .page-badges { margin: 0; }
   .notice { flex: none; margin-bottom: 8px; padding: 8px 12px; }
   #candidate-create-panel { min-height: 0; overflow: auto; }
   #candidate-browse-view { display: grid; grid-template-columns: minmax(0, 1fr); flex: 1; min-height: 0; }
@@ -237,17 +254,30 @@ tr.candidate-row.selected { background: var(--primary-soft); box-shadow: inset 3
   #candidate-browse-view > .panel:first-child .table-wrap { flex: 1; min-height: 0; overflow: auto; }
   #candidate-browse-view > .panel:first-child thead th { position: sticky; top: 0; z-index: 1; }
   #candidate-browse-view > .panel:first-child nav { margin: 10px 0 0; }
-  #detail-panel { overflow: auto; }
-  #candidate-browse-view:has(#detail-panel:not([hidden])) {
-    grid-template-columns: minmax(0, 1fr) minmax(400px, 480px);
-    gap: 16px;
-    align-items: stretch;
+  #detail-panel { display: flex; flex-direction: column; overflow: hidden; }
+  #detail-panel > .section-heading { margin-bottom: 8px; }
+  #detail-context { margin: 3px 0 0; }
+  .workspace-grid > section > h3 { margin-bottom: 6px; }
+  .workspace-call .call-entry-panel .section-heading { margin-bottom: 6px; }
+  .workspace-call #call-candidate-label { margin: 4px 0; }
+  .workspace-call .form-intro { margin-bottom: 8px; }
+  .workspace-call .form-grid { grid-template-columns: 1fr; gap: 8px; }
+  #detail-panel > .section-heading, .recruitment-progress { flex: none; }
+  .workspace-grid {
+    flex: 1; min-height: 0; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.6fr);
+    grid-template-rows: minmax(0, 1fr) auto;
+    grid-template-areas: "profile call schedule" "history history history";
   }
-  #candidate-browse-view:has(#detail-panel:not([hidden])) .detail-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  #candidate-browse-view:has(#detail-panel:not([hidden])) .history-grid { grid-template-columns: 1fr; }
+  .workspace-profile { grid-area: profile; }
+  .workspace-call { grid-area: call; }
+  .workspace-schedule { grid-area: schedule; }
+  .workspace-profile, .workspace-call, .workspace-schedule { min-height: 0; overflow: auto; }
+  .workspace-history { grid-area: history; max-height: 35vh; overflow: auto; }
 }
 
 @media (max-width: 560px) {
+  #recruitment-progress { flex-wrap: wrap; }
+  .recruitment-step { flex: 1 1 40%; }
   .shell { padding: 16px 12px 32px; }
   .panel { padding: 16px; }
   .list-filters { grid-template-columns: minmax(0, 1fr); }

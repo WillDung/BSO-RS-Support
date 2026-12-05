@@ -50,7 +50,8 @@ function harness() {
   const context = {
     $, document: { createElement: (tag) => new Element(tag), querySelectorAll: () => [] },
     activitySection: null, activityGeneration: 0, selectedCandidate: null,
-    candidateDetailTargetId: null, callDraftCandidateId: null,
+    candidateDetailTargetId: null, callDraftCandidateId: null, detailDraftChanged: false,
+    window: { confirm: () => true },
     currentRows: [], busy: false, selectedSchedule: null, proposedSchedule: null,
     scheduleRows: [], referenceMode: "NORMAL", environmentPolicy: { allowed: true, syntheticDataOnly: false },
     callRetryBlockedCandidates: new Set(),
@@ -76,7 +77,7 @@ function harness() {
     ...["formatDate", "formatted", "choiceLabel", "appendCell", "candidateStatusBadge",
       "setCandidateListMessage", "setHistoryMessage", "renderCandidateRows", "addDetailItem", "addDetailLink",
       "activityContainer", "renderActivityTimeline", "isActiveSchedule", "isKnownScheduleState",
-      "scheduleStatusLabel", "updateCandidateScheduleActions", "clearCandidateDetail"]
+      "scheduleStatusLabel", "updateCandidateScheduleActions", "clearCandidateDetail", "renderRecruitmentProgress"]
       .map((name) => extract(`  function ${name}(`)),
     ...["renderCandidateDetails", "renderCallHistory", "renderStatusHistory", "renderSchedulingDetails",
       "openCandidate"].map((name) => extract(`  async function ${name}(`))

@@ -128,6 +128,7 @@
 
   let selectedCandidate = null;
   let candidateDetailTargetId = null;
+  let detailDraftChanged = false;
   let callDraftCandidateId = null;
   let activityGeneration = 0;
   let activitySection = null;
@@ -1207,6 +1208,8 @@
       getLookupName("os_sr_ta", candidate[TABLES.candidate.assignedTa])
     ]);
     if (generation !== activityGeneration) return;
+    $("detail-context").textContent = [candidate[TABLES.candidate.number], lookups[0],
+      STATUS_LABELS[candidate[TABLES.candidate.status]] || "Unknown status"].filter(Boolean).join(" · ");
     addDetailItem(details, "Candidate Number", candidate[TABLES.candidate.number]);
     addDetailItem(details, "Candidate Name", candidate[TABLES.candidate.name]);
     addDetailItem(details, "Email", candidate[TABLES.candidate.email]);
@@ -1395,8 +1398,7 @@
       content.className = "activity-timeline__content";
       content.setAttribute("role", "status");
       activitySection.append(heading, content);
-      const details = $("candidate-details");
-      details.parentNode.insertBefore(activitySection, details.nextSibling);
+      $("activity-mount").appendChild(activitySection);
     }
     return activitySection.lastElementChild;
   }
@@ -1494,6 +1496,9 @@
     invalidateRound1Availability(true);
     $("candidate-details").replaceChildren();
     $("detail-heading").textContent = "Candidate";
+    $("detail-context").textContent = "";
+    $("recruitment-progress").replaceChildren();
+    $("call-unavailable").hidden = true;
     $("call-candidate-label").textContent = "";
     $("booking-context-details").replaceChildren();
     if ($("booking-context").open) $("booking-context").close();
@@ -1510,12 +1515,41 @@
     }
   }
 
+  function renderRecruitmentProgress(status) {
+    const stages = ["Candidate", "Contact", "Scheduling", "Interview", "Result"];
+    const currentByStatus = {
+      [STATUS.needCall]: 1,
+      [STATUS.answered]: 1,
+      [STATUS.waitingManualScheduling]: 2,
+      [STATUS.round1Scheduled]: 3,
+      [STATUS.offerExtended]: 4,
+      [STATUS.candidateFailed]: 4
+    };
+    const current = currentByStatus[status];
+    const progress = $("recruitment-progress");
+    progress.replaceChildren();
+    for (const [index, label] of stages.entries()) {
+      const step = document.createElement("li");
+      const state = current === undefined ? "Unknown" :
+        index < current ? "Completed" : index === current ? "Current" : "Pending";
+      step.className = `recruitment-step recruitment-step--${state.toLowerCase()}`;
+      if (state === "Current") step.setAttribute("aria-current", "step");
+      step.textContent = `${state === "Completed" ? "✓ " : ""}${label} — ${state}`;
+      if (index === current) step.textContent += `: ${STATUS_LABELS[status]}`;
+      progress.appendChild(step);
+    }
+  }
+
   async function openCandidate(candidateId) {
     const generation = ++activityGeneration;
     candidateDetailTargetId = candidateId;
     hideNotice();
     clearCandidateDetail(callDraftCandidateId === candidateId);
     callDraftCandidateId = candidateId;
+    $("candidate-list-panel").hidden = true;
+    $("open-create-candidate").hidden = true;
+    $("detail-panel").hidden = false;
+    $("detail-heading").textContent = "Loading candidate…";
     setHistoryMessage("Loading history…");
     activityContainer().textContent = "Loading activity…";
     try {
@@ -1536,6 +1570,8 @@
       $("edit-candidate-button").hidden = false;
       const callAllowed = canRecordCall(candidate[TABLES.candidate.status]);
       $("call-entry-panel").hidden = !callAllowed;
+      $("call-unavailable").hidden = callAllowed;
+      renderRecruitmentProgress(candidate[TABLES.candidate.status]);
       $("call-candidate-label").textContent =
         `${candidate[TABLES.candidate.number] || ""} ${candidate[TABLES.candidate.name] || ""}`.trim();
       $("submit-call").disabled = busy || !callAllowed ||
@@ -4563,19 +4599,43 @@
         }
       }
     });
+    $("detail-panel").addEventListener("input", (event) => {
+      if (event.isTrusted && event.target.matches("input, select, textarea")) detailDraftChanged = true;
+    });
+    $("detail-panel").addEventListener("change", (event) => {
+      if (event.isTrusted && event.target.matches("input, select, textarea")) detailDraftChanged = true;
+    });
+    $("booking-context").addEventListener("input", (event) => {
+      if (event.isTrusted && event.target.matches("input, select, textarea")) detailDraftChanged = true;
+    });
+    $("booking-context").addEventListener("change", (event) => {
+      if (event.isTrusted && event.target.matches("input, select, textarea")) detailDraftChanged = true;
+    });
+    $("detail-panel").addEventListener("click", (event) => {
+      if (event.isTrusted && event.target.closest('button[aria-pressed="true"]')) detailDraftChanged = true;
+    });
     $("close-detail").addEventListener("click", () => {
       if (busy) return;
-      const candidateId = selectedCandidate && selectedCandidate[TABLES.candidate.id];
+      if (detailDraftChanged && !window.confirm("Discard unsaved Candidate form changes and return to the list?")) return;
+      detailDraftChanged = false;
+      const candidateId = selectedCandidate && selectedCandidate[TABLES.candidate.id] || candidateDetailTargetId;
       activityGeneration++;
       candidateDetailTargetId = null;
       clearCandidateDetail();
       $("detail-panel").hidden = true;
+      $("candidate-list-panel").hidden = false;
+      $("open-create-candidate").hidden = false;
       setHistoryMessage("");
       activityContainer().replaceChildren();
       renderCandidateRows(currentRows);
       const row = Array.from($("candidate-rows").children)
         .find((item) => item.dataset.candidateId === candidateId);
-      if (row) row.focus();
+      if (row) {
+        row.classList.add("selected");
+        row.focus();
+      } else {
+        $("list-heading").focus();
+      }
     });
     $("waiting-status-button").addEventListener("click", moveToWaitingManualScheduling);
     $("schedule-round1-button").addEventListener("click", showSchedulingPanel);

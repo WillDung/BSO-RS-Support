@@ -25,7 +25,7 @@
       <label id="preview-reason-label" hidden>Reschedule reason <input id="preview-reason" maxlength="1000"></label>
       <button id="preview-book" type="button" disabled>Simulate booking</button>
       <p id="preview-result" role="status" tabindex="-1">No simulation submitted.</p>`;
-    document.getElementById("candidate-details").after(panel);
+    document.getElementById("preview-scheduling-mount").appendChild(panel);
     const el = id => panel.querySelector(`#preview-${id}`);
     const controls = ["mode", "ta", "room", "date", "duration", "availability"].map(el);
     let candidateId = null, snapshot = null, selected = null, slots = [], generation = 0, pending = false;
@@ -191,7 +191,7 @@
       if (event.detail.id === candidateId) clearContext();
     });
     document.addEventListener("click", event => {
-      if (event.target.closest("#candidate-rows tr.candidate-row, #close-detail, #refresh-button")) clearContext();
+      if (event.target.closest("#candidate-rows tr.candidate-row, #refresh-button")) clearContext();
     }, true);
     document.addEventListener("keydown", event => {
       if ((event.key === "Enter" || event.key === " ") && event.target.matches("#candidate-rows tr.candidate-row")) clearContext();

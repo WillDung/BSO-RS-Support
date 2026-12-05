@@ -85,28 +85,34 @@ test("actual preview iframe fits desktop and retains reachable content", { timeo
         assert.ok(Math.abs((alignment.cellBox.x + alignment.cellBox.width / 2) -
           (alignment.badgeBox.x + alignment.badgeBox.width / 2)) < 1);
         await shot("list");
+        const listReachable = await f.locator("#candidate-list-panel .table-wrap").evaluate(el => {
+          el.scrollTop = el.scrollHeight;
+          return el.scrollTop + el.clientHeight >= el.scrollHeight - 1;
+        });
+        assert.equal(listReachable, true);
         await rows.first().focus();
         await page.keyboard.press("Enter");
         await f.locator("#detail-panel").waitFor({ state: "visible" });
         await f.locator("#candidate-details").getByText("CAND-SYNTHETIC-01", { exact: true }).waitFor();
         if (width >= 1280) {
           const geometry = await frame.evaluate(() => {
-            const list = document.querySelector("#candidate-browse-view > .panel:first-child .table-wrap");
             const detail = document.querySelector("#detail-panel");
-            return { list: [list.clientHeight, list.scrollHeight], detail: [detail.clientHeight, detail.scrollHeight],
+            const sections = [".workspace-profile", ".workspace-call", ".workspace-schedule"].map(selector => {
+              const el = document.querySelector(selector), rect = el.getBoundingClientRect();
+              return { x: rect.x, y: rect.y, width: rect.width, height: rect.height,
+                client: el.clientHeight, scroll: el.scrollHeight };
+            });
+            return { sections, detail: [detail.clientHeight, detail.scrollHeight],
               document: [document.documentElement.clientHeight, document.documentElement.scrollHeight] };
           });
           console.log(`panes ${width}: ${JSON.stringify(geometry)}`);
           assert.ok(geometry.document[1] <= geometry.document[0] + 1);
-          assert.ok(geometry.list[1] >= geometry.list[0]);
-          assert.ok(geometry.detail[1] > geometry.detail[0]);
-          const reached = await f.locator("#candidate-browse-view > .panel:first-child .table-wrap").evaluate(el => {
-            el.scrollTop = el.scrollHeight;
-            return el.scrollTop + el.clientHeight >= el.scrollHeight - 1;
-          });
-          assert.equal(reached, true);
+          assert.ok(geometry.sections.every(item => item.width > 0 && item.height > 0));
+          assert.ok(geometry.sections[0].x < geometry.sections[1].x && geometry.sections[1].x < geometry.sections[2].x);
+          await f.locator(".workspace-history summary").click();
           await f.locator("#status-history-rows").scrollIntoViewIfNeeded();
           assert.ok(await f.locator("#status-history-rows").isVisible());
+          await f.locator(".workspace-history summary").click();
           await f.locator("#close-detail").scrollIntoViewIfNeeded();
           assert.ok(await f.locator("#close-detail").isVisible());
         }
@@ -121,16 +127,18 @@ test("actual preview iframe fits desktop and retains reachable content", { timeo
         await f.locator("#preview-book").click();
         await f.locator("#preview-result").getByText(/recorded and read back/).waitFor();
         const scheduled = f.locator("#candidate-rows tr.candidate-row").first().locator("td:nth-child(8) .status-badge");
-        await scheduled.getByText("Round 1 Scheduled").waitFor();
+        await frame.waitForFunction(() => document.querySelector("#candidate-rows tr.candidate-row .status-badge")?.textContent === "Round 1 Scheduled");
         assert.equal(await scheduled.evaluate(el => {
           const style = getComputedStyle(el), range = document.createRange();
           range.selectNodeContents(el);
           return style.textAlign === "center" && style.alignItems === "center" &&
             style.justifyContent === "center" && range.getBoundingClientRect().height <= el.clientHeight;
         }), true);
+        await f.locator(".workspace-history summary").click();
         await f.locator("#status-history-rows").scrollIntoViewIfNeeded();
         await shot("history");
         await f.locator("#close-detail").scrollIntoViewIfNeeded();
+        page.once("dialog", dialog => dialog.accept());
         await f.locator("#close-detail").click();
         await f.locator("#open-create-candidate").click();
         await f.locator("#candidate-name").waitFor({ state: "visible" });

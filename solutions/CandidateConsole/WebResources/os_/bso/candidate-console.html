@@ -4,11 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Candidate Management</title>
-  <link rel="stylesheet" href="candidate-console.css?v=9f042a7af328">
+  <link rel="stylesheet" href="candidate-console.css?v=129210b0c116">
   <script src="../../ClientGlobalContext.js.aspx"></script>
   <script defer src="candidate-console-environment.js?v=bb4ed7a4e0bc"></script>
   <script defer src="candidate-console-policy.js?v=7969ce5c27f4"></script>
-  <script defer src="candidate-console.js?v=01941061f1ed"></script>
+  <script defer src="candidate-console.js?v=7e73777b3d9a"></script>
 </head>
 <body>
   <main class="shell">
@@ -84,7 +84,7 @@
     </section>
 
     <div id="candidate-browse-view">
-    <section class="panel" aria-labelledby="list-heading">
+    <section id="candidate-list-panel" class="panel" aria-labelledby="list-heading">
       <div class="section-heading">
         <div>
           <p class="eyebrow">Recently created first</p>
@@ -146,14 +146,22 @@
         <div>
           <p class="eyebrow">Candidate details</p>
           <h2 id="detail-heading">Candidate</h2>
+          <p id="detail-context" class="muted"></p>
         </div>
         <div class="form-actions">
           <button id="open-booking-context" class="button button-secondary" type="button" data-action
             aria-haspopup="dialog" aria-controls="booking-context" hidden disabled>Round 1 Booking</button>
           <button id="edit-candidate-button" class="button button-primary" type="button" data-action hidden>Edit Candidate</button>
-          <button id="close-detail" class="button button-secondary" type="button" data-action>Close</button>
+          <button id="close-detail" class="button button-secondary" type="button" data-action>Back to Candidate List</button>
         </div>
       </div>
+      <section class="recruitment-progress" aria-labelledby="recruitment-progress-heading">
+        <h3 id="recruitment-progress-heading">Recruitment stage</h3>
+        <ol id="recruitment-progress" aria-live="polite"></ol>
+      </section>
+      <div class="workspace-grid">
+      <section class="workspace-profile" aria-labelledby="workspace-profile-heading">
+      <h3 id="workspace-profile-heading">Candidate Information</h3>
       <dl id="candidate-details" class="detail-grid"></dl>
       <section id="edit-candidate-panel" class="call-entry-panel" aria-labelledby="edit-candidate-heading" hidden>
         <div class="section-heading">
@@ -202,6 +210,9 @@
           </div>
         </form>
       </section>
+      </section>
+      <details class="workspace-history">
+      <summary>History and activity</summary>
       <section aria-labelledby="schedule-history-heading">
         <h3 id="schedule-history-heading">Scheduling</h3>
         <div class="table-wrap">
@@ -231,13 +242,12 @@
           </div>
         </section>
       </div>
+      <div id="activity-mount"></div>
+      </details>
+      <section class="workspace-call" aria-labelledby="call-entry-heading">
+      <h3 id="call-entry-heading">Record Call</h3>
+      <p id="call-unavailable" class="muted" hidden>Record Call is available only for Need Call Candidate.</p>
       <section id="call-entry-panel" class="call-entry-panel" aria-labelledby="call-entry-heading" hidden>
-        <div class="section-heading">
-          <div>
-            <p class="eyebrow" data-workflow-label>Candidate Core / os_sr_cact</p>
-            <h3 id="call-entry-heading">Record Call</h3>
-          </div>
-        </div>
         <p id="call-candidate-label" class="muted"></p>
         <p class="form-intro">Choose the outcome and add any relevant notes. A successful save is confirmed by the server.</p>
         <form id="call-form" class="form-grid">
@@ -259,6 +269,11 @@
           </div>
         </form>
       </section>
+      </section>
+      <section class="workspace-schedule" aria-labelledby="workspace-schedule-heading">
+      <h3 id="workspace-schedule-heading">Interview scheduling</h3>
+      <p class="muted">Available actions depend on confirmed Candidate and schedule state.</p>
+      <div id="preview-scheduling-mount"></div>
       <div class="form-actions transition-actions">
         <button id="waiting-status-button" class="button button-primary" type="button" data-action hidden>
           Move to Waiting Manual Scheduling
@@ -429,6 +444,8 @@
           </div>
         </form>
       </section>
+      </section>
+      </div>
     </section>
     </div>
     <dialog id="booking-context" class="panel" aria-labelledby="booking-context-heading" style="max-width: min(760px, 94vw)">

@@ -142,6 +142,7 @@ test("launcher, isolation and actual Console lifecycle", { timeout: 120000 }, as
         await f.locator("#notice").getByText(/Manual Scheduling.*availability not checked/).waitFor();
         await f.locator("#notice").scrollIntoViewIfNeeded();
         await shot("success-schedule");
+        await f.locator(".workspace-history summary").click();
         await f.locator("#status-history-rows").scrollIntoViewIfNeeded();
         assert.match(await f.locator("#call-history-rows").innerText(), /Synthetic call note/);
         assert.match(await f.locator("#status-history-rows").innerText(), /Round 1 Scheduled/);
@@ -150,6 +151,7 @@ test("launcher, isolation and actual Console lifecycle", { timeout: 120000 }, as
         await f.locator("#interview-result-choice").selectOption("100000001");
         await f.locator("#save-interview-result").click();
         await f.locator("#notice").getByText(/result saved: Pass/).waitFor();
+        await f.locator("#recruitment-progress").getByText(/Result — Current: Offer Extended/).waitFor();
         await f.locator("#notice").scrollIntoViewIfNeeded();
         await shot("success-result");
         // A server-side invalid transition/booking is rejected, not forwarded.
@@ -237,6 +239,7 @@ test("launcher, isolation and actual Console lifecycle", { timeout: 120000 }, as
           assert.deepEqual(await frame.evaluate(() => window.previewRequests), []);
           await f.locator("#cancellation-reason").fill("Synthetic stale draft");
           await frame.evaluate(() => { window.previewRequests = []; });
+          await f.locator("#close-detail").click();
           await f.locator("#candidate-search").fill("CAND-SYNTHETIC-03");
           await f.getByText("Page 1 of 1 (1 candidates)").waitFor();
           await f.locator("#candidate-rows tr.candidate-row").first().click();
@@ -250,6 +253,7 @@ test("launcher, isolation and actual Console lifecycle", { timeout: 120000 }, as
           await f.getByRole("heading", { name: "Reschedule Round 1" }).waitFor();
           assert.equal(await f.locator("#save-schedule").isDisabled(), true);
           await shot("reschedule-blocked");
+          await f.locator("#close-detail").click();
           await f.locator("#candidate-search").fill("CAND-SYNTHETIC-04");
           await f.getByText("Page 1 of 1 (1 candidates)").waitFor();
           await f.locator("#candidate-rows tr.candidate-row").first().click();
@@ -264,6 +268,7 @@ test("launcher, isolation and actual Console lifecycle", { timeout: 120000 }, as
           assert.equal(await f.locator("#cancellation-panel").isHidden(), true);
           assert.equal(await f.locator("#confirm-cancellation").isDisabled(), true);
           assert.deepEqual(await frame.evaluate(() => window.previewRequests), []);
+          await f.locator("#close-detail").click();
           await f.locator("#candidate-search").fill("CAND-SYNTHETIC-01");
           await f.getByText("Page 1 of 1 (1 candidates)").waitFor();
           await f.locator("#candidate-rows tr.candidate-row").first().click();
@@ -345,6 +350,7 @@ test("launcher, isolation and actual Console lifecycle", { timeout: 120000 }, as
           await f.locator("#cancel-round1-button").click();
           await f.locator("#cancellation-reason").fill("Synthetic other candidate draft");
           await frame.evaluate(() => { window.previewRequests = []; });
+          await f.locator("#close-detail").click();
           await f.locator("#candidate-search").fill("CAND-SYNTHETIC-02");
           await f.getByText("Page 1 of 1 (1 candidates)").waitFor();
           await f.locator("#candidate-rows tr.candidate-row").getByText("CAND-SYNTHETIC-02").waitFor();

@@ -25,8 +25,9 @@ test("workspace retains native actions, responsive detail layout and reduced mot
     "create-button", "close-detail"]) {
     assert.match(html, new RegExp(`id="${id}"`));
   }
-  assert.match(css, /#candidate-browse-view:has\(#detail-panel:not\(\[hidden\]\)\)/);
-  assert.match(css, /minmax\(400px,\s*480px\)/);
+  assert.match(html, /id="candidate-list-panel"/);
+  assert.match(html, /id="recruitment-progress"/);
+  assert.match(css, /grid-template-areas:\s*"profile call schedule"/);
   assert.match(css, /prefers-reduced-motion:\s*reduce/);
   assert.match(css, /\.table-wrap\s*\{[^}]*overflow-x:\s*auto/);
   assert.match(css, /\.history-grid\s*>\s*section\s*\{[^}]*min-width:\s*0/);

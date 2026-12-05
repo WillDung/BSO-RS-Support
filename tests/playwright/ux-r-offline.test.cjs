@@ -188,21 +188,24 @@ test("actual Console runs offline with responsive list, keyboard detail and crea
           await page.locator("#detail-panel").waitFor({ state: "visible" });
           await page.locator("#candidate-details").getByText("Synthetic Candidate").waitFor();
           assert.equal(await page.locator("#call-entry-panel").isVisible(), true);
+          await page.locator(".workspace-history summary").click();
           assert.match(await page.locator("#call-history-rows").textContent(), /No call history/);
           assert.match(await page.locator("#status-history-rows").textContent(), /No status history/);
           const layout = await page.evaluate(() => ({
             viewport: document.documentElement.clientWidth,
             document: document.documentElement.scrollWidth,
-            table: document.querySelector(".table-wrap").scrollWidth,
-            tableViewport: document.querySelector(".table-wrap").clientWidth,
-            gridColumns: getComputedStyle(document.querySelector("#candidate-browse-view")).gridTemplateColumns
+            listHidden: document.querySelector("#candidate-list-panel").hidden,
+            gridColumns: getComputedStyle(document.querySelector(".workspace-grid")).gridTemplateColumns
           }));
           assert.ok(layout.document <= layout.viewport + 1, `document overflow at ${width}px`);
-          assert.ok(layout.table >= layout.tableViewport);
-          if (width <= 390) assert.ok(layout.table > layout.tableViewport, "mobile table scrolls within its container");
-          if (width >= 1440) assert.equal(layout.gridColumns.split(" ").length, 2, "desktop detail is alongside list");
+          assert.equal(layout.listHidden, true);
+          if (width >= 1440) assert.equal(layout.gridColumns.split(" ").length, 3, "desktop workspace has three columns");
           await page.locator("#close-detail").click();
           assert.equal(await page.locator("#detail-panel").isVisible(), false);
+          const table = await page.locator("#candidate-list-panel .table-wrap").evaluate(el =>
+            ({ width: el.scrollWidth, viewport: el.clientWidth }));
+          assert.ok(table.width >= table.viewport);
+          if (width <= 390) assert.ok(table.width > table.viewport, "mobile table scrolls within its container");
           await page.locator("#open-create-candidate").click();
           assert.equal(await page.locator("#candidate-create-panel").isVisible(), true);
           assert.equal(await page.locator("#candidate-browse-view").isVisible(), false);

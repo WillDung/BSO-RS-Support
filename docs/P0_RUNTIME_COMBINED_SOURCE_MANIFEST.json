@@ -80,7 +80,7 @@
     {"path":"solutions/CandidateCore/CandidateCore.csproj","sha256":"ec2480ca484a552b0c8ba5289956d918e89fd55d361d60341e626e19144b387d"},
     {"path":"solutions/CandidateCore/DataversePlugin.cs","sha256":"56ae63dcf0fa513a26b06394d90f1ccf10b29b37c8632acbdb4c5127e4d5ade8"},
     {"path":"solutions/CandidateCore/NormalCreateAuthorization.cs","sha256":"0f40d143392ba5913241ccdcf815c0ae4261ad4fe46c32e45c9e7d93a4fcdde4"},
-    {"path":"solutions/CandidateCore/Operation.cs","sha256":"34f81e137115ce5316b074fc1994e59222b51eeabe93bc2e37e3585f9774f38a"},
+    {"path":"solutions/CandidateCore/Operation.cs","sha256":"52a549432e7d49899152038dc71848feaf3e9bfe7c4b82f88756d6a103eab460"},
     {"path":"solutions/CandidateCore/Round1Availability.cs","sha256":"8f8ad6ddeaf50394e510de8ff111e4e724656ef63af61099277551046ffb6b50"},
     {"path":"solutions/CandidateCore/SyntheticIsolation.cs","sha256":"5c4ac337741d8ebf33c4f622d8208d6de6bb0aeda8b3922982a2d1672a2ded38"},
     {"path":"tests/AvailabilityQueryOfflineBridge/JavaScriptSerializerShim.cs","sha256":"b2e1246851b7ced26503b3b9c031be77c5626ae32fe27fc41261c0ff7378dc16"},

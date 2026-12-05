@@ -139,23 +139,104 @@ was provided for this collector. Do not select a certificate from a local
 store, sign the file with a self-signed certificate, or weaken this gate by
 editing the collector.
 
-**Open owner decision before first collection:** either identify the approved
-issuer and provide the exact signed identity file/trust pin, or explicitly
-authorize a separate *discovery-only* mode. The proposed minimum for that mode
-is: an authorized operator independently confirms the exact organization URL
-and environment/app/solution scope; existing `pac org who --environment
-<confirmed-url>` and the existing delegated-user/Az context must agree with
-that scope and `WhoAmI`; GET only the six named WebResources, their published
-and unpublished rows, exact served URLs, app/solution identity and six
-solution memberships; persist only those bytes, IDs, hashes, versions, ETags
-and configuration needed by the installed-baseline schema to a new protected
-external directory. No business rows, candidate data, writes, retries,
-publication, deployment eligibility, or apply authority are in scope. The
-result remains unsigned/review-required; after independent review, the
-existing approved signing process still signs the exact installed baseline,
-and existing fresh verification, rollback, signed apply-authorization and
-exclusive-window gates remain unchanged. This proposal is not implemented
-until the owner selects and authorizes it.
+**Owner decision (2026-12-05, PR57 review comment 7432542187):** Option B,
+read-only discovery, is authorized as a separate path. It does not remove or
+relax the signed target-identity gate in the existing collector, nor the
+signed installed-baseline, fresh verification, rollback, signed apply
+authorization, trusted signer, ETag, and exclusive-window gates. Discovery
+requires no certificate and does not confer deployment or apply authority.
+
+### Collect unsigned discovery evidence
+
+The separate discovery command accepts only an external JSON scope with these
+seven fields: `environmentName`, `environmentId`, `organizationUrl`,
+`organizationId`, `appUniqueName`, `appId`, and `solutionUniqueName`. Obtain
+the exact URL and IDs independently from the authorized operator's protected
+target records. Do not copy them into the repository. The command checks the
+scope against this profile, `pac org who --environment <scope URL>`, the
+existing delegated Az user/tenant, the Dataverse audience and
+`user_impersonation` scope, token validity, and a same-origin `WhoAmI` user
+match. It uses no signed target-identity input and does not initiate
+authentication.
+
+The discovery collector queries only the six exact WebResource names, the
+named app and solution, and verifies the app and each resource have exactly
+one expected component membership in that solution. It captures
+unpublished/current, published, and served bytes; ETags and row versions;
+installed environment configuration and HTML cache bindings. It
+re-reads each resource's current/published rows and served URL and stops on
+missing/ambiguous rows, membership or identity mismatch, denied reads,
+redirects, pagination, draft/served drift, or ETag/version changes. All
+requests are same-origin HTTPS GETs with redirects and retries disabled; no
+business rows are queried.
+
+Use the exact clean detached source checkout at
+`e75622c71884de8386ed30add8f5d0ba1f80b8bd` and the clean checkout containing
+this runbook. First complete the stage-generator Create/Verify commands above
+without changing or normalizing the stage. Then, in Windows PowerShell 7.4+
+with the already authenticated PAC and Az user contexts:
+
+```powershell
+$repo = '<clean checkout containing this runbook and scripts>'
+$stage = '<verified external path>\ux-c05-staging-pr60-cancel-fix'
+$scopePath = '<protected external path>\pr60-target-scope.json'
+$output = '<protected external path>\pr60-discovery-<new-run-name>'
+
+# Create this JSON outside the repository from independently confirmed target records.
+$scope = [ordered]@{
+    environmentName = 'VN LMV IT'
+    environmentId = '<confirmed environment GUID>'
+    organizationUrl = 'https://<confirmed organization host>'
+    organizationId = '<confirmed organization GUID>'
+    appUniqueName = 'srapp'
+    appId = '<confirmed app GUID>'
+    solutionUniqueName = 'os_sr_bso_rs_support'
+}
+$scope | ConvertTo-Json | Set-Content -LiteralPath $scopePath -Encoding utf8NoBOM
+if (Test-Path -LiteralPath $output) { throw 'Use a new empty external output path.' }
+
+pwsh -NoProfile -File (Join-Path $repo 'scripts/Discover-BsoRsCandidateConsolePr60Baseline.ps1') `
+    -RepositoryRoot $repo -StagePath $stage -ScopePath $scopePath -OutputDirectory $output
+if ($LASTEXITCODE -ne 0) { throw 'Read-only discovery failed; stop for review.' }
+
+pwsh -NoProfile -File (Join-Path $repo 'scripts/Test-BsoRsCandidateConsolePr60Discovery.ps1') `
+    -RepositoryRoot $repo -StagePath $stage -EvidenceDirectory $output
+if ($LASTEXITCODE -ne 0) { throw 'Discovery evidence validation failed; stop for review.' }
+```
+
+Replace every placeholder from authorized records before running; do not
+guess a host or GUID. The output is a new protected external directory
+containing `discovery-evidence.json` and exactly 18 layer-byte captures. The
+evidence binds the raw scope-file hash, source-profile hash, stage inventory
+hash, actual PAC/WhoAmI user IDs, Az tenant ID, a one-way delegated-account
+identifier, audience/scope/token-expiry claims, resource IDs, current,
+published and served hashes/ETags/versions, configuration, cache bindings,
+and GET/readback counts. It contains no access token or delegated account
+name. It explicitly states `UNSIGNED_DISCOVERY_REVIEW_REQUIRED_NOT_DEPLOYMENT_ELIGIBLE`,
+`deploymentEligible: false`, and `applyAuthorized: false`. Served WebResource
+versions are recorded as unavailable, with the published row's version only
+as correlation evidence.
+
+The output uses the distinct purpose
+`CANDIDATE_CONSOLE_PR60_READ_ONLY_DISCOVERY`; it does not contain
+`installed-baseline-review-required.json` or a signed target identity. The
+offline verifier checks exact file/resource sets, all capture hashes,
+identity/version/ETag bindings, installed configuration, cache references,
+GET-only request evidence, and disabled gates. The existing signed-evidence
+reader rejects the discovery document as an installed baseline even if a
+test signer signs its unchanged bytes. Do not change flags or repurpose the
+discovery document as a baseline.
+
+An authorized reviewer must independently reconcile the scope, captures,
+served bytes, app/solution membership, and target records. Only after that
+review may the operator use the existing approved process to create the exact
+`CANDIDATE_CONSOLE_PR60_INSTALLED_BASELINE` document and have the approved
+signer sign those exact canonical bytes. This path does not generate or sign
+that baseline automatically. Continue to run the existing signed collector
+when its approved signed target identity is available. Discovery output is
+not accepted as a signed baseline, deployment authorization, rollback
+capture, or approval. No resource is changed, published, imported, or
+registered by either read-only collection command.
 
 With the required PAC/Az modules already installed and authenticated, use new,
 empty external evidence paths:

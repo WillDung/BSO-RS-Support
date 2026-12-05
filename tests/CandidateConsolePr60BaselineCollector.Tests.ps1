@@ -6,6 +6,8 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 Import-Module (Join-Path $root 'scripts\CandidateConsolePr60BaselineCollector.psm1') -Force
+Import-Module (Join-Path $root 'scripts\CandidateConsolePr60Discovery.psm1') -Force
+Import-Module (Join-Path $root 'scripts\CandidateConsoleReleaseManifest.psm1') -Force
 $profilePath = Join-Path $root 'docs\CANDIDATE_CONSOLE_PR60_CANCEL_FIX_RELEASE_PROFILE.json'
 $profile = Get-Content -LiteralPath $profilePath -Raw | ConvertFrom-Json
 $passed = 0
@@ -22,6 +24,12 @@ function Assert-Test {
     param([bool]$Condition, [string]$Name)
     if (-not $Condition) { throw "FAIL: $Name" }
     $script:passed++
+}
+
+function Assert-Throws {
+    param([scriptblock]$Action, [string]$Expected)
+    try { & $Action | Out-Null; return $false }
+    catch { return $_.Exception.Message -ceq $Expected }
 }
 
 function Get-TestHash([byte[]]$Bytes) {
@@ -57,6 +65,14 @@ function New-SyntheticSource {
         $index++
     }
     $target.resources = $resources
+    $operator = [pscustomobject]@{
+        PacUserId = '30000000-0000-0000-0000-000000000104'
+        AzTenantId = '40000000-0000-0000-0000-000000000101'
+        DelegatedAccountSha256 = 'b' * 64
+        DelegatedAudience = 'synthetic.invalid'
+        DelegatedScopes = @('user_impersonation')
+        TokenExpiresAtUtc = [DateTimeOffset]::UtcNow.AddHours(1).ToString('o')
+    }
     $otherBytes = @{}
     foreach ($name in $resourceNames) {
         if ($name -ceq 'os_/bso/candidate-console-environment.js' -or
@@ -138,6 +154,7 @@ function New-SyntheticSource {
         Stage = $stage
         Target = [pscustomobject]$target
         State = $targetState
+        Operator = $operator
         Mode = $Mode
         Profile = $syntheticProfile
         ProfilePath = $syntheticProfilePath
@@ -158,11 +175,16 @@ function New-Transport {
         if ($Fixture.Mode -ceq 'Denied' -and $Request.Kind -ceq 'published:os_/bso/candidate-console.css') {
             return [pscustomobject]@{ StatusCode = 403; Headers = @{}; Json = $null; Bytes = @() }
         }
-        if ($Fixture.Mode -ceq 'WrongTarget' -and $Request.Kind -ceq 'whoami') {
+        if ($Fixture.Mode -in @('WrongTarget', 'WrongWhoAmIUser') -and $Request.Kind -ceq 'whoami') {
             return [pscustomobject]@{
                 StatusCode = 200
                 Headers = @{}
-                Json = [pscustomobject]@{ OrganizationId = '00000000-0000-0000-0000-000000000999' }
+                Json = [pscustomobject]@{
+                    OrganizationId = if ($Fixture.Mode -ceq 'WrongTarget') {
+                        '00000000-0000-0000-0000-000000000999'
+                    } else { $Fixture.Target.organizationId }
+                    UserId = '30000000-0000-0000-0000-000000000999'
+                }
                 Bytes = @()
             }
         }
@@ -173,7 +195,10 @@ function New-Transport {
         $bytes = [byte[]]@()
         $etag = 'W/"500"'
         if ($kind -ceq 'whoami') {
-            $json = [pscustomobject]@{ OrganizationId = $Fixture.Target.organizationId }
+            $json = [pscustomobject]@{
+                OrganizationId = $Fixture.Target.organizationId
+                UserId = $Fixture.Operator.PacUserId
+            }
         } elseif ($kind -ceq 'solution') {
             $json = [pscustomobject]@{ value = @([pscustomobject]@{
                 solutionid = '30000000-0000-0000-0000-000000000001'
@@ -185,6 +210,16 @@ function New-Transport {
                 uniquename = $Fixture.Target.appUniqueName
                 statecode = 0
             }) }
+        } elseif ($kind -ceq 'app-membership') {
+            $members = @([pscustomobject]@{
+                objectid = if ($Fixture.Mode -ceq 'WrongAppMembership') {
+                    '90000000-0000-0000-0000-000000000001'
+                } else { $Fixture.Target.appId }
+                componenttype = 80
+            })
+            if ($Fixture.Mode -ceq 'MissingAppMembership') { $members = @() }
+            if ($Fixture.Mode -ceq 'AmbiguousAppMembership') { $members += $members[0] }
+            $json = [pscustomobject]@{ value = $members }
         } elseif ($kind.StartsWith('identity:', [StringComparison]::Ordinal)) {
             $name = $kind.Substring('identity:'.Length)
             $row = $Fixture.State[$name].Identity
@@ -226,12 +261,20 @@ function New-Transport {
             } else { $json = $row }
         } elseif ($kind.StartsWith('membership:', [StringComparison]::Ordinal)) {
             $name = $kind.Substring('membership:'.Length)
-            $json = [pscustomobject]@{ value = @([pscustomobject]@{
-                objectid = $Fixture.State[$name].Identity.webResourceId
+            $members = @([pscustomobject]@{
+                objectid = if ($Fixture.Mode -ceq 'WrongMembership') {
+                    '90000000-0000-0000-0000-000000000001'
+                } else { $Fixture.State[$name].Identity.webResourceId }
                 componenttype = 61
-            }) }
+            })
+            if ($Fixture.Mode -ceq 'MissingMembership') { $members = @() }
+            if ($Fixture.Mode -ceq 'AmbiguousMembership') { $members += $members[0] }
+            $json = [pscustomobject]@{ value = $members }
         } elseif ($kind.StartsWith('served:', [StringComparison]::Ordinal) -or
             $kind.StartsWith('served-recheck:', [StringComparison]::Ordinal)) {
+            if ($Fixture.Mode -ceq 'Redirect' -and $kind.StartsWith('served:', [StringComparison]::Ordinal)) {
+                return [pscustomobject]@{ StatusCode = 302; Headers = @{}; Json = $null; Bytes = @() }
+            }
             $name = $kind.Substring($kind.IndexOf(':') + 1)
             if ($kind.StartsWith('served:', [StringComparison]::Ordinal)) {
                 $transportState.ServedUris[$name] = [string]$Request.Uri
@@ -254,15 +297,37 @@ function New-Transport {
 }
 
 function Invoke-TestCollection {
-    param([Parameter(Mandatory)][object]$Fixture, [Parameter(Mandatory)][scriptblock]$Transport)
-    Invoke-CandidateConsolePr60BaselineCollection `
+    param(
+        [Parameter(Mandatory)][object]$Fixture,
+        [Parameter(Mandatory)][scriptblock]$Transport,
+        [switch]$DiscoveryOnly,
+        [string]$OutputPath
+    )
+    $target = $Fixture.Target
+    $arguments = @{}
+    if ($DiscoveryOnly) {
+        $target = [pscustomobject]@{
+            environmentName = $Fixture.Target.environmentName
+            environmentId = $Fixture.Target.environmentId
+            organizationUrl = $Fixture.Target.organizationUrl
+            organizationId = $Fixture.Target.organizationId
+            appUniqueName = $Fixture.Target.appUniqueName
+            appId = $Fixture.Target.appId
+            solutionUniqueName = $Fixture.Target.solutionUniqueName
+        }
+        $arguments.DiscoveryOnly = $true
+        $arguments.OperatorIdentity = $Fixture.Operator
+    }
+    Invoke-CandidateConsolePr60BaselineCollection @arguments `
         -Profile $Fixture.Profile `
         -ProfilePath $Fixture.ProfilePath `
         -StagePath $Fixture.Stage `
-        -Target $Fixture.Target `
+        -Target $target `
         -TargetIdentitySha256 ('a' * 64) `
         -RepositoryRoot $root `
-        -OutputDirectory (Join-Path $Fixture.Root 'collection') `
+        -OutputDirectory $(if ($OutputPath) { $OutputPath } else {
+            Join-Path $Fixture.Root 'collection'
+        }) `
         -ReadRequest $Transport
 }
 
@@ -307,6 +372,345 @@ foreach ($testCase in $modes) {
             Assert-Test (-not (Test-Path -LiteralPath (Join-Path $fixture.Root 'collection'))) `
                 "Do not leave partial evidence for $($testCase.Mode)"
             Assert-Test ($transport.State.WriteCount -eq 0) "No writes for $($testCase.Mode)"
+        }
+    } finally {
+        if (Test-Path -LiteralPath $fixture.Root) {
+            Remove-Item -LiteralPath $fixture.Root -Recurse -Force
+        }
+    }
+}
+
+$fixture = New-SyntheticSource -Mode 'Success'
+try {
+    $target = [pscustomobject]@{
+        environmentName = $fixture.Target.environmentName
+        environmentId = $fixture.Target.environmentId
+        organizationUrl = $fixture.Target.organizationUrl
+        organizationId = $fixture.Target.organizationId
+        appUniqueName = $fixture.Target.appUniqueName
+        appId = $fixture.Target.appId
+        solutionUniqueName = $fixture.Target.solutionUniqueName
+    }
+    $scopeFile = Join-Path $fixture.Root 'confirmed-scope.json'
+    [IO.File]::WriteAllText(
+        $scopeFile,
+        (ConvertTo-Json -InputObject $target -Depth 4),
+        [Text.UTF8Encoding]::new($false)
+    )
+    $scope = Read-CandidateConsolePr60DiscoveryScope `
+        -ScopePath $scopeFile -RepositoryRoot $root -Profile $fixture.Profile
+    Assert-Test ($scope.Target.organizationUrl -ceq 'https://synthetic.invalid' -and
+        $scope.ScopeSha256 -ceq (Get-TestHash ([IO.File]::ReadAllBytes($scopeFile)))) `
+        'Load exact externally confirmed scope and bind its raw-file hash'
+    Assert-Test (Assert-Throws {
+        Read-CandidateConsolePr60DiscoveryScope `
+            -ScopePath $profilePath -RepositoryRoot $root -Profile $fixture.Profile
+    } 'PR60_DISCOVERY_SCOPE_MUST_BE_OUTSIDE_REPOSITORY') `
+        'Reject checked-in files as discovery scope'
+    $scopeWithExtraField = $target | ConvertTo-Json -Depth 4 | ConvertFrom-Json
+    $scopeWithExtraField | Add-Member -NotePropertyName resources -NotePropertyValue @()
+    $extraScopePath = Join-Path $fixture.Root 'scope-with-extra-field.json'
+    [IO.File]::WriteAllText(
+        $extraScopePath,
+        (ConvertTo-Json -InputObject $scopeWithExtraField -Depth 4),
+        [Text.UTF8Encoding]::new($false)
+    )
+    Assert-Test (Assert-Throws {
+        Read-CandidateConsolePr60DiscoveryScope `
+            -ScopePath $extraScopePath -RepositoryRoot $root -Profile $fixture.Profile
+    } 'PR60_DISCOVERY_SCOPE_FIELDS_INVALID') `
+        'Reject additional IDs or resource bindings in discovery scope'
+    $scopeWithWrongProfile = $target | ConvertTo-Json -Depth 4 | ConvertFrom-Json
+    $scopeWithWrongProfile.appUniqueName = 'unlisted-app'
+    $wrongProfilePath = Join-Path $fixture.Root 'scope-wrong-app.json'
+    [IO.File]::WriteAllText(
+        $wrongProfilePath,
+        (ConvertTo-Json -InputObject $scopeWithWrongProfile -Depth 4),
+        [Text.UTF8Encoding]::new($false)
+    )
+    Assert-Test (Assert-Throws {
+        Read-CandidateConsolePr60DiscoveryScope `
+            -ScopePath $wrongProfilePath -RepositoryRoot $root -Profile $fixture.Profile
+    } 'PR60_DISCOVERY_SCOPE_PROFILE_MISMATCH') `
+        'Reject app or solution scope outside the pinned profile'
+
+    $pac = [pscustomobject]@{
+        OrgUrl = 'https://synthetic.invalid/'
+        EnvironmentId = $target.environmentId
+        EnvironmentName = $target.environmentName
+        OrgId = $target.organizationId
+        TenantId = '40000000-0000-0000-0000-000000000101'
+        UserId = $fixture.Operator.PacUserId
+        UserEmail = 'operator@synthetic.invalid'
+    }
+    $az = [pscustomobject]@{
+        Account = [pscustomobject]@{ Type = 'User'; Id = 'operator@synthetic.invalid' }
+        Tenant = [pscustomobject]@{ Id = '40000000-0000-0000-0000-000000000101' }
+    }
+    $now = [DateTimeOffset]::UtcNow
+    $claims = [pscustomobject]@{
+        tid = $az.Tenant.Id
+        aud = 'https://synthetic.invalid'
+        scp = 'user_impersonation'
+        preferred_username = 'operator@synthetic.invalid'
+        nbf = $now.AddMinutes(-2).ToUnixTimeSeconds()
+        exp = $now.AddMinutes(20).ToUnixTimeSeconds()
+    }
+    $contextEvidence = Assert-CandidateConsolePr60DiscoveryOperatorContext `
+        -Scope $target -PacIdentity $pac -AzContext $az -TokenClaims $claims -Now $now
+    Assert-Test ($contextEvidence.PacUserId -ceq $fixture.Operator.PacUserId -and
+        $contextEvidence.DelegatedScopes -contains 'user_impersonation') `
+        'Accept matching PAC, delegated Az user, tenant, audience, scope, and valid token'
+
+    $badPac = $pac | ConvertTo-Json | ConvertFrom-Json
+    $badPac.TenantId = '40000000-0000-0000-0000-000000000999'
+    Assert-Test (Assert-Throws {
+        Assert-CandidateConsolePr60DiscoveryOperatorContext `
+            -Scope $target -PacIdentity $badPac -AzContext $az -TokenClaims $claims -Now $now
+    } 'PR60_DISCOVERY_PAC_AZ_SCOPE_MISMATCH') 'Reject a different PAC tenant'
+    $badPac = $pac | ConvertTo-Json | ConvertFrom-Json
+    $badPac.EnvironmentName = 'Other synthetic environment'
+    Assert-Test (Assert-Throws {
+        Assert-CandidateConsolePr60DiscoveryOperatorContext `
+            -Scope $target -PacIdentity $badPac -AzContext $az -TokenClaims $claims -Now $now
+    } 'PR60_DISCOVERY_PAC_AZ_SCOPE_MISMATCH') 'Reject a different PAC environment name'
+
+    $badPac = $pac | ConvertTo-Json | ConvertFrom-Json
+    $badPac.OrgId = '00000000-0000-0000-0000-000000000999'
+    Assert-Test (Assert-Throws {
+        Assert-CandidateConsolePr60DiscoveryOperatorContext `
+            -Scope $target -PacIdentity $badPac -AzContext $az -TokenClaims $claims -Now $now
+    } 'PR60_DISCOVERY_PAC_IDENTITY_MISMATCH') 'Reject a different PAC organization'
+    $badPac = $pac | ConvertTo-Json | ConvertFrom-Json
+    $badPac.EnvironmentId = '00000000-0000-0000-0000-000000000999'
+    Assert-Test (Assert-Throws {
+        Assert-CandidateConsolePr60DiscoveryOperatorContext `
+            -Scope $target -PacIdentity $badPac -AzContext $az -TokenClaims $claims -Now $now
+    } 'PR60_DISCOVERY_PAC_IDENTITY_MISMATCH') 'Reject a different PAC environment'
+    $badAz = $az | ConvertTo-Json -Depth 5 | ConvertFrom-Json
+    $badAz.Account.Id = 'other@synthetic.invalid'
+    Assert-Test (Assert-Throws {
+        Assert-CandidateConsolePr60DiscoveryOperatorContext `
+            -Scope $target -PacIdentity $pac -AzContext $badAz -TokenClaims $claims -Now $now
+    } 'PR60_DISCOVERY_AZ_IDENTITY_MISMATCH') 'Reject a different delegated Az user'
+    $badAz = $az | ConvertTo-Json -Depth 5 | ConvertFrom-Json
+    $badAz.Tenant.Id = '40000000-0000-0000-0000-000000000999'
+    Assert-Test (Assert-Throws {
+        Assert-CandidateConsolePr60DiscoveryOperatorContext `
+            -Scope $target -PacIdentity $pac -AzContext $badAz -TokenClaims $claims -Now $now
+    } 'PR60_DISCOVERY_AZ_IDENTITY_MISMATCH') 'Reject a different delegated Az tenant'
+    $badClaims = $claims | ConvertTo-Json | ConvertFrom-Json
+    $badClaims.tid = '40000000-0000-0000-0000-000000000999'
+    Assert-Test (Assert-Throws {
+        Assert-CandidateConsolePr60DiscoveryOperatorContext `
+            -Scope $target -PacIdentity $pac -AzContext $az -TokenClaims $badClaims -Now $now
+    } 'PR60_DISCOVERY_AZ_IDENTITY_MISMATCH') 'Reject a token for another tenant'
+    $badClaims = $claims | ConvertTo-Json | ConvertFrom-Json
+    $badClaims.aud = 'https://other.synthetic.invalid'
+    Assert-Test (Assert-Throws {
+        Assert-CandidateConsolePr60DiscoveryOperatorContext `
+            -Scope $target -PacIdentity $pac -AzContext $az -TokenClaims $badClaims -Now $now
+    } 'PR60_DISCOVERY_DELEGATED_TOKEN_INVALID') 'Reject an audience mismatch'
+    $badClaims = $claims | ConvertTo-Json | ConvertFrom-Json
+    $badClaims.preferred_username = 'other@synthetic.invalid'
+    Assert-Test (Assert-Throws {
+        Assert-CandidateConsolePr60DiscoveryOperatorContext `
+            -Scope $target -PacIdentity $pac -AzContext $az -TokenClaims $badClaims -Now $now
+    } 'PR60_DISCOVERY_DELEGATED_TOKEN_INVALID') 'Reject a token for another user'
+    $badClaims = $claims | ConvertTo-Json | ConvertFrom-Json
+    $badClaims.scp = 'openid profile'
+    Assert-Test (Assert-Throws {
+        Assert-CandidateConsolePr60DiscoveryOperatorContext `
+            -Scope $target -PacIdentity $pac -AzContext $az -TokenClaims $badClaims -Now $now
+    } 'PR60_DISCOVERY_DELEGATED_TOKEN_INVALID') 'Reject a token without user_impersonation'
+    $badClaims = $claims | ConvertTo-Json | ConvertFrom-Json
+    $badClaims.scp = 'user_impersonation additional_scope'
+    Assert-Test (Assert-Throws {
+        Assert-CandidateConsolePr60DiscoveryOperatorContext `
+            -Scope $target -PacIdentity $pac -AzContext $az -TokenClaims $badClaims -Now $now
+    } 'PR60_DISCOVERY_DELEGATED_TOKEN_INVALID') 'Reject broader delegated scopes'
+    $badClaims = $claims | ConvertTo-Json | ConvertFrom-Json
+    $badClaims.exp = $now.AddMinutes(-1).ToUnixTimeSeconds()
+    Assert-Test (Assert-Throws {
+        Assert-CandidateConsolePr60DiscoveryOperatorContext `
+            -Scope $target -PacIdentity $pac -AzContext $az -TokenClaims $badClaims -Now $now
+    } 'PR60_DISCOVERY_DELEGATED_TOKEN_INVALID') 'Reject an expired token'
+    $badClaims = $claims | ConvertTo-Json | ConvertFrom-Json
+    $badClaims.nbf = $now.AddMinutes(1).ToUnixTimeSeconds()
+    Assert-Test (Assert-Throws {
+        Assert-CandidateConsolePr60DiscoveryOperatorContext `
+            -Scope $target -PacIdentity $pac -AzContext $az -TokenClaims $badClaims -Now $now
+    } 'PR60_DISCOVERY_DELEGATED_TOKEN_INVALID') 'Reject a token not yet valid'
+} finally {
+    if (Test-Path -LiteralPath $fixture.Root) {
+        Remove-Item -LiteralPath $fixture.Root -Recurse -Force
+    }
+}
+
+$discoveryCases = @(
+    @{ Mode = 'Success'; Error = $null },
+    @{ Mode = 'WrongTarget'; Error = 'PR60_COLLECTION_ORGANIZATION_MISMATCH' },
+    @{ Mode = 'WrongWhoAmIUser'; Error = 'PR60_DISCOVERY_WHOAMI_USER_MISMATCH' },
+    @{ Mode = 'WrongAppMembership'; Error = 'PR60_DISCOVERY_APP_SOLUTION_MEMBERSHIP_MISMATCH' },
+    @{ Mode = 'MissingAppMembership'; Error = 'PR60_DISCOVERY_APP_SOLUTION_MEMBERSHIP_MISMATCH' },
+    @{ Mode = 'AmbiguousAppMembership'; Error = 'PR60_DISCOVERY_APP_SOLUTION_MEMBERSHIP_MISMATCH' },
+    @{ Mode = 'MissingResource'; Error = 'PR60_RESOURCE_MISSING_OR_AMBIGUOUS:os_/bso/candidate-console-availability.js' },
+    @{ Mode = 'AmbiguousResource'; Error = 'PR60_RESOURCE_MISSING_OR_AMBIGUOUS:os_/bso/candidate-console-availability.js' },
+    @{ Mode = 'WrongMembership'; Error = 'PR60_SOLUTION_MEMBERSHIP_MISMATCH:os_/bso/candidate-console.html' },
+    @{ Mode = 'MissingMembership'; Error = 'PR60_SOLUTION_MEMBERSHIP_MISMATCH:os_/bso/candidate-console.html' },
+    @{ Mode = 'AmbiguousMembership'; Error = 'PR60_SOLUTION_MEMBERSHIP_MISMATCH:os_/bso/candidate-console.html' },
+    @{ Mode = 'PinnedBaselineMismatch'; Error = $null },
+    @{ Mode = 'DraftDrift'; Error = 'PR60_DRAFT_OR_VERSION_DRIFT:os_/bso/candidate-console-availability.js' },
+    @{ Mode = 'ServedDrift'; Error = 'PR60_SERVED_OR_ETAG_DRIFT:os_/bso/candidate-console-availability.js' },
+    @{ Mode = 'EtagVersionChange'; Error = 'PR60_RESOURCE_CHANGED_DURING_COLLECTION:os_/bso/candidate-console.html' },
+    @{ Mode = 'Redirect'; Error = 'PR60_READ_FAILED:served:os_/bso/candidate-console.html' },
+    @{ Mode = 'Denied'; Error = 'PR60_READ_FAILED:published:os_/bso/candidate-console.css' }
+)
+foreach ($testCase in $discoveryCases) {
+    $fixture = New-SyntheticSource -Mode $testCase.Mode
+    try {
+        $transport = New-Transport -Fixture $fixture
+        if ($null -eq $testCase.Error) {
+            $result = Invoke-TestCollection -Fixture $fixture `
+                -Transport $transport.Handler -DiscoveryOnly
+            $evidenceDirectory = Join-Path $fixture.Root 'collection'
+            $evidencePath = Join-Path $evidenceDirectory 'discovery-evidence.json'
+            $evidence = Get-Content -LiteralPath $evidencePath -Raw | ConvertFrom-Json
+            Assert-Test ($result.Result -ceq 'UNSIGNED_DISCOVERY_REVIEW_REQUIRED_NOT_DEPLOYMENT_ELIGIBLE' -and
+                $result.ResourceCount -eq 6 -and $result.CaptureCount -eq 18 -and
+                $result.DeploymentEligible -eq $false -and $result.ApplyAuthorized -eq $false) `
+                'Produce only an unsigned, six-resource, deployment-ineligible discovery result'
+            Assert-Test (-not (Test-Path -LiteralPath (
+                    Join-Path $evidenceDirectory 'installed-baseline-review-required.json'
+                )) -and
+                (Get-ChildItem -LiteralPath $evidenceDirectory -File).Count -eq 19 -and
+                $evidence.purpose -ceq 'CANDIDATE_CONSOLE_PR60_READ_ONLY_DISCOVERY' -and
+                $evidence.appSolutionMembershipCount -eq 1 -and
+                $evidence.transport.nonGetRequestCount -eq 0 -and
+                $evidence.transport.resourceRecheckCount -eq 6) `
+                'Keep discovery schema separate from signed baseline and include GET/readback evidence'
+            Assert-Test ($transport.State.WriteCount -eq 0 -and
+                $transport.State.ServedUriMismatchCount -eq 0) `
+                'Send only synthetic GETs and repeat exact served URL reads'
+            $verified = Test-CandidateConsolePr60DiscoveryEvidence `
+                -EvidenceDirectory $evidenceDirectory -RepositoryRoot $root `
+                -Profile $fixture.Profile -ProfilePath $fixture.ProfilePath -StagePath $fixture.Stage
+            Assert-Test ($verified.ResourceCount -eq 6 -and $verified.CaptureCount -eq 18 -and
+                $verified.DeploymentEligible -eq $false) 'Verify complete discovery evidence and capture hashes'
+            if (-not [OperatingSystem]::IsWindows()) {
+                $linkedEvidenceDirectory = Join-Path $fixture.Root 'linked-collection'
+                $null = New-Item -ItemType SymbolicLink -Path $linkedEvidenceDirectory `
+                    -Target $evidenceDirectory
+                Assert-Test (Assert-Throws {
+                    Test-CandidateConsolePr60DiscoveryEvidence `
+                        -EvidenceDirectory $linkedEvidenceDirectory -RepositoryRoot $root `
+                        -Profile $fixture.Profile -ProfilePath $fixture.ProfilePath -StagePath $fixture.Stage
+                } 'PR60_DISCOVERY_EVIDENCE_LINKED_PATH_REJECTED') `
+                    'Reject evidence reached through a linked external directory'
+                Remove-Item -LiteralPath $linkedEvidenceDirectory -Force
+            }
+
+            $originalEvidence = [IO.File]::ReadAllBytes($evidencePath)
+            $tampered = $evidence | ConvertTo-Json -Depth 20 | ConvertFrom-Json
+            $tampered.deploymentEligible = $true
+            [IO.File]::WriteAllText(
+                $evidencePath,
+                (ConvertTo-Json -InputObject $tampered -Depth 20) + "`n",
+                [Text.UTF8Encoding]::new($false)
+            )
+            Assert-Test (Assert-Throws {
+                Test-CandidateConsolePr60DiscoveryEvidence `
+                    -EvidenceDirectory $evidenceDirectory -RepositoryRoot $root `
+                    -Profile $fixture.Profile -ProfilePath $fixture.ProfilePath -StagePath $fixture.Stage
+            } 'PR60_DISCOVERY_EVIDENCE_INVALID') 'Reject an accidentally enabled discovery document'
+            [IO.File]::WriteAllBytes($evidencePath, $originalEvidence)
+
+            $capture = Get-ChildItem -LiteralPath $evidenceDirectory -Filter '*.bin' |
+                Select-Object -First 1
+            $originalCapture = [IO.File]::ReadAllBytes($capture.FullName)
+            [IO.File]::WriteAllBytes($capture.FullName, [byte[]]@(1, 2, 3))
+            Assert-Test (Assert-Throws {
+                Test-CandidateConsolePr60DiscoveryEvidence `
+                    -EvidenceDirectory $evidenceDirectory -RepositoryRoot $root `
+                    -Profile $fixture.Profile -ProfilePath $fixture.ProfilePath -StagePath $fixture.Stage
+            } 'PR60_DISCOVERY_EVIDENCE_CAPTURE_HASH_MISMATCH') 'Reject tampered resource bytes'
+            [IO.File]::WriteAllBytes($capture.FullName, $originalCapture)
+
+            $extraFile = Join-Path $evidenceDirectory 'extra.bin'
+            [IO.File]::WriteAllBytes($extraFile, [byte[]]@(1))
+            Assert-Test (Assert-Throws {
+                Test-CandidateConsolePr60DiscoveryEvidence `
+                    -EvidenceDirectory $evidenceDirectory -RepositoryRoot $root `
+                    -Profile $fixture.Profile -ProfilePath $fixture.ProfilePath -StagePath $fixture.Stage
+            } 'PR60_DISCOVERY_EVIDENCE_FILE_SET_INVALID') 'Reject unexpected evidence files'
+            Remove-Item -LiteralPath $extraFile
+
+            $captureToRemove = Get-ChildItem -LiteralPath $evidenceDirectory -Filter '*.bin' |
+                Select-Object -First 1
+            Remove-Item -LiteralPath $captureToRemove.FullName
+            Assert-Test (Assert-Throws {
+                Test-CandidateConsolePr60DiscoveryEvidence `
+                    -EvidenceDirectory $evidenceDirectory -RepositoryRoot $root `
+                    -Profile $fixture.Profile -ProfilePath $fixture.ProfilePath -StagePath $fixture.Stage
+            } 'PR60_DISCOVERY_EVIDENCE_CAPTURE_MISSING') 'Reject missing resource bytes'
+
+            $cmsRequest = [Security.Cryptography.X509Certificates.CertificateRequest]::new(
+                'CN=synthetic discovery-only test signer',
+                [Security.Cryptography.RSA]::Create(2048),
+                [Security.Cryptography.HashAlgorithmName]::SHA256,
+                [Security.Cryptography.RSASignaturePadding]::Pkcs1
+            )
+            $certificate = $cmsRequest.CreateSelfSigned(
+                [DateTimeOffset]::UtcNow.AddMinutes(-1),
+                [DateTimeOffset]::UtcNow.AddHours(1)
+            )
+            $cms = [Security.Cryptography.Pkcs.SignedCms]::new(
+                [Security.Cryptography.Pkcs.ContentInfo]::new($originalEvidence),
+                $true
+            )
+            $cms.ComputeSignature([Security.Cryptography.Pkcs.CmsSigner]::new($certificate))
+            $signaturePath = "$evidencePath.p7s"
+            [IO.File]::WriteAllBytes($signaturePath, $cms.Encode())
+            Import-Module (Join-Path $root 'scripts\CandidateConsoleReleaseManifest.psm1') -Force
+            $baselineSignatureRejection = $null
+            try {
+                Read-CandidateConsolePr60SignedEvidence `
+                    -EvidencePath $evidencePath -SignaturePath $signaturePath `
+                    -TrustedSignerThumbprint $certificate.Thumbprint -RepositoryRoot $root `
+                    -Purpose 'CANDIDATE_CONSOLE_PR60_INSTALLED_BASELINE'
+            } catch {
+                $baselineSignatureRejection = $_.Exception.Message
+            }
+            Assert-Test ($baselineSignatureRejection -ceq
+                'CANDIDATE_CONSOLE_PR60_SIGNED_EVIDENCE_INVALID') `
+                "Reject discovery evidence as a baseline (observed: $baselineSignatureRejection)"
+            Remove-Item -LiteralPath $signaturePath -Force
+
+            $unsafeOutput = Join-Path $root 'ux-c05-discovery-output-test'
+            Assert-Test (Assert-Throws {
+                Invoke-TestCollection -Fixture $fixture -Transport $transport.Handler `
+                    -DiscoveryOnly -OutputPath $unsafeOutput
+            } 'PR60_COLLECTION_OUTPUT_MUST_BE_OUTSIDE_REPOSITORY') `
+                'Refuse discovery output inside the repository'
+            Assert-Test (-not (Test-Path -LiteralPath $unsafeOutput) -and
+                $transport.State.WriteCount -eq 0) `
+                'Do not leave output or issue mutations for an unsafe destination'
+        } else {
+            $thrown = $null
+            try {
+                Invoke-TestCollection -Fixture $fixture `
+                    -Transport $transport.Handler -DiscoveryOnly | Out-Null
+            } catch {
+                $thrown = $_.Exception.Message
+            }
+            if ($thrown -cne $testCase.Error) {
+                throw "Expected $($testCase.Error); received $thrown"
+            }
+            Assert-Test ($thrown -ceq $testCase.Error) "Discovery refuses $($testCase.Mode)"
+            Assert-Test (-not (Test-Path -LiteralPath (Join-Path $fixture.Root 'collection'))) `
+                "No partial discovery evidence for $($testCase.Mode)"
+            Assert-Test ($transport.State.WriteCount -eq 0) `
+                "No mutation requests for $($testCase.Mode)"
         }
     } finally {
         if (Test-Path -LiteralPath $fixture.Root) {

@@ -1254,7 +1254,8 @@ function Get-CandidateConsolePr60ReleasePlan {
         appUniqueName = $TargetAppUniqueName
         solutionUniqueName = $TargetSolutionUniqueName
     }
-    if ($installedBaseline.schemaVersion -ne 1 -or
+    $installedBaselineSchemaVersion = [int]$installedBaseline.schemaVersion
+    if ($installedBaselineSchemaVersion -notin @(1, 2) -or
         -not (Test-CandidateConsolePr60PropertyNames -Object $installedBaseline -ExpectedNames @(
             'schemaVersion', 'purpose', 'sourceProfileSha256', 'stageInventorySha256',
             'cacheSemantics', 'target', 'resources'
@@ -1302,6 +1303,12 @@ function Get-CandidateConsolePr60ReleasePlan {
             'publishedVersionNumber', 'currentComponentState',
             'publishedComponentState', 'solutionMembershipCount'
         )
+        if ($installedBaselineSchemaVersion -eq 2) {
+            $rowProperties += @(
+                'currentRowETagPresent', 'publishedRowETagPresent',
+                'servedHttpETagPresent', 'servedHttpETagStatus', 'servedHttpETag'
+            )
+        }
         if ($name -ceq 'os_/bso/candidate-console-environment.js') {
             $rowProperties += 'configuration'
         }
@@ -1332,6 +1339,25 @@ function Get-CandidateConsolePr60ReleasePlan {
             [string]::IsNullOrWhiteSpace([string]$row.publishedVersionNumber) -or
             [string]$row.currentVersionNumber -cne [string]$row.publishedVersionNumber) {
             throw 'CANDIDATE_CONSOLE_PR60_INSTALLED_BASELINE_MISMATCH'
+        }
+        if ($installedBaselineSchemaVersion -eq 2) {
+            $servedETagPresent = $row.servedHttpETagPresent
+            $expectedServedETagStatus = if ($servedETagPresent -eq $true) {
+                'AVAILABLE'
+            } else {
+                'UNAVAILABLE'
+            }
+            if ($row.currentRowETagPresent -isnot [bool] -or
+                -not $row.currentRowETagPresent -or
+                $row.publishedRowETagPresent -isnot [bool] -or
+                -not $row.publishedRowETagPresent -or
+                $servedETagPresent -isnot [bool] -or
+                [string]$row.servedHttpETagStatus -cne $expectedServedETagStatus -or
+                ($servedETagPresent -and
+                    [string]::IsNullOrWhiteSpace([string]$row.servedHttpETag)) -or
+                (-not $servedETagPresent -and $null -ne $row.servedHttpETag)) {
+                throw 'CANDIDATE_CONSOLE_PR60_INSTALLED_BASELINE_MISMATCH'
+            }
         }
         if ($name -ceq 'os_/bso/candidate-console-environment.js') {
             $configuration = $row.configuration

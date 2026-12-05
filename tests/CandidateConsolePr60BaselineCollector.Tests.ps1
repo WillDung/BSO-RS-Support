@@ -397,6 +397,14 @@ function New-Transport {
                 $version = '501'
                 $etag = 'W/"501"'
             }
+            if (($Fixture.Mode -ceq 'MissingCurrentRowETag' -and
+                    $kind.StartsWith('current:', [StringComparison]::Ordinal) -and
+                    $name -ceq $resourceNamesForTransport[0]) -or
+                ($Fixture.Mode -ceq 'MissingPublishedRowETag' -and
+                    $kind.StartsWith('published:', [StringComparison]::Ordinal) -and
+                    $name -ceq $resourceNamesForTransport[0])) {
+                $etag = $null
+            }
             $row = [pscustomobject]@{
                 webresourceid = $state.Identity.webResourceId
                 webresourceidunique = $state.Identity.webResourceIdUnique
@@ -435,6 +443,7 @@ function New-Transport {
                 $bytes = $bytes + [Text.Encoding]::UTF8.GetBytes('changed between observations')
                 $servedEtag = 'W/"changed-served-etag"'
             }
+            if ($Fixture.Mode -ceq 'ObservationNoETags') { $servedEtag = '' }
             if ($Fixture.Mode -ceq 'ObservationMixed') {
                 if ($number -eq 1 -and $name -ceq $resourceNamesForTransport[0]) {
                     $bytes = [Text.Encoding]::UTF8.GetBytes('changed availability')
@@ -490,7 +499,9 @@ function New-Transport {
                 $bytes = [Text.Encoding]::UTF8.GetBytes('changed during served recheck')
             }
             if ($name -ceq 'os_/bso/candidate-console.html' -and
-                $kind.StartsWith('served:', [StringComparison]::Ordinal)) {
+                ($kind.StartsWith('served:', [StringComparison]::Ordinal) -or
+                    ($Fixture.Mode -in @('ServedRecheckDrift', 'ServedRecheckEtagDrift') -and
+                        $kind -ceq 'served-recheck:os_/bso/candidate-console.html'))) {
                 if ($Fixture.Mode -in @(
                         'ServedBytesMismatchEtagPresent',
                         'ServedBothMismatchMissingEtag'
@@ -500,15 +511,21 @@ function New-Transport {
                 if ($Fixture.Mode -ceq 'ServedEmpty') { $bytes = [byte[]]@() }
                 $servedEtag = if ($Fixture.Mode -in @(
                         'ServedEtagMissingBytesMatch',
-                        'ServedBothMismatchMissingEtag'
+                        'ServedBothMismatchMissingEtag',
+                        'ServedRecheckDrift'
                     )) { '' } else { 'W/"synthetic-served-etag"' }
                 $contentEncoding = if ($Fixture.Mode -ceq 'ServedBytesMismatchEtagPresent') {
                     'gzip'
                 } else { 'identity' }
+                if ($Fixture.Mode -ceq 'ServedRecheckEtagDrift' -and
+                    $kind -ceq 'served-recheck:os_/bso/candidate-console.html') {
+                    $servedEtag = 'W/"changed-served-etag"'
+                }
             } else {
                 $servedEtag = 'W/"synthetic-served-etag"'
                 $contentEncoding = 'identity'
             }
+            if ($Fixture.Mode -ceq 'NoServedETags') { $servedEtag = '' }
         } else {
             $servedEtag = $null
             $contentEncoding = $null
@@ -599,12 +616,15 @@ function Invoke-TestObservationCollection {
 
 $modes = @(
     @{ Mode = 'Success'; Error = $null },
+    @{ Mode = 'NoServedETags'; Error = $null },
     @{ Mode = 'WrongTarget'; Error = 'PR60_COLLECTION_ORGANIZATION_MISMATCH' },
     @{ Mode = 'MissingResource'; Error = 'PR60_RESOURCE_IDENTITY_MISMATCH:os_/bso/candidate-console-availability.js' },
     @{ Mode = 'AmbiguousResource'; Error = 'PR60_RESOURCE_IDENTITY_MISMATCH:os_/bso/candidate-console-availability.js' },
     @{ Mode = 'DraftDrift'; Error = 'PR60_DRAFT_OR_VERSION_DRIFT:os_/bso/candidate-console-availability.js' },
     @{ Mode = 'ServedDrift'; Error = 'PR60_SERVED_OR_ETAG_DRIFT:os_/bso/candidate-console-availability.js' },
     @{ Mode = 'EtagVersionChange'; Error = 'PR60_RESOURCE_CHANGED_DURING_COLLECTION:os_/bso/candidate-console.html' },
+    @{ Mode = 'MissingCurrentRowETag'; Error = 'PR60_DRAFT_OR_VERSION_DRIFT:os_/bso/candidate-console-availability.js' },
+    @{ Mode = 'MissingPublishedRowETag'; Error = 'PR60_DRAFT_OR_VERSION_DRIFT:os_/bso/candidate-console-availability.js' },
     @{ Mode = 'PinnedBaselineMismatch'; Error = 'PR60_PROFILE_BASELINE_MISMATCH:os_/bso/candidate-console.html' },
     @{ Mode = 'Denied'; Error = 'PR60_READ_FAILED:published:os_/bso/candidate-console.css:HTTP_403:CODE_0x8004f001:CORRELATION_50000000-0000-0000-0000-000000000101' }
 )
@@ -623,6 +643,18 @@ foreach ($testCase in $modes) {
             Assert-Test ($baseline.resources.Count -eq 6 -and
                 $record.resources.Count -eq 18 -and $record.deploymentEligible -eq $false) `
                 'Emit exact verifier baseline plus ETag/version/capture custody record'
+            if ($testCase.Mode -ceq 'NoServedETags') {
+                Assert-Test (@($baseline.resources | Where-Object {
+                        $_.servedHttpETagPresent -or
+                        $_.servedHttpETagStatus -cne 'UNAVAILABLE' -or
+                        $null -ne $_.servedHttpETag
+                    }).Count -eq 0 -and
+                    @($record.resources | Where-Object {
+                        $_.layer -ceq 'served' -and
+                        ($_.etagStatus -cne 'UNAVAILABLE' -or $null -ne $_.etag)
+                    }).Count -eq 0) `
+                    'Represent absent served validators as explicitly unavailable and null'
+            }
             Assert-Test ($transport.State.WriteCount -eq 0 -and
                 $transport.State.ServedUriMismatchCount -eq 0 -and
                 @($transport.State.RequestCount.Keys | Where-Object { $_ -notmatch '^(whoami|solution|app|identity:|current:|published:|membership:|served:|served-recheck:)' }).Count -eq 0) `
@@ -837,11 +869,13 @@ $discoveryCases = @(
     @{ Mode = 'DraftDrift'; Error = 'PR60_DRAFT_OR_VERSION_DRIFT:os_/bso/candidate-console-availability.js' },
     @{ Mode = 'ServedDrift'; Error = 'PR60_SERVED_OR_ETAG_DRIFT:os_/bso/candidate-console-availability.js' },
     @{ Mode = 'ServedBytesMismatchEtagPresent'; Error = 'PR60_SERVED_OR_ETAG_DRIFT:os_/bso/candidate-console.html' },
-    @{ Mode = 'ServedEtagMissingBytesMatch'; Error = 'PR60_SERVED_OR_ETAG_DRIFT:os_/bso/candidate-console.html' },
+    @{ Mode = 'ServedEtagMissingBytesMatch'; Error = 'PR60_SERVED_RESOURCE_CHANGED_DURING_COLLECTION:os_/bso/candidate-console.html' },
+    @{ Mode = 'NoServedETags'; Error = $null },
     @{ Mode = 'ServedBothMismatchMissingEtag'; Error = 'PR60_SERVED_OR_ETAG_DRIFT:os_/bso/candidate-console.html' },
     @{ Mode = 'ServedEmpty'; Error = 'PR60_SERVED_RESOURCE_EMPTY:os_/bso/candidate-console.html' },
     @{ Mode = 'ServedTransportFailure'; Error = 'PR60_DISCOVERY_READ_TRANSPORT_FAILED:served:os_/bso/candidate-console.html' },
     @{ Mode = 'ServedRecheckDrift'; Error = 'PR60_SERVED_RESOURCE_CHANGED_DURING_COLLECTION:os_/bso/candidate-console.html' },
+    @{ Mode = 'ServedRecheckEtagDrift'; Error = 'PR60_SERVED_RESOURCE_CHANGED_DURING_COLLECTION:os_/bso/candidate-console.html' },
     @{ Mode = 'EtagVersionChange'; Error = 'PR60_RESOURCE_CHANGED_DURING_COLLECTION:os_/bso/candidate-console.html' },
     @{ Mode = 'Redirect'; Error = 'PR60_READ_FAILED:served:os_/bso/candidate-console.html:HTTP_302' },
     @{ Mode = 'Denied'; Error = 'PR60_READ_FAILED:published:os_/bso/candidate-console.css:HTTP_403:CODE_0x8004f001:CORRELATION_50000000-0000-0000-0000-000000000101' }
@@ -873,6 +907,15 @@ foreach ($testCase in $discoveryCases) {
                 $transport.State.ServedUriMismatchCount -eq 0 -and
                 $transport.State.InvalidUriCount -eq 0) `
                 'Use exact synthetic GET URIs and repeat exact served URL reads'
+            if ($testCase.Mode -in @('ServedEtagMissingBytesMatch', 'NoServedETags')) {
+                Assert-Test ($evidence.schemaVersion -eq 2 -and
+                    @($evidence.resources | Where-Object {
+                        -not $_.servedHttpETagPresent -and
+                        $_.servedHttpETagStatus -ceq 'UNAVAILABLE' -and
+                        $null -eq $_.servedETag
+                    }).Count -eq $(if ($testCase.Mode -ceq 'NoServedETags') { 6 } else { 1 })) `
+                    "Accept exact stable bytes with optional served HTTP ETag for $($testCase.Mode)"
+            }
             $verified = Test-CandidateConsolePr60DiscoveryEvidence `
                 -EvidenceDirectory $evidenceDirectory -RepositoryRoot $root `
                 -Profile $fixture.Profile -ProfilePath $fixture.ProfilePath -StagePath $fixture.Stage
@@ -904,6 +947,25 @@ foreach ($testCase in $discoveryCases) {
                     -EvidenceDirectory $evidenceDirectory -RepositoryRoot $root `
                     -Profile $fixture.Profile -ProfilePath $fixture.ProfilePath -StagePath $fixture.Stage
             } 'PR60_DISCOVERY_EVIDENCE_INVALID') 'Reject an accidentally enabled discovery document'
+            [IO.File]::WriteAllBytes($evidencePath, $originalEvidence)
+
+            $missingETagEvidence = $evidence | ConvertTo-Json -Depth 20 | ConvertFrom-Json
+            if ($missingETagEvidence.resources[0].servedHttpETagPresent) {
+                $missingETagEvidence.resources[0].servedHttpETagStatus = 'UNAVAILABLE'
+            } else {
+                $missingETagEvidence.resources[0].servedHttpETagPresent = $true
+            }
+            [IO.File]::WriteAllText(
+                $evidencePath,
+                (ConvertTo-Json -InputObject $missingETagEvidence -Depth 20) + "`n",
+                [Text.UTF8Encoding]::new($false)
+            )
+            Assert-Test (Assert-Throws {
+                Test-CandidateConsolePr60DiscoveryEvidence `
+                    -EvidenceDirectory $evidenceDirectory -RepositoryRoot $root `
+                    -Profile $fixture.Profile -ProfilePath $fixture.ProfilePath -StagePath $fixture.Stage
+            } 'PR60_DISCOVERY_EVIDENCE_RESOURCE_INVALID') `
+                'Reject inconsistent optional served-ETag presence metadata'
             [IO.File]::WriteAllBytes($evidencePath, $originalEvidence)
 
             $capture = Get-ChildItem -LiteralPath $evidenceDirectory -Filter '*.bin' |
@@ -999,6 +1061,7 @@ foreach ($testCase in $discoveryCases) {
                     'ServedEmpty',
                     'ServedTransportFailure',
                     'ServedRecheckDrift',
+                    'ServedRecheckEtagDrift',
                     'Redirect'
                 )) {
                 $diagnosticPath = Join-Path $fixture.Root 'collection.served-diagnostic.json'
@@ -1035,16 +1098,23 @@ foreach ($testCase in $discoveryCases) {
                 }
                 $expectedFailure = switch -Exact ($testCase.Mode) {
                     'ServedBytesMismatchEtagPresent' { 'SERVED_BYTES_MISMATCH' }
-                    'ServedEtagMissingBytesMatch' { 'SERVED_ETAG_MISSING' }
-                    'ServedBothMismatchMissingEtag' { 'SERVED_BYTES_MISMATCH_AND_ETAG_MISSING' }
+                    'ServedBothMismatchMissingEtag' { 'SERVED_BYTES_MISMATCH' }
                     'ServedEmpty' { 'SERVED_RESPONSE_EMPTY' }
                     'ServedTransportFailure' { 'SERVED_TRANSPORT_FAILURE' }
+                    'ServedEtagMissingBytesMatch' { 'SERVED_READBACK_DRIFT' }
                     'ServedRecheckDrift' { 'SERVED_READBACK_DRIFT' }
+                    'ServedRecheckEtagDrift' { 'SERVED_READBACK_DRIFT' }
                     'Redirect' { 'SERVED_HTTP_FAILURE' }
                 }
                 if ($testCase.Mode -ceq 'ServedRecheckDrift') {
-                    $expectedEtagPresent = $true
+                    $expectedEtagPresent = $false
                     $expectedBytesMatch = $false
+                } elseif ($testCase.Mode -ceq 'ServedRecheckEtagDrift') {
+                    $expectedEtagPresent = $true
+                    $expectedBytesMatch = $true
+                } elseif ($testCase.Mode -ceq 'ServedEtagMissingBytesMatch') {
+                    $expectedEtagPresent = $true
+                    $expectedBytesMatch = $true
                 }
                 Assert-Test ($diagnostic.purpose -ceq
                     'CANDIDATE_CONSOLE_PR60_SERVED_FAILURE_DIAGNOSTIC' -and
@@ -1085,8 +1155,12 @@ foreach ($testCase in $discoveryCases) {
                     "Exclude URLs, raw ETags, response bodies, credentials, and target IDs for $($testCase.Mode)"
                 Assert-Test ((Get-Item -LiteralPath $diagnosticPath).Length -le 16384) `
                     "Keep diagnostic size bounded for $($testCase.Mode)"
-                $expectedRequestCount = if ($testCase.Mode -ceq 'ServedRecheckDrift') { 35 } else { 9 }
-                $expectedRepeatedKinds = if ($testCase.Mode -ceq 'ServedRecheckDrift') {
+                $expectedRequestCount = if ($testCase.Mode -in @(
+                        'ServedEtagMissingBytesMatch', 'ServedRecheckDrift', 'ServedRecheckEtagDrift'
+                    )) { 35 } else { 9 }
+                $expectedRepeatedKinds = if ($testCase.Mode -in @(
+                        'ServedEtagMissingBytesMatch', 'ServedRecheckDrift', 'ServedRecheckEtagDrift'
+                    )) {
                     @(
                         'current:os_/bso/candidate-console.html',
                         'published:os_/bso/candidate-console.html'
@@ -1097,7 +1171,9 @@ foreach ($testCase in $discoveryCases) {
                 })
                 $repeatCountsValid = [string]::Join('|', @($actualRepeatedKinds | Sort-Object)) -ceq
                     [string]::Join('|', @($expectedRepeatedKinds | Sort-Object))
-                if ($testCase.Mode -ceq 'ServedRecheckDrift') {
+                if ($testCase.Mode -in @(
+                        'ServedEtagMissingBytesMatch', 'ServedRecheckDrift', 'ServedRecheckEtagDrift'
+                    )) {
                     $repeatCountsValid = $repeatCountsValid -and
                         $transport.State.RequestCount['current:os_/bso/candidate-console.html'] -eq 2 -and
                         $transport.State.RequestCount['published:os_/bso/candidate-console.html'] -eq 2
@@ -1106,12 +1182,16 @@ foreach ($testCase in $discoveryCases) {
                     $transport.State.RequestCount.Keys.Count -eq $expectedRequestCount -and
                     $repeatCountsValid -and $transport.State.WriteCount -eq 0) `
                     "Use only protocol-required GETs and no mutation for $($testCase.Mode)"
-                if ($testCase.Mode -ceq 'ServedRecheckDrift') {
+                if ($testCase.Mode -in @(
+                        'ServedEtagMissingBytesMatch', 'ServedRecheckDrift', 'ServedRecheckEtagDrift'
+                    )) {
                     Assert-Test ($transport.State.RequestCount[
                             'served-recheck:os_/bso/candidate-console.html'
                         ] -eq 1 -and
-                        $diagnostic.comparisons.servedBytesMatchPreviousObservation -eq $false -and
-                        $diagnostic.comparisons.servedHttpETagMatchesPreviousObservation -eq $true) `
+                        $diagnostic.comparisons.servedBytesMatchPreviousObservation -eq
+                            ($testCase.Mode -cne 'ServedRecheckDrift') -and
+                        $diagnostic.comparisons.servedHttpETagMatchesPreviousObservation -eq
+                            ($testCase.Mode -ceq 'ServedRecheckDrift')) `
                         'Diagnose the existing single served readback without another request'
                 }
                 if ($testCase.Mode -ceq 'ServedEmpty') {
@@ -1124,6 +1204,7 @@ foreach ($testCase in $discoveryCases) {
 
             $observationCases = @(
                 @{ Mode = 'Success'; Error = $null },
+                @{ Mode = 'ObservationNoETags'; Error = $null },
                 @{ Mode = 'ObservationMixed'; Error = $null },
                 @{ Mode = 'ObservationChanging'; Error = $null },
                 @{ Mode = 'WrongWhoAmIUser'; Error = 'PR60_DISCOVERY_WHOAMI_USER_MISMATCH' },
@@ -1156,6 +1237,17 @@ foreach ($testCase in $discoveryCases) {
                             }).Count -eq 0 -and
                             @(Get-ChildItem -LiteralPath (Split-Path -Parent $evidencePath) -File).Count -eq 1) `
                             "Keep complete observations distinct from release evidence for $($testCase.Mode)"
+                        if ($testCase.Mode -ceq 'ObservationNoETags') {
+                            Assert-Test (@($evidence.resources | Where-Object {
+                                    $_.consistency -cne 'CONSISTENT' -or
+                                    $_.changedBetweenObservations -or
+                                    @($_.observations | Where-Object {
+                                        $_.served.httpETagPresent -or
+                                        $_.served.httpETagStatus -cne 'UNAVAILABLE'
+                                    }).Count -gt 0
+                                }).Count -eq 0) `
+                                'Treat stable exact observations without served HTTP ETags as consistent'
+                        }
                         Assert-Test (([int](@($transport.State.RequestCount.Values |
                                 Measure-Object -Sum).Sum)) -eq 52 -and
                             $transport.State.WriteCount -eq 0 -and
@@ -1245,7 +1337,8 @@ foreach ($testCase in $discoveryCases) {
                                 $evidence.consistency.resourceCountInconsistent -eq 6 -and
                                 $resources[$resourceNames[0]].findings -contains
                                     'OBSERVATION_1:SERVED_PUBLISHED_BYTES_MISMATCH' -and
-                                $resources[$resourceNames[1]].findings -contains
+                                $resources[$resourceNames[1]].changedBetweenObservations -and
+                                $resources[$resourceNames[1]].findings -notcontains
                                     'OBSERVATION_1:SERVED_HTTP_ETAG_MISSING' -and
                                 $resources[$resourceNames[2]].findings -contains
                                     'OBSERVATION_1:SERVED_RESPONSE_EMPTY' -and
@@ -1256,7 +1349,7 @@ foreach ($testCase in $discoveryCases) {
                                 $resources[$resourceNames[5]].findings -contains
                                     'OBSERVATION_2:SERVED_PUBLISHED_BYTES_MISMATCH') `
                                 'Report per-resource bytes, ETag, and empty-body inconsistencies without blocking observations'
-                        } else {
+                        } elseif ($testCase.Mode -ceq 'ObservationChanging') {
                             Assert-Test ($evidence.completeness.complete -and
                                 $evidence.consistency.changedDuringCollectionCount -eq 1 -and
                                 $resources[$resourceNames[1]].changedBetweenObservations -and

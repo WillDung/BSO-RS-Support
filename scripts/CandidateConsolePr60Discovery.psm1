@@ -206,7 +206,8 @@ function Test-CandidateConsolePr60DiscoveryEvidence {
     }
     $evidence = Get-Content -LiteralPath $evidencePath -Raw | ConvertFrom-Json
     $expectedPurpose = 'CANDIDATE_CONSOLE_PR60_READ_ONLY_DISCOVERY'
-    if ($evidence.schemaVersion -ne 1 -or
+    $evidenceSchemaVersion = [int]$evidence.schemaVersion
+    if ($evidenceSchemaVersion -notin @(1, 2) -or
         [string]$evidence.purpose -cne $expectedPurpose -or
         [string]$evidence.classification -cne 'UNSIGNED_DISCOVERY_REVIEW_REQUIRED_NOT_DEPLOYMENT_ELIGIBLE' -or
         $evidence.deploymentEligible -ne $false -or
@@ -324,7 +325,22 @@ function Test-CandidateConsolePr60DiscoveryEvidence {
             [string]$resource.servedSha256 -cne [string]$resource.currentSha256 -or
             [string]::IsNullOrWhiteSpace([string]$resource.currentETag) -or
             [string]::IsNullOrWhiteSpace([string]$resource.publishedETag) -or
-            [string]::IsNullOrWhiteSpace([string]$resource.servedETag) -or
+            ($evidenceSchemaVersion -eq 1 -and
+                [string]::IsNullOrWhiteSpace([string]$resource.servedETag)) -or
+            ($evidenceSchemaVersion -eq 2 -and (
+                $resource.currentRowETagPresent -isnot [bool] -or
+                -not $resource.currentRowETagPresent -or
+                $resource.publishedRowETagPresent -isnot [bool] -or
+                -not $resource.publishedRowETagPresent -or
+                $resource.servedHttpETagPresent -isnot [bool] -or
+                [string]$resource.servedHttpETagStatus -cne $(if (
+                    $resource.servedHttpETagPresent
+                ) { 'AVAILABLE' } else { 'UNAVAILABLE' }) -or
+                ($resource.servedHttpETagPresent -and
+                    [string]::IsNullOrWhiteSpace([string]$resource.servedETag)) -or
+                (-not $resource.servedHttpETagPresent -and
+                    $null -ne $resource.servedETag)
+            )) -or
             [string]::IsNullOrWhiteSpace([string]$resource.currentVersionNumber) -or
             [string]$resource.currentVersionNumber -cne [string]$resource.publishedVersionNumber -or
             [int]$resource.currentComponentState -ne 0 -or
@@ -347,6 +363,16 @@ function Test-CandidateConsolePr60DiscoveryEvidence {
             if ($null -eq $capture -or [string]$capture.sha256 -cne $expectedHash -or
                 [string]$capture.etag -cne $expectedEtag) {
                 throw 'PR60_DISCOVERY_EVIDENCE_CAPTURE_BINDING_INVALID'
+            }
+            if ($evidenceSchemaVersion -eq 2) {
+                $expectedETagStatus = if ([string]::IsNullOrWhiteSpace([string]$expectedEtag)) {
+                    'UNAVAILABLE'
+                } else {
+                    'PRESENT'
+                }
+                if ([string]$capture.etagStatus -cne $expectedETagStatus) {
+                    throw 'PR60_DISCOVERY_EVIDENCE_CAPTURE_BINDING_INVALID'
+                }
             }
             if ($layer -ceq 'served') {
                 if ($null -ne $capture.version -or

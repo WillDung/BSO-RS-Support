@@ -194,6 +194,7 @@ function Write-Pr60ServedFailureDiagnostic {
         [AllowNull()][object]$HttpStatusCode,
         [AllowNull()][string]$PreviousServedHash,
         [AllowNull()][string]$PreviousServedETag,
+        [bool]$PreviousServedETagObservationKnown = $false,
         [bool]$TransportFailure = $false
     )
     if ($ResourceName -cnotin $script:Pr60ResourceNames) {
@@ -288,9 +289,14 @@ function Write-Pr60ServedFailureDiagnostic {
             } else {
                 $servedHash -ceq $PreviousServedHash
             }
-            servedHttpETagMatchesPreviousObservation = if ([string]::IsNullOrWhiteSpace($PreviousServedETag) -or
-                $null -eq $etagPresent) {
+            servedHttpETagMatchesPreviousObservation = if (
+                -not $PreviousServedETagObservationKnown -or $null -eq $etagPresent
+            ) {
                 $null
+            } elseif ([string]::IsNullOrWhiteSpace($PreviousServedETag)) {
+                -not $etagPresent
+            } elseif (-not $etagPresent) {
+                $false
             } else {
                 [string](Get-Pr60HeaderValue -Headers $headers -Name 'ETag') -ceq $PreviousServedETag
             }
@@ -752,26 +758,18 @@ function Invoke-CandidateConsolePr60BaselineCollection {
             throw "PR60_SERVED_RESOURCE_EMPTY:$name"
         }
         $servedHash = Get-Pr60Sha256 $servedBytes
-        $servedEtagPresent = -not [string]::IsNullOrWhiteSpace(
-            (Get-Pr60HeaderValue -Headers $served.Headers -Name 'ETag')
-        )
+        $servedEtag = Get-Pr60HeaderValue -Headers $served.Headers -Name 'ETag'
+        if ([string]::IsNullOrWhiteSpace($servedEtag)) { $servedEtag = $null }
+        $servedEtagPresent = $null -ne $servedEtag
         $servedBytesMatchPublished = $servedHash -ceq $state.PublishedHash
-        if (-not $servedBytesMatchPublished -or -not $servedEtagPresent) {
-            $failureCategory = if (-not $servedBytesMatchPublished -and
-                -not $servedEtagPresent) {
-                'SERVED_BYTES_MISMATCH_AND_ETAG_MISSING'
-            } elseif (-not $servedBytesMatchPublished) {
-                'SERVED_BYTES_MISMATCH'
-            } else {
-                'SERVED_ETAG_MISSING'
-            }
+        if (-not $servedBytesMatchPublished) {
             Write-Pr60ServedFailureDiagnostic `
                 -OutputDirectory $OutputDirectory `
                 -RepositoryRoot $RepositoryRoot `
                 -ProfileHash $profileHash `
                 -StageInventoryHash ([string]$stage.InventorySha256) `
                 -ResourceName $name `
-                -FailureCategory $failureCategory `
+                -FailureCategory 'SERVED_BYTES_MISMATCH' `
                 -State $state `
                 -ServedResponse $served `
                 -ServedBytes $servedBytes `
@@ -783,7 +781,7 @@ function Invoke-CandidateConsolePr60BaselineCollection {
             ServedBytes = $servedBytes
             ServedHash = $servedHash
             ServedUri = $servedUri.AbsoluteUri
-            ServedETag = [string]$served.Headers['ETag']
+            ServedETag = $servedEtag
             ServedCacheControl = [string]$served.Headers['Cache-Control']
         }
         if ($name -ceq 'os_/bso/candidate-console.html') {
@@ -812,6 +810,11 @@ function Invoke-CandidateConsolePr60BaselineCollection {
             currentSha256 = $state.CurrentHash
             publishedSha256 = $state.PublishedHash
             servedSha256 = $servedHash
+            currentRowETagPresent = -not [string]::IsNullOrWhiteSpace([string]$state.CurrentETag)
+            publishedRowETagPresent = -not [string]::IsNullOrWhiteSpace([string]$state.PublishedETag)
+            servedHttpETagPresent = $servedEtagPresent
+            servedHttpETagStatus = if ($servedEtagPresent) { 'AVAILABLE' } else { 'UNAVAILABLE' }
+            servedHttpETag = $servedEtag
             currentVersionNumber = [string]$state.Current.versionnumber
             publishedVersionNumber = [string]$state.Published.versionnumber
             currentComponentState = [int]$state.Current.componentstate
@@ -850,7 +853,7 @@ function Invoke-CandidateConsolePr60BaselineCollection {
         foreach ($layer in @(
             @{ Name = 'current'; Bytes = $state.CurrentBytes; ETag = $state.CurrentETag; Version = [string]$state.Current.versionnumber; Hash = $state.CurrentHash },
             @{ Name = 'published'; Bytes = $state.PublishedBytes; ETag = $state.PublishedETag; Version = [string]$state.Published.versionnumber; Hash = $state.PublishedHash },
-            @{ Name = 'served'; Bytes = $servedBytes; ETag = [string]$served.Headers['ETag']; Version = $null; VersionSource = 'NOT_EXPOSED_BY_SERVED_ENDPOINT'; Hash = $servedHash }
+            @{ Name = 'served'; Bytes = $servedBytes; ETag = $servedEtag; Version = $null; VersionSource = 'NOT_EXPOSED_BY_SERVED_ENDPOINT'; Hash = $servedHash }
         )) {
             $captureName = "$(([string]$identity.webResourceId).ToLowerInvariant())-$($layer.Name).bin"
             $captures.Add([pscustomobject]@{
@@ -914,14 +917,23 @@ function Invoke-CandidateConsolePr60BaselineCollection {
                 -HttpStatusCode $statusCode `
                 -PreviousServedHash $before.ServedHash `
                 -PreviousServedETag $before.ServedETag `
+                -PreviousServedETagObservationKnown $true `
                 -TransportFailure $transportFailure
             throw $readError
         }
         $freshServedBytes = [byte[]]$freshServed.Bytes
         $freshServedHash = Get-Pr60Sha256 $freshServedBytes
         $freshServedETag = Get-Pr60HeaderValue -Headers $freshServed.Headers -Name 'ETag'
-        if ($freshServedHash -cne $before.ServedHash -or
-            [string]$freshServedETag -cne $before.ServedETag) {
+        if ([string]::IsNullOrWhiteSpace($freshServedETag)) { $freshServedETag = $null }
+        $servedETagChanged = if ($null -eq $freshServedETag -and
+            $null -eq $before.ServedETag) {
+            $false
+        } elseif ($null -eq $freshServedETag -or $null -eq $before.ServedETag) {
+            $true
+        } else {
+            [string]$freshServedETag -cne [string]$before.ServedETag
+        }
+        if ($freshServedHash -cne $before.ServedHash -or $servedETagChanged) {
             Write-Pr60ServedFailureDiagnostic `
                 -OutputDirectory $OutputDirectory `
                 -RepositoryRoot $RepositoryRoot `
@@ -934,12 +946,13 @@ function Invoke-CandidateConsolePr60BaselineCollection {
                 -ServedBytes $freshServedBytes `
                 -HttpStatusCode ([int]$freshServed.StatusCode) `
                 -PreviousServedHash $before.ServedHash `
-                -PreviousServedETag $before.ServedETag
+                -PreviousServedETag $before.ServedETag `
+                -PreviousServedETagObservationKnown $true
             throw "PR60_SERVED_RESOURCE_CHANGED_DURING_COLLECTION:$name"
         }
     }
     $baseline = [ordered]@{
-        schemaVersion = 1
+        schemaVersion = 2
         purpose = 'CANDIDATE_CONSOLE_PR60_INSTALLED_BASELINE'
         sourceProfileSha256 = $profileHash
         stageInventorySha256 = [string]$stage.InventorySha256
@@ -955,7 +968,7 @@ function Invoke-CandidateConsolePr60BaselineCollection {
         resources = @($resourceEvidence)
     }
     $record = [ordered]@{
-        schemaVersion = 1
+        schemaVersion = 2
         purpose = 'CANDIDATE_CONSOLE_PR60_UNSIGNED_BASELINE_COLLECTION'
         classification = 'UNSIGNED_REVIEW_REQUIRED_NOT_DEPLOYMENT_ELIGIBLE'
         deploymentEligible = $false
@@ -973,6 +986,11 @@ function Invoke-CandidateConsolePr60BaselineCollection {
                 layer = $_.layer
                 sha256 = $_.sha256
                 etag = $_.etag
+                etagStatus = if ([string]::IsNullOrWhiteSpace([string]$_.etag)) {
+                    'UNAVAILABLE'
+                } else {
+                    'PRESENT'
+                }
                 version = $_.version
                 versionSource = if ($null -eq $_.Version) {
                     'NOT_EXPOSED_BY_SERVED_ENDPOINT'
@@ -998,7 +1016,7 @@ function Invoke-CandidateConsolePr60BaselineCollection {
             throw 'PR60_DISCOVERY_TRANSPORT_AUDIT_INVALID'
         }
         $discoveryEvidence = [ordered]@{
-            schemaVersion = 1
+            schemaVersion = 2
             purpose = 'CANDIDATE_CONSOLE_PR60_READ_ONLY_DISCOVERY'
             classification = 'UNSIGNED_DISCOVERY_REVIEW_REQUIRED_NOT_DEPLOYMENT_ELIGIBLE'
             deploymentEligible = $false
@@ -1037,11 +1055,15 @@ function Invoke-CandidateConsolePr60BaselineCollection {
                     currentSha256 = [string]$_.currentSha256
                     publishedSha256 = [string]$_.publishedSha256
                     servedSha256 = [string]$_.servedSha256
+                    currentRowETagPresent = [bool]$_.currentRowETagPresent
+                    publishedRowETagPresent = [bool]$_.publishedRowETagPresent
+                    servedHttpETagPresent = [bool]$_.servedHttpETagPresent
+                    servedHttpETagStatus = [string]$_.servedHttpETagStatus
+                    servedETag = $_.servedHttpETag
                     currentVersionNumber = [string]$_.currentVersionNumber
                     publishedVersionNumber = [string]$_.publishedVersionNumber
                     currentETag = [string]$observed.State.CurrentETag
                     publishedETag = [string]$observed.State.PublishedETag
-                    servedETag = [string]$observed.ServedETag
                     currentComponentState = [int]$_.currentComponentState
                     publishedComponentState = [int]$_.publishedComponentState
                     solutionMembershipCount = [int]$_.solutionMembershipCount
@@ -1057,6 +1079,11 @@ function Invoke-CandidateConsolePr60BaselineCollection {
                     layer = $_.layer
                     sha256 = $_.sha256
                     etag = $_.etag
+                    etagStatus = if ([string]::IsNullOrWhiteSpace([string]$_.etag)) {
+                        'UNAVAILABLE'
+                    } else {
+                        'PRESENT'
+                    }
                     version = $_.version
                     versionSource = if ($null -eq $_.Version) {
                         'NOT_EXPOSED_BY_SERVED_ENDPOINT'
@@ -1308,15 +1335,13 @@ function Invoke-CandidateConsolePr60ObservationCollection {
             $servedBytes = [byte[]]$served.Bytes
             $servedHash = Get-Pr60Sha256 $servedBytes
             $servedEtag = Get-Pr60HeaderValue -Headers $served.Headers -Name 'ETag'
+            if ([string]::IsNullOrWhiteSpace($servedEtag)) { $servedEtag = $null }
             $findings = [System.Collections.Generic.List[string]]::new()
             if ($state.CurrentHash -cne $state.PublishedHash) {
                 $findings.Add('CURRENT_PUBLISHED_BYTES_MISMATCH')
             }
             if ($servedHash -cne $state.PublishedHash) {
                 $findings.Add('SERVED_PUBLISHED_BYTES_MISMATCH')
-            }
-            if ([string]::IsNullOrWhiteSpace($servedEtag)) {
-                $findings.Add('SERVED_HTTP_ETAG_MISSING')
             }
             if ([string]::IsNullOrWhiteSpace($state.CurrentETag)) {
                 $findings.Add('CURRENT_ROW_ETAG_MISSING')
@@ -1350,7 +1375,8 @@ function Invoke-CandidateConsolePr60ObservationCollection {
                     StatusCode = [int]$served.StatusCode
                     ByteLength = [long]$servedBytes.Length
                     Sha256 = $servedHash
-                    HttpETagPresent = -not [string]::IsNullOrWhiteSpace($servedEtag)
+                    HttpETagPresent = $null -ne $servedEtag
+                    HttpETagStatus = if ($null -eq $servedEtag) { 'UNAVAILABLE' } else { 'AVAILABLE' }
                     Headers = $headersClassified
                     CacheBindingSource = $cacheBindingSource
                 }
@@ -1358,7 +1384,7 @@ function Invoke-CandidateConsolePr60ObservationCollection {
                 Internal = [pscustomobject]@{
                     CurrentETag = [string]$state.CurrentETag
                     PublishedETag = [string]$state.PublishedETag
-                    ServedETag = [string]$servedEtag
+                    ServedETag = $servedEtag
                     CurrentBytes = [string]$state.CurrentHash
                     PublishedBytes = [string]$state.PublishedHash
                     ServedBytes = [string]$servedHash

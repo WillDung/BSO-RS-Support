@@ -107,9 +107,11 @@ the existing detached-CMS verifier, PAC's already-authenticated selected
 organization, and the matching existing Az delegated user context. It does not
 sign baseline evidence before collection. It makes same-origin HTTPS GETs only:
 the six exact WebResource identities, unpublished and published bytes,
-published-served bytes, versions/ETags, app/solution identity, membership, and
-the configured installed environment resource. It re-reads all six resources
-and served URLs before writing evidence, refusing changes during collection.
+published-served bytes, versions and mandatory Dataverse row ETags,
+app/solution identity, membership, and the configured installed environment
+resource. A served HTTP ETag is optional; when present it must remain stable
+through readback. The collector re-reads all six resources and served URLs
+before writing evidence, refusing changes during collection.
 It validates the existing installed HTML cache references by requesting those
 exact URLs and comparing returned bytes. The staged UNCONFIGURED environment
 template is never treated as the installed environment hash.
@@ -166,9 +168,10 @@ unpublished/current, published, and served bytes; ETags and row versions;
 installed environment configuration and HTML cache bindings. It
 re-reads each resource's current/published rows and served URL and stops on
 missing/ambiguous rows, membership or identity mismatch, denied reads,
-redirects, pagination, draft/served drift, or ETag/version changes. All
-requests are same-origin HTTPS GETs with redirects and retries disabled; no
-business rows are queried.
+redirects, pagination, draft/served drift, missing Dataverse row ETags, or
+row-version changes. A missing served HTTP ETag is recorded as unavailable;
+if present, it must remain stable between reads. All requests are same-origin
+HTTPS GETs with redirects and retries disabled; no business rows are queried.
 
 The Dataverse Web API entity set is `webresourceset` (the metadata
 `EntitySetName`), not the logical name `webresource` or collection label.
@@ -266,7 +269,7 @@ discovery document as a baseline.
 ### Failure-only served-response diagnostic
 
 If a served-resource GET fails, returns an empty body, or fails the existing
-served-bytes/HTTP-ETag consistency check, the collector writes
+served-bytes check, the collector writes
 `<OutputDirectory>.served-diagnostic.json` beside the requested output path.
 Use a protected external parent directory for both paths. This bounded JSON
 is explicitly `LOCAL_DIAGNOSTIC_ONLY_NOT_EVIDENCE`, has
@@ -275,18 +278,17 @@ as discovery, signed-baseline, rollback, or apply evidence. It does not create
 the requested evidence directory or contain resource bytes, raw ETag values,
 URLs, target identifiers, response bodies, or credentials.
 
-The report separates current/published Dataverse row-ETag presence from the
-served HTTP ETag-presence indicator. It records current, published, and
+The report separates mandatory current/published Dataverse row-ETag presence
+from the optional served HTTP ETag-presence indicator. It records current, published, and
 served byte lengths and SHA-256 values, response status when received,
 byte-match booleans, and allowlisted content-type/content-encoding
-classifications. Missing HTTP ETag is reported as distinct from a served-byte
-mismatch; it remains a stop condition under the current collector gate. No
-ETag is inferred or fabricated. On transport failure, HTTP status and response
+classifications. Missing HTTP ETag is represented as unavailable/null and is
+not a stop condition when served bytes match and repeated reads remain stable.
+If an HTTP ETag is supplied, changes remain a stop condition. No ETag is
+inferred or fabricated. On transport failure, HTTP status and response
 headers are reported as unavailable. Diagnostics do not cause retries or
-additional requests, and a failure never produces successful evidence. Any
-future change to whether a served HTTP ETag is required needs a separate owner
-decision; this diagnostic change does not relax that check or the independent
-Dataverse row-ETag checks.
+additional requests, and a failure never produces successful evidence.
+Dataverse row ETags remain mandatory and independent.
 
 ### Complete read-only observation mode
 
@@ -339,17 +341,18 @@ the default strict discovery behavior unchanged.
   historical unsigned-package versus protected-key build discrepancy. Obtain
   the authorized policy and signer inputs independently; do not downgrade a
   gate, select a local certificate, or export private keys.
-- **Served HTTP ETag:** the current strict collector treats an absent served
-  HTTP ETag as a stop condition; this is separate from Dataverse row ETags.
-  The reviewed project rules do not establish an organization-level
-  requirement for that HTTP header. Keep the gate unchanged until an owner
-  records a decision; observation diagnostics report presence only and do not
-  invent or infer an ETag.
+- **Served HTTP ETag:** the owner approved making this HTTP validator optional
+  for read-only collection. Exact current/published/served bytes, stable
+  repeated hashes, cache bindings, and mandatory Dataverse row ETags remain
+  required. When an HTTP ETag is present, it must remain stable; absence is
+  recorded explicitly as unavailable/null. This does not alter signed baseline,
+  apply authorization, rollback, or conditional-write requirements.
 
 Synthetic validation for this source change passed: collector/discovery/
-observation checks 1,102; PR60 cancel-fix preflight 8; PR60 release verifier
-25; Console scheduling 41/41. The exact detached-source stage inventory was
-verified at
+observation checks 1,320; PR60 cancel-fix preflight 8; PR60 release verifier
+25; Console scheduling 41/41. `CandidateConsole.Tests.ps1` still stops at the
+existing NORMAL-only source/pin assertion, before the remainder of that suite.
+The exact detached-source stage inventory was verified at
 `91bc07651fd6800c6c4826fe974c4ae501b88bff01466be8b8b6f12e0a37cd59`.
 These are offline synthetic checks, not target evidence or a runtime claim;
 the agent made no PAC, tenant, provider, or deployment request.

@@ -141,10 +141,111 @@ and `approval` fields `deploymentApproved`, `exclusivePublishingWindowConfirmed`
 independently approved trust source; placing a thumbprint in either JSON file
 does not establish trust.
 
+## CMS-preserving operator handoff
+
+The owner selected Option A: retain detached-CMS verification and all existing
+deployment/apply gates. The owner-reported Windows qualification fixed the
+target-bound HTML bytes at SHA-256
+`cd97ecd9b7c80b0cd3437904eb1ac32480d0eeb5ab33d4a75c9d4143835985c5`, its
+manifest at
+`e0901638e0353b1815d38cfc70eeb7c7ae59f9e0230d341b7f601acdcee14522`,
+discovery evidence at
+`57e3eb134c8fa5c4c717d989240b8bcdeeaab0e7fa50d1ff9d36461d2519566e`, and
+stage inventory at
+`91bc07651fd6800c6c4826fe974c4ae501b88bff01466be8b8b6f12e0a37cd59`.
+Treat these as the reported external handoff hashes, not as a newly installed
+repository release pin. Reuse those captured bytes; do not regenerate or
+rewrite them.
+
 ```powershell
 $repo = '<this repository checkout>'
-$stage = '<verified external PR60 stage>'
-$evidenceRoot = '<existing external evidence directory>'
+$stage = '<verified external PR60 cancel-fix stage>'
+$evidenceRoot = '<existing protected discovery output directory>'
+$artifactDirectory = '<external directory holding the frozen target-bound artifact>'
+$artifactManifest = Join-Path $artifactDirectory 'artifact-manifest.json'
+$expectedFiles = [ordered]@{
+    Html = @{ Path = (Join-Path $artifactDirectory 'candidate-console.html'); Sha256 = 'cd97ecd9b7c80b0cd3437904eb1ac32480d0eeb5ab33d4a75c9d4143835985c5' }
+    Manifest = @{ Path = $artifactManifest; Sha256 = 'e0901638e0353b1815d38cfc70eeb7c7ae59f9e0230d341b7f601acdcee14522' }
+    Discovery = @{ Path = (Join-Path $evidenceRoot 'discovery-evidence.json'); Sha256 = '57e3eb134c8fa5c4c717d989240b8bcdeeaab0e7fa50d1ff9d36461d2519566e' }
+    Inventory = @{ Path = (Join-Path $stage 'inventory.json'); Sha256 = '91bc07651fd6800c6c4826fe974c4ae501b88bff01466be8b8b6f12e0a37cd59' }
+}
+foreach ($file in $expectedFiles.GetEnumerator()) {
+    if (-not (Test-Path -LiteralPath $file.Value.Path -PathType Leaf) -or
+        (Get-FileHash -LiteralPath $file.Value.Path -Algorithm SHA256).Hash.ToLowerInvariant() -cne
+            $file.Value.Sha256) {
+        throw "Frozen PR60 handoff hash mismatch: $($file.Key)"
+    }
+}
+```
+
+The only signer identifier accepted by the existing verifier is the
+independently approved 40-hex thumbprint supplied out-of-band by the
+organization's authorized trust source. This checks that the already-approved
+certificate is present in the current-user personal store and has a usable
+private key; it does not establish organizational permission, validate a
+certificate chain, or authorize signing. Do not select by subject/name, create
+or install a certificate, export a key, or sign either production evidence
+document with this command:
+
+```powershell
+$approvedSignerThumbprint = '<40-hex thumbprint from the authorized trust source>'
+$approvedSignerThumbprint = ($approvedSignerThumbprint -replace '\s', '').ToUpperInvariant()
+if ($approvedSignerThumbprint -cnotmatch '^[0-9A-F]{40}$') {
+    throw 'An independently approved CMS signer thumbprint is required.'
+}
+$signerMatches = @(
+    Get-ChildItem -LiteralPath 'Cert:\CurrentUser\My' -ErrorAction Stop |
+        Where-Object {
+            (($_.Thumbprint -replace '\s', '').ToUpperInvariant()) -ceq
+                $approvedSignerThumbprint
+        }
+)
+if ($signerMatches.Count -ne 1) {
+    throw 'The approved signer must resolve to exactly one current-user certificate.'
+}
+$signer = $signerMatches[0]
+$now = [DateTime]::UtcNow
+if (-not $signer.HasPrivateKey -or $now -lt $signer.NotBefore.ToUniversalTime() -or
+    $now -ge $signer.NotAfter.ToUniversalTime()) {
+    throw 'The approved signer certificate is unavailable, expired, or not yet valid.'
+}
+$signer | Format-List Subject, Thumbprint, NotBefore, NotAfter, HasPrivateKey
+```
+
+Exercise detached signing and the existing PR60 verifier only with the
+repository's synthetic fixture. It creates a transient self-signed test
+certificate in memory and verifies synthetic bytes; it does not use or install
+the approved certificate:
+
+```powershell
+pwsh -NoProfile -File (Join-Path $repo 'tests/CandidateConsolePr60Release.Tests.ps1')
+if ($LASTEXITCODE -ne 0) { throw 'Synthetic CMS verification test failed; stop.' }
+```
+
+For independent review, verify the four reported SHA-256 values above against
+the protected external files, review the target identity and all six captured
+resource observations, then review the installed-baseline JSON against the
+schema and provenance contract in this document. The reviewer must obtain the
+trusted thumbprint independently, not from either JSON document or the
+discovery bundle. The existing CMS verifier checks the detached signature and
+thumbprint; it does not establish the signer's organizational authority.
+
+There is deliberately no repository command to turn unsigned discovery into
+an installed baseline, or to sign the baseline or apply authorization.
+`Test-BsoRsCandidateConsolePr60OfflineCompatibility.ps1` explicitly produces
+no baseline. The supported canonical preparation path remains the separately
+approved evidence process: it must assemble the exact installed-baseline
+schema above from the already captured target evidence, preserve the original
+JSON bytes, have them independently reviewed, and provide that JSON and its
+detached `.p7s` externally. Do not copy, rename, or sign
+`discovery-evidence.json` as an installed baseline. Do not create an
+apply-authorization document or signature for this read-only handoff.
+Absence of the approved evidence process or signer is a stop condition, not
+permission to invent one. No repeat discovery is requested here; the existing
+read-only preflight below performs the fresh target reads and row-ETag checks
+required by the deployer contract.
+
+```powershell
 $installedBaseline = Join-Path $evidenceRoot 'pr60-installed-baseline.json'
 $installedBaselineSignature = Join-Path $evidenceRoot 'pr60-installed-baseline.p7s'
 $trustedSignerThumbprint = '<independently verified trusted signer thumbprint>'
@@ -165,8 +266,9 @@ if ((Test-Path -LiteralPath $evidence) -or
 $parameters = @{
     DevelopmentSourceAhead = $true
     RefreshExisting = $true
-    CandidateConsolePr60ReleaseManifestPath = Join-Path $repo 'docs/CANDIDATE_CONSOLE_PR60_RELEASE_PROFILE.json'
+    CandidateConsolePr60ReleaseManifestPath = Join-Path $repo 'docs/CANDIDATE_CONSOLE_PR60_CANCEL_FIX_RELEASE_PROFILE.json'
     Pr60StagePath = $stage
+    Pr60HtmlArtifactManifestPath = $artifactManifest
     Pr60InstalledBaselinePath = $installedBaseline
     Pr60InstalledBaselineSignaturePath = $installedBaselineSignature
     Pr60TrustedSignerThumbprint = $trustedSignerThumbprint

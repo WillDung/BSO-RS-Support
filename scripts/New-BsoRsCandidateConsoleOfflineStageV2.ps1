@@ -8,9 +8,10 @@ param(
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+Import-Module (Join-Path $PSScriptRoot 'BsoRsPathValidation.psm1') -Force
 
-$sourceRootFull = [IO.Path]::GetFullPath($SourceRoot)
-$outputFull = [IO.Path]::GetFullPath($OutputDirectory)
+$sourceRootFull = ConvertTo-BsoRsCanonicalPath -Path $SourceRoot
+$outputFull = ConvertTo-BsoRsCanonicalPath -Path $OutputDirectory
 $expectedHead = 'e75622c71884de8386ed30add8f5d0ba1f80b8bd'
 $expectedResources = [ordered]@{
     'candidate-console-availability.js' = @{
@@ -107,8 +108,8 @@ if (-not (Test-Path -LiteralPath $sourceRootFull -PathType Container)) {
     throw 'OFFLINE_STAGE_SOURCE_ROOT_MISSING'
 }
 Assert-NoLink $sourceRootFull
-if ((Invoke-GitText -Arguments @('rev-parse', '--show-toplevel')) -cne
-    $sourceRootFull.TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)) {
+$gitRoot = Invoke-GitText -Arguments @('rev-parse', '--show-toplevel')
+if (-not (Test-BsoRsCanonicalPathEqual -FirstPath $gitRoot -SecondPath $sourceRootFull)) {
     throw 'OFFLINE_STAGE_SOURCE_ROOT_NOT_REPOSITORY'
 }
 if ((Invoke-GitText -Arguments @('rev-parse', 'HEAD')) -cne $expectedHead -or
@@ -118,11 +119,8 @@ if ((Invoke-GitText -Arguments @('rev-parse', 'HEAD')) -cne $expectedHead -or
 if (Invoke-GitText -Arguments @('status', '--porcelain', '--untracked-files=all')) {
     throw 'OFFLINE_STAGE_SOURCE_NOT_CLEAN'
 }
-$outsidePath = [IO.Path]::GetRelativePath($sourceRootFull, $outputFull)
-$separator = [string][IO.Path]::DirectorySeparatorChar
-if (($outsidePath -cne '..' -and
-        -not $outsidePath.StartsWith('..' + $separator, [StringComparison]::Ordinal) -and
-        -not [IO.Path]::IsPathRooted($outsidePath)) -or
+$outputWithinSource = Test-BsoRsPathWithinDirectory -Path $outputFull -Directory $sourceRootFull
+if ($outputWithinSource -or
     [IO.Path]::GetFileName($outputFull) -cnotmatch '^ux-c05-staging-[A-Za-z0-9-]+$' -or
     $outputFull.StartsWith('\\', [StringComparison]::Ordinal)) {
     throw 'OFFLINE_STAGE_OUTPUT_MUST_BE_OUTSIDE_REPOSITORY'

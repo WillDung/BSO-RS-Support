@@ -31,7 +31,7 @@ $sourceRoot = '<clean detached source checkout>'
 $stage = '<external path>\ux-c05-staging-pr60-cancel-fix'
 $repo = '<this clean repository checkout containing this runbook and generator>'
 $expectedHead = 'e75622c71884de8386ed30add8f5d0ba1f80b8bd'
-$expectedGeneratorHash = 'a28ad38d3f5f97daca62736b43257168b0c8e95ea7df389b47d696ea83e3df58'
+$expectedGeneratorHash = '73b89c65133a97c06fe69441fae969fc7a6eff338fb22599915d2ede03eb69ac'
 $toolHead = (git -C $repo rev-parse HEAD).Trim()
 $toolStatus = git -C $repo status --porcelain --untracked-files=all
 $actualHead = (git -C $sourceRoot rev-parse HEAD).Trim()
@@ -124,6 +124,38 @@ the six names listed in the profile. Obtain the trusted signer thumbprint from
 the approved trust policy; an editable thumbprint or self-signed identity is
 not approval. Keep the identity, signature, and target details in a protected
 external location.
+
+**Status and provenance of this identity-signature gate:** the first-pass
+collector introduced this requirement in source commit `e541ade`. The
+repository security model and Master Production Rules do not specify a signed
+target-identity file or identify its issuer. The existing Console release
+procedure and verifier separately require independently verified target scope
+and detached-CMS signatures for the installed baseline and later apply
+authorization; those are release-tool safeguards, not evidence of an
+organization-wide signed-identity mandate. The additional signed identity
+input is therefore a tool-level gate, not a confirmed organizational
+requirement. No approved target identity, issuer, or trusted signer policy
+was provided for this collector. Do not select a certificate from a local
+store, sign the file with a self-signed certificate, or weaken this gate by
+editing the collector.
+
+**Open owner decision before first collection:** either identify the approved
+issuer and provide the exact signed identity file/trust pin, or explicitly
+authorize a separate *discovery-only* mode. The proposed minimum for that mode
+is: an authorized operator independently confirms the exact organization URL
+and environment/app/solution scope; existing `pac org who --environment
+<confirmed-url>` and the existing delegated-user/Az context must agree with
+that scope and `WhoAmI`; GET only the six named WebResources, their published
+and unpublished rows, exact served URLs, app/solution identity and six
+solution memberships; persist only those bytes, IDs, hashes, versions, ETags
+and configuration needed by the installed-baseline schema to a new protected
+external directory. No business rows, candidate data, writes, retries,
+publication, deployment eligibility, or apply authority are in scope. The
+result remains unsigned/review-required; after independent review, the
+existing approved signing process still signs the exact installed baseline,
+and existing fresh verification, rollback, signed apply-authorization and
+exclusive-window gates remain unchanged. This proposal is not implemented
+until the owner selects and authorizes it.
 
 With the required PAC/Az modules already installed and authenticated, use new,
 empty external evidence paths:

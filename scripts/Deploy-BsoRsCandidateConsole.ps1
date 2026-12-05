@@ -122,6 +122,7 @@ $resources = @($allResources | Where-Object {
     )
 })
 $repositoryRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
+Import-Module (Join-Path $PSScriptRoot 'BsoRsPathValidation.psm1') -Force
 if (-not [string]::IsNullOrWhiteSpace($CandidateConsolePr60ReleaseManifestPath) -and
     (-not $DevelopmentSourceAhead -or
      [string]::IsNullOrWhiteSpace($Pr60StagePath) -or
@@ -138,18 +139,21 @@ if (-not [string]::IsNullOrWhiteSpace($CandidateConsoleReleaseManifestPath)) {
         -not [string]::IsNullOrWhiteSpace($CandidateConsolePr60ReleaseManifestPath)) {
         throw 'CANDIDATE_CONSOLE_RELEASE_MANIFEST_AMBIGUOUS'
     }
-    $genericManifestPath = [IO.Path]::GetFullPath($CandidateConsoleReleaseManifestPath)
-    $approvedPhase22BPath = [IO.Path]::GetFullPath((Join-Path $repositoryRoot `
-        'docs\CANDIDATE_CONSOLE_PHASE_2_2B_RELEASE_MANIFEST.json'))
-    $approvedPhase22CPath = [IO.Path]::GetFullPath((Join-Path $repositoryRoot `
-        'docs\CANDIDATE_CONSOLE_PHASE_2_2C_RELEASE_MANIFEST.json'))
-    $approvedPolishPath = [IO.Path]::GetFullPath((Join-Path $repositoryRoot `
-        'docs\CANDIDATE_CONSOLE_PHASE_2_2C_POLISH_RELEASE_MANIFEST.json'))
-    if ($genericManifestPath -ceq $approvedPhase22BPath) {
+    $genericManifestPath = ConvertTo-BsoRsCanonicalPath -Path $CandidateConsoleReleaseManifestPath
+    $approvedPhase22BPath = Join-Path $repositoryRoot `
+        'docs\CANDIDATE_CONSOLE_PHASE_2_2B_RELEASE_MANIFEST.json'
+    $approvedPhase22CPath = Join-Path $repositoryRoot `
+        'docs\CANDIDATE_CONSOLE_PHASE_2_2C_RELEASE_MANIFEST.json'
+    $approvedPolishPath = Join-Path $repositoryRoot `
+        'docs\CANDIDATE_CONSOLE_PHASE_2_2C_POLISH_RELEASE_MANIFEST.json'
+    if (Test-BsoRsCanonicalPathEqual -FirstPath $genericManifestPath `
+        -SecondPath $approvedPhase22BPath) {
         $CandidateConsolePhase22BReleaseManifestPath = $genericManifestPath
-    } elseif ($genericManifestPath -ceq $approvedPhase22CPath) {
+    } elseif (Test-BsoRsCanonicalPathEqual -FirstPath $genericManifestPath `
+        -SecondPath $approvedPhase22CPath) {
         $CandidateConsolePhase22CReleaseManifestPath = $genericManifestPath
-    } elseif ($genericManifestPath -ceq $approvedPolishPath) {
+    } elseif (Test-BsoRsCanonicalPathEqual -FirstPath $genericManifestPath `
+        -SecondPath $approvedPolishPath) {
         $CandidateConsolePhase22CReleaseManifestPath = $genericManifestPath
     } else {
         throw 'CANDIDATE_CONSOLE_RELEASE_MANIFEST_FORMAT_UNSUPPORTED'
@@ -361,12 +365,15 @@ if (-not [string]::IsNullOrWhiteSpace($NormalReferenceSelectorsReleaseManifestPa
         (Join-Path $repositoryRoot 'docs\CANDIDATE_CONSOLE_NORMAL_ONLY_RELEASE_MANIFEST.json')
     )
     if (-not $DevelopmentSourceAhead -or
-        [IO.Path]::GetFullPath($NormalReferenceSelectorsReleaseManifestPath) -notin $expectedManifestPaths) {
+        @($expectedManifestPaths | Where-Object {
+            Test-BsoRsCanonicalPathEqual `
+                -FirstPath $NormalReferenceSelectorsReleaseManifestPath -SecondPath $_
+        }).Count -ne 1) {
         throw 'NORMAL_REFERENCE_RELEASE_AUTHORIZATION_REQUIRED'
     }
     $normalOnlyManifestPath = Join-Path $repositoryRoot 'docs\CANDIDATE_CONSOLE_NORMAL_ONLY_RELEASE_MANIFEST.json'
-    $normalOnlyRelease = [IO.Path]::GetFullPath($NormalReferenceSelectorsReleaseManifestPath) -ieq
-        [IO.Path]::GetFullPath($normalOnlyManifestPath)
+    $normalOnlyRelease = Test-BsoRsCanonicalPathEqual `
+        -FirstPath $NormalReferenceSelectorsReleaseManifestPath -SecondPath $normalOnlyManifestPath
     $normalReferenceRelease = Get-Content -LiteralPath $NormalReferenceSelectorsReleaseManifestPath -Raw | ConvertFrom-Json
     $normalNames = @('os_/bso/candidate-console.html', 'os_/bso/candidate-console.js')
     $normalReferenceScopes = if ($normalOnlyRelease) {
@@ -418,7 +425,8 @@ if (-not [string]::IsNullOrWhiteSpace($NormalReferenceSelectorsReleaseManifestPa
 if (-not [string]::IsNullOrWhiteSpace($NormalModeReleaseManifestPath)) {
     $expectedManifestPath = Join-Path $repositoryRoot 'docs\CANDIDATE_CONSOLE_NORMAL_MODE_RELEASE_MANIFEST.json'
     if (-not $DevelopmentSourceAhead -or
-        [IO.Path]::GetFullPath($NormalModeReleaseManifestPath) -cne $expectedManifestPath -or
+        -not (Test-BsoRsCanonicalPathEqual `
+            -FirstPath $NormalModeReleaseManifestPath -SecondPath $expectedManifestPath) -or
         -not [string]::IsNullOrWhiteSpace($NormalReferenceSelectorsReleaseManifestPath) -or
         -not [string]::IsNullOrWhiteSpace($CandidateConsolePhase22AReleaseManifestPath) -or
         -not [string]::IsNullOrWhiteSpace($CandidateConsolePhase22BReleaseManifestPath) -or
@@ -474,16 +482,18 @@ if (-not [string]::IsNullOrWhiteSpace($CandidatePaginationReleaseManifestPath)) 
     $manualSchedulingManifestPath = Join-Path $repositoryRoot 'docs\CANDIDATE_ROUND1_1.0.13_RELEASE_MANIFEST.json'
     $manualSaveFeedbackManifestPath = Join-Path $repositoryRoot 'docs\CANDIDATE_MANUAL_SAVE_FEEDBACK_RELEASE_MANIFEST.json'
     $manualSaveValidationManifestPath = Join-Path $repositoryRoot 'docs\CANDIDATE_MANUAL_SAVE_VALIDATION_RELEASE_MANIFEST.json'
-    $recordCallPatch = [IO.Path]::GetFullPath($CandidatePaginationReleaseManifestPath) -ceq $recordCallManifestPath
-    $schedulingUiPatch = [IO.Path]::GetFullPath($CandidatePaginationReleaseManifestPath) -ceq $schedulingUiManifestPath
-    $schedulingEnginePatch = [IO.Path]::GetFullPath($CandidatePaginationReleaseManifestPath) -ceq $schedulingEngineManifestPath
-    $manualSaveFeedbackPatch = [IO.Path]::GetFullPath($CandidatePaginationReleaseManifestPath) -ceq $manualSaveFeedbackManifestPath
-    $manualSaveValidationPatch = [IO.Path]::GetFullPath($CandidatePaginationReleaseManifestPath) -ceq $manualSaveValidationManifestPath
+    $recordCallPatch = Test-BsoRsCanonicalPathEqual -FirstPath $CandidatePaginationReleaseManifestPath -SecondPath $recordCallManifestPath
+    $schedulingUiPatch = Test-BsoRsCanonicalPathEqual -FirstPath $CandidatePaginationReleaseManifestPath -SecondPath $schedulingUiManifestPath
+    $schedulingEnginePatch = Test-BsoRsCanonicalPathEqual -FirstPath $CandidatePaginationReleaseManifestPath -SecondPath $schedulingEngineManifestPath
+    $manualSaveFeedbackPatch = Test-BsoRsCanonicalPathEqual -FirstPath $CandidatePaginationReleaseManifestPath -SecondPath $manualSaveFeedbackManifestPath
+    $manualSaveValidationPatch = Test-BsoRsCanonicalPathEqual -FirstPath $CandidatePaginationReleaseManifestPath -SecondPath $manualSaveValidationManifestPath
     $manualSchedulingPatch = $manualSaveValidationPatch -or $manualSaveFeedbackPatch -or
-        [IO.Path]::GetFullPath($CandidatePaginationReleaseManifestPath) -ceq $manualSchedulingManifestPath
+        (Test-BsoRsCanonicalPathEqual `
+            -FirstPath $CandidatePaginationReleaseManifestPath -SecondPath $manualSchedulingManifestPath)
     if (-not $DevelopmentSourceAhead -or
         (-not $recordCallPatch -and -not $schedulingUiPatch -and -not $schedulingEnginePatch -and -not $manualSchedulingPatch -and
-            [IO.Path]::GetFullPath($CandidatePaginationReleaseManifestPath) -cne $expectedManifestPath) -or
+            -not (Test-BsoRsCanonicalPathEqual `
+                -FirstPath $CandidatePaginationReleaseManifestPath -SecondPath $expectedManifestPath)) -or
         -not [string]::IsNullOrWhiteSpace($NormalReferenceSelectorsReleaseManifestPath) -or
         -not [string]::IsNullOrWhiteSpace($NormalModeReleaseManifestPath) -or
         -not [string]::IsNullOrWhiteSpace($CandidateConsolePhase22AReleaseManifestPath) -or
@@ -557,7 +567,8 @@ if (-not [string]::IsNullOrWhiteSpace($CandidateConsolePhase22AReleaseManifestPa
         ConvertFrom-Json
     $actualNames = @($phase22AUiRelease.resources | ForEach-Object { [string]$_.name } | Sort-Object -CaseSensitive)
     if (-not $DevelopmentSourceAhead -or
-        [IO.Path]::GetFullPath($CandidateConsolePhase22AReleaseManifestPath) -cne $expectedManifestPath -or
+        -not (Test-BsoRsCanonicalPathEqual `
+            -FirstPath $CandidateConsolePhase22AReleaseManifestPath -SecondPath $expectedManifestPath) -or
         -not [string]::IsNullOrWhiteSpace($NormalReferenceSelectorsReleaseManifestPath) -or
         -not [string]::IsNullOrWhiteSpace($NormalModeReleaseManifestPath) -or
         -not [string]::IsNullOrWhiteSpace($CandidateConsolePhase22BReleaseManifestPath) -or
@@ -629,8 +640,9 @@ if (-not [string]::IsNullOrWhiteSpace($CandidateConsolePhase22BReleaseManifestPa
     )
     $candidateConsoleReleaseVersion = if ($isPhase22CRelease) { '2.2C' } else { '2.2B' }
     $isPolishRelease = $isPhase22CRelease -and
-        [IO.Path]::GetFullPath($CandidateConsolePhase22CReleaseManifestPath) -ceq
-            [IO.Path]::GetFullPath((Join-Path $repositoryRoot 'docs\CANDIDATE_CONSOLE_PHASE_2_2C_POLISH_RELEASE_MANIFEST.json'))
+        (Test-BsoRsCanonicalPathEqual `
+            -FirstPath $CandidateConsolePhase22CReleaseManifestPath `
+            -SecondPath (Join-Path $repositoryRoot 'docs\CANDIDATE_CONSOLE_PHASE_2_2C_POLISH_RELEASE_MANIFEST.json'))
     $expectedManifestPath = if ($isPolishRelease) {
         Join-Path $repositoryRoot 'docs\CANDIDATE_CONSOLE_PHASE_2_2C_POLISH_RELEASE_MANIFEST.json'
     } elseif ($isPhase22CRelease) {
@@ -646,7 +658,8 @@ if (-not [string]::IsNullOrWhiteSpace($CandidateConsolePhase22BReleaseManifestPa
     if ((-not $DevelopmentSourceAhead -and -not $InspectPhase22BIdentity -and
             -not $ResumePhase22BPublishOnly) -or
         ($isPhase22CRelease -and $InspectPhase22BIdentity) -or
-        [IO.Path]::GetFullPath($selectedManifestPath) -cne $expectedManifestPath -or
+        -not (Test-BsoRsCanonicalPathEqual `
+            -FirstPath $selectedManifestPath -SecondPath $expectedManifestPath) -or
         -not [string]::IsNullOrWhiteSpace($NormalReferenceSelectorsReleaseManifestPath) -or
         -not [string]::IsNullOrWhiteSpace($NormalModeReleaseManifestPath) -or
         -not [string]::IsNullOrWhiteSpace($CandidateConsolePhase22AReleaseManifestPath) -or
@@ -1046,7 +1059,8 @@ foreach ($resourceName in $canonicalCandidateConsoleNames) {
     }
 }
 $script:ApiRoot = $target.OrganizationUrl + '/api/data/v9.2/'
-$relativeEvidencePath = [IO.Path]::GetRelativePath($repositoryRoot, [IO.Path]::GetFullPath($EvidencePath))
+$evidenceInsideRepository = Test-BsoRsPathWithinDirectory `
+    -Path $EvidencePath -Directory $repositoryRoot
 $script:AccessToken = $null
 $script:Counts = @{ GET = 0; POST = 0; PATCH = 0; SERVED_GET = 0 }
 $script:Journal = $null
@@ -1091,8 +1105,7 @@ if ($EnvironmentName -cne $target.EnvironmentName -or
          -not [string]::IsNullOrWhiteSpace($EnvironmentConfigurationPath) -or
          -not [string]::IsNullOrWhiteSpace($EnvironmentHtmlPath))) -or
     -not [IO.Path]::IsPathFullyQualified($EvidencePath) -or
-    $relativeEvidencePath -eq '.' -or
-    (-not [IO.Path]::IsPathRooted($relativeEvidencePath) -and $relativeEvidencePath -notmatch '^\.\.(\\|$)') -or
+    $evidenceInsideRepository -or
     ((Test-Path -LiteralPath $EvidencePath) -and -not ($Continue -or $ReconcilePublishOnly)) -or
     ($Continue -and (-not (Test-Path -LiteralPath $EvidencePath -PathType Leaf) -or $RefreshExisting)) -or
     ($RefreshExisting -and -not $Apply -and (Test-Path -LiteralPath $EvidencePath) -and
@@ -1161,33 +1174,29 @@ if ($ReleaseNeutralProfile -and -not $PublishOnly -and -not $ReconcilePublishOnl
     }
 }
 if (-not [string]::IsNullOrWhiteSpace($BaselineSnapshotPath)) {
-    $baselineFullPath = [IO.Path]::GetFullPath($BaselineSnapshotPath)
-    $relativeBaselinePath = [IO.Path]::GetRelativePath($repositoryRoot, $baselineFullPath)
+    $baselineFullPath = ConvertTo-BsoRsCanonicalPath -Path $BaselineSnapshotPath
+    $baselineInsideRepository = Test-BsoRsPathWithinDirectory `
+        -Path $baselineFullPath -Directory $repositoryRoot
     $phase22BaselineCapture = $null -ne $phase22UiRelease -and
         $DevelopmentSourceAhead -and $RefreshExisting -and -not $Apply -and -not $Continue -and
         $resources.Count -eq 3
     if ((-not $ReleaseNeutralProfile -and -not $phase22BaselineCapture) -or
         -not $RefreshExisting -or $Apply -or $Continue -or
-        $relativeBaselinePath -eq '.' -or
-        (-not [IO.Path]::IsPathRooted($relativeBaselinePath) -and
-         $relativeBaselinePath -notmatch '^\.\.(\\|$)') -or
+        $baselineInsideRepository -or
         (Test-Path -LiteralPath $baselineFullPath) -or
         -not (Test-Path -LiteralPath (Split-Path -Parent $baselineFullPath) -PathType Container)) {
         throw 'Baseline snapshot capture requires a new external path and a read-only release-neutral or exact Phase 2.2A/2.2B existing-resource preflight.'
     }
     if (-not [string]::IsNullOrWhiteSpace($RecoveryBackupOutputDirectoryPath)) {
-        $recoveryOutputFullPath = [IO.Path]::GetFullPath($RecoveryBackupOutputDirectoryPath)
-        $relativeRecoveryOutputPath = [IO.Path]::GetRelativePath(
-            $repositoryRoot,
-            $recoveryOutputFullPath
-        )
+        $recoveryOutputFullPath = ConvertTo-BsoRsCanonicalPath `
+            -Path $RecoveryBackupOutputDirectoryPath
+        $recoveryOutputInsideRepository = Test-BsoRsPathWithinDirectory `
+            -Path $recoveryOutputFullPath -Directory $repositoryRoot
         if ($candidateConsoleReleaseVersion -notin @('2.2C', 'PR60', 'PR60-CANCEL-FIX') -or
             -not $DevelopmentSourceAhead -or -not $RefreshExisting -or $Apply -or $Continue -or
             $ResumePhase22BPublishOnly -or
             [string]::IsNullOrWhiteSpace($BaselineSnapshotPath) -or
-            $relativeRecoveryOutputPath -eq '.' -or
-            (-not [IO.Path]::IsPathRooted($relativeRecoveryOutputPath) -and
-             $relativeRecoveryOutputPath -notmatch '^\.\.(\\|$)') -or
+            $recoveryOutputInsideRepository -or
             (Test-Path -LiteralPath $recoveryOutputFullPath) -or
             -not (Test-Path -LiteralPath (Split-Path -Parent $recoveryOutputFullPath) -PathType Container)) {
             throw 'CANDIDATE_CONSOLE_RECOVERY_BACKUP_OUTPUT_PATH_INVALID'
@@ -1207,11 +1216,9 @@ if ($CreateNewResources) {
 }
 function Assert-ExternalResourcePath {
     param([Parameter(Mandatory)][string]$Path)
-    $fullPath = [IO.Path]::GetFullPath($Path)
-    $relativePath = [IO.Path]::GetRelativePath($repositoryRoot, $fullPath)
-    if ($relativePath -eq '.' -or
-        (-not [IO.Path]::IsPathRooted($relativePath) -and
-         $relativePath -notmatch '^\.\.(\\|$)')) {
+    $fullPath = ConvertTo-BsoRsCanonicalPath -Path $Path
+    if (-not [IO.Path]::IsPathFullyQualified($Path) -or
+        (Test-BsoRsPathWithinDirectory -Path $fullPath -Directory $repositoryRoot)) {
         throw 'Generated environment files must remain outside the repository.'
     }
     if (-not (Test-Path -LiteralPath $fullPath -PathType Leaf)) {
@@ -1841,9 +1848,8 @@ function Test-Phase22BRecoveryBackup {
         -not (Test-Path -LiteralPath $ManifestPath -PathType Leaf)) {
         throw 'PHASE_2_2B_RECOVERY_BACKUP_MANIFEST_MISSING'
     }
-    $fullManifestPath = [IO.Path]::GetFullPath($ManifestPath)
-    $fullRepositoryRoot = [IO.Path]::GetFullPath($RepositoryRoot).TrimEnd('\') + '\'
-    if ($fullManifestPath.StartsWith($fullRepositoryRoot, [StringComparison]::OrdinalIgnoreCase) -or
+    $fullManifestPath = ConvertTo-BsoRsCanonicalPath -Path $ManifestPath
+    if ((Test-BsoRsPathWithinDirectory -Path $fullManifestPath -Directory $RepositoryRoot) -or
         ([IO.File]::GetAttributes($fullManifestPath) -band [IO.FileAttributes]::ReadOnly) -eq 0) {
         throw 'PHASE_2_2B_RECOVERY_BACKUP_MANIFEST_LOCATION_OR_ATTRIBUTE_INVALID'
     }

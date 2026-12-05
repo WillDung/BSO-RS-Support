@@ -1,4 +1,5 @@
 Set-StrictMode -Version Latest
+Import-Module (Join-Path $PSScriptRoot 'BsoRsPathValidation.psm1') -Force
 
 $script:CandidateConsoleReleaseNames = @(
     'os_/bso/candidate-console.css',
@@ -46,7 +47,7 @@ function Get-CandidateConsolePhase22CReleasePlan {
     )
 
     $expectedPath = Join-Path $RepositoryRoot 'docs\CANDIDATE_CONSOLE_PHASE_2_2C_RELEASE_MANIFEST.json'
-    if ([IO.Path]::GetFullPath($ManifestPath) -cne [IO.Path]::GetFullPath($expectedPath)) {
+    if (-not (Test-BsoRsCanonicalPathEqual -FirstPath $ManifestPath -SecondPath $expectedPath)) {
         throw 'CANDIDATE_CONSOLE_RELEASE_MANIFEST_FORMAT_UNSUPPORTED'
     }
 
@@ -87,7 +88,7 @@ function Get-CandidateConsolePhase22CReleasePlan {
     $ancestorPath = Join-Path $RepositoryRoot (
         'docs\' + [string]$manifest.ancestor.manifest
     )
-    if ([IO.Path]::GetFullPath($ancestorPath) -cne [IO.Path]::GetFullPath($Phase22BManifestPath)) {
+    if (-not (Test-BsoRsCanonicalPathEqual -FirstPath $ancestorPath -SecondPath $Phase22BManifestPath)) {
         throw 'CANDIDATE_CONSOLE_RELEASE_ANCESTOR_MISMATCH'
     }
     $ancestor = Get-Content -LiteralPath $Phase22BManifestPath -Raw | ConvertFrom-Json
@@ -368,7 +369,7 @@ function Get-CandidateConsolePolishReleasePlan {
         [Parameter(Mandatory)][hashtable]$SourcePaths
     )
     $expectedPath = Join-Path $RepositoryRoot 'docs\CANDIDATE_CONSOLE_PHASE_2_2C_POLISH_RELEASE_MANIFEST.json'
-    if ([IO.Path]::GetFullPath($ManifestPath) -cne [IO.Path]::GetFullPath($expectedPath)) {
+    if (-not (Test-BsoRsCanonicalPathEqual -FirstPath $ManifestPath -SecondPath $expectedPath)) {
         throw 'CANDIDATE_CONSOLE_RELEASE_MANIFEST_FORMAT_UNSUPPORTED'
     }
     $text = Get-Content -LiteralPath $ManifestPath -Raw
@@ -615,9 +616,8 @@ function New-CandidateConsoleRecoveryBackupPackage {
     if (-not [IO.Path]::IsPathFullyQualified($OutputDirectoryPath)) {
         throw 'CANDIDATE_CONSOLE_RECOVERY_BACKUP_OUTPUT_PATH_INVALID'
     }
-    $fullOutputPath = [IO.Path]::GetFullPath($OutputDirectoryPath)
-    $fullRepositoryRoot = [IO.Path]::GetFullPath($RepositoryRoot).TrimEnd('\') + '\'
-    if ($fullOutputPath.StartsWith($fullRepositoryRoot, [StringComparison]::OrdinalIgnoreCase) -or
+    $fullOutputPath = ConvertTo-BsoRsCanonicalPath -Path $OutputDirectoryPath
+    if ((Test-BsoRsPathWithinDirectory -Path $fullOutputPath -Directory $RepositoryRoot) -or
         (Test-Path -LiteralPath $fullOutputPath) -or
         -not (Test-Path -LiteralPath (Split-Path -Parent $fullOutputPath) -PathType Container)) {
         throw 'CANDIDATE_CONSOLE_RECOVERY_BACKUP_OUTPUT_PATH_INVALID'
@@ -871,25 +871,15 @@ function Read-CandidateConsolePr60SignedEvidence {
     )
 
     $failure = 'CANDIDATE_CONSOLE_PR60_SIGNED_EVIDENCE_INVALID'
-    $repository = [IO.Path]::GetFullPath($RepositoryRoot).TrimEnd(
-        [IO.Path]::DirectorySeparatorChar,
-        [IO.Path]::AltDirectorySeparatorChar
-    )
+    $repository = ConvertTo-BsoRsCanonicalPath -Path $RepositoryRoot
     $paths = @()
     foreach ($path in @($EvidencePath, $SignaturePath)) {
         if (-not [IO.Path]::IsPathFullyQualified($path) -or
             -not (Test-Path -LiteralPath $path -PathType Leaf)) {
             throw $failure
         }
-        $fullPath = [IO.Path]::GetFullPath($path)
-        $relative = [IO.Path]::GetRelativePath($repository, $fullPath)
-        if ($relative -eq '.' -or
-            (-not [IO.Path]::IsPathRooted($relative) -and
-                $relative -ne '..' -and
-                -not $relative.StartsWith(
-                    '..' + [IO.Path]::DirectorySeparatorChar,
-                    [StringComparison]::Ordinal
-                ))) {
+        $fullPath = ConvertTo-BsoRsCanonicalPath -Path $path
+        if (Test-BsoRsPathWithinDirectory -Path $fullPath -Directory $repository) {
             throw $failure
         }
         $probe = Get-Item -LiteralPath $fullPath -Force
@@ -1140,20 +1130,18 @@ function Get-CandidateConsolePr60ReleasePlan {
     $expectedPaths = @(
         Join-Path $RepositoryRoot 'docs\CANDIDATE_CONSOLE_PR60_RELEASE_PROFILE.json'
         Join-Path $RepositoryRoot 'docs\CANDIDATE_CONSOLE_PR60_CANCEL_FIX_RELEASE_PROFILE.json'
-    ) | ForEach-Object { [IO.Path]::GetFullPath($_) }
-    $fullManifestPath = [IO.Path]::GetFullPath($ManifestPath)
-    if ($fullManifestPath -cnotin $expectedPaths) {
+    )
+    $manifestMatches = @($expectedPaths | Where-Object {
+        Test-BsoRsCanonicalPathEqual -FirstPath $ManifestPath -SecondPath $_
+    })
+    if ($manifestMatches.Count -ne 1) {
         throw 'CANDIDATE_CONSOLE_RELEASE_MANIFEST_FORMAT_UNSUPPORTED'
     }
-    $fullRoot = [IO.Path]::GetFullPath($RepositoryRoot)
-    $fullStage = [IO.Path]::GetFullPath($StagePath)
-    $relativeStage = [IO.Path]::GetRelativePath($fullRoot, $fullStage)
-    $separator = [string][IO.Path]::DirectorySeparatorChar
+    $fullManifestPath = ConvertTo-BsoRsCanonicalPath -Path $ManifestPath
+    $fullRoot = ConvertTo-BsoRsCanonicalPath -Path $RepositoryRoot
+    $fullStage = ConvertTo-BsoRsCanonicalPath -Path $StagePath
     if (-not [IO.Path]::IsPathFullyQualified($StagePath) -or
-        $relativeStage -eq '.' -or
-        (-not [IO.Path]::IsPathRooted($relativeStage) -and
-            $relativeStage -ne '..' -and
-            -not $relativeStage.StartsWith('..' + $separator, [StringComparison]::Ordinal))) {
+        (Test-BsoRsPathWithinDirectory -Path $StagePath -Directory $RepositoryRoot)) {
         throw 'CANDIDATE_CONSOLE_PR60_STAGE_PATH_UNSAFE'
     }
     $manifest = Get-Content -LiteralPath $ManifestPath -Raw | ConvertFrom-Json
@@ -1201,7 +1189,8 @@ function Get-CandidateConsolePr60ReleasePlan {
     }
     if ($manifest.manifestVersion -ne 1 -or
         $null -eq $sourceContract -or
-        $fullManifestPath -cne $sourceContract.Path -or
+        -not (Test-BsoRsCanonicalPathEqual `
+            -FirstPath $fullManifestPath -SecondPath $sourceContract.Path) -or
         $manifest.scope -cne 'PR60_CANDIDATE_CONSOLE_MANUAL_SCHEDULING_UI_ONLY' -or
         $manifest.sourceHead -cne $sourceContract.Head -or
         $manifest.status -cnotin @('SOURCE_PINNED_BLOCKED', 'READY_FOR_DEPLOYMENT') -or

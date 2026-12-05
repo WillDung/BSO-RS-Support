@@ -4,6 +4,7 @@ param()
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
+Import-Module (Join-Path $root 'scripts\BsoRsPathValidation.psm1') -Force
 $webRoot = Join-Path $root 'solutions\CandidateConsole\WebResources\os_\bso'
 $htmlPath = Join-Path $webRoot 'candidate-console.html'
 $scriptPath = Join-Path $webRoot 'candidate-console.js'

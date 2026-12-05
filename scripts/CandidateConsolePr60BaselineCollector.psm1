@@ -1,4 +1,5 @@
 Set-StrictMode -Version Latest
+Import-Module (Join-Path $PSScriptRoot 'BsoRsPathValidation.psm1') -Force
 
 $script:Pr60ResourceNames = @(
     'os_/bso/candidate-console.html',
@@ -19,16 +20,8 @@ function Assert-Pr60SafeExternalDirectory {
         [Parameter(Mandatory)][string]$Path,
         [Parameter(Mandatory)][string]$RepositoryRoot
     )
-    $fullPath = [IO.Path]::GetFullPath($Path)
-    $repository = [IO.Path]::GetFullPath($RepositoryRoot).TrimEnd(
-        [IO.Path]::DirectorySeparatorChar,
-        [IO.Path]::AltDirectorySeparatorChar
-    )
-    $relative = [IO.Path]::GetRelativePath($repository, $fullPath)
-    if ($relative -eq '.' -or
-        (-not [IO.Path]::IsPathRooted($relative) -and $relative -ne '..' -and
-            -not $relative.StartsWith('..' + [IO.Path]::DirectorySeparatorChar,
-                [StringComparison]::Ordinal))) {
+    $fullPath = ConvertTo-BsoRsCanonicalPath -Path $Path
+    if (Test-BsoRsPathWithinDirectory -Path $fullPath -Directory $RepositoryRoot) {
         throw 'PR60_COLLECTION_OUTPUT_MUST_BE_OUTSIDE_REPOSITORY'
     }
     if (Test-Path -LiteralPath $fullPath) { throw 'PR60_COLLECTION_OUTPUT_ALREADY_EXISTS' }

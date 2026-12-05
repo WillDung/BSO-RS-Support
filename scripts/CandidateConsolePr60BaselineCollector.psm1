@@ -15,6 +15,64 @@ function Get-Pr60Sha256 {
     [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($Bytes)).ToLowerInvariant()
 }
 
+function ConvertTo-CandidateConsolePr60ReadResponse {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][object]$HttpResponse,
+        [Parameter(Mandatory)][string]$RequestKind,
+        [switch]$WebResource
+    )
+    $statusCode = 0
+    if (-not [int]::TryParse([string]$HttpResponse.StatusCode, [ref]$statusCode) -or
+        $statusCode -lt 100 -or $statusCode -gt 599) {
+        throw "PR60_READ_RESPONSE_STATUS_INVALID:$RequestKind"
+    }
+    $result = [ordered]@{
+        StatusCode = $statusCode
+        Headers = $HttpResponse.Headers
+        Bytes = [byte[]]@()
+        Json = $null
+        ErrorCode = $null
+        CorrelationId = $null
+    }
+    if ($WebResource) {
+        try {
+            $result.Bytes = [byte[]]$HttpResponse.RawContentStream.ToArray()
+        } catch {
+            if ($statusCode -ge 200 -and $statusCode -lt 300) {
+                throw "PR60_READ_BYTES_INVALID:$RequestKind"
+            }
+        }
+    } elseif (-not [string]::IsNullOrWhiteSpace([string]$HttpResponse.Content)) {
+        $json = $null
+        try { $json = [string]$HttpResponse.Content | ConvertFrom-Json } catch {}
+        if ($statusCode -ge 200 -and $statusCode -lt 300) {
+            if ($null -eq $json) {
+                throw "PR60_READ_JSON_INVALID:$RequestKind"
+            }
+            $result.Json = $json
+        } elseif ($null -ne $json -and
+            $null -ne $json.PSObject.Properties['error'] -and
+            $null -ne $json.error -and
+            $null -ne $json.error.PSObject.Properties['code'] -and
+            [string]$json.error.code -cmatch '^0x[0-9A-Fa-f]{8}$') {
+            $result.ErrorCode = [string]$json.error.code
+        }
+    }
+    if ($statusCode -lt 200 -or $statusCode -ge 300) {
+        foreach ($headerName in @('x-ms-service-request-id', 'REQ_ID')) {
+            $headerValue = [string]$HttpResponse.Headers[$headerName]
+            $correlationId = [Guid]::Empty
+            if ([Guid]::TryParse($headerValue, [ref]$correlationId) -and
+                $correlationId -ne [Guid]::Empty) {
+                $result.CorrelationId = $correlationId.ToString('D')
+                break
+            }
+        }
+    }
+    [pscustomobject]$result
+}
+
 function Assert-Pr60SafeExternalDirectory {
     param(
         [Parameter(Mandatory)][string]$Path,
@@ -49,9 +107,31 @@ function Invoke-Pr60Read {
     )
     $request = [pscustomobject]@{ Method = 'GET'; Kind = $Kind; Uri = $Uri }
     $response = & $ReadRequest $request
-    if ($null -eq $response -or [int]$response.StatusCode -lt 200 -or
-        [int]$response.StatusCode -ge 300) {
-        throw "PR60_READ_FAILED:$Kind"
+    if ($null -eq $response) {
+        throw "PR60_READ_FAILED:$Kind:NO_RESPONSE"
+    }
+    $statusCode = 0
+    if (-not [int]::TryParse([string]$response.StatusCode, [ref]$statusCode) -or
+        $statusCode -lt 100 -or $statusCode -gt 599) {
+        throw "PR60_READ_FAILED:$Kind:INVALID_STATUS"
+    }
+    if ($statusCode -lt 200 -or $statusCode -ge 300) {
+        $diagnostic = "PR60_READ_FAILED:${Kind}:HTTP_$statusCode"
+        $errorCode = if ($null -ne $response.PSObject.Properties['ErrorCode']) {
+            [string]$response.ErrorCode
+        } else { '' }
+        if ($errorCode -cmatch '^0x[0-9A-Fa-f]{8}$') {
+            $diagnostic += ":CODE_$($errorCode.ToLowerInvariant())"
+        }
+        $correlationId = [Guid]::Empty
+        $correlationValue = if ($null -ne $response.PSObject.Properties['CorrelationId']) {
+            [string]$response.CorrelationId
+        } else { '' }
+        if ([Guid]::TryParse($correlationValue, [ref]$correlationId) -and
+            $correlationId -ne [Guid]::Empty) {
+            $diagnostic += ":CORRELATION_$($correlationId.ToString('D'))"
+        }
+        throw $diagnostic
     }
     if ($null -ne $RequestAudit) {
         $RequestAudit.Add([pscustomobject]@{
@@ -123,8 +203,8 @@ function Get-Pr60WebResourceRows {
         [Parameter(Mandatory)][string]$ResourceId,
         [System.Collections.Generic.List[object]]$RequestAudit
     )
-    $currentPath = "webresources/Microsoft.Dynamics.CRM.RetrieveUnpublishedMultiple()?%24select=webresourceid,webresourceidunique,name,content,componentstate,versionnumber&%24filter=webresourceid%20eq%20$ResourceId"
-    $publishedPath = "webresources($ResourceId)?%24select=webresourceid,webresourceidunique,name,content,componentstate,versionnumber"
+    $currentPath = "webresourceset/Microsoft.Dynamics.CRM.RetrieveUnpublishedMultiple()?%24select=webresourceid,webresourceidunique,name,content,componentstate,versionnumber&%24filter=webresourceid%20eq%20$ResourceId"
+    $publishedPath = "webresourceset($ResourceId)?%24select=webresourceid,webresourceidunique,name,content,componentstate,versionnumber"
     $currentResponse = Invoke-Pr60Read $ReadRequest "current:$Name" `
         "$ApiRoot$currentPath" $RequestAudit
     $publishedResponse = Invoke-Pr60Read $ReadRequest "published:$Name" `
@@ -330,7 +410,7 @@ function Invoke-CandidateConsolePr60BaselineCollection {
     foreach ($name in $script:Pr60ResourceNames) {
         $nameFilter = [Uri]::EscapeDataString("name eq '$name'")
         $rows = (Invoke-Pr60Read $ReadRequest "identity:$name" (
-            "${apiRoot}webresources?%24select=webresourceid,webresourceidunique,name&%24filter=$nameFilter"
+            "${apiRoot}webresourceset?%24select=webresourceid,webresourceidunique,name&%24filter=$nameFilter"
         ) $requestAudit).Json
         $matches = @($rows.value | Where-Object { [string]$_.name -ceq $name })
         if ($DiscoveryOnly) {
@@ -697,4 +777,7 @@ function Invoke-CandidateConsolePr60BaselineCollection {
     }
 }
 
-Export-ModuleMember -Function @('Invoke-CandidateConsolePr60BaselineCollection')
+Export-ModuleMember -Function @(
+    'ConvertTo-CandidateConsolePr60ReadResponse',
+    'Invoke-CandidateConsolePr60BaselineCollection'
+)

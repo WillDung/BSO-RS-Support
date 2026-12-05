@@ -36,6 +36,95 @@ function Get-TestHash([byte[]]$Bytes) {
     [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($Bytes)).ToLowerInvariant()
 }
 
+$diagnosticHttpResponse = [pscustomobject]@{
+    StatusCode = 403
+    Headers = @{ 'x-ms-service-request-id' = '50000000-0000-0000-0000-000000000101' }
+    Content = '{"error":{"code":"0x8004F001","message":"synthetic private detail"}}'
+}
+$diagnosticResponse = ConvertTo-CandidateConsolePr60ReadResponse `
+    -HttpResponse $diagnosticHttpResponse -RequestKind 'identity:synthetic'
+Assert-Test ($diagnosticResponse.StatusCode -eq 403 -and
+    $diagnosticResponse.ErrorCode -ceq '0x8004F001' -and
+    $diagnosticResponse.CorrelationId -ceq '50000000-0000-0000-0000-000000000101' -and
+    $null -eq $diagnosticResponse.Json -and
+    $diagnosticResponse.PSObject.Properties.Name -notcontains 'Body') `
+    'Extract only status, validated-code input, and GUID correlation from a realistic error response'
+$unsafeDiagnosticResponse = [pscustomobject]@{
+    StatusCode = 500
+    Headers = @{ 'x-ms-service-request-id' = 'operator@synthetic.invalid' }
+    Content = '{"error":{"code":"not-a-dataverse-code","message":"synthetic private detail"}}'
+}
+$unsafeDiagnostic = ConvertTo-CandidateConsolePr60ReadResponse `
+    -HttpResponse $unsafeDiagnosticResponse -RequestKind 'identity:synthetic'
+Assert-Test ($unsafeDiagnostic.StatusCode -eq 500 -and
+    [string]::IsNullOrEmpty([string]$unsafeDiagnostic.ErrorCode) -and
+    [string]::IsNullOrEmpty([string]$unsafeDiagnostic.CorrelationId)) `
+    'Discard malformed error codes and non-GUID correlation data'
+Assert-Test (Assert-Throws {
+    ConvertTo-CandidateConsolePr60ReadResponse `
+        -HttpResponse ([pscustomobject]@{
+            StatusCode = 200
+            Headers = @{}
+            Content = '{"malformed":'
+        }) -RequestKind 'identity:synthetic'
+} 'PR60_READ_JSON_INVALID:identity:synthetic') `
+    'Reject malformed successful API JSON without exposing its body'
+
+function Get-ExpectedSyntheticRequestUri {
+    param(
+        [Parameter(Mandatory)][pscustomobject]$Request,
+        [Parameter(Mandatory)][object]$Fixture,
+        [Parameter(Mandatory)][object]$TransportState
+    )
+    $apiRoot = 'https://synthetic.invalid/api/data/v9.2/'
+    $solutionId = '30000000-0000-0000-0000-000000000001'
+    $kind = [string]$Request.Kind
+    if ($kind -ceq 'whoami') { return "${apiRoot}WhoAmI" }
+    if ($kind -ceq 'solution') {
+        $filter = [Uri]::EscapeDataString("uniquename eq '$($Fixture.Target.solutionUniqueName)'")
+        return "${apiRoot}solutions?%24select=solutionid,uniquename&%24filter=$filter"
+    }
+    if ($kind -ceq 'app') {
+        $filter = [Uri]::EscapeDataString("uniquename eq '$($Fixture.Target.appUniqueName)'")
+        return "${apiRoot}appmodules?%24select=appmoduleid,uniquename,statecode&%24filter=$filter"
+    }
+    if ($kind -ceq 'app-membership') {
+        return "${apiRoot}solutioncomponents?%24select=objectid,componenttype&%24filter=_solutionid_value%20eq%20$solutionId%20and%20objectid%20eq%20$($Fixture.Target.appId)"
+    }
+    if ($kind -match '^(identity|current|published|membership|served|served-recheck):(.+)$') {
+        $operation = $Matches[1]
+        $name = $Matches[2]
+        $resourceId = [string]$Fixture.State[$name].Identity.webResourceId
+        switch ($operation) {
+            'identity' {
+                $filter = [Uri]::EscapeDataString("name eq '$name'")
+                return "${apiRoot}webresourceset?%24select=webresourceid,webresourceidunique,name&%24filter=$filter"
+            }
+            'current' {
+                return "${apiRoot}webresourceset/Microsoft.Dynamics.CRM.RetrieveUnpublishedMultiple()?%24select=webresourceid,webresourceidunique,name,content,componentstate,versionnumber&%24filter=webresourceid%20eq%20$resourceId"
+            }
+            'published' {
+                return "${apiRoot}webresourceset($resourceId)?%24select=webresourceid,webresourceidunique,name,content,componentstate,versionnumber"
+            }
+            'membership' {
+                return "${apiRoot}solutioncomponents?%24select=objectid,componenttype&%24filter=_solutionid_value%20eq%20$solutionId%20and%20objectid%20eq%20$resourceId"
+            }
+            'served-recheck' {
+                return [string]$TransportState.ServedUris[$name]
+            }
+            'served' {
+                $cacheKey = (Get-TestHash $Fixture.State[$name].Bytes).Substring(0, 12)
+                $uri = [Uri]::new(
+                    [Uri]'https://synthetic.invalid',
+                    "/WebResources/${name}?v=$cacheKey"
+                )
+                return $uri.AbsoluteUri
+            }
+        }
+    }
+    throw "SYNTHETIC_REQUEST_KIND_UNEXPECTED:$kind"
+}
+
 function New-SyntheticSource {
     param([string]$Mode)
     $temp = Join-Path ([IO.Path]::GetTempPath()) "pr60-baseline-collector-$([guid]::NewGuid().ToString('N'))"
@@ -168,12 +257,52 @@ function New-Transport {
         WriteCount = 0
         ServedUris = @{}
         ServedUriMismatchCount = 0
+        InvalidUriCount = 0
     }
     $handler = {
         param([pscustomobject]$Request)
         if ($Request.Method -cne 'GET') { $transportState.WriteCount++; throw 'PR60_NON_GET_REQUEST_REJECTED' }
-        if ($Fixture.Mode -ceq 'Denied' -and $Request.Kind -ceq 'published:os_/bso/candidate-console.css') {
-            return [pscustomobject]@{ StatusCode = 403; Headers = @{}; Json = $null; Bytes = @() }
+        $kind = [string]$Request.Kind
+        if (-not $transportState.RequestCount.ContainsKey($kind)) { $transportState.RequestCount[$kind] = 0 }
+        $transportState.RequestCount[$kind]++
+        $expectedUri = Get-ExpectedSyntheticRequestUri `
+            -Request $Request -Fixture $Fixture -TransportState $transportState
+        if ([string]$Request.Uri -cne $expectedUri) {
+            $transportState.InvalidUriCount++
+            return [pscustomobject]@{
+                StatusCode = 404
+                Headers = @{}
+                Json = [pscustomobject]@{ error = [pscustomobject]@{ code = '0x80040217'; message = 'synthetic route not found' } }
+                ErrorCode = '0x80040217'
+                CorrelationId = $null
+                Bytes = @()
+            }
+        }
+        $httpStatus = switch -Exact ($Fixture.Mode) {
+            'Denied' { if ($kind -ceq 'published:os_/bso/candidate-console.css') { 403 } else { 0 } }
+            'Http400' { if ($kind -ceq "identity:$($resourceNames[0])") { 400 } else { 0 } }
+            'Http401' { if ($kind -ceq "identity:$($resourceNames[0])") { 401 } else { 0 } }
+            'Http403' { if ($kind -ceq "identity:$($resourceNames[0])") { 403 } else { 0 } }
+            'Http404' { if ($kind -ceq "identity:$($resourceNames[0])") { 404 } else { 0 } }
+            'Http429' { if ($kind -ceq "identity:$($resourceNames[0])") { 429 } else { 0 } }
+            'Http500' { if ($kind -ceq "identity:$($resourceNames[0])") { 500 } else { 0 } }
+            'Http502' { if ($kind -ceq "identity:$($resourceNames[0])") { 502 } else { 0 } }
+            'Http503' { if ($kind -ceq "identity:$($resourceNames[0])") { 503 } else { 0 } }
+            default { 0 }
+        }
+        if ($httpStatus -gt 0) {
+            $errorDocument = [pscustomobject]@{ error = [pscustomobject]@{
+                code = '0x8004F001'
+                message = 'SYNTHETIC PRIVATE MESSAGE; MUST NOT BE RETURNED'
+            } }
+            return [pscustomobject]@{
+                StatusCode = $httpStatus
+                Headers = @{ 'x-ms-service-request-id' = '50000000-0000-0000-0000-000000000101' }
+                Json = $errorDocument
+                ErrorCode = $errorDocument.error.code
+                CorrelationId = '50000000-0000-0000-0000-000000000101'
+                Bytes = @()
+            }
         }
         if ($Fixture.Mode -in @('WrongTarget', 'WrongWhoAmIUser') -and $Request.Kind -ceq 'whoami') {
             return [pscustomobject]@{
@@ -188,9 +317,6 @@ function New-Transport {
                 Bytes = @()
             }
         }
-        $kind = [string]$Request.Kind
-        if (-not $transportState.RequestCount.ContainsKey($kind)) { $transportState.RequestCount[$kind] = 0 }
-        $transportState.RequestCount[$kind]++
         $json = $null
         $bytes = [byte[]]@()
         $etag = 'W/"500"'
@@ -291,6 +417,8 @@ function New-Transport {
             Headers = @{ ETag = $etag; 'Cache-Control' = 'no-cache' }
             Json = $json
             Bytes = $bytes
+            ErrorCode = $null
+            CorrelationId = $null
         }
     }.GetNewClosure()
     [pscustomobject]@{ Handler = $handler; State = $transportState }
@@ -340,7 +468,7 @@ $modes = @(
     @{ Mode = 'ServedDrift'; Error = 'PR60_SERVED_OR_ETAG_DRIFT:os_/bso/candidate-console-availability.js' },
     @{ Mode = 'EtagVersionChange'; Error = 'PR60_RESOURCE_CHANGED_DURING_COLLECTION:os_/bso/candidate-console.html' },
     @{ Mode = 'PinnedBaselineMismatch'; Error = 'PR60_PROFILE_BASELINE_MISMATCH:os_/bso/candidate-console.html' },
-    @{ Mode = 'Denied'; Error = 'PR60_READ_FAILED:published:os_/bso/candidate-console.css' }
+    @{ Mode = 'Denied'; Error = 'PR60_READ_FAILED:published:os_/bso/candidate-console.css:HTTP_403:CODE_0x8004f001:CORRELATION_50000000-0000-0000-0000-000000000101' }
 )
 foreach ($testCase in $modes) {
     $fixture = New-SyntheticSource -Mode $testCase.Mode
@@ -551,6 +679,14 @@ $discoveryCases = @(
     @{ Mode = 'Success'; Error = $null },
     @{ Mode = 'WrongTarget'; Error = 'PR60_COLLECTION_ORGANIZATION_MISMATCH' },
     @{ Mode = 'WrongWhoAmIUser'; Error = 'PR60_DISCOVERY_WHOAMI_USER_MISMATCH' },
+    @{ Mode = 'Http400'; Error = 'PR60_READ_FAILED:identity:os_/bso/candidate-console-availability.js:HTTP_400:CODE_0x8004f001:CORRELATION_50000000-0000-0000-0000-000000000101' },
+    @{ Mode = 'Http401'; Error = 'PR60_READ_FAILED:identity:os_/bso/candidate-console-availability.js:HTTP_401:CODE_0x8004f001:CORRELATION_50000000-0000-0000-0000-000000000101' },
+    @{ Mode = 'Http403'; Error = 'PR60_READ_FAILED:identity:os_/bso/candidate-console-availability.js:HTTP_403:CODE_0x8004f001:CORRELATION_50000000-0000-0000-0000-000000000101' },
+    @{ Mode = 'Http404'; Error = 'PR60_READ_FAILED:identity:os_/bso/candidate-console-availability.js:HTTP_404:CODE_0x8004f001:CORRELATION_50000000-0000-0000-0000-000000000101' },
+    @{ Mode = 'Http429'; Error = 'PR60_READ_FAILED:identity:os_/bso/candidate-console-availability.js:HTTP_429:CODE_0x8004f001:CORRELATION_50000000-0000-0000-0000-000000000101' },
+    @{ Mode = 'Http500'; Error = 'PR60_READ_FAILED:identity:os_/bso/candidate-console-availability.js:HTTP_500:CODE_0x8004f001:CORRELATION_50000000-0000-0000-0000-000000000101' },
+    @{ Mode = 'Http502'; Error = 'PR60_READ_FAILED:identity:os_/bso/candidate-console-availability.js:HTTP_502:CODE_0x8004f001:CORRELATION_50000000-0000-0000-0000-000000000101' },
+    @{ Mode = 'Http503'; Error = 'PR60_READ_FAILED:identity:os_/bso/candidate-console-availability.js:HTTP_503:CODE_0x8004f001:CORRELATION_50000000-0000-0000-0000-000000000101' },
     @{ Mode = 'WrongAppMembership'; Error = 'PR60_DISCOVERY_APP_SOLUTION_MEMBERSHIP_MISMATCH' },
     @{ Mode = 'MissingAppMembership'; Error = 'PR60_DISCOVERY_APP_SOLUTION_MEMBERSHIP_MISMATCH' },
     @{ Mode = 'AmbiguousAppMembership'; Error = 'PR60_DISCOVERY_APP_SOLUTION_MEMBERSHIP_MISMATCH' },
@@ -563,8 +699,8 @@ $discoveryCases = @(
     @{ Mode = 'DraftDrift'; Error = 'PR60_DRAFT_OR_VERSION_DRIFT:os_/bso/candidate-console-availability.js' },
     @{ Mode = 'ServedDrift'; Error = 'PR60_SERVED_OR_ETAG_DRIFT:os_/bso/candidate-console-availability.js' },
     @{ Mode = 'EtagVersionChange'; Error = 'PR60_RESOURCE_CHANGED_DURING_COLLECTION:os_/bso/candidate-console.html' },
-    @{ Mode = 'Redirect'; Error = 'PR60_READ_FAILED:served:os_/bso/candidate-console.html' },
-    @{ Mode = 'Denied'; Error = 'PR60_READ_FAILED:published:os_/bso/candidate-console.css' }
+    @{ Mode = 'Redirect'; Error = 'PR60_READ_FAILED:served:os_/bso/candidate-console.html:HTTP_302' },
+    @{ Mode = 'Denied'; Error = 'PR60_READ_FAILED:published:os_/bso/candidate-console.css:HTTP_403:CODE_0x8004f001:CORRELATION_50000000-0000-0000-0000-000000000101' }
 )
 foreach ($testCase in $discoveryCases) {
     $fixture = New-SyntheticSource -Mode $testCase.Mode
@@ -590,8 +726,9 @@ foreach ($testCase in $discoveryCases) {
                 $evidence.transport.resourceRecheckCount -eq 6) `
                 'Keep discovery schema separate from signed baseline and include GET/readback evidence'
             Assert-Test ($transport.State.WriteCount -eq 0 -and
-                $transport.State.ServedUriMismatchCount -eq 0) `
-                'Send only synthetic GETs and repeat exact served URL reads'
+                $transport.State.ServedUriMismatchCount -eq 0 -and
+                $transport.State.InvalidUriCount -eq 0) `
+                'Use exact synthetic GET URIs and repeat exact served URL reads'
             $verified = Test-CandidateConsolePr60DiscoveryEvidence `
                 -EvidenceDirectory $evidenceDirectory -RepositoryRoot $root `
                 -Profile $fixture.Profile -ProfilePath $fixture.ProfilePath -StagePath $fixture.Stage
@@ -707,6 +844,8 @@ foreach ($testCase in $discoveryCases) {
                 throw "Expected $($testCase.Error); received $thrown"
             }
             Assert-Test ($thrown -ceq $testCase.Error) "Discovery refuses $($testCase.Mode)"
+            Assert-Test ($thrown -notmatch 'SYNTHETIC PRIVATE MESSAGE|synthetic\.invalid|Bearer') `
+                "Sanitize HTTP diagnostics for $($testCase.Mode)"
             Assert-Test (-not (Test-Path -LiteralPath (Join-Path $fixture.Root 'collection'))) `
                 "No partial discovery evidence for $($testCase.Mode)"
             Assert-Test ($transport.State.WriteCount -eq 0) `

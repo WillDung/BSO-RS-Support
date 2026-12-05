@@ -84,20 +84,10 @@ $readRequest = {
     } catch {
         throw "PR60_DISCOVERY_READ_TRANSPORT_FAILED:$($Request.Kind)"
     }
-    $result = [ordered]@{
-        StatusCode = [int]$response.StatusCode
-        Headers = $response.Headers
-        Bytes = [byte[]]@()
-        Json = $null
-    }
-    if ($uri.AbsolutePath.StartsWith('/WebResources/', [StringComparison]::Ordinal)) {
-        $result.Bytes = [byte[]]$response.RawContentStream.ToArray()
-    } elseif (-not [string]::IsNullOrWhiteSpace([string]$response.Content)) {
-        try {
-            $result.Json = $response.Content | ConvertFrom-Json
-        } catch {
-            throw "PR60_DISCOVERY_READ_JSON_INVALID:$($Request.Kind)"
-        }
+    $isWebResource = $uri.AbsolutePath.StartsWith('/WebResources/', [StringComparison]::Ordinal)
+    $result = ConvertTo-CandidateConsolePr60ReadResponse `
+        -HttpResponse $response -RequestKind $Request.Kind -WebResource:$isWebResource
+    if ($null -ne $result.Json) {
         if ($Request.Kind -ceq 'whoami' -and
             [string]$result.Json.UserId -ine [string]$pacIdentity.UserId) {
             throw 'PR60_DISCOVERY_WHOAMI_USER_MISMATCH'

@@ -170,6 +170,17 @@ redirects, pagination, draft/served drift, or ETag/version changes. All
 requests are same-origin HTTPS GETs with redirects and retries disabled; no
 business rows are queried.
 
+The Dataverse Web API entity set is `webresourceset` (the metadata
+`EntitySetName`), not the logical name `webresource` or collection label.
+Both collectors use that entity set for identity and published-definition
+reads. Current/unpublished bytes are read through the composable GET function
+`webresourceset/Microsoft.Dynamics.CRM.RetrieveUnpublishedMultiple()`;
+published bytes are never substituted if that function fails. HTTP failures
+stop collection without retry or fallback. Diagnostics include request kind,
+numeric HTTP status, a validated hexadecimal Dataverse error code when
+present, and a GUID correlation ID when present. Response bodies, URLs, and
+credentials are not included.
+
 Use the exact clean detached source checkout at
 `e75622c71884de8386ed30add8f5d0ba1f80b8bd` and the clean checkout containing
 this runbook. First complete the stage-generator Create/Verify commands above
@@ -216,6 +227,25 @@ name. It explicitly states `UNSIGNED_DISCOVERY_REVIEW_REQUIRED_NOT_DEPLOYMENT_EL
 `deploymentEligible: false`, and `applyAuthorized: false`. Served WebResource
 versions are recorded as unavailable, with the published row's version only
 as correlation evidence.
+
+For Windows execution of the collector entrypoints, use a clean tool checkout
+and check out the tracked PowerShell files as LF without changing the external
+stage:
+
+```powershell
+git -c core.autocrlf=false -c core.eol=lf checkout HEAD -- `
+    scripts/CandidateConsolePr60BaselineCollector.psm1 `
+    scripts/Collect-BsoRsCandidateConsolePr60Baseline.ps1 `
+    scripts/Discover-BsoRsCandidateConsolePr60Baseline.ps1
+git ls-files --eol -- `
+    scripts/CandidateConsolePr60BaselineCollector.psm1 `
+    scripts/Collect-BsoRsCandidateConsolePr60Baseline.ps1 `
+    scripts/Discover-BsoRsCandidateConsolePr60Baseline.ps1
+```
+
+Confirm each file reports `i/lf` and `w/lf` before executing. The earlier
+native-Windows verification covered stage Create/Verify using an LF checkout;
+it did not execute these newer collector scripts on Windows.
 
 The output uses the distinct purpose
 `CANDIDATE_CONSOLE_PR60_READ_ONLY_DISCOVERY`; it does not contain

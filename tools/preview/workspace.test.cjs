@@ -267,6 +267,8 @@ test("integrated synthetic workspace follows the selected candidate", { timeout:
         await frame.waitForFunction(() => window.delayedCandidateStarted);
         await f.locator("#close-detail").click();
         await f.locator("#candidate-rows tr.candidate-row").nth(1).click();
+        await frame.waitForFunction(() => !!document.querySelector("#detail-panel").dataset.stage);
+        await f.locator("#preview-composition").selectOption("synthetic");
         await f.locator("#preview-candidate").getByText("CAND-SYNTHETIC-02", { exact: false }).waitFor();
         await f.locator("#close-detail").click();
         await f.locator("#candidate-rows tr.candidate-row").nth(0).click();
@@ -444,6 +446,18 @@ test("integrated synthetic workspace follows the selected candidate", { timeout:
         const uncertain = await frame.evaluate(id => window.previewFixture.snapshot(id), candidate(3));
         assert.equal(uncertain.schedules.length, 1);
         assert.equal(uncertain.coreUncertain, true);
+        await f.locator("#preview-composition").selectOption("native");
+        assert.equal(await f.locator("#preview-composition").inputValue(), "synthetic");
+        await frame.evaluate(() => document.getElementById("refresh-button").click());
+        await frame.waitForFunction(() => !!document.querySelector("#detail-panel").dataset.stage);
+        await f.locator("#preview-composition").selectOption("native");
+        assert.equal(await f.locator("#preview-composition").inputValue(), "synthetic");
+        await frame.evaluate(() => document.getElementById("preview-book").dispatchEvent(
+          new MouseEvent("click", { bubbles: true })));
+        const afterRetry = await frame.evaluate(id => window.previewFixture.snapshot(id), candidate(3));
+        assert.deepEqual(afterRetry.schedules, uncertain.schedules);
+        assert.deepEqual(afterRetry.histories, uncertain.histories);
+        assert.deepEqual(afterRetry.receipts, uncertain.receipts);
         const secondAfter = await secondSnapshot();
         assert.deepEqual(secondAfter.candidate, cancelled.candidate);
         assert.deepEqual(secondAfter.schedules, cancelled.schedules);

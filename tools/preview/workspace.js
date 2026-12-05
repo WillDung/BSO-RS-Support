@@ -3,7 +3,23 @@
   function start() {
     const detail = document.getElementById("detail-panel");
     const rows = document.getElementById("candidate-rows");
-    if (!detail || !rows || !window.previewFixture) return;
+    if (!detail || !rows || !window.previewFixture || document.getElementById("preview-composition")) return;
+    const mount = document.getElementById("preview-scheduling-mount");
+    const nativePanel = document.getElementById("scheduling-panel");
+    const nativeForm = document.getElementById("scheduling-form");
+    if (!mount || !nativePanel || !nativeForm) return;
+    const nativeAnchor = document.createComment("preview native scheduling anchor");
+    nativePanel.after(nativeAnchor);
+    const switcher = document.createElement("label");
+    switcher.textContent = "Scheduling composition ";
+    const method = document.createElement("select");
+    method.id = "preview-composition";
+    method.innerHTML = '<option value="native">Console scheduling</option><option value="synthetic">Synthetic simulation</option>';
+    switcher.appendChild(method);
+    const switchStatus = document.createElement("p");
+    switchStatus.id = "preview-composition-status";
+    switchStatus.setAttribute("role", "status");
+    mount.append(switcher, switchStatus);
     const panel = document.createElement("section");
     panel.id = "preview-workspace";
     panel.setAttribute("aria-label", "Synthetic scheduling workspace");
@@ -25,14 +41,73 @@
       <label id="preview-reason-label" hidden>Reschedule reason <input id="preview-reason" maxlength="1000"></label>
       <button id="preview-book" type="button" disabled>Simulate booking</button>
       <p id="preview-result" role="status" tabindex="-1">No simulation submitted.</p>`;
-    document.getElementById("preview-scheduling-mount").appendChild(panel);
     const el = id => panel.querySelector(`#preview-${id}`);
-    const nativeForm = document.getElementById("scheduling-form");
-    const nativeBusy = () => !nativeForm || !nativeForm.isConnected ||
-      nativeForm.getAttribute("aria-busy") === "true";
+    const nativeBusy = () => nativeForm.getAttribute("aria-busy") === "true";
     const controls = ["mode", "ta", "room", "date", "duration", "availability"].map(el);
     let candidateId = null, snapshot = null, selected = null, slots = [], generation = 0, pending = false;
+    let composition = "native", nativeDraft = false, previousCandidate = null, operationPending = false;
     let lastResult = null, focusResultCandidate = null;
+    const currentContext = () => !detail.hidden && !!detail.dataset.stage && !!candidateId &&
+      rows.querySelector("tr.selected")?.dataset.candidateId === candidateId;
+    const syntheticActive = () => composition === "synthetic" && panel.isConnected && !panel.hidden &&
+      !nativePanel.isConnected && currentContext();
+    nativeForm.addEventListener("input", event => { if (event.isTrusted) nativeDraft = true; });
+    nativeForm.addEventListener("change", event => { if (event.isTrusted) nativeDraft = true; });
+    nativeForm.addEventListener("reset", () => { nativeDraft = false; });
+    const canSwitch = () => {
+      const refresh = document.getElementById("refresh-button");
+      if (!refresh || refresh.disabled || nativeBusy() || pending || operationPending || !currentContext() ||
+          (composition === "native" ? !nativePanel.isConnected || panel.isConnected :
+            nativePanel.isConnected || !panel.isConnected)) return false;
+      try { return !window.previewFixture.snapshot(candidateId).coreUncertain; }
+      catch { return false; }
+    };
+    method.addEventListener("change", () => {
+      const desired = method.value;
+      if (desired === composition) return;
+      const refresh = document.getElementById("refresh-button");
+      if (!["native", "synthetic"].includes(desired) || !canSwitch()) {
+        method.value = composition;
+        switchStatus.textContent = "Cannot switch while the Candidate context, an operation, or an outcome is uncertain.";
+        return;
+      }
+      if (composition === "native" && nativeDraft &&
+          !window.confirm("Discard the unsaved Console scheduling draft and switch composition?")) {
+        method.value = composition;
+        return;
+      }
+      if (!canSwitch()) {
+        method.value = composition;
+        switchStatus.textContent = "Cannot switch while the Candidate context, an operation, or an outcome is uncertain.";
+        return;
+      }
+      // The Console refresh synchronously resets its availability and capability generations.
+      // Detachment alone cannot cancel those in-flight callbacks or debounce timers.
+      refresh.click();
+      if (detail.dataset.stage || document.getElementById("candidate-details").children.length ||
+          !document.getElementById("edit-candidate-button").hidden) {
+        method.value = composition;
+        switchStatus.textContent = "Cannot switch: the Console reset did not run.";
+        synchronize();
+        return;
+      }
+      generation++;
+      invalidate();
+      if (composition === "native") {
+        if (nativeDraft) nativeForm.reset();
+        nativeDraft = false;
+        nativePanel.remove();
+        mount.appendChild(panel);
+      } else {
+        panel.remove();
+        nativeAnchor.before(nativePanel);
+      }
+      composition = desired;
+      method.value = composition;
+      switchStatus.textContent = composition === "native"
+        ? "Console scheduling selected." : "Synthetic simulation selected; no provider booking.";
+      synchronize();
+    });
     const clock = index => {
       const minutes = 540 + index * 15;
       return `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
@@ -49,7 +124,6 @@
       generation++;
       pending = true;
       candidateId = null; snapshot = null;
-      el("reason").value = "";
       invalidate();
       panel.hidden = true;
     }
@@ -95,6 +169,9 @@
         button.textContent = `${clock(slot.index)} ${slot.status}`;
         button.setAttribute("aria-pressed", "false");
         button.addEventListener("click", () => {
+          if (!syntheticActive() || pending || nativeBusy()) return;
+          try { if (window.previewFixture.snapshot(candidateId).coreUncertain) return; }
+          catch { return; }
           selected = { ...slot, input: JSON.stringify(inputs()) };
           for (const child of el("grid").children) child.setAttribute("aria-pressed", String(child === button));
           el("selection").textContent = `${clock(slot.index)} · ${inputs().duration} minutes · synthetic free`;
@@ -114,6 +191,8 @@
         return;
       }
       candidateId = next; snapshot = null; invalidate();
+      if (previousCandidate && previousCandidate !== next) el("reason").value = "";
+      previousCandidate = next;
       pending = false;
       panel.hidden = false;
       el("result").textContent = lastResult?.candidateId === next ? lastResult.message : "No simulation submitted.";
@@ -135,8 +214,8 @@
       control.addEventListener("input", invalidate);
       control.addEventListener("change", render);
     });
-    el("book").addEventListener("click", () => {
-      if (!selected || !snapshot || !candidateId || pending || detail.hidden || nativeBusy() ||
+    function submitSimulation() {
+      if (!selected || !snapshot || !candidateId || pending || !syntheticActive() || nativeBusy() ||
           snapshot.coreUncertain) return;
       const id = candidateId;
       const returnFocus = document.activeElement === el("book");
@@ -193,6 +272,12 @@
         el("result").textContent = "Simulation outcome could not be confirmed. Do not retry; refresh or reload is not reconciliation.";
         if (returnFocus) el("result").focus();
       }
+    }
+    el("book").addEventListener("click", () => {
+      if (operationPending) return;
+      operationPending = true;
+      try { submitSimulation(); }
+      finally { operationPending = false; }
     });
     document.addEventListener("preview-core-dispatch", event => {
       if (event.detail.id === candidateId) clearContext();

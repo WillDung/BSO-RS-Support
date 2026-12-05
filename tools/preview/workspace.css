@@ -13,3 +13,17 @@
 #preview-grid .unknown { background: #eee; color: #555; }
 #preview-grid [aria-pressed="true"] { outline: 3px solid #393281; }
 #preview-workspace button:focus-visible { outline: 3px solid #393281; outline-offset: 2px; }
+
+@media (min-width: 1200px) and (min-height: 580px) {
+  #preview-workspace { margin: .35rem 0; padding: .5rem; }
+  #preview-workspace p { margin: .25rem 0; }
+  #preview-workspace h3 { margin-bottom: .35rem; }
+  #preview-workspace .preview-fields {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: .4rem;
+  }
+  #preview-workspace label { min-width: 0; gap: .15rem; }
+  #preview-grid { grid-template-columns: repeat(auto-fit, minmax(85px, 1fr)); gap: .25rem; margin: .4rem 0; }
+  #preview-grid .preview-slot { min-height: 32px; padding: .35rem; }
+}

@@ -257,6 +257,10 @@ tr.candidate-row.selected { background: var(--primary-soft); box-shadow: inset 3
   #detail-panel { display: flex; flex-direction: column; overflow: hidden; }
   #detail-panel > .section-heading { margin-bottom: 8px; }
   #detail-context { margin: 3px 0 0; }
+  .recruitment-progress { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
+  .recruitment-progress h3 { flex: none; margin: 0; }
+  #recruitment-progress { flex: 1; min-width: 0; margin: 0; }
+  .recruitment-step { padding: 6px; }
   .workspace-grid > section > h3 { margin-bottom: 6px; }
   .workspace-call .call-entry-panel .section-heading { margin-bottom: 6px; }
   .workspace-call #call-candidate-label { margin: 4px 0; }
@@ -264,7 +268,7 @@ tr.candidate-row.selected { background: var(--primary-soft); box-shadow: inset 3
   .workspace-call .form-grid { grid-template-columns: 1fr; gap: 8px; }
   #detail-panel > .section-heading, .recruitment-progress { flex: none; }
   .workspace-grid {
-    flex: 1; min-height: 0; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.6fr);
+    flex: 1; min-height: 0; gap: 10px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.6fr);
     grid-template-rows: minmax(0, 1fr) auto;
     grid-template-areas: "profile call schedule" "history history history";
   }
@@ -272,7 +276,7 @@ tr.candidate-row.selected { background: var(--primary-soft); box-shadow: inset 3
   .workspace-call { grid-area: call; }
   .workspace-schedule { grid-area: schedule; }
   .workspace-profile, .workspace-call, .workspace-schedule { min-height: 0; overflow: auto; }
-  .workspace-history { grid-area: history; max-height: 35vh; overflow: auto; }
+  .workspace-history { grid-area: history; max-height: 35vh; padding: 8px; overflow: auto; }
   #detail-panel[data-stage="scheduling"] .workspace-grid,
   #detail-panel[data-stage="interview"] .workspace-grid,
   #detail-panel[data-stage="result"] .workspace-grid {
@@ -284,6 +288,7 @@ tr.candidate-row.selected { background: var(--primary-soft); box-shadow: inset 3
   #detail-panel[data-stage="interview"] .workspace-call,
   #detail-panel[data-stage="result"] .workspace-call { max-height: 110px; }
   .workspace-schedule .call-entry-panel { margin-top: 8px; padding-top: 8px; }
+  .workspace-schedule > .muted { margin: 4px 0 8px; }
   #scheduling-form { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 12px; }
   #scheduling-form .field-wide { grid-column: 1 / -1; }
   #scheduling-form .segmented-option span { padding: 8px; }

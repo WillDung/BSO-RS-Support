@@ -120,6 +120,7 @@ test("actual preview iframe fits desktop and retains reachable content", { timeo
         await f.locator("#call-outcome").selectOption("100010000");
         await f.locator("#submit-call").click();
         await f.locator("#notice").getByText(/Waiting Manual Scheduling/).waitFor();
+        await f.locator("#preview-composition").selectOption("synthetic");
         await f.locator("#preview-grid button.free").first().scrollIntoViewIfNeeded();
         await f.locator("#preview-grid button.free").first().waitFor();
         await shot("calendar");

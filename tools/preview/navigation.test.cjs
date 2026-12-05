@@ -52,7 +52,12 @@ test("candidate workspace returns to the list without losing unconfirmed drafts"
       await f.locator("#call-outcome").selectOption("100010000");
       await f.locator("#submit-call").click();
       await f.locator("#notice").getByText(/Waiting Manual Scheduling/).waitFor();
+      await f.locator("#preview-composition").selectOption("synthetic");
       await f.locator("#preview-grid button.free").first().click();
+      const frame = page.frames().find(item => item.url().includes("candidate-console.html"));
+      await frame.evaluate(() => { window.detachedPreviewBook = document.getElementById("preview-book"); });
+      await f.locator("#preview-composition").selectOption("native");
+      await f.locator("#schedule-round1-button").click();
       await f.locator('label:has(#scheduling-interview-type-offline)').click();
       const date = new Date(Date.now() + 14 * 86400000);
       while ([0, 6].includes(date.getUTCDay())) date.setUTCDate(date.getUTCDate() + 1);
@@ -62,7 +67,6 @@ test("candidate workspace returns to the list without losing unconfirmed drafts"
       await f.locator("#scheduling-method").selectOption("manual");
       await f.locator("#scheduling-time").fill("09:10");
       await f.locator("#scheduling-end-time").fill("09:25");
-      const frame = page.frames().find(item => item.url().includes("candidate-console.html"));
       await frame.evaluate(() => {
         const original = Xrm.WebApi.retrieveRecord;
         window.manualReferencePending = false;
@@ -77,9 +81,9 @@ test("candidate workspace returns to the list without losing unconfirmed drafts"
       });
       await f.locator("#save-schedule").click();
       await frame.waitForFunction(() => window.manualReferencePending);
-      await f.locator("#preview-selection").getByText(/another Console operation/).waitFor();
-      assert.equal(await f.locator("#preview-book").isDisabled(), true);
-      await frame.evaluate(() => document.getElementById("preview-book").dispatchEvent(
+      await f.locator("#preview-composition").selectOption("synthetic");
+      assert.equal(await f.locator("#preview-composition").inputValue(), "native");
+      await frame.evaluate(() => window.detachedPreviewBook.dispatchEvent(
         new MouseEvent("click", { bubbles: true })));
       const before = await frame.evaluate(id => window.previewFixture.snapshot(id), id);
       assert.equal(before.schedules.length, 0);
@@ -172,6 +176,7 @@ test("candidate workspace returns to the list without losing unconfirmed drafts"
     });
     console.log(`scheduling geometry: ${JSON.stringify(schedulingGeometry)}`);
     assert.ok(schedulingGeometry.width / schedulingGeometry.gridWidth >= 0.70);
+    await f.locator("#preview-composition").selectOption("synthetic");
     await f.locator("#preview-grid button.free").first().click();
     await f.locator("#preview-book").click();
     await f.locator("#preview-result").getByText(/recorded and read back/).waitFor();

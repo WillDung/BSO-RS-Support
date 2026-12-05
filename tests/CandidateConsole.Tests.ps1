@@ -4,6 +4,7 @@ param()
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
+Import-Module (Join-Path $root 'scripts\BsoRsPathValidation.psm1') -Force
 $webRoot = Join-Path $root 'solutions\CandidateConsole\WebResources\os_\bso'
 $htmlPath = Join-Path $webRoot 'candidate-console.html'
 $scriptPath = Join-Path $webRoot 'candidate-console.js'
@@ -388,7 +389,7 @@ Assert-Test (-not $script.Contains('WebApi.deleteRecord') -and
     $script.Contains('No compensation or retry was performed')) 'Preserve schedule history and report partial writes without retry or compensation'
 
 $deploymentPath = Join-Path $root 'scripts\Deploy-BsoRsCandidateConsole.ps1'
-$deployment = Get-Content -LiteralPath $deploymentPath -Raw
+$deployment = [regex]::Replace((Get-Content -LiteralPath $deploymentPath -Raw), '\r?\n', "`n")
 $deploymentTokens = $null
 $deploymentParseErrors = $null
 $deploymentAst = [System.Management.Automation.Language.Parser]::ParseFile(
@@ -800,14 +801,21 @@ Assert-Test ($phase22BResumeBlock -and
     $deployment.Contains('($currentUniqueId -ne $publishedUniqueId -and -not $AllowDistinctDraftUniqueId)') -and
     $deployment.Contains('(-not $AllowPublishedUniqueIdChange')) `
     'Constrain publish-only recovery to the exact three IDs, no PATCH, one scoped POST, and strict stable identity'
-$publishOnlyWork = $deployment.IndexOf('$publishResourceIds =', $phase22BResumeEnd)
-$publishOnlyStart = $deployment.LastIndexOf('        if ($PublishOnly) {', $publishOnlyWork)
-$publishOnlyNextRefresh = $deployment.IndexOf(
-    "        foreach (`$resource in `$resources) {`r`n            `$entry = @(`$script:Journal.Dispatches | Where-Object Name -CEQ `$resource.Name)[0]`r`n            `$matches = @(`$existing.value | Where-Object name -CEQ `$resource.Name)",
-    $publishOnlyStart
+$publishOnlyDeployment = $deployment
+$publishOnlyWork = $publishOnlyDeployment.IndexOf('$publishResourceIds =', $phase22BResumeEnd)
+$publishOnlyStart = $publishOnlyDeployment.LastIndexOf('        if ($PublishOnly) {', $publishOnlyWork)
+$tokens = $null
+$parseErrors = $null
+$deploymentAst = [System.Management.Automation.Language.Parser]::ParseInput(
+    $publishOnlyDeployment, [ref]$tokens, [ref]$parseErrors
 )
-$publishOnlyBlock = if ($publishOnlyStart -ge 0 -and $publishOnlyNextRefresh -gt $publishOnlyStart) {
-    $deployment.Substring($publishOnlyStart, $publishOnlyNextRefresh - $publishOnlyStart)
+$publishOnlyIf = @($deploymentAst.FindAll({
+    param($node)
+    $node -is [System.Management.Automation.Language.IfStatementAst] -and
+        $node.Extent.StartOffset -eq ($publishOnlyStart + 8)
+}, $true))
+$publishOnlyBlock = if ($parseErrors.Count -eq 0 -and $publishOnlyIf.Count -eq 1) {
+    $publishOnlyIf[0].Extent.Text
 } else { '' }
 Assert-Test ($deployment.Contains('[switch]$PublishOnly') -and
     $deployment.Contains('($PublishOnly -and (-not $Apply -or -not $RefreshExisting -or -not $ReleaseNeutralProfile') -and

@@ -1,0 +1,170 @@
+{
+  "manifestVersion": 1,
+  "profile": "CANDIDATE_CONSOLE_PR60_CANCEL_FIX_V2_THREE_RESOURCE_SOURCE",
+  "scope": "PR60_CANDIDATE_CONSOLE_MANUAL_SCHEDULING_UI_ONLY",
+  "status": "SOURCE_PINNED_BLOCKED",
+  "deploymentEligible": false,
+  "environmentName": "VN LMV IT",
+  "appUniqueName": "srapp",
+  "solutionUniqueName": "os_sr_bso_rs_support",
+  "ownerDeploymentApproval": "NOT_APPROVED",
+  "deploymentHelperCompatibility": "SUPPORTED_CANDIDATE_CONSOLE_PR60_PROFILE",
+  "exclusivePublishingWindow": "NOT_CONFIRMED_FOR_THIS_RELEASE",
+  "exclusivePublishingWindowDetails": {
+    "start": "",
+    "end": "",
+    "timeZone": "",
+    "exclusivePublisherCoordination": "",
+    "coordinationEvidence": "",
+    "coordinationReceiptTimestampLocal": "",
+    "coordinationObservedAtUtc": ""
+  },
+  "sourceHead": "e75622c71884de8386ed30add8f5d0ba1f80b8bd",
+  "stageGeneratorPath": "scripts/New-BsoRsCandidateConsoleOfflineStage.ps1",
+  "stageGeneratorSha256": "cc6044cc6b89e456ec248d17c842fee901936c2b0bfb59cd23d2bd0298ab99da",
+  "stage": {
+    "classification": "OFFLINE_PROTOTYPE_NOT_IMPORTABLE",
+    "importable": false,
+    "inventorySha256": "91bc07651fd6800c6c4826fe974c4ae501b88bff01466be8b8b6f12e0a37cd59",
+    "resources": [
+      {
+        "path": "candidate-console-availability.js",
+        "sha256": "a34c952f01326af6cd7efb1ed021814336b75244c386f0aad0c636ae19c7806a"
+      },
+      {
+        "path": "candidate-console-environment.js",
+        "sha256": "bb4ed7a4e0bc173b2388f30f8f595b16ac7a4764a4450d1b73ffe5a3f7a3f9ab"
+      },
+      {
+        "path": "candidate-console-policy.js",
+        "sha256": "7969ce5c27f4210780b31705c35e5e03717512ede02493daa3c8c7f8571084c4"
+      },
+      {
+        "path": "candidate-console.css",
+        "sha256": "28815d060d8db4037a8751b71ffc21adcd2f9248212e3ba51545860ce695e14b"
+      },
+      {
+        "path": "candidate-console.html",
+        "sha256": "24921d55fdd69a3737d115a9cdbe0ff0f0566807d70fe68728b5ffc7bb61cd08"
+      },
+      {
+        "path": "candidate-console.js",
+        "sha256": "01941061f1edecd3e30cee45ed7df09ca9f30cb8b429fd450c0a765354c07f9a"
+      }
+    ]
+  },
+  "baseline": {
+    "release": "PHASE_2_2C_UI_POLISH_PUBLISHED",
+    "manifest": "CANDIDATE_CONSOLE_PHASE_2_2C_POLISH_RELEASE_MANIFEST.json",
+    "manifestSha256": "7faff538f0b3e32f07814b2ef65c3f87e89c26e1cf455d5f665c4af03828cae1",
+    "resources": [
+      {
+        "name": "os_/bso/candidate-console.html",
+        "sha256": "18916a06106b62b55669a90bb531ba3bec90e543f77ee02f160e2fd1554fabcc",
+        "currentSha256": "18916a06106b62b55669a90bb531ba3bec90e543f77ee02f160e2fd1554fabcc",
+        "publishedSha256": "18916a06106b62b55669a90bb531ba3bec90e543f77ee02f160e2fd1554fabcc",
+        "servedSha256": "18916a06106b62b55669a90bb531ba3bec90e543f77ee02f160e2fd1554fabcc",
+        "publishedVersion": "15896607"
+      },
+      {
+        "name": "os_/bso/candidate-console.css",
+        "sha256": "5a70ee6e3a218a351a6e546e446f303f8bf95a2b4662c2e5b457bda3f192eacd",
+        "currentSha256": "5a70ee6e3a218a351a6e546e446f303f8bf95a2b4662c2e5b457bda3f192eacd",
+        "publishedSha256": "5a70ee6e3a218a351a6e546e446f303f8bf95a2b4662c2e5b457bda3f192eacd",
+        "servedSha256": "5a70ee6e3a218a351a6e546e446f303f8bf95a2b4662c2e5b457bda3f192eacd",
+        "publishedVersion": "15896597"
+      },
+      {
+        "name": "os_/bso/candidate-console.js",
+        "sha256": "e48fcb905870c5fd84b56d49b2c21a092a56d81c85569599d97a1e44a408b6c9",
+        "currentSha256": "e48fcb905870c5fd84b56d49b2c21a092a56d81c85569599d97a1e44a408b6c9",
+        "publishedSha256": "e48fcb905870c5fd84b56d49b2c21a092a56d81c85569599d97a1e44a408b6c9",
+        "servedSha256": "e48fcb905870c5fd84b56d49b2c21a092a56d81c85569599d97a1e44a408b6c9",
+        "publishedVersion": "15896602"
+      }
+    ]
+  },
+  "resources": [
+    {
+      "name": "os_/bso/candidate-console.html",
+      "stagePath": "candidate-console.html",
+      "sha256": "24921d55fdd69a3737d115a9cdbe0ff0f0566807d70fe68728b5ffc7bb61cd08",
+      "previousSha256": "18916a06106b62b55669a90bb531ba3bec90e543f77ee02f160e2fd1554fabcc"
+    },
+    {
+      "name": "os_/bso/candidate-console.css",
+      "stagePath": "candidate-console.css",
+      "sha256": "28815d060d8db4037a8751b71ffc21adcd2f9248212e3ba51545860ce695e14b",
+      "previousSha256": "5a70ee6e3a218a351a6e546e446f303f8bf95a2b4662c2e5b457bda3f192eacd"
+    },
+    {
+      "name": "os_/bso/candidate-console.js",
+      "stagePath": "candidate-console.js",
+      "sha256": "01941061f1edecd3e30cee45ed7df09ca9f30cb8b429fd450c0a765354c07f9a",
+      "previousSha256": "e48fcb905870c5fd84b56d49b2c21a092a56d81c85569599d97a1e44a408b6c9"
+    }
+  ],
+  "dependencies": [
+    {
+      "name": "os_/bso/candidate-console-environment.js",
+      "stagePath": "candidate-console-environment.js",
+      "sha256": "bb4ed7a4e0bc173b2388f30f8f595b16ac7a4764a4450d1b73ffe5a3f7a3f9ab",
+      "writeTarget": false
+    },
+    {
+      "name": "os_/bso/candidate-console-policy.js",
+      "stagePath": "candidate-console-policy.js",
+      "sha256": "7969ce5c27f4210780b31705c35e5e03717512ede02493daa3c8c7f8571084c4",
+      "writeTarget": false
+    },
+    {
+      "name": "os_/bso/candidate-console-availability.js",
+      "stagePath": "candidate-console-availability.js",
+      "sha256": "a34c952f01326af6cd7efb1ed021814336b75244c386f0aad0c636ae19c7806a",
+      "writeTarget": false
+    }
+  ],
+  "uiContract": {
+    "confirmBookingEnabled": false,
+    "onlineScheduleWritesEnabled": false,
+    "availabilityProviderCallsEnabled": false,
+    "manualSchedulingPreserved": true
+  },
+  "runtimeGates": {
+    "isOperational": false,
+    "stage2Enabled": false,
+    "terminalDispatchEnabled": false,
+    "bookingApiRegistered": false,
+    "bookingKeysActive": false,
+    "bookingFlowActive": false
+  },
+  "deployment": {
+    "eligible": false,
+    "writesPerformed": false,
+    "resourceCount": 3,
+    "allowedResources": [
+      "os_/bso/candidate-console.html",
+      "os_/bso/candidate-console.css",
+      "os_/bso/candidate-console.js"
+    ],
+    "publishAllXml": 0,
+    "siteMapChanges": 0,
+    "automaticRetries": 0,
+    "candidateOrScheduleWrites": 0,
+    "providerCalls": 0,
+    "invitations": 0
+  },
+  "rollback": {
+    "backupCapturedReadOnly": false,
+    "liveRollbackTested": false,
+    "requiresSeparateApprovalAndFreshEtags": true,
+    "backupManifestSha256": null
+  },
+  "blockers": [
+    "Fresh installed baseline and exact resource identities are unverified.",
+    "Owner deployment approval and a current exclusive publishing window are absent.",
+    "Read-only target dependency verification for environment, policy, and availability resources is required.",
+    "Rollback capture must be generated from the freshly reconciled target before any write.",
+    "Owner browser acceptance and bounded synthetic manual-scheduling smoke remain outstanding."
+  ]
+}

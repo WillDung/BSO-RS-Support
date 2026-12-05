@@ -1,0 +1,154 @@
+{
+  "manifestVersion": 1,
+  "qualificationId": "P0_RUNTIME_E04",
+  "createdFrom": {
+    "pr57Head": "6f5b5cc771a255c939d4cabd42d5bd24d766e26a",
+    "previousE03ManifestSha256": "1764ef311e02ebfa908c60be78493dddfa0ee79fa48c463ecbc4b3e46b4986d9",
+    "mainBaseline": "58d10c0d0c5109679bae8b5f9eb9e6faf6e8beba",
+    "pr54Head": "9caba7016a90fe0eaacbcc03e374d46aeaddcb24",
+    "pr58Head": "eebe79b14212fa4887f05f43c823a985cafdd9dd",
+    "pr60Head": "79e32669e73135484a4b0c81bb78d195f6821bd7"
+  },
+  "status": "OFFLINE_SOURCE_REVIEW_ONLY",
+  "deploymentEligible": false,
+  "sourceComposition": {
+    "peerHeadsIntegrated": false,
+    "historicalPinsRewritten": false,
+    "selectedTracks": [
+      "manual-scheduling-console-source",
+      "readonly-freebusy-source"
+    ],
+    "excludedPeerDelta": {
+      "sourceHead": "pr54Head",
+      "description": "Recovery/checkpoint code remains a separate booking-runtime delta and is not required by either selected track."
+    },
+    "note": "The selected source heads are independent evidence. This manifest is not an integrated tree, installed baseline, importable package, or release approval."
+  },
+  "sourceEvidence": {
+    "manualSchedulingConsole": {
+      "sourceHead": "pr60Head",
+      "offlineStageScriptSha256": "cc6044cc6b89e456ec248d17c842fee901936c2b0bfb59cd23d2bd0298ab99da",
+      "componentDelta": [
+        {
+          "component": "os_/bso/candidate-console.html",
+          "sourcePath": "solutions/CandidateConsole/WebResources/os_/bso/candidate-console.html",
+          "sha256": "63cce58868b7a88809339a5d84b03b5bc7e99d06dfcd854862c8b5e09fa0ca22"
+        },
+        {
+          "component": "os_/bso/candidate-console.css",
+          "sourcePath": "solutions/CandidateConsole/WebResources/os_/bso/candidate-console.css",
+          "sha256": "28815d060d8db4037a8751b71ffc21adcd2f9248212e3ba51545860ce695e14b"
+        },
+        {
+          "component": "os_/bso/candidate-console.js",
+          "sourcePath": "solutions/CandidateConsole/WebResources/os_/bso/candidate-console.js",
+          "sha256": "60e8224021eeee1e64b1eda1d8dd3b168c2765a96f203744d1b2cc5d24176ca2"
+        }
+      ],
+      "offlineStageInventory": [
+        "candidate-console-availability.js",
+        "candidate-console-environment.js",
+        "candidate-console-policy.js",
+        "candidate-console.css",
+        "candidate-console.html",
+        "candidate-console.js"
+      ],
+      "previewToolsIncludedInRelease": false,
+      "stageImportable": false,
+      "currentDisposition": "SOURCE_DELTA_PINNED_BUT_UNQUALIFIED"
+    },
+    "readonlyFreeBusy": {
+      "sourceHead": "pr58Head",
+      "sourceManifestSha256": "e0a1e4f1a68cb692d213d219f399eac7bdce722f5bbde838b9e80007c95217da",
+      "availabilityProjectSha256": "98a9b29ca440da3adda7502566a7a334255aac1d7617c482f4c072355222a78a",
+      "availabilityPluginSha256": "a7391f1a8aea1350f92765f2ed033315db48219dc406825fe97d6c4f51f46b71",
+      "flowClientDataSha256": "2471157c91505579fd143e3713b18d60d43b7ec8d98fc27296a9b565b0155bf2",
+      "flow": "os_sr_avchk",
+      "customApi": {
+        "name": "os_sr_avq_complete",
+        "requestParameters": [
+          "CorrelationId",
+          "ErrorCode",
+          "ExpectedRowVersion",
+          "ExpiresAt",
+          "ProviderResponse",
+          "QueriedAt",
+          "QueryId",
+          "ReasonCode",
+          "SlotsJson",
+          "TerminalStatus"
+        ],
+        "providerResponse": {
+          "type": "String",
+          "optional": true
+        },
+        "response": "String"
+      },
+      "pluginPackage": {
+        "name": "os_sr_avqg_pkg",
+        "version": "1.0.3",
+        "assemblySigningConfigured": false
+      },
+      "packageBuildScope": "The SDK project includes AvailabilityQuery/BookingRuntime source by default and explicitly links CandidateCore BookingRuntime work-item/evidence source; verify package contents before treating it as Free/Busy-only.",
+      "currentDisposition": "BLOCKED_BY_TRUST_IDENTITY_PACKAGE_AND_TARGET_EVIDENCE"
+    },
+    "excludedBookingRuntime": {
+      "pr54WorkItemSha256": "a91f63e208e86f20b1fb289ffa0cdc23072b7defa578404a1c9e21e0e71a141a",
+      "currentDisposition": "NOT_SELECTED_UNINTEGRATED_AND_UNAPPROVED"
+    }
+  },
+  "existingTooling": {
+    "candidateConsoleDeployerSha256": "57064d58ec510eeb27fb8b1fb8e64d7874364a43d624a51b4e5700ac41f6a5ba",
+    "candidateConsoleDeployerAcceptsE04Manifest": false,
+    "candidateConsoleDeployerSupportsNewPr60SourceProfile": false,
+    "phase22DAvailabilityBuilderSha256": "9551bb8964293a7f489c57e35853b96f82f35a47623f6eb3a9a4c50dac23b993",
+    "phase22DAvailabilityBuilderRequires": [
+      "fresh externally supplied unpacked unmanaged baseline",
+      "existing os_sr_avqg_pkg 1.0.3 package",
+      "PAC CLI for pack/unpack round-trip validation"
+    ],
+    "phase22DAvailabilityBuilderSigns": false,
+    "builderOrPackageCreated": false
+  },
+  "publicationIntegrityTest": {
+    "pr58TestSourceSha256": "fe88aa67562c987d4a5ee1f994bf83cbb9210b77f1f41ebf890e4cea2c399820",
+    "rootCause": "The source-slice delimiter expected literal CRLF while the checked-in deployer is LF. IndexOf returned -1 and the static integrity block was empty.",
+    "fixCommit": "6f5b5cc771a255c939d4cabd42d5bd24d766e26a",
+    "fix": "Normalize the in-memory deployer source to LF before calculating source-slice offsets; keep all publication integrity assertions unchanged.",
+    "validatedSourceLineEndings": [
+      "LF",
+      "CRLF"
+    ],
+    "exactPr58SuiteResult": "ASSERTION_PASSED_BUT_SUITE_INCOMPLETE_MISSING_HISTORICAL_1.0.10_PACKAGE",
+    "missingPrerequisite": "solutions/CandidateCorePackage/bin/Release/os_sr_cact_pkg.1.0.10.nupkg"
+  },
+  "signingBoundary": {
+    "updaterContractSha256": "a3a00b2d9d254b21659f8e861e61772965c0720d72950b56e45e91acb3f91054",
+    "dispatchSigningAllowed": false,
+    "signingKeyPathAllowed": false,
+    "installedCandidateCore1013PublicKeyToken": null,
+    "candidateCoreSourceStrongNameSigningConfigured": true,
+    "candidateCorePackageStrongNameSigningConfigured": false,
+    "availabilityQueryStrongNameSigningConfigured": false,
+    "candidateSigningKeyAclStatus": "SIGNING_KEY_ACL_NOT_APPROVED",
+    "cmsEvidenceSignatureIsAssemblySigning": false,
+    "approvedNewBinarySigningPath": false,
+    "note": "A historically unsigned installed package is evidence of that package only; it does not authorize an unsigned rebuild or private-key use. Do not change project signing settings or bypass the protected-key gate."
+  },
+  "targetEvidence": {
+    "targetWasAccessed": false,
+    "installedBaselineVerified": false,
+    "webResourceCurrentPublishedAndServedHashesVerified": false,
+    "effectiveConnectorPrincipalVerified": false,
+    "rollbackRehearsed": false,
+    "businessSmokePerformed": false
+  },
+  "runtimeGates": {
+    "isOperational": false,
+    "stage2Enabled": false,
+    "terminalDispatchEnabled": false,
+    "bookingApiRegistered": false,
+    "bookingKeysActive": false,
+    "bookingFlowActive": false
+  }
+}

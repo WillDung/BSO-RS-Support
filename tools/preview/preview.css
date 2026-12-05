@@ -10,7 +10,9 @@ iframe { display: block; border: 0; width: 100%; flex: 1 1 500px; min-height: 50
 .illustration-reference > summary { padding: .5rem 1rem; cursor: pointer; }
 @media (min-height: 650px) {
   body { height: 100dvh; min-height: 0; }
+  header { padding: .35rem 1rem; }
   iframe { flex: 1 1 0; min-height: 0; }
+  .illustration-reference > summary { padding: .3rem 1rem; }
   .illustration-reference[open] { min-height: 0; overflow: auto; flex: 1 1 0; }
 }
 #illustration { border-top: 6px solid #d99d39; padding: 48px 24px; background: #f3f5f8; }

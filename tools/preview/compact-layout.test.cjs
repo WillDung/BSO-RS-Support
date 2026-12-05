@@ -68,6 +68,17 @@ test("compact desktop scheduling preserves width and reachable controls", { time
         await f.locator("#preview-date").fill(future.toISOString().slice(0, 10));
         await f.locator("#preview-grid button.free").first().waitFor();
         await measure("synthetic");
+        const visibility = await frame.evaluate(() => {
+          const pane = document.querySelector(".workspace-schedule");
+          pane.scrollTop = 0;
+          const bounds = pane.getBoundingClientRect();
+          return Object.fromEntries(["preview-grid", "preview-book"].map(id => {
+            const rect = document.getElementById(id).getBoundingClientRect();
+            return [id, rect.top >= bounds.top && rect.bottom <= bounds.bottom];
+          }));
+        });
+        console.log(`${width}x${height} synthetic at pane top: ${JSON.stringify(visibility)}`);
+        if (width === 1920) assert.deepEqual(visibility, { "preview-grid": true, "preview-book": true });
         for (const selector of ["#preview-mode", "#preview-ta", "#preview-date", "#preview-duration",
           "#preview-availability", "#preview-grid button.free", "#preview-book", "#preview-result"]) {
           const control = f.locator(selector).first();

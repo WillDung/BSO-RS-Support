@@ -18,26 +18,42 @@ managed package, or importable deployment artifact.
 
 ## Recreate and verify the exact stage
 
-Use a clean detached checkout of the exact source commit. The output must be
-outside the repository and have the generator's required
-`ux-c05-staging-*` directory name:
+Use separate clean checkouts: this repository checkout contains the versioned
+generator, while a second detached checkout/worktree is pinned to the exact
+source commit. Keep both untouched. Report and verify their paths and HEADs
+independently. The portable generator reads Git blobs from the detached source
+directly, avoiding worktree autocrlf conversion. The output must be outside
+the repository and have the generator's required `ux-c05-staging-*` directory
+name:
 
 ```powershell
 $sourceRoot = '<clean detached source checkout>'
 $stage = '<external path>\ux-c05-staging-pr60-cancel-fix'
+$repo = '<this clean repository checkout containing this runbook and generator>'
 $expectedHead = 'e75622c71884de8386ed30add8f5d0ba1f80b8bd'
-$expectedGeneratorHash = 'cc6044cc6b89e456ec248d17c842fee901936c2b0bfb59cd23d2bd0298ab99da'
+$expectedGeneratorHash = 'a28ad38d3f5f97daca62736b43257168b0c8e95ea7df389b47d696ea83e3df58'
+$toolHead = (git -C $repo rev-parse HEAD).Trim()
+$toolStatus = git -C $repo status --porcelain --untracked-files=all
 $actualHead = (git -C $sourceRoot rev-parse HEAD).Trim()
-$generator = Join-Path $sourceRoot 'scripts/New-BsoRsCandidateConsoleOfflineStage.ps1'
+$generator = Join-Path $repo 'scripts/New-BsoRsCandidateConsoleOfflineStageV2.ps1'
 $actualGeneratorHash = (Get-FileHash -LiteralPath $generator -Algorithm SHA256).Hash.ToLowerInvariant()
-if ($actualHead -cne $expectedHead -or $actualGeneratorHash -cne $expectedGeneratorHash) {
+Write-Output "Generator checkout: $repo @ $toolHead"
+Write-Output "Source checkout: $sourceRoot @ $actualHead"
+if ($toolStatus -or $actualHead -cne $expectedHead -or $actualGeneratorHash -cne $expectedGeneratorHash) {
     throw 'PR60 cancel-fix source or stage-generator provenance mismatch.'
 }
-& $generator -Mode Create -OutputDirectory $stage
+& $generator -Mode Create -SourceRoot $sourceRoot -OutputDirectory $stage
 if ($LASTEXITCODE -ne 0) { throw 'PR60 cancel-fix stage creation failed.' }
-& $generator -Mode Verify -OutputDirectory $stage
+& $generator -Mode Verify -SourceRoot $sourceRoot -OutputDirectory $stage
 if ($LASTEXITCODE -ne 0) { throw 'PR60 cancel-fix stage verification failed.' }
 ```
+
+The V2 generator pins detached HEAD `e75622c71884de8386ed30add8f5d0ba1f80b8bd`,
+reads only the six named Git blobs, and serializes inventory as UTF-8 without
+BOM with LF newlines. Create and Verify must use the same untouched stage.
+The inventory remains SHA-256
+`91bc07651fd6800c6c4826fe974c4ae501b88bff01466be8b8b6f12e0a37cd59`; no
+historical profile or source pin is rewritten.
 
 The verified stage contains six files plus `inventory.json`. Resource hashes:
 
@@ -75,92 +91,87 @@ success is not target evidence or a runtime/deployment claim.
 
 ## Collect target-specific evidence read-only
 
-There is no approved target-specific baseline or evidence signer supplied with
-this source change. Before collecting target evidence, an authorized operator
-must independently confirm the organization URL, environment/app/solution
-identity, resource IDs, and the active publishing-window process. Do not copy
-the synthetic test values below or infer live configuration from the checked-in
-profile.
+There is no approved target-specific baseline, target identity, or evidence
+signer supplied with this source change. Before collection, an authorized
+operator must independently establish the exact organization URL,
+environment/app/solution identity, and six resource IDs from approved target
+evidence. Do not copy synthetic test values or infer live configuration from
+the checked-in profile. A read-only collection does not require an active
+publishing window; a current exclusive window and separate signed
+authorization remain required for any later apply.
 
-The existing deployer’s PR60 preflight requires detached-CMS-signed installed
-baseline evidence before it starts fresh target reads. An independently
-approved, read-only evidence process must first capture the target baseline and
-sign the exact JSON bytes. Required evidence includes the six resource IDs and
-unique IDs, current/published/served hashes and versions, component states,
-solution membership, configured environment identity, and compatible cache
-semantics. The environment values must be parsed from the installed configured
-resource, not copied from the UNCONFIGURED template. The signed document must
-bind this profile file hash, the verified stage inventory hash, and the exact
-target identity. Keep both evidence and signatures outside the repository.
+### First-pass collector
 
-The approved read-only signer/trust arrangement is a prerequisite, not part of
-this change. The signing private key must remain in an approved managed
-signing service or protected hardware/software key store and must never be
-exported into the repository or test fixtures. The thumbprint passed to the
-deployer must be obtained independently from the approved trust policy; a
-thumbprint included in editable evidence does not establish trust. The
-deployer verifies detached CMS signature integrity and exact signer thumbprint,
-but does not provision certificates or decide signer policy.
+The collector validates an independently approved target-identity file with
+the existing detached-CMS verifier, PAC's already-authenticated selected
+organization, and the matching existing Az delegated user context. It does not
+sign baseline evidence before collection. It makes same-origin HTTPS GETs only:
+the six exact WebResource identities, unpublished and published bytes,
+published-served bytes, versions/ETags, app/solution identity, membership, and
+the configured installed environment resource. It re-reads all six resources
+and served URLs before writing evidence, refusing changes during collection.
+It validates the existing installed HTML cache references by requesting those
+exact URLs and comparing returned bytes. The staged UNCONFIGURED environment
+template is never treated as the installed environment hash.
 
-Once that signed baseline exists, the following is the exact read-only
-deployer template. It reads target state and writes only new local evidence,
-snapshot, and rollback files. It does not publish or PATCH; do not add `-Apply`,
-`-ExclusivePublishingWindowConfirmed`, `-Continue`, `-PublishOnly`, or
-`-ReconcilePublishOnly`.
+The target identity is a detached-CMS-signed JSON document outside the
+repository with purpose `CANDIDATE_CONSOLE_PR60_APPROVED_TARGET_IDENTITY`,
+`schemaVersion: 1`, and a `target` object containing exactly:
+`environmentName`, `environmentId`, `organizationUrl`, `organizationId`,
+`appUniqueName`, `appId`, `solutionUniqueName`, and `resources`. Each resource
+row contains `name`, `webResourceId`, and `webResourceIdUnique`, for exactly
+the six names listed in the profile. Obtain the trusted signer thumbprint from
+the approved trust policy; an editable thumbprint or self-signed identity is
+not approval. Keep the identity, signature, and target details in a protected
+external location.
+
+With the required PAC/Az modules already installed and authenticated, use new,
+empty external evidence paths:
 
 ```powershell
 $repo = '<this clean repository checkout>'
 $stage = '<verified external PR60 cancel-fix stage>'
-$evidenceRoot = '<existing external evidence directory>'
-$installedBaseline = Join-Path $evidenceRoot 'pr60-cancel-fix-installed-baseline.json'
-$installedBaselineSignature = Join-Path $evidenceRoot 'pr60-cancel-fix-installed-baseline.p7s'
-$trustedSignerThumbprint = '<thumbprint verified from the approved trust policy>'
-$target = @{
-    EnvironmentName = '<independently approved target name>'
-    OrganizationUrl = '<independently approved target URL>'
-    ExpectedEnvironmentId = '<independently approved environment ID>'
-    ExpectedOrganizationId = '<independently approved organization ID>'
-}
-$evidence = Join-Path $evidenceRoot 'pr60-cancel-fix-preflight.json'
-$snapshot = Join-Path $evidenceRoot 'pr60-cancel-fix-target-snapshot.json'
-$rollback = Join-Path $evidenceRoot 'pr60-cancel-fix-rollback'
-if ((Test-Path -LiteralPath $evidence) -or
-    (Test-Path -LiteralPath $snapshot) -or
-    (Test-Path -LiteralPath $rollback)) {
-    throw 'Use new, empty evidence paths.'
-}
-$parameters = @{
-    DevelopmentSourceAhead = $true
-    RefreshExisting = $true
-    CandidateConsolePr60ReleaseManifestPath = Join-Path $repo 'docs/CANDIDATE_CONSOLE_PR60_CANCEL_FIX_RELEASE_PROFILE.json'
-    Pr60StagePath = $stage
-    Pr60InstalledBaselinePath = $installedBaseline
-    Pr60InstalledBaselineSignaturePath = $installedBaselineSignature
-    Pr60TrustedSignerThumbprint = $trustedSignerThumbprint
-    RefreshResourceNames = @(
-        'os_/bso/candidate-console.html',
-        'os_/bso/candidate-console.css',
-        'os_/bso/candidate-console.js'
-    )
-    BaselineSnapshotPath = $snapshot
-    RecoveryBackupOutputDirectoryPath = $rollback
-    EvidencePath = $evidence
-}
-foreach ($key in $target.Keys) { $parameters[$key] = $target[$key] }
-& (Join-Path $repo 'scripts/Deploy-BsoRsCandidateConsole.ps1') @parameters
-if ($LASTEXITCODE -ne 0) { throw 'Read-only PR60 cancel-fix preflight failed; stop for review.' }
+$identity = '<external approved target-identity.json>'
+$identitySignature = '<external detached signature for target-identity.json>'
+$identitySignerThumbprint = '<thumbprint verified from approved trust policy>'
+$output = '<new external path>\pr60-cancel-fix-baseline-review'
+if (Test-Path -LiteralPath $output) { throw 'Use a new evidence output path.' }
+pwsh -NoProfile -File (Join-Path $repo 'scripts/Collect-BsoRsCandidateConsolePr60Baseline.ps1') `
+    -RepositoryRoot $repo `
+    -StagePath $stage `
+    -TargetIdentityPath $identity `
+    -TargetIdentitySignaturePath $identitySignature `
+    -TrustedIdentitySignerThumbprint $identitySignerThumbprint `
+    -OutputDirectory $output
+if ($LASTEXITCODE -ne 0) { throw 'Baseline collection failed; stop for review.' }
 ```
 
-Fresh target reads must match the signed evidence, exact historical baseline,
-three intended WebResource identities, configured environment identity, all
-three dependencies, HTML cache bindings, and current/published/served bytes.
-The script captures a local rollback package only after read-only reconciliation;
-that package is not proof of a live rollback. Any missing, stale, ambiguous, or
-drifted evidence is a stop condition. Apply additionally requires a separate
-detached-CMS-signed authorization bound to this profile, stage, target,
-rollback-manifest hash, exact three-resource allowlist, and current approved
-publishing window. No such authorization is present, and this checked-in
-profile stays `deploymentEligible: false`.
+The collector writes `installed-baseline-review-required.json`,
+`collection-record.json`, and 18 exact layer-byte captures only after every
+check succeeds. The baseline binds the profile hash, stage inventory hash, and
+exact target. The supplemental record binds capture hashes, current/published
+ETags and versions, served ETags, collection time, target-identity hash, and
+cache references. The served-resource endpoint does not expose a WebResource
+version; the record marks that field unavailable and separately identifies the
+matching published version as correlation evidence rather than a served
+version claim. Both documents are explicitly unsigned/review-required and
+`deploymentEligible: false`.
+Transport failure, missing/ambiguous identity, draft/published/served drift,
+configuration mismatch, profile-baseline mismatch, cache incompatibility,
+read denial, or ETag/version change is a stop condition; failure leaves no
+output directory. No target writes, retries, publish, package, or live rollback
+are performed.
+
+Independently review the baseline and supplemental record against the captured
+bytes and approved target identity. Only then may the approved detached-CMS
+signing process sign the exact `installed-baseline-review-required.json` bytes
+for purpose `CANDIDATE_CONSOLE_PR60_INSTALLED_BASELINE`; retain its detached
+signature with the collection record and captures, outside the repository.
+Do not alter or normalize the evidence JSON after signing. The signed baseline
+is not deployment authorization. The existing deployer must independently
+perform fresh target verification and rollback capture; apply additionally
+requires the separate signed authorization, active exclusive window, and fresh
+ETags. The checked-in profile remains `deploymentEligible: false`.
 
 ## Existing source-pin test failures
 

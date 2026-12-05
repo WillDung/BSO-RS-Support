@@ -24,12 +24,12 @@
       <p id="preview-selection" aria-live="polite">Select a simulated free time.</p>
       <label id="preview-reason-label" hidden>Reschedule reason <input id="preview-reason" maxlength="1000"></label>
       <button id="preview-book" type="button" disabled>Simulate booking</button>
-      <p id="preview-result" role="status">No simulation submitted.</p>`;
+      <p id="preview-result" role="status" tabindex="-1">No simulation submitted.</p>`;
     document.getElementById("candidate-details").after(panel);
     const el = id => panel.querySelector(`#preview-${id}`);
     const controls = ["mode", "ta", "room", "date", "duration", "availability"].map(el);
     let candidateId = null, snapshot = null, selected = null, slots = [], generation = 0, pending = false;
-    let lastResult = null;
+    let lastResult = null, focusResultCandidate = null;
     const clock = index => {
       const minutes = 540 + index * 15;
       return `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
@@ -117,6 +117,10 @@
         populate(el("room"), snapshot.rooms, "os_sr_locid", "os_sr_loc_nm");
       } catch { candidateId = null; }
       render();
+      if (focusResultCandidate) {
+        if (focusResultCandidate === candidateId) el("result").focus();
+        focusResultCandidate = null;
+      }
     }
     const future = new Date(Date.now() + 14 * 86400000 + 7 * 3600000);
     el("date").value = future.toISOString().slice(0, 10);
@@ -128,6 +132,7 @@
       if (!selected || !snapshot || !candidateId || pending || detail.hidden ||
           snapshot.coreUncertain) return;
       const id = candidateId;
+      const returnFocus = document.activeElement === el("book");
       const currentGeneration = generation;
       try {
         const fresh = window.previewFixture.snapshot(id);
@@ -135,8 +140,11 @@
             selected.input !== JSON.stringify(inputs()))
           throw new Error("STALE_CONTEXT");
       } catch {
-        invalidate();
+        lastResult = null;
+        try { snapshot = window.previewFixture.snapshot(id); render(); }
+        catch { clearContext(); }
         el("result").textContent = "Nothing submitted: context changed. Select fresh simulated inputs.";
+        if (returnFocus && !panel.hidden) el("result").focus();
         return;
       }
       let result;
@@ -144,6 +152,7 @@
         result = window.previewFixture.book(id, selected.token, crypto.randomUUID(),
           snapshot.activeScheduleId, el("reason").value);
       } catch (error) {
+        lastResult = null;
         const knownRejection = ["INVALID_STATE", "STALE_OR_INVALID_ELIGIBILITY", "INVALID_CORRELATION",
           "RECEIPT_CONFLICT", "PREVIEW_REJECTED"].includes(error.message);
         invalidate();
@@ -154,6 +163,7 @@
           snapshot = window.previewFixture.snapshot(id); render();
           el("result").textContent = "Simulation outcome uncertain. Do not retry; refresh or reload is not reconciliation.";
         }
+        if (returnFocus) el("result").focus();
         return;
       }
       try {
@@ -167,11 +177,14 @@
         render();
         lastResult = { candidateId: id, message: `Simulated ${result.operation} recorded and read back. No real event or invitation.` };
         el("result").textContent = lastResult.message;
+        focusResultCandidate = returnFocus ? id : null;
         document.getElementById("refresh-button").click();
       } catch {
+        lastResult = null;
         window.previewFixture.markUncertain(id);
         snapshot = window.previewFixture.snapshot(id); render();
         el("result").textContent = "Simulation outcome could not be confirmed. Do not retry; refresh or reload is not reconciliation.";
+        if (returnFocus) el("result").focus();
       }
     });
     document.addEventListener("preview-core-dispatch", event => {

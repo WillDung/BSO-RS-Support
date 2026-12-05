@@ -234,6 +234,48 @@ test("integrated synthetic workspace follows the selected candidate", { timeout:
             path: path.join(process.env.COPILOT_ARTIFACTS_DIR, `unified-${label}-${name}.png`)
           });
         };
+        await f.locator("#candidate-rows tr.candidate-row").first().waitFor();
+        const frame = page.frames().find(item => item.url().includes("candidate-console.html"));
+        await f.locator("#open-create-candidate").focus();
+        await page.keyboard.press("Enter");
+        assert.equal(await frame.evaluate(() => document.activeElement.id), "candidate-name");
+        assert.equal(await f.locator("#candidate-create-panel").getByLabel("Candidate Name").getAttribute("required"), "");
+        await page.keyboard.press("Tab");
+        assert.equal(await frame.evaluate(() => document.activeElement.id), "candidate-email");
+        await f.locator("#close-create-candidate").focus();
+        await page.keyboard.press("Enter");
+        assert.equal(await frame.evaluate(() => document.activeElement.id), "open-create-candidate");
+
+        await frame.evaluate(id => {
+          const original = Xrm.WebApi.retrieveRecord;
+          window.delayedCandidateStarted = false;
+          window.delayedCandidateConsumed = false;
+          const barrier = new Promise(resolve => { window.releaseCandidateRead = resolve; });
+          Xrm.WebApi.retrieveRecord = async (name, value, ...rest) => {
+            if (name === "os_sr_cand" && value === id && !window.delayedCandidateStarted) {
+              window.delayedCandidateStarted = true;
+              await barrier;
+              const result = await original(name, value, ...rest);
+              window.delayedCandidateConsumed = true;
+              return result;
+            }
+            return original(name, value, ...rest);
+          };
+        }, candidate(1));
+        await f.locator("#candidate-rows tr.candidate-row").nth(0).click();
+        await frame.waitForFunction(() => window.delayedCandidateStarted);
+        await f.locator("#candidate-rows tr.candidate-row").nth(1).click();
+        await f.locator("#preview-candidate").getByText("CAND-SYNTHETIC-02", { exact: false }).waitFor();
+        await f.locator("#candidate-rows tr.candidate-row").nth(0).click();
+        await f.locator("#preview-candidate").getByText("CAND-SYNTHETIC-01", { exact: false }).waitFor();
+        await frame.evaluate(() => window.releaseCandidateRead());
+        await frame.waitForFunction(() => window.delayedCandidateConsumed);
+        assert.match(await f.locator("#preview-candidate").innerText(), /CAND-SYNTHETIC-01/);
+        assert.equal(await f.locator("#preview-book").isDisabled(), true);
+        await f.locator("#close-detail").focus();
+        await page.keyboard.press("Enter");
+        assert.equal(await frame.evaluate(() => document.activeElement.dataset.candidateId), candidate(1));
+
         await f.locator("#candidate-search").fill("CAND-SYNTHETIC-01");
         await f.locator("#candidate-rows tr.candidate-row").first().focus();
         await page.keyboard.press("Enter");
@@ -246,6 +288,63 @@ test("integrated synthetic workspace follows the selected candidate", { timeout:
         await shot("calendar");
         assert.ok(await f.locator("#preview-grid button.busy:disabled").count());
         assert.ok(await f.locator("#preview-grid button.unknown:disabled").count());
+        const ratios = await frame.evaluate(() => {
+          const luminance = value => {
+            const rgb = value.match(/\d+/g).slice(0, 3).map(Number).map(n => {
+              const v = n / 255;
+              return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+            });
+            return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+          };
+          return ["free", "busy", "unknown"].map(type => {
+            const style = getComputedStyle(document.querySelector(`#preview-grid button.${type}`));
+            const a = luminance(style.color), b = luminance(style.backgroundColor);
+            return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+          });
+        });
+        assert.ok(ratios.every(ratio => ratio >= 4.5), `slot text contrast: ${ratios}`);
+        assert.equal(await f.getByLabel("Format").count(), 1);
+        assert.equal(await f.locator("#preview-ta").evaluate(el => el.labels[0].firstChild.textContent.trim()), "TA");
+        assert.equal(await f.locator("#preview-result").getAttribute("role"), "status");
+        await f.locator("#preview-availability").focus();
+        await page.keyboard.press("Tab");
+        assert.equal(await frame.evaluate(() => document.activeElement.matches("#preview-grid button.free")), true);
+        assert.equal(await frame.evaluate(() => {
+          const s = getComputedStyle(document.activeElement);
+          return document.activeElement.matches(":focus-visible") && s.outlineStyle !== "none" && parseFloat(s.outlineWidth) >= 2;
+        }), true);
+        await page.keyboard.press("Space");
+        assert.equal(await f.locator("#preview-grid button.free").first().getAttribute("aria-pressed"), "true");
+        for (const [control, value] of [["#preview-ta", "55555555-5555-4555-8555-555555555555"],
+          ["#preview-duration", "45"], ["#preview-mode", "offline"],
+          ["#preview-room", "66666666-6666-4666-8666-666666666666"]]) {
+          await f.locator(control).selectOption(value);
+          assert.equal(await f.locator("#preview-book").isDisabled(), true);
+          await f.locator("#preview-grid button.free").first().click();
+        }
+        await f.locator("#preview-date").fill(new Date(Date.now() + 16 * 86400000).toISOString().slice(0, 10));
+        assert.equal(await f.locator("#preview-book").isDisabled(), true);
+        await f.locator("#preview-availability").selectOption("ta-busy");
+        assert.equal(await f.locator("#preview-grid button.free").count(), 0);
+        assert.equal(await f.locator("#preview-book").isDisabled(), true);
+        await f.locator("#preview-availability").selectOption("free");
+        await f.locator("#preview-grid button.free").first().click();
+        const otherWrite = await frame.evaluate(async id => {
+          const response = await fetch("/api/data/v9.2/os_sr_cact", { method: "POST",
+            body: JSON.stringify({ ActionType: "RecordCall", CandidateId: id, ExpectedStatus: 100010000,
+              CallOutcome: 100010001, ContactedAt: new Date().toISOString(), CorrelationId: crypto.randomUUID() }) });
+          return response.status;
+        }, candidate(2));
+        assert.equal(otherWrite, 200);
+        await f.locator("#preview-book").click();
+        await f.locator("#preview-result").getByText(/context changed/i).waitFor();
+        assert.equal((await frame.evaluate(id => window.previewFixture.snapshot(id), candidate(1))).schedules.length, 0);
+        await f.locator("#preview-grid button.free").first().click();
+        await f.locator("#preview-action-scenario").selectOption("denied");
+        await f.locator("#preview-book").click();
+        await f.locator("#preview-result").getByText(/rejected without changes/i).waitFor();
+        assert.equal((await frame.evaluate(id => window.previewFixture.snapshot(id), candidate(1))).schedules.length, 0);
+        await f.locator("#preview-action-scenario").selectOption("success");
         await f.locator("#preview-grid button.free").first().click();
         await f.locator("#preview-mode").selectOption("offline");
         assert.equal(await f.locator("#preview-book").isDisabled(), true);
@@ -255,15 +354,31 @@ test("integrated synthetic workspace follows the selected candidate", { timeout:
         await f.locator("#preview-mode").selectOption("online");
         await f.locator("#preview-grid button.free").first().click();
         await shot("online");
-        await f.locator("#preview-book").click();
+        await f.locator("#preview-book").focus();
+        await page.keyboard.press("Enter");
         await f.locator("#preview-result").getByText(/recorded and read back/).waitFor();
-        const frame = page.frames().find(item => item.url().includes("candidate-console.html"));
+        assert.equal(await frame.evaluate(() => document.activeElement.id), "preview-result");
         const snapshot = () => frame.evaluate(id => window.previewFixture.snapshot(id), candidate(1));
         const booked = await snapshot();
         assert.equal(booked.schedules.length, 1);
         assert.equal(booked.receipts.length, 1);
         assert.equal(booked.candidate.os_sr_cand_stat, 100010003);
         await shot("booked");
+        await f.locator("#preview-grid button.free").nth(2).click();
+        await f.locator("#preview-reason").fill("Synthetic rejected reschedule");
+        await f.locator("#preview-action-scenario").selectOption("denied");
+        await f.locator("#preview-book").click();
+        await f.locator("#preview-result").getByText(/rejected without changes/i).waitFor();
+        await f.locator("#candidate-search").fill("CAND-SYNTHETIC-02");
+        await f.locator("#candidate-rows tr.candidate-row").getByText("CAND-SYNTHETIC-02", { exact: true }).waitFor();
+        await f.locator("#candidate-rows tr.candidate-row").first().click();
+        await f.locator("#preview-candidate").getByText("CAND-SYNTHETIC-02", { exact: false }).waitFor();
+        await f.locator("#candidate-search").fill("CAND-SYNTHETIC-01");
+        await f.locator("#candidate-rows tr.candidate-row").getByText("CAND-SYNTHETIC-01", { exact: true }).waitFor();
+        await f.locator("#candidate-rows tr.candidate-row").first().click();
+        await f.locator("#preview-candidate").getByText("CAND-SYNTHETIC-01", { exact: false }).waitFor();
+        assert.doesNotMatch(await f.locator("#preview-result").innerText(), /booking recorded and read back/i);
+        await f.locator("#preview-action-scenario").selectOption("success");
         await f.locator("#preview-grid button.free").nth(2).click();
         await f.locator("#preview-reason").fill("Synthetic reschedule");
         await shot("reschedule");

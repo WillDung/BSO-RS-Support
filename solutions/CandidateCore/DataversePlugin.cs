@@ -2,18 +2,270 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Net.Mail;
 using System.Security.Cryptography;
 using System.ServiceModel;
 using System.Text;
 using Microsoft.Crm.Sdk.Messages;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
+using Microsoft.Xrm.Sdk.Metadata;
 using Microsoft.Xrm.Sdk.Query;
 
 namespace os_sr_cact
 {
+    internal interface IManualReservationBoundary
+    {
+        void BeforeExecution(IOrganizationService service, IPluginExecutionContext context, ActionRequest request);
+        void AfterExecution(IOrganizationService service, IPluginExecutionContext context,
+            ActionRequest request, ActionResult result, DataverseStore store);
+    }
+
+#if BOOKING_RUNTIME_SOURCE
+    // The host must prove backfill, key activation, transaction isolation and
+    // enrollment of every competing scheduling path before enabling this boundary.
+    internal interface IManualReservationServerPolicy
+    {
+        void RequireReady(IPluginExecutionContext context);
+    }
+
+    internal sealed class DataverseManualReservationBoundary : IManualReservationBoundary
+    {
+        private readonly BookingRuntime.ReservationStoreSettings settings;
+        private readonly IManualReservationServerPolicy policy;
+
+        internal DataverseManualReservationBoundary(BookingRuntime.ReservationStoreSettings settings,
+            IManualReservationServerPolicy policy)
+        {
+            this.settings = settings ?? throw new ArgumentNullException(nameof(settings));
+            this.policy = policy ?? throw new ArgumentNullException(nameof(policy));
+        }
+
+        public void BeforeExecution(IOrganizationService service, IPluginExecutionContext context, ActionRequest request)
+        {
+            if (!ActionRequest.IsScheduleConfirmation(request.Action) &&
+                request.Action != "RequestReschedule" && request.Action != "CancelRound1") return;
+            if (!context.IsInTransaction || context.Stage != 30 || context.Mode != 0 ||
+                context.Depth != 1 || context.UserId == Guid.Empty ||
+                context.UserId != context.InitiatingUserId || context.InitiatingUserId != request.Actor)
+                throw new OperationError("MANUAL_RESERVATION_TRANSACTION_REQUIRED");
+            policy.RequireReady(context);
+            if (request.Action == "RequestReschedule" || request.Action == "CancelRound1")
+                throw new OperationError("MANUAL_RESERVATION_RELEASE_PROOF_UNAVAILABLE");
+            if (request.Action != ActionRequest.ManualScheduleAction)
+                throw new OperationError("SHARED_SCHEDULING_BOUNDARY_UNAVAILABLE");
+        }
+
+        public void AfterExecution(IOrganizationService service, IPluginExecutionContext context,
+            ActionRequest request, ActionResult result, DataverseStore store)
+        {
+            if (request.Action != ActionRequest.ManualScheduleAction) return;
+            var schedule = store.GetCurrentRound1Schedule(result.CandidateId);
+            if (schedule == null || schedule.Status != ActionRequest.ScheduleActive ||
+                schedule.CandidateId != request.CandidateId ||
+                schedule.InterviewerId != (Guid)request.Values["InterviewerId"]! ||
+                schedule.LocationId != (Guid)request.Values["LocationId"]! ||
+                schedule.StartAt != (DateTime)request.Values["StartAt"]! ||
+                schedule.EndAt != (DateTime)request.Values["EndAt"]!)
+                throw new OperationError("MANUAL_RESERVATION_SCHEDULE_BINDING_INVALID");
+            var binding = new BookingRuntime.ReservationRequest
+            {
+                OperationId = request.Correlation,
+                ScheduleId = schedule.Id,
+                CandidateId = result.CandidateId,
+                ActorId = request.Actor,
+                OperationKind = BookingRuntime.ReservationOperationKind.ManualSchedule,
+                Mode = BookingRuntime.ReservationMode.Offline,
+                Round = 1,
+                ExpectedScheduleStatusValue = ActionRequest.ScheduleActive,
+                TeachingAssistantId = schedule.InterviewerId,
+                RoomId = schedule.LocationId,
+                StartUtc = schedule.StartAt,
+                EndUtc = schedule.EndAt,
+                RequestFingerprint = request.Fingerprint
+            };
+            try
+            {
+                var reservationStore = new BookingRuntime.DataverseReservationStore(service, context, settings);
+                var reservation = result.Replay ? reservationStore.Verify(binding) : reservationStore.Acquire(binding);
+                if (!result.Replay && reservation.Replay)
+                    throw new OperationError("MANUAL_RESERVATION_UNEXPECTED_REPLAY");
+            }
+            catch (BookingRuntime.ReservationStoreException error)
+            {
+                throw new OperationError(error.Code);
+            }
+        }
+    }
+#endif
+
+    // Independent source-only V2 entrypoints; no registration is implied.
+    public sealed class ObservedRound1V2 : IPlugin
+    {
+        private readonly IManualReservationBoundary? reservationBoundary;
+        private readonly Func<DateTime> utcNow;
+
+        public ObservedRound1V2() : this(null, () => DateTime.UtcNow) { }
+
+        internal ObservedRound1V2(IManualReservationBoundary? reservationBoundary, Func<DateTime> utcNow)
+        {
+            this.reservationBoundary = reservationBoundary;
+            this.utcNow = utcNow;
+        }
+
+        public void Execute(IServiceProvider serviceProvider)
+        {
+            var context = (IPluginExecutionContext)serviceProvider.GetService(typeof(IPluginExecutionContext));
+            var trace = (ITracingService)serviceProvider.GetService(typeof(ITracingService));
+            try
+            {
+                var read = context.MessageName == "os_sr_obsread2";
+                if ((!read && context.MessageName != "os_sr_obsact2") || context.Stage != 30 ||
+                    context.Mode != 0 || !context.IsInTransaction || context.Depth != 1 ||
+                    context.InitiatingUserId == Guid.Empty || context.UserId != context.InitiatingUserId ||
+                    context.OrganizationId == Guid.Empty)
+                    throw new OperationError("UNSUPPORTED_EXECUTION_CONTEXT");
+                var input = context.InputParameters;
+                var reschedule = !read && input.TryGetValue("ActionType", out var actionParameter) &&
+                    actionParameter is string actionName && actionName == "RequestReschedule";
+                var allowed = read
+                    ? new[] { "CandidateId" }
+                    : reschedule
+                    ? new[] { "ActionType", "CorrelationId", "CandidateId", "ExpectedStatus",
+                        "ScheduleId", "ScheduleVersion", "Reason", "InterviewerId", "LocationId",
+                        "StartAt", "EndAt", "Notes" }
+                    : new[] { "ActionType", "CorrelationId", "CandidateId", "ExpectedStatus",
+                        "ResultNotes", "ScheduleId", "ScheduleVersion" };
+                if (input.Keys.Any(key => !allowed.Contains(key, StringComparer.Ordinal)))
+                    throw new OperationError("OBSERVED_INPUT_REJECTED");
+                var candidateId = RequiredGuid(input, "CandidateId");
+                ActionRequest? request = null;
+                Guid scheduleId = Guid.Empty;
+                if (!read)
+                {
+                    if (!input.TryGetValue("ActionType", out var actionValue) ||
+                        !(actionValue is string action) ||
+                        (action != "RecordPass" && action != "RecordFail" && action != "RequestReschedule"))
+                        throw new OperationError("UNSUPPORTED_SCHEDULE_CONTRACT");
+                    scheduleId = RequiredGuid(input, "ScheduleId");
+                    if (!input.TryGetValue("ScheduleVersion", out var versionValue) ||
+                        !(versionValue is string version))
+                        throw new OperationError("INVALID_OBSERVED_SCHEDULE");
+                    var fields = input.Where(pair => pair.Key != "ScheduleId" && pair.Key != "ScheduleVersion")
+                        .ToDictionary(pair => pair.Key, pair => (object?)pair.Value, StringComparer.Ordinal);
+                    request = ActionRequest.ForObservedScheduleV2(context.InitiatingUserId, fields,
+                        scheduleId, version, utcNow());
+                    if (request.ExpectedStatus != ActionRequest.Scheduled)
+                        throw new OperationError("STALE_EXPECTED_STATUS");
+                }
+
+                var factory = (IOrganizationServiceFactory)serviceProvider.GetService(typeof(IOrganizationServiceFactory));
+                var system = factory.CreateOrganizationService(null);
+                RequireReadAccess(system, context.InitiatingUserId,
+                    new EntityReference("os_sr_cand", candidateId), "CANDIDATE_READ_ACCESS_REQUIRED");
+                var found = read
+                    ? FindAuthorizedSchedule(system, context.InitiatingUserId, candidateId)
+                    : scheduleId;
+                if (!read) RequireReadAccess(system, context.InitiatingUserId,
+                    new EntityReference("os_sr_intv", scheduleId), "SCHEDULE_READ_ACCESS_REQUIRED");
+
+                var caller = factory.CreateOrganizationService(context.InitiatingUserId);
+                var store = new DataverseStore(system, context, trace, request?.Action ?? "ObservedReadV2",
+                    _ => { }, new AsyncRound1AvailabilityProvider(caller, context.InitiatingUserId),
+                    observedScheduleAuthorization: id =>
+                    {
+                        if (id != found) throw new OperationError("STALE_OBSERVED_SCHEDULE");
+                        RequireReadAccess(system, context.InitiatingUserId,
+                            new EntityReference("os_sr_intv", id), "SCHEDULE_READ_ACCESS_REQUIRED");
+                    },
+                    observedRescheduleReferenceValidation: reschedule
+                        ? (Action<ActionRequest>)(r => ApplyCandidateAction.ValidateCallerReferences(caller, r, trace))
+                        : null);
+                if (read)
+                {
+                    var observation = CandidateOperation.ReadObservedScheduleV2(candidateId, store);
+                    if (observation.ScheduleId != found) throw new OperationError("STALE_OBSERVED_SCHEDULE");
+                    context.OutputParameters["ResultCode"] = "Observed";
+                    context.OutputParameters["CandidateId"] = observation.CandidateId;
+                    context.OutputParameters["ScheduleId"] = observation.ScheduleId;
+                    context.OutputParameters["ScheduleVersion"] = observation.Version;
+                    return;
+                }
+                if (reschedule && reservationBoundary == null)
+                    throw new OperationError("RESCHEDULE_BOUNDARY_UNAVAILABLE");
+                if (reschedule) reservationBoundary!.BeforeExecution(system, context, request!);
+                var result = CandidateOperation.Execute(request!, store);
+                if (reschedule) reservationBoundary!.AfterExecution(system, context, request!, result, store);
+                if (!result.Previous.HasValue || !result.HistoryId.HasValue)
+                    throw new OperationError("RECEIPT_INTEGRITY_FAILURE");
+                context.OutputParameters["ResultCode"] = result.Replay ? "DuplicateReplay" : "Applied";
+                context.OutputParameters["CandidateId"] = result.CandidateId;
+                context.OutputParameters["PreviousStatus"] = result.Previous.Value;
+                context.OutputParameters["CurrentStatus"] = result.Current;
+                context.OutputParameters["ScheduleId"] = scheduleId;
+                context.OutputParameters["HistoryId"] = result.HistoryId.Value;
+                context.OutputParameters["CorrelationId"] = request!.Correlation;
+            }
+            catch (OperationError error)
+            {
+                throw new InvalidPluginExecutionException(error.Message, error);
+            }
+            catch (FaultException<OrganizationServiceFault>)
+            {
+                throw new InvalidPluginExecutionException("DATAVERSE_OPERATION_REJECTED");
+            }
+        }
+
+        private static Guid RequiredGuid(ParameterCollection input, string name)
+        {
+            if (!input.TryGetValue(name, out var value) || !(value is Guid id) || id == Guid.Empty)
+                throw new OperationError("OBSERVED_INPUT_REJECTED");
+            return id;
+        }
+
+        private static Guid FindAuthorizedSchedule(IOrganizationService service, Guid actor, Guid candidate)
+        {
+            var query = new QueryExpression("os_sr_intv") { ColumnSet = new ColumnSet(false), TopCount = 2 };
+            query.Criteria.AddCondition("os_sr_intv_cand", ConditionOperator.Equal, candidate);
+            query.Criteria.AddCondition("os_sr_intv_rnd", ConditionOperator.Equal, ActionRequest.Round1);
+            var active = new FilterExpression(LogicalOperator.Or);
+            active.AddCondition("os_sr_intv_stat", ConditionOperator.Null);
+            active.AddCondition("os_sr_intv_stat", ConditionOperator.Equal, ActionRequest.ScheduleActive);
+            query.Criteria.AddFilter(active);
+            var rows = service.RetrieveMultiple(query);
+            if (rows.MoreRecords || rows.Entities.Count != 1 || rows.Entities[0].Id == Guid.Empty)
+                throw new OperationError("ACTIVE_SCHEDULE_REQUIRED");
+            var id = rows.Entities[0].Id;
+            RequireReadAccess(service, actor, new EntityReference("os_sr_intv", id),
+                "SCHEDULE_READ_ACCESS_REQUIRED");
+            return id;
+        }
+
+        private static void RequireReadAccess(IOrganizationService service, Guid actor,
+            EntityReference target, string rejection)
+        {
+            var access = (RetrievePrincipalAccessResponse)service.Execute(new RetrievePrincipalAccessRequest
+            {
+                Principal = new EntityReference("systemuser", actor),
+                Target = target
+            });
+            if ((access.AccessRights & AccessRights.ReadAccess) == 0)
+                throw new OperationError(rejection);
+        }
+    }
+
     public sealed class ApplyCandidateAction : IPlugin
     {
+        private readonly IManualReservationBoundary? manualReservationBoundary;
+
+        public ApplyCandidateAction() { }
+
+        internal ApplyCandidateAction(IManualReservationBoundary manualReservationBoundary)
+        {
+            this.manualReservationBoundary = manualReservationBoundary ??
+                throw new ArgumentNullException(nameof(manualReservationBoundary));
+        }
+
         public void Execute(IServiceProvider serviceProvider)
         {
             var context = (IPluginExecutionContext)serviceProvider.GetService(typeof(IPluginExecutionContext));
@@ -163,7 +415,9 @@ namespace os_sr_cact
                 var systemService = factory.CreateOrganizationService(null);
                 var store = new DataverseStore(systemService, context, trace, request.Action,
                     stage => createCandidateStage = stage, availabilityProvider, isolation);
+                manualReservationBoundary?.BeforeExecution(systemService, context, request);
                 var result = CandidateOperation.Execute(request, store);
+                manualReservationBoundary?.AfterExecution(systemService, context, request, result, store);
                 if (action == "CreateCandidate") createCandidateStage = "RESPONSE";
                 context.OutputParameters["ResultCode"] = result.Replay ? "DuplicateReplay" : "Applied";
                 if (result.Previous.HasValue) context.OutputParameters["PreviousStatus"] = result.Previous.Value;
@@ -255,7 +509,7 @@ namespace os_sr_cact
                 "CANDIDATE_CORE_OPERATION_REJECTED:CREATE_CANDIDATE:{0}:{1}", stage, safeCode);
         }
 
-        private static void ValidateCallerReferences(
+        internal static void ValidateCallerReferences(
             IOrganizationService callerService,
             ActionRequest request,
             ITracingService trace)
@@ -660,6 +914,8 @@ namespace os_sr_cact
         private readonly Action<string> stageChanged;
         private readonly IRound1AvailabilityProvider availabilityProvider;
         private readonly SyntheticIsolation? isolation;
+        private readonly Action<Guid>? observedScheduleAuthorization;
+        private readonly Action<ActionRequest>? observedRescheduleReferenceValidation;
 
         public DataverseStore(
             IOrganizationService systemService,
@@ -668,7 +924,9 @@ namespace os_sr_cact
             string action,
             Action<string> stageChanged,
             IRound1AvailabilityProvider availabilityProvider,
-            SyntheticIsolation? isolation = null)
+            SyntheticIsolation? isolation = null,
+            Action<Guid>? observedScheduleAuthorization = null,
+            Action<ActionRequest>? observedRescheduleReferenceValidation = null)
         {
             this.systemService = systemService;
             this.context = context;
@@ -677,6 +935,8 @@ namespace os_sr_cact
             this.stageChanged = stageChanged;
             this.availabilityProvider = availabilityProvider;
             this.isolation = isolation;
+            this.observedScheduleAuthorization = observedScheduleAuthorization;
+            this.observedRescheduleReferenceValidation = observedRescheduleReferenceValidation;
         }
 
         public void RequireTransaction()
@@ -980,12 +1240,16 @@ namespace os_sr_cact
         private InterviewScheduleState? ReadUniqueSchedule(
             QueryExpression query, string ambiguityCode, int[] acceptedStatuses)
         {
-            var identities = ExecuteAtStage("CC_READ_INTERVIEW_SCHEDULE_IDS",
-                () => systemService.RetrieveMultiple(query)).Entities;
+            var resultPage = ExecuteAtStage("CC_READ_INTERVIEW_SCHEDULE_IDS",
+                () => systemService.RetrieveMultiple(query));
+            if (observedScheduleAuthorization != null && resultPage.MoreRecords)
+                throw new OperationError(ambiguityCode);
+            var identities = resultPage.Entities;
             if (identities.Count == 0) return null;
             foreach (var identity in identities)
             {
                 if (identity.Id == Guid.Empty) throw new OperationError("SCHEDULE_INTEGRITY_FAILURE");
+                observedScheduleAuthorization?.Invoke(identity.Id);
                 EnsureCallerReadAccess(identity.ToEntityReference());
             }
             if (identities.Count > 1) throw new OperationError(ambiguityCode);
@@ -1034,6 +1298,9 @@ namespace os_sr_cact
                 !(request.Action == "RequestReschedule" && scheduleStatus == ActionRequest.ScheduleProposed))
                 throw new OperationError("UNSUPPORTED_SCHEDULE_STATE");
             ValidateNormalScheduleAvailability(request);
+            if (request.ObservedSchedule != null && request.Action == "RequestReschedule")
+                (observedRescheduleReferenceValidation ??
+                    throw new OperationError("REFERENCE_VALIDATION_UNAVAILABLE"))(request);
 
             var row = new Entity("os_sr_intv");
             SetScheduleInputs(row, request, candidateId);
@@ -1195,6 +1462,997 @@ namespace os_sr_cact
             if (result.HistoryId.HasValue) row["os_sr_oprc_histref"] = result.HistoryId.Value.ToString("D");
             Create(row, request.Action, "RECEIPT_CREATE", "CC_CREATE_RECEIPT");
         }
+
+        internal BookingPersistenceStore CreateBookingPersistenceStore(
+            BookingPersistenceSettings settings,
+            IBookingContextResolver contextResolver) =>
+            new BookingPersistenceStore(systemService, context, this, settings, contextResolver);
+    }
+
+    internal enum BookingMode
+    {
+        Online,
+        Offline
+    }
+
+    internal enum BookingPersistenceState
+    {
+        Requested,
+        ProviderAttemptStarted,
+        ExternalCreated,
+        Confirmed,
+        Failed,
+        Indeterminate,
+        ReconciliationRequired
+    }
+
+    internal sealed class BookingPersistenceSettings
+    {
+        public bool Enabled { get; set; }
+        public bool AllowLegacyUnfencedOutcomes { get; set; }
+        public bool SchemaApproved { get; set; }
+        public bool ApiIdentityBound { get; set; }
+        public Guid AuthorizedIntegrationWriterId { get; set; }
+        public int OnlineModeValue { get; set; }
+        public int OfflineModeValue { get; set; }
+        public IReadOnlyDictionary<BookingPersistenceState, int> StateValues { get; set; } =
+            new Dictionary<BookingPersistenceState, int>();
+    }
+
+    internal sealed class BookingProviderAttemptClaim
+    {
+        public Guid OperationId { get; set; }
+        public Guid CandidateId { get; set; }
+        public Guid ActorId { get; set; }
+        public Guid? ScopeId { get; set; }
+        public string CandidateRowVersion { get; set; } = "";
+        public string IntentRowVersion { get; set; } = "";
+        public string RequestFingerprint { get; set; } = "";
+        public Guid RequestReceiptCorrelationId { get; set; }
+        public Guid CareerId { get; set; }
+        public Guid TaReferenceId { get; set; }
+        public Guid? RoomReferenceId { get; set; }
+        public BookingMode Mode { get; set; }
+        public DateTime SelectedStartUtc { get; set; }
+        public DateTime SelectedEndUtc { get; set; }
+    }
+
+    internal sealed class BookingIntentRequest
+    {
+        public Guid OperationId { get; set; }
+        public Guid CandidateId { get; set; }
+        public string ExpectedCandidateRowVersion { get; set; } = "";
+        public int ExpectedCandidateStatus { get; set; }
+        public BookingMode Mode { get; set; }
+        public DateTime StartUtc { get; set; }
+        public DateTime EndUtc { get; set; }
+    }
+
+    internal sealed class BookingContext
+    {
+        public Guid CandidateId { get; set; }
+        public string CandidateEmail { get; set; } = "";
+        public string CvUrl { get; set; } = "";
+        public Guid CareerId { get; set; }
+        public bool CareerActive { get; set; }
+        public Guid TaId { get; set; }
+        public bool TaActive { get; set; }
+        public string TaEmail { get; set; } = "";
+        public Guid? RoomId { get; set; }
+        public bool RoomActive { get; set; }
+        public string RoomEmail { get; set; } = "";
+        public Guid? ScopeId { get; set; }
+    }
+
+    internal interface IBookingContextResolver
+    {
+        BookingContext Resolve(IOrganizationService service, Guid candidateId, BookingMode mode);
+    }
+
+    internal sealed class BookingProviderOutcome
+    {
+        public Guid OperationId { get; set; }
+        public Guid IntentId { get; set; }
+        public string IntentRowVersion { get; set; } = "";
+        public Guid CandidateId { get; set; }
+        public Guid ActorId { get; set; }
+        public Guid? ScopeId { get; set; }
+        public string RequestFingerprint { get; set; } = "";
+        public Guid RequestReceiptCorrelationId { get; set; }
+        public string EventId { get; set; } = "";
+        public string CandidateRowVersion { get; set; } = "";
+        public BookingMode Mode { get; set; }
+        public BookingReferenceVersions? ReferenceVersions { get; set; }
+    }
+
+    internal sealed class BookingReferenceVersions
+    {
+        public string CvContract { get; set; } = "";
+        public string CvUrl { get; set; } = "";
+        public Guid TaId { get; set; }
+        public string TaVersion { get; set; } = "";
+        public Guid CareerId { get; set; }
+        public string CareerVersion { get; set; } = "";
+        public Guid? RoomId { get; set; }
+        public string? RoomVersion { get; set; }
+    }
+
+    internal sealed class BookingNonConfirmedOutcome
+    {
+        public Guid OutcomeCorrelationId { get; set; }
+        public Guid OperationId { get; set; }
+        public Guid IntentId { get; set; }
+        public string IntentRowVersion { get; set; } = "";
+        public Guid CandidateId { get; set; }
+        public Guid ActorId { get; set; }
+        public Guid? ScopeId { get; set; }
+        public string RequestFingerprint { get; set; } = "";
+        public Guid RequestReceiptCorrelationId { get; set; }
+        public string? EventId { get; set; }
+        public BookingPersistenceState State { get; set; }
+        public string Code { get; set; } = "";
+        public BookingMode Mode { get; set; }
+        public string CandidateRowVersion { get; set; } = "";
+        public BookingReferenceVersions? ReferenceVersions { get; set; }
+    }
+
+    internal sealed class BookingPersistenceResult
+    {
+        public Guid OperationId { get; set; }
+        public Guid ScheduleId { get; set; }
+        public Guid CandidateId { get; set; }
+        public bool Replay { get; set; }
+        public bool Claimed { get; set; }
+        public bool CandidateTransitionCommitted { get; set; }
+    }
+
+    internal interface IBookingWorkerActorPolicy
+    {
+        void RequireWorkerActor(IPluginExecutionContext context, Guid actorId, Guid operationId, Guid candidateId);
+    }
+
+    internal sealed class BookingPersistenceStore
+    {
+        private const string IntentTable = "os_sr_intv";
+        private const string ReceiptTable = "os_sr_oprc";
+        private readonly IOrganizationService service;
+        private readonly IPluginExecutionContext context;
+        private readonly IOperationStore coreStore;
+        private readonly BookingPersistenceSettings settings;
+        private readonly IBookingContextResolver contextResolver;
+        private readonly IBookingWorkerActorPolicy? workerActorPolicy;
+
+        public BookingPersistenceStore(
+            IOrganizationService service,
+            IPluginExecutionContext context,
+            IOperationStore coreStore,
+            BookingPersistenceSettings settings,
+            IBookingContextResolver contextResolver,
+            IBookingWorkerActorPolicy? workerActorPolicy = null)
+        {
+            this.service = service;
+            this.context = context;
+            this.coreStore = coreStore;
+            this.settings = settings;
+            this.contextResolver = contextResolver;
+            this.workerActorPolicy = workerActorPolicy;
+        }
+
+        internal bool IsBoundTo(IOrganizationService service, IPluginExecutionContext context) =>
+            ReferenceEquals(this.service, service) && ReferenceEquals(this.context, context);
+
+        public BookingPersistenceResult BeginOrRead(BookingIntentRequest request)
+        {
+            RequireReady();
+            RequireTransaction();
+            ValidateRequest(request);
+            var actor = context.InitiatingUserId;
+            var intent = FindIntent(request.OperationId);
+            if (intent != null)
+            {
+                var receipt = FindReceipt(request.OperationId);
+                var replayContext = ContextFromIntent(intent);
+                var replayFingerprint = Fingerprint(request, actor, replayContext);
+                var persistedMode = intent.GetAttributeValue<OptionSetValue>("os_sr_intv_mod")?.Value;
+                var expectedMode = request.Mode == BookingMode.Online
+                    ? settings.OnlineModeValue
+                    : settings.OfflineModeValue;
+                var persistedStart = intent.GetAttributeValue<DateTime?>("os_sr_intv_strt");
+                var persistedEnd = intent.GetAttributeValue<DateTime?>("os_sr_intv_end");
+                var persistedActor = intent.GetAttributeValue<EntityReference>("ownerid")?.Id;
+                if (receipt == null ||
+                    receipt.GetAttributeValue<string>("os_sr_oprc_cact") != "RequestRound1Booking" ||
+                    receipt.GetAttributeValue<string>("os_sr_oprc_hash") != replayFingerprint ||
+                    receipt.GetAttributeValue<EntityReference>("os_sr_oprc_cand")?.Id != request.CandidateId ||
+                    intent.GetAttributeValue<string>("os_sr_intv_idem") != request.OperationId.ToString("D") ||
+                    intent.GetAttributeValue<EntityReference>("os_sr_intv_cand")?.Id != request.CandidateId ||
+                    intent.GetAttributeValue<string>("os_sr_intv_bkhsh") != replayFingerprint ||
+                    persistedActor != actor ||
+                    persistedMode != expectedMode ||
+                    !persistedStart.HasValue || persistedStart.Value.ToUniversalTime() != request.StartUtc ||
+                    !persistedEnd.HasValue || persistedEnd.Value.ToUniversalTime() != request.EndUtc)
+                    throw new OperationError("CORRELATION_CONFLICT");
+                return Result(intent, request.OperationId, replay: true,
+                    confirmed: StateValue(intent) == settings.StateValues[BookingPersistenceState.Confirmed]);
+            }
+
+            var candidate = coreStore.GetCandidate(request.CandidateId);
+            if (candidate.Status != ActionRequest.Waiting ||
+                request.ExpectedCandidateStatus != candidate.Status ||
+                !string.Equals(request.ExpectedCandidateRowVersion, candidate.RowVersion, StringComparison.Ordinal))
+                throw new OperationError("STALE_EXPECTED_STATUS");
+
+            var resolved = contextResolver.Resolve(service, request.CandidateId, request.Mode);
+            ValidateResolvedContext(request, resolved);
+            var fingerprint = Fingerprint(request, actor, resolved);
+
+            if (coreStore.GetCurrentRound1Schedule(request.CandidateId) != null ||
+                coreStore.GetProposedRound1Schedule(request.CandidateId) != null)
+                throw new OperationError("ACTIVE_SCHEDULE_CONFLICT");
+
+            var schedule = new Entity(IntentTable);
+            schedule["os_sr_intv_cand"] = new EntityReference("os_sr_cand", request.CandidateId);
+            schedule["os_sr_intv_rnd"] = new OptionSetValue(ActionRequest.Round1);
+            schedule["os_sr_intv_ta"] = new EntityReference("os_sr_ta", resolved.TaId);
+            if (resolved.RoomId.HasValue)
+                schedule["os_sr_intv_loc"] = new EntityReference("os_sr_loc", resolved.RoomId.Value);
+            schedule["os_sr_intv_strt"] = request.StartUtc;
+            schedule["os_sr_intv_end"] = request.EndUtc;
+            schedule["os_sr_intv_res"] = new OptionSetValue(ActionRequest.ResultPending);
+            schedule["os_sr_intv_stat"] = new OptionSetValue(ActionRequest.ScheduleProposed);
+            schedule["os_sr_intv_mod"] = new OptionSetValue(
+                request.Mode == BookingMode.Online ? settings.OnlineModeValue : settings.OfflineModeValue);
+            schedule["os_sr_intv_idem"] = request.OperationId.ToString("D");
+            schedule["os_sr_intv_bkst"] = State(BookingPersistenceState.Requested);
+            schedule["os_sr_intv_bkhsh"] = fingerprint;
+            schedule["os_sr_intv_cvrv"] = candidate.RowVersion;
+            schedule["os_sr_intv_careid"] = resolved.CareerId.ToString("D");
+            schedule["os_sr_intv_scop"] = resolved.ScopeId?.ToString("D");
+            schedule["ownerid"] = new EntityReference("systemuser", actor);
+            var scheduleId = service.Create(schedule);
+
+            CreateReceipt(request.OperationId, "RequestRound1Booking", fingerprint,
+                request.CandidateId, request.ExpectedCandidateStatus, request.ExpectedCandidateStatus);
+            return new BookingPersistenceResult
+            {
+                OperationId = request.OperationId,
+                ScheduleId = scheduleId,
+                CandidateId = request.CandidateId
+            };
+        }
+
+        public bool TryBeginProviderAttempt(Guid operationId)
+        {
+            throw new OperationError("PROVIDER_ATTEMPT_V2_CLAIM_REQUIRED");
+        }
+
+        public bool TryBeginProviderAttempt(BookingProviderAttemptClaim claim)
+        {
+            RequireReady();
+            RequireTransaction();
+            if (claim == null || claim.OperationId == Guid.Empty ||
+                claim.CandidateId == Guid.Empty || claim.ActorId == Guid.Empty ||
+                claim.RequestReceiptCorrelationId != claim.OperationId ||
+                claim.CareerId == Guid.Empty || claim.TaReferenceId == Guid.Empty ||
+                string.IsNullOrWhiteSpace(claim.CandidateRowVersion) ||
+                string.IsNullOrWhiteSpace(claim.IntentRowVersion) ||
+                string.IsNullOrEmpty(claim.RequestFingerprint) ||
+                claim.RequestFingerprint.Length != 64 ||
+                !claim.RequestFingerprint.All(Uri.IsHexDigit) ||
+                claim.SelectedStartUtc.Kind != DateTimeKind.Utc ||
+                claim.SelectedEndUtc.Kind != DateTimeKind.Utc ||
+                claim.SelectedEndUtc <= claim.SelectedStartUtc ||
+                claim.Mode == BookingMode.Online && claim.RoomReferenceId.HasValue ||
+                claim.Mode == BookingMode.Offline &&
+                    (!claim.RoomReferenceId.HasValue || claim.RoomReferenceId.Value == Guid.Empty) ||
+                claim.Mode != BookingMode.Online && claim.Mode != BookingMode.Offline)
+                throw new OperationError("PROVIDER_ATTEMPT_BINDING_INVALID");
+
+            var intent = RequireIntent(claim.OperationId);
+            var candidateId = intent.GetAttributeValue<EntityReference>("os_sr_intv_cand")?.Id;
+            var actorId = intent.GetAttributeValue<EntityReference>("ownerid")?.Id;
+            var scopeId = Guid.TryParseExact(intent.GetAttributeValue<string>("os_sr_intv_scop"),
+                "D", out var persistedScope) ? persistedScope : (Guid?)null;
+            var modeValue = intent.GetAttributeValue<OptionSetValue>("os_sr_intv_mod")?.Value;
+            var expectedModeValue = claim.Mode == BookingMode.Online
+                ? settings.OnlineModeValue
+                : settings.OfflineModeValue;
+            var persistedStart = intent.GetAttributeValue<DateTime?>("os_sr_intv_strt");
+            var persistedEnd = intent.GetAttributeValue<DateTime?>("os_sr_intv_end");
+            var persistedCandidateRowVersion = intent.GetAttributeValue<string>("os_sr_intv_cvrv");
+            var receipt = FindReceipt(claim.RequestReceiptCorrelationId);
+            var candidate = coreStore.GetCandidate(claim.CandidateId);
+            var resolved = contextResolver.Resolve(service, claim.CandidateId, claim.Mode);
+            ValidateResolvedContext(new BookingIntentRequest
+            {
+                CandidateId = claim.CandidateId,
+                Mode = claim.Mode
+            }, resolved);
+
+            if (claim.ActorId != actorId ||
+                claim.CandidateId != candidateId ||
+                !string.Equals(claim.CandidateRowVersion, candidate.RowVersion, StringComparison.Ordinal) ||
+                !string.Equals(claim.CandidateRowVersion, persistedCandidateRowVersion, StringComparison.Ordinal) ||
+                !string.Equals(claim.IntentRowVersion, intent.RowVersion, StringComparison.Ordinal) ||
+                !string.Equals(claim.RequestFingerprint,
+                    intent.GetAttributeValue<string>("os_sr_intv_bkhsh"), StringComparison.Ordinal) ||
+                receipt == null ||
+                receipt.GetAttributeValue<string>("os_sr_oprc_cact") != "RequestRound1Booking" ||
+                receipt.GetAttributeValue<string>("os_sr_oprc_hash") != claim.RequestFingerprint ||
+                receipt.GetAttributeValue<EntityReference>("os_sr_oprc_cand")?.Id != claim.CandidateId ||
+                scopeId != claim.ScopeId ||
+                modeValue != expectedModeValue ||
+                !persistedStart.HasValue || persistedStart.Value.ToUniversalTime() != claim.SelectedStartUtc ||
+                !persistedEnd.HasValue || persistedEnd.Value.ToUniversalTime() != claim.SelectedEndUtc ||
+                resolved.CareerId != claim.CareerId ||
+                resolved.TaId != claim.TaReferenceId ||
+                resolved.RoomId != claim.RoomReferenceId ||
+                resolved.ScopeId != claim.ScopeId ||
+                !string.Equals(intent.GetAttributeValue<string>("os_sr_intv_careid"),
+                    claim.CareerId.ToString("D"), StringComparison.OrdinalIgnoreCase) ||
+                StateValue(intent) != settings.StateValues[BookingPersistenceState.Requested] ||
+                candidate.Status != ActionRequest.Waiting ||
+                !string.Equals(intent.GetAttributeValue<string>("os_sr_intv_idem"),
+                    claim.OperationId.ToString("D"), StringComparison.OrdinalIgnoreCase))
+                throw new OperationError("PROVIDER_ATTEMPT_BINDING_INVALID");
+
+            if (claim.ActorId != context.InitiatingUserId)
+            {
+                if (workerActorPolicy == null)
+                    throw new OperationError("PROVIDER_ATTEMPT_BINDING_INVALID");
+                workerActorPolicy.RequireWorkerActor(context, claim.ActorId, claim.OperationId, claim.CandidateId);
+            }
+
+            var update = new Entity(IntentTable, intent.Id) { RowVersion = intent.RowVersion };
+            update["os_sr_intv_bkst"] = State(BookingPersistenceState.ProviderAttemptStarted);
+            update["os_sr_intv_lsync"] = DateTime.UtcNow;
+            service.Execute(new UpdateRequest
+            {
+                Target = update,
+                ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches
+            });
+            return true;
+        }
+
+        public void RecordExternalEvent(Guid operationId, string eventId)
+        {
+            RequireReady();
+            RequireTransaction();
+            RecordExternalEvent(RequireIntent(operationId), eventId);
+        }
+
+        private void RecordExternalEvent(Entity intent, string eventId)
+        {
+            if (string.IsNullOrWhiteSpace(eventId) || eventId.Length > 512)
+                throw new OperationError("INVALID_EXTERNAL_EVENT");
+            var existing = intent.GetAttributeValue<string>("os_sr_intv_evt");
+            if (!string.IsNullOrEmpty(existing))
+            {
+                if (!string.Equals(existing, eventId, StringComparison.Ordinal))
+                    throw new OperationError("EXTERNAL_EVENT_CONFLICT");
+                return;
+            }
+            if (StateValue(intent) != settings.StateValues[BookingPersistenceState.ProviderAttemptStarted])
+                throw new OperationError("BOOKING_STATE_CONFLICT");
+            var update = new Entity(IntentTable, intent.Id) { RowVersion = intent.RowVersion };
+            update["os_sr_intv_evt"] = eventId;
+            update["os_sr_intv_bkst"] = State(BookingPersistenceState.ExternalCreated);
+            service.Execute(new UpdateRequest
+            {
+                Target = update,
+                ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches
+            });
+        }
+
+        internal void RecordBoundExternalEvent(BookingProviderOutcome binding)
+        {
+            RequireReady();
+            RequireTransaction();
+            if (binding == null || binding.OperationId == Guid.Empty ||
+                binding.CandidateId == Guid.Empty || binding.IntentId == Guid.Empty ||
+                string.IsNullOrWhiteSpace(binding.IntentRowVersion))
+                throw new OperationError("UNTRUSTED_BOOKING_OUTCOME");
+            var intent = RequireIntent(binding.OperationId);
+            if (intent.Id != binding.IntentId ||
+                !string.Equals(intent.RowVersion, binding.IntentRowVersion, StringComparison.Ordinal) ||
+                binding.CandidateId != intent.GetAttributeValue<EntityReference>("os_sr_intv_cand")?.Id ||
+                !HasValidOutcomeBinding(intent, binding.ActorId, binding.ScopeId,
+                    binding.RequestFingerprint, binding.RequestReceiptCorrelationId) ||
+                !string.Equals(binding.CandidateRowVersion,
+                    intent.GetAttributeValue<string>("os_sr_intv_cvrv"), StringComparison.Ordinal) ||
+                intent.GetAttributeValue<OptionSetValue>("os_sr_intv_mod")?.Value !=
+                    (binding.Mode == BookingMode.Online ? settings.OnlineModeValue :
+                     binding.Mode == BookingMode.Offline ? settings.OfflineModeValue : int.MinValue))
+                throw new OperationError("UNTRUSTED_BOOKING_OUTCOME");
+            RequireBoundActor(binding.ActorId, binding.OperationId, binding.CandidateId);
+            RecordExternalEvent(intent, binding.EventId);
+        }
+
+        public void RecordNonConfirmedOutcome(BookingNonConfirmedOutcome outcome)
+        {
+            RequireReady();
+            RequireTransaction();
+            if (outcome == null || outcome.OutcomeCorrelationId == Guid.Empty ||
+                outcome.OperationId == Guid.Empty ||
+                outcome.OutcomeCorrelationId == outcome.OperationId ||
+                outcome.CandidateId == Guid.Empty || outcome.IntentId == Guid.Empty ||
+                string.IsNullOrWhiteSpace(outcome.IntentRowVersion))
+                throw new OperationError("INVALID_BOOKING_OUTCOME");
+            if (outcome.State != BookingPersistenceState.Failed &&
+                outcome.State != BookingPersistenceState.Indeterminate &&
+                outcome.State != BookingPersistenceState.ReconciliationRequired)
+                throw new OperationError("INVALID_BOOKING_OUTCOME");
+            if (string.IsNullOrEmpty(outcome.Code) || outcome.Code.Length > 40 ||
+                outcome.Code.Any(character => !IsAsciiAlphaNumeric(character) && character != '_'))
+                throw new OperationError("INVALID_BOOKING_OUTCOME");
+            var intent = RequireIntent(outcome.OperationId);
+            if (outcome.IntentId != intent.Id ||
+                outcome.CandidateId != intent.GetAttributeValue<EntityReference>("os_sr_intv_cand")?.Id ||
+                !HasValidOutcomeBinding(intent, outcome.ActorId, outcome.ScopeId,
+                    outcome.RequestFingerprint, outcome.RequestReceiptCorrelationId) ||
+                !string.Equals(outcome.EventId,
+                    intent.GetAttributeValue<string>("os_sr_intv_evt"), StringComparison.Ordinal))
+                throw new OperationError("UNTRUSTED_BOOKING_OUTCOME");
+            RequireBoundActor(outcome.ActorId, outcome.OperationId, outcome.CandidateId);
+            if (outcome.ReferenceVersions == null && !settings.AllowLegacyUnfencedOutcomes)
+                throw new OperationError("BOOKING_TERMINAL_FENCE_UNAVAILABLE");
+            var fingerprint = NonConfirmedFingerprint(outcome);
+            var receipt = FindReceipt(outcome.OutcomeCorrelationId);
+            if (receipt != null)
+            {
+                if (receipt.GetAttributeValue<string>("os_sr_oprc_cact") != "RecordBookingOutcome" ||
+                    receipt.GetAttributeValue<string>("os_sr_oprc_hash") != fingerprint ||
+                    receipt.GetAttributeValue<EntityReference>("os_sr_oprc_cand")?.Id !=
+                        outcome.CandidateId ||
+                    StateValue(intent) != settings.StateValues[outcome.State] ||
+                    intent.GetAttributeValue<string>("os_sr_intv_err") != outcome.Code)
+                    throw new OperationError("CORRELATION_CONFLICT");
+                return;
+            }
+            if (!string.Equals(outcome.IntentRowVersion, intent.RowVersion, StringComparison.Ordinal))
+                throw new OperationError("BOOKING_INTENT_VERSION_CONFLICT");
+            if (StateValue(intent) == settings.StateValues[BookingPersistenceState.Confirmed])
+                throw new OperationError("BOOKING_ALREADY_CONFIRMED");
+            var currentState = StateValue(intent);
+            var terminalStates = new[]
+            {
+                BookingPersistenceState.Failed,
+                BookingPersistenceState.Indeterminate,
+                BookingPersistenceState.ReconciliationRequired
+            };
+            if (terminalStates.Any(terminal => currentState == settings.StateValues[terminal]))
+            {
+                throw new OperationError("BOOKING_STATE_CONFLICT");
+            }
+            if (currentState != settings.StateValues[BookingPersistenceState.Requested] &&
+                currentState != settings.StateValues[BookingPersistenceState.ProviderAttemptStarted] &&
+                currentState != settings.StateValues[BookingPersistenceState.ExternalCreated])
+                throw new OperationError("BOOKING_STATE_CONFLICT");
+            if (outcome.ReferenceVersions != null)
+            {
+                var modeValue = outcome.Mode == BookingMode.Online ? settings.OnlineModeValue :
+                    outcome.Mode == BookingMode.Offline ? settings.OfflineModeValue : int.MinValue;
+                var persisted = ContextFromIntent(intent);
+                var resolved = contextResolver.Resolve(service, outcome.CandidateId, outcome.Mode);
+                ValidateResolvedContext(new BookingIntentRequest
+                {
+                    CandidateId = outcome.CandidateId, Mode = outcome.Mode
+                }, resolved);
+                var candidate = coreStore.GetCandidate(outcome.CandidateId);
+                if (intent.GetAttributeValue<OptionSetValue>("os_sr_intv_mod")?.Value != modeValue ||
+                    resolved.TaId != persisted.TaId || resolved.RoomId != persisted.RoomId ||
+                    resolved.CareerId != persisted.CareerId || resolved.ScopeId != persisted.ScopeId ||
+                    candidate.Status != ActionRequest.Waiting ||
+                    string.IsNullOrWhiteSpace(outcome.CandidateRowVersion) ||
+                    candidate.RowVersion != outcome.CandidateRowVersion ||
+                    intent.GetAttributeValue<string>("os_sr_intv_cvrv") != outcome.CandidateRowVersion)
+                    throw new OperationError("BOOKING_REFERENCE_CHANGED");
+                FenceReferences(new BookingProviderOutcome
+                {
+                    CandidateId = outcome.CandidateId,
+                    CandidateRowVersion = outcome.CandidateRowVersion,
+                    Mode = outcome.Mode,
+                    ReferenceVersions = outcome.ReferenceVersions
+                }, resolved);
+            }
+            var update = new Entity(IntentTable, outcome.IntentId) { RowVersion = outcome.IntentRowVersion };
+            update["os_sr_intv_bkst"] = State(outcome.State);
+            update["os_sr_intv_err"] = outcome.Code;
+            update["os_sr_intv_lsync"] = DateTime.UtcNow;
+            service.Execute(new UpdateRequest
+            {
+                Target = update,
+                ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches
+            });
+            CreateReceipt(outcome.OutcomeCorrelationId, "RecordBookingOutcome", fingerprint,
+                intent.GetAttributeValue<EntityReference>("os_sr_intv_cand")?.Id ?? Guid.Empty,
+                ActionRequest.Waiting, ActionRequest.Waiting);
+        }
+
+        public BookingPersistenceResult TryCommitConfirmedOutcome(
+            Guid outcomeCorrelationId, BookingProviderOutcome outcome)
+        {
+            RequireReady();
+            RequireTransaction();
+            if (outcomeCorrelationId == Guid.Empty || outcome == null ||
+                outcome.OperationId == Guid.Empty || outcome.CandidateId == Guid.Empty ||
+                outcomeCorrelationId == outcome.OperationId ||
+                outcome.IntentId == Guid.Empty || string.IsNullOrWhiteSpace(outcome.IntentRowVersion) ||
+                string.IsNullOrWhiteSpace(outcome.EventId))
+                throw new OperationError("INVALID_BOOKING_OUTCOME");
+            var outcomeFingerprint = OutcomeFingerprint(outcome);
+            var intent = RequireIntent(outcome.OperationId);
+            var persistedModeValue = intent.GetAttributeValue<OptionSetValue>("os_sr_intv_mod")?.Value;
+            var outcomeModeValue = outcome.Mode == BookingMode.Online ? settings.OnlineModeValue :
+                outcome.Mode == BookingMode.Offline ? settings.OfflineModeValue : int.MinValue;
+            if (outcome.IntentId != intent.Id ||
+                outcome.CandidateId != intent.GetAttributeValue<EntityReference>("os_sr_intv_cand")?.Id ||
+                !string.Equals(outcome.EventId, intent.GetAttributeValue<string>("os_sr_intv_evt"), StringComparison.Ordinal) ||
+                !string.Equals(outcome.CandidateRowVersion, intent.GetAttributeValue<string>("os_sr_intv_cvrv"), StringComparison.Ordinal) ||
+                persistedModeValue != outcomeModeValue ||
+                !HasValidOutcomeBinding(intent, outcome.ActorId, outcome.ScopeId,
+                    outcome.RequestFingerprint, outcome.RequestReceiptCorrelationId))
+                throw new OperationError("UNTRUSTED_BOOKING_OUTCOME");
+            RequireBoundActor(outcome.ActorId, outcome.OperationId, outcome.CandidateId);
+            if (outcome.ReferenceVersions == null && !settings.AllowLegacyUnfencedOutcomes)
+                throw new OperationError("BOOKING_TERMINAL_FENCE_UNAVAILABLE");
+            var priorReceipt = FindReceipt(outcomeCorrelationId);
+            if (priorReceipt != null)
+            {
+                if (priorReceipt.GetAttributeValue<string>("os_sr_oprc_cact") != "RecordBookingOutcome" ||
+                    priorReceipt.GetAttributeValue<string>("os_sr_oprc_hash") != outcomeFingerprint ||
+                    priorReceipt.GetAttributeValue<EntityReference>("os_sr_oprc_cand")?.Id != outcome.CandidateId ||
+                    StateValue(intent) != settings.StateValues[BookingPersistenceState.Confirmed] ||
+                    intent.GetAttributeValue<OptionSetValue>("os_sr_intv_stat")?.Value != ActionRequest.ScheduleActive)
+                    throw new OperationError("CORRELATION_CONFLICT");
+                return new BookingPersistenceResult
+                {
+                    OperationId = outcome.OperationId,
+                    CandidateId = outcome.CandidateId,
+                    Replay = true,
+                    CandidateTransitionCommitted = true
+                };
+            }
+
+            if (!string.Equals(outcome.IntentRowVersion, intent.RowVersion, StringComparison.Ordinal))
+                throw new OperationError("BOOKING_INTENT_VERSION_CONFLICT");
+            if (outcome.CandidateId != intent.GetAttributeValue<EntityReference>("os_sr_intv_cand")?.Id ||
+                !string.Equals(outcome.EventId, intent.GetAttributeValue<string>("os_sr_intv_evt"), StringComparison.Ordinal) ||
+                StateValue(intent) != settings.StateValues[BookingPersistenceState.ExternalCreated] ||
+                !HasValidOutcomeBinding(intent, outcome.ActorId, outcome.ScopeId,
+                    outcome.RequestFingerprint, outcome.RequestReceiptCorrelationId))
+                throw new OperationError("UNTRUSTED_BOOKING_OUTCOME");
+
+            var persistedMode = intent.GetAttributeValue<OptionSetValue>("os_sr_intv_mod")?.Value;
+            var expectedMode = outcome.Mode == BookingMode.Online
+                ? settings.OnlineModeValue
+                : outcome.Mode == BookingMode.Offline ? settings.OfflineModeValue : int.MinValue;
+            var resolved = contextResolver.Resolve(service, outcome.CandidateId, outcome.Mode);
+            ValidateResolvedContext(new BookingIntentRequest
+            {
+                CandidateId = outcome.CandidateId,
+                Mode = outcome.Mode
+            }, resolved);
+            var persistedContext = ContextFromIntent(intent);
+            if (persistedMode != expectedMode ||
+                resolved.TaId != persistedContext.TaId ||
+                resolved.RoomId != persistedContext.RoomId ||
+                resolved.CareerId != persistedContext.CareerId ||
+                resolved.ScopeId != persistedContext.ScopeId)
+                throw new OperationError("BOOKING_REFERENCE_CHANGED");
+
+            var candidate = coreStore.GetCandidate(outcome.CandidateId);
+            var expectedVersion = intent.GetAttributeValue<string>("os_sr_intv_cvrv");
+            if (candidate.Status != ActionRequest.Waiting ||
+                !string.Equals(candidate.RowVersion, expectedVersion, StringComparison.Ordinal) ||
+                !string.Equals(outcome.CandidateRowVersion, expectedVersion, StringComparison.Ordinal))
+                throw new OperationError("STALE_EXPECTED_STATUS");
+
+            var candidateVersion = outcome.CandidateRowVersion;
+            if (outcome.ReferenceVersions != null)
+                candidateVersion = FenceReferences(outcome, resolved);
+
+            var candidateUpdate = new Entity("os_sr_cand", candidate.Id) { RowVersion = candidateVersion };
+            candidateUpdate["os_sr_cand_stat"] = new OptionSetValue(ActionRequest.Scheduled);
+            service.Execute(new UpdateRequest
+            {
+                Target = candidateUpdate,
+                ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches
+            });
+
+            var scheduleUpdate = new Entity(IntentTable, outcome.IntentId) { RowVersion = outcome.IntentRowVersion };
+            scheduleUpdate["os_sr_intv_stat"] = new OptionSetValue(ActionRequest.ScheduleActive);
+            scheduleUpdate["os_sr_intv_bkst"] = State(BookingPersistenceState.Confirmed);
+            scheduleUpdate["os_sr_intv_bkat"] = DateTime.UtcNow;
+            scheduleUpdate["os_sr_intv_lsync"] = DateTime.UtcNow;
+            scheduleUpdate["os_sr_intv_err"] = "CONFIRMED";
+            service.Execute(new UpdateRequest
+            {
+                Target = scheduleUpdate,
+                ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches
+            });
+
+            var actor = intent.GetAttributeValue<EntityReference>("ownerid")?.Id ?? Guid.Empty;
+            if (actor == Guid.Empty) throw new OperationError("BOOKING_INTENT_INTEGRITY_FAILURE");
+            service.Create(new Entity("os_sr_csh")
+            {
+                ["os_sr_csh_cand"] = new EntityReference("os_sr_cand", candidate.Id),
+                ["os_sr_csh_prevstat"] = new OptionSetValue(ActionRequest.Waiting),
+                ["os_sr_csh_newstat"] = new OptionSetValue(ActionRequest.Scheduled),
+                ["os_sr_csh_actr"] = new EntityReference("systemuser", actor),
+                ["os_sr_csh_chg"] = DateTime.UtcNow,
+                ["os_sr_csh_corid"] = outcomeCorrelationId.ToString("D"),
+                ["os_sr_csh_cact"] = "RecordBookingOutcome",
+                ["ownerid"] = new EntityReference("systemuser", actor)
+            });
+            CreateReceipt(outcomeCorrelationId, "RecordBookingOutcome", outcomeFingerprint,
+                candidate.Id, ActionRequest.Waiting, ActionRequest.Scheduled);
+            return new BookingPersistenceResult
+            {
+                OperationId = outcome.OperationId,
+                ScheduleId = intent.Id,
+                CandidateId = candidate.Id,
+                CandidateTransitionCommitted = true
+            };
+        }
+
+        private string FenceReferences(BookingProviderOutcome outcome, BookingContext before)
+        {
+            var versions = outcome.ReferenceVersions!;
+            if (versions.CvContract != "candidate-url-v1" ||
+                !string.Equals(versions.CvUrl, before.CvUrl, StringComparison.Ordinal) ||
+                versions.TaId != before.TaId || versions.CareerId != before.CareerId ||
+                versions.RoomId != before.RoomId ||
+                (outcome.Mode == BookingMode.Online && (versions.RoomId.HasValue || versions.RoomVersion != null)) ||
+                (outcome.Mode == BookingMode.Offline && (!versions.RoomId.HasValue ||
+                    string.IsNullOrWhiteSpace(versions.RoomVersion))) ||
+                string.IsNullOrWhiteSpace(versions.TaVersion) ||
+                string.IsNullOrWhiteSpace(versions.CareerVersion))
+                throw new OperationError("BOOKING_REFERENCE_FENCE_BINDING_INVALID");
+
+            var dependencies = new List<(string Table, Guid Id, string Version, string Field)>
+            {
+                ("os_sr_cand", outcome.CandidateId, outcome.CandidateRowVersion, "os_sr_cand_bkfenc"),
+                ("os_sr_lgcar", versions.CareerId, versions.CareerVersion, "os_sr_lgcar_bkfenc"),
+                ("os_sr_ta", versions.TaId, versions.TaVersion, "os_sr_ta_bkfenc")
+            };
+            if (versions.RoomId.HasValue)
+                dependencies.Add(("os_sr_loc", versions.RoomId.Value, versions.RoomVersion!, "os_sr_loc_bkfenc"));
+            dependencies = dependencies.OrderBy(row => row.Table, StringComparer.Ordinal)
+                .ThenBy(row => row.Id).ToList();
+            var token = Guid.NewGuid().ToString("D");
+            foreach (var dependency in dependencies)
+            {
+                var response = (RetrieveEntityResponse)service.Execute(new RetrieveEntityRequest
+                {
+                    LogicalName = dependency.Table,
+                    EntityFilters = EntityFilters.Entity | EntityFilters.Attributes,
+                    RetrieveAsIfPublished = false
+                });
+                var metadata = response.EntityMetadata;
+                var field = metadata?.Attributes?.OfType<StringAttributeMetadata>()
+                    .SingleOrDefault(attribute => attribute.LogicalName == dependency.Field);
+                if (metadata?.LogicalName != dependency.Table ||
+                    metadata.IsOptimisticConcurrencyEnabled != true || field == null ||
+                    field.IsValidForUpdate != true || field.MaxLength.GetValueOrDefault() < 36)
+                    throw new OperationError("BOOKING_REFERENCE_FENCE_UNAVAILABLE");
+                var update = new Entity(dependency.Table, dependency.Id) { RowVersion = dependency.Version };
+                update[dependency.Field] = token;
+                service.Execute(new UpdateRequest
+                {
+                    Target = update,
+                    ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches
+                });
+            }
+
+            string? candidateVersion = null;
+            foreach (var dependency in dependencies)
+            {
+                var row = service.Retrieve(dependency.Table, dependency.Id,
+                    new ColumnSet(dependency.Field));
+                if (row.Id != dependency.Id || string.IsNullOrWhiteSpace(row.RowVersion) ||
+                    row.RowVersion == dependency.Version ||
+                    row.GetAttributeValue<string>(dependency.Field) != token)
+                    throw new OperationError("BOOKING_REFERENCE_FENCE_CONFLICT");
+                if (dependency.Table == "os_sr_cand") candidateVersion = row.RowVersion;
+            }
+            var after = contextResolver.Resolve(service, outcome.CandidateId, outcome.Mode);
+            ValidateResolvedContext(new BookingIntentRequest
+            {
+                CandidateId = outcome.CandidateId, Mode = outcome.Mode
+            }, after);
+            if (after.CandidateId != before.CandidateId || after.TaId != before.TaId ||
+                after.RoomId != before.RoomId || after.CareerId != before.CareerId ||
+                after.ScopeId != before.ScopeId || after.CandidateEmail != before.CandidateEmail ||
+                after.TaEmail != before.TaEmail || after.RoomEmail != before.RoomEmail ||
+                after.CvUrl != before.CvUrl || after.TaActive != before.TaActive ||
+                after.RoomActive != before.RoomActive || after.CareerActive != before.CareerActive)
+                throw new OperationError("BOOKING_REFERENCE_CHANGED");
+            var candidate = service.Retrieve("os_sr_cand", outcome.CandidateId,
+                new ColumnSet("os_sr_cand_cvurl", "os_sr_cand_stat"));
+            if (candidate.RowVersion != candidateVersion ||
+                candidate.GetAttributeValue<OptionSetValue>("os_sr_cand_stat")?.Value != ActionRequest.Waiting ||
+                candidate.GetAttributeValue<string>("os_sr_cand_cvurl") != after.CvUrl)
+                throw new OperationError("BOOKING_REFERENCE_CHANGED");
+            return candidateVersion ?? throw new OperationError("BOOKING_REFERENCE_FENCE_CONFLICT");
+        }
+
+        private void RequireReady()
+        {
+            if (!settings.Enabled || !settings.SchemaApproved || !settings.ApiIdentityBound ||
+                settings.AuthorizedIntegrationWriterId == Guid.Empty ||
+                settings.StateValues == null || !Enum.GetValues(typeof(BookingPersistenceState))
+                    .Cast<BookingPersistenceState>().All(settings.StateValues.ContainsKey) ||
+                settings.StateValues.Values.Distinct().Count() != Enum.GetValues(typeof(BookingPersistenceState)).Length ||
+                settings.OnlineModeValue == settings.OfflineModeValue)
+                throw new OperationError("BOOKING_PERSISTENCE_DISABLED");
+        }
+
+        private void RequireTransaction()
+        {
+            if (!context.IsInTransaction || settings.AuthorizedIntegrationWriterId == Guid.Empty ||
+                context.UserId != settings.AuthorizedIntegrationWriterId ||
+                context.InitiatingUserId == Guid.Empty)
+                throw new OperationError("UNSUPPORTED_EXECUTION_CONTEXT");
+        }
+
+        private Entity? FindIntent(Guid operationId)
+        {
+            var query = new QueryExpression(IntentTable)
+            {
+                ColumnSet = new ColumnSet("os_sr_intv_cand", "os_sr_intv_idem", "os_sr_intv_bkst",
+                    "os_sr_intv_bkhsh", "os_sr_intv_cvrv", "os_sr_intv_evt", "os_sr_intv_mod",
+                    "os_sr_intv_scop", "os_sr_intv_careid", "os_sr_intv_ta", "os_sr_intv_loc",
+                    "os_sr_intv_strt", "os_sr_intv_end", "ownerid", "versionnumber"),
+                TopCount = 2
+            };
+            query.Criteria.AddCondition("os_sr_intv_idem", ConditionOperator.Equal, operationId.ToString("D"));
+            var rows = service.RetrieveMultiple(query).Entities;
+            if (rows.Count > 1) throw new OperationError("BOOKING_INTENT_INTEGRITY_FAILURE");
+            return rows.Count == 0 ? null : rows[0];
+        }
+
+        private Entity RequireIntent(Guid operationId) =>
+            FindIntent(operationId) ?? throw new OperationError("BOOKING_INTENT_NOT_FOUND");
+
+        internal Entity RequireStage2Claim(BookingProviderOutcome outcome, BookingPersistenceState state)
+        {
+            RequireReady();
+            RequireTransaction();
+            if (outcome == null || outcome.OperationId == Guid.Empty || outcome.CandidateId == Guid.Empty ||
+                outcome.Mode != BookingMode.Online && outcome.Mode != BookingMode.Offline)
+                throw new OperationError("UNTRUSTED_BOOKING_OUTCOME");
+            var intent = RequireIntent(outcome.OperationId);
+            var expectedMode = outcome.Mode == BookingMode.Online ? settings.OnlineModeValue : settings.OfflineModeValue;
+            var existingEvent = intent.GetAttributeValue<string>("os_sr_intv_evt");
+            if (intent.Id == Guid.Empty || string.IsNullOrWhiteSpace(intent.RowVersion) ||
+                StateValue(intent) != settings.StateValues[state] ||
+                intent.GetAttributeValue<EntityReference>("os_sr_intv_cand")?.Id != outcome.CandidateId ||
+                intent.GetAttributeValue<OptionSetValue>("os_sr_intv_mod")?.Value != expectedMode ||
+                !string.Equals(intent.GetAttributeValue<string>("os_sr_intv_cvrv"),
+                    outcome.CandidateRowVersion, StringComparison.Ordinal) ||
+                !HasValidOutcomeBinding(intent, outcome.ActorId, outcome.ScopeId,
+                    outcome.RequestFingerprint, outcome.RequestReceiptCorrelationId) ||
+                (state == BookingPersistenceState.ProviderAttemptStarted && !string.IsNullOrEmpty(existingEvent)) ||
+                (state == BookingPersistenceState.ExternalCreated &&
+                    !string.Equals(existingEvent, outcome.EventId, StringComparison.Ordinal)))
+                throw new OperationError("UNTRUSTED_BOOKING_OUTCOME");
+            RequireBoundActor(outcome.ActorId, outcome.OperationId, outcome.CandidateId);
+            var candidate = coreStore.GetCandidate(outcome.CandidateId);
+            if (candidate.Status != ActionRequest.Waiting ||
+                !string.Equals(candidate.RowVersion, outcome.CandidateRowVersion, StringComparison.Ordinal))
+                throw new OperationError("STALE_EXPECTED_STATUS");
+            return intent;
+        }
+
+        private Entity? FindReceipt(Guid correlationId)
+        {
+            var query = new QueryExpression(ReceiptTable)
+            {
+                ColumnSet = new ColumnSet("os_sr_oprc_cact", "os_sr_oprc_hash", "os_sr_oprc_cand"),
+                TopCount = 2
+            };
+            query.Criteria.AddCondition("os_sr_oprc_corid", ConditionOperator.Equal, correlationId.ToString("D"));
+            var rows = service.RetrieveMultiple(query).Entities;
+            if (rows.Count > 1) throw new OperationError("RECEIPT_INTEGRITY_FAILURE");
+            return rows.Count == 0 ? null : rows[0];
+        }
+
+        private void CreateReceipt(Guid correlationId, string action, string fingerprint,
+            Guid candidateId, int previous, int current)
+        {
+            service.Create(new Entity(ReceiptTable)
+            {
+                ["os_sr_oprc_nm"] = correlationId.ToString("D"),
+                ["os_sr_oprc_corid"] = correlationId.ToString("D"),
+                ["os_sr_oprc_cact"] = action,
+                ["os_sr_oprc_hash"] = fingerprint,
+                ["os_sr_oprc_ver"] = "1",
+                ["os_sr_oprc_cand"] = new EntityReference("os_sr_cand", candidateId),
+                ["os_sr_oprc_prevstat"] = previous,
+                ["os_sr_oprc_newstat"] = current
+            });
+        }
+
+        private OptionSetValue State(BookingPersistenceState state)
+        {
+            if (!settings.StateValues.TryGetValue(state, out var value))
+                throw new OperationError("BOOKING_SCHEMA_MAPPING_REQUIRED");
+            return new OptionSetValue(value);
+        }
+
+        private int StateValue(Entity intent)
+        {
+            var state = intent.GetAttributeValue<OptionSetValue>("os_sr_intv_bkst");
+            return state?.Value ?? throw new OperationError("BOOKING_INTENT_INTEGRITY_FAILURE");
+        }
+
+        private bool HasValidOutcomeBinding(Entity intent, Guid actorId, Guid? scopeId,
+            string requestFingerprint, Guid requestReceiptCorrelationId)
+        {
+            var operationId = Guid.TryParseExact(
+                intent.GetAttributeValue<string>("os_sr_intv_idem"), "D", out var parsedOperation)
+                ? parsedOperation : Guid.Empty;
+            var persistedActor = intent.GetAttributeValue<EntityReference>("ownerid")?.Id ?? Guid.Empty;
+            var persistedScope = Guid.TryParseExact(intent.GetAttributeValue<string>("os_sr_intv_scop"),
+                "D", out var parsedScope) ? parsedScope : (Guid?)null;
+            var receipt = FindReceipt(requestReceiptCorrelationId);
+            return operationId != Guid.Empty &&
+                actorId != Guid.Empty &&
+                actorId == persistedActor &&
+                scopeId == persistedScope &&
+                requestReceiptCorrelationId == operationId &&
+                string.Equals(requestFingerprint,
+                    intent.GetAttributeValue<string>("os_sr_intv_bkhsh"), StringComparison.Ordinal) &&
+                receipt != null &&
+                receipt.GetAttributeValue<string>("os_sr_oprc_cact") == "RequestRound1Booking" &&
+                receipt.GetAttributeValue<string>("os_sr_oprc_hash") == requestFingerprint &&
+                receipt.GetAttributeValue<EntityReference>("os_sr_oprc_cand")?.Id ==
+                    intent.GetAttributeValue<EntityReference>("os_sr_intv_cand")?.Id;
+        }
+
+        private void RequireBoundActor(Guid actorId, Guid operationId, Guid candidateId)
+        {
+            if (actorId == context.InitiatingUserId) return;
+            if (workerActorPolicy == null)
+                throw new OperationError("UNTRUSTED_BOOKING_OUTCOME");
+            workerActorPolicy.RequireWorkerActor(context, actorId, operationId, candidateId);
+        }
+
+        private static void ValidateRequest(BookingIntentRequest request)
+        {
+            if (request.OperationId == Guid.Empty || request.CandidateId == Guid.Empty ||
+                string.IsNullOrEmpty(request.ExpectedCandidateRowVersion) ||
+                request.ExpectedCandidateStatus != ActionRequest.Waiting ||
+                (request.Mode != BookingMode.Online && request.Mode != BookingMode.Offline) ||
+                request.StartUtc.Kind != DateTimeKind.Utc || request.EndUtc.Kind != DateTimeKind.Utc ||
+                request.EndUtc <= request.StartUtc)
+                throw new OperationError("INVALID_BOOKING_REQUEST");
+        }
+
+        private static void ValidateResolvedContext(BookingIntentRequest request, BookingContext resolved)
+        {
+            if (resolved == null) throw new OperationError("BOOKING_REFERENCE_BINDING_UNAVAILABLE");
+            var candidateEmailIsValid = IsValidEmail(resolved.CandidateEmail);
+            var taEmailIsValid = IsValidEmail(resolved.TaEmail);
+            var roomEmailIsValid = !resolved.RoomId.HasValue || IsValidEmail(resolved.RoomEmail);
+            var cvIsValid = Uri.TryCreate(resolved.CvUrl, UriKind.Absolute, out var cvUri) &&
+                string.Equals(cvUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) &&
+                string.IsNullOrEmpty(cvUri.UserInfo);
+            if (resolved.CandidateId != request.CandidateId ||
+                resolved.CareerId == Guid.Empty || !resolved.CareerActive ||
+                resolved.TaId == Guid.Empty || !resolved.TaActive || !candidateEmailIsValid || !taEmailIsValid ||
+                !cvIsValid ||
+                (request.Mode == BookingMode.Offline &&
+                    (!resolved.RoomId.HasValue || !resolved.RoomActive || !roomEmailIsValid)) ||
+                (request.Mode == BookingMode.Online && resolved.RoomId.HasValue))
+                throw new OperationError("BOOKING_REFERENCE_BINDING_UNAVAILABLE");
+        }
+
+        private static bool IsValidEmail(string value)
+        {
+            if (string.IsNullOrWhiteSpace(value)) return false;
+            try
+            {
+                var address = new MailAddress(value);
+                return string.Equals(address.Address, value, StringComparison.OrdinalIgnoreCase);
+            }
+            catch (FormatException)
+            {
+                return false;
+            }
+        }
+
+        private static string Fingerprint(BookingIntentRequest request, Guid actor, BookingContext context)
+        {
+            var value = string.Join("|", request.OperationId.ToString("D"), request.CandidateId.ToString("D"),
+                request.ExpectedCandidateRowVersion, request.ExpectedCandidateStatus.ToString(CultureInfo.InvariantCulture),
+                request.Mode.ToString(), request.StartUtc.ToString("o", CultureInfo.InvariantCulture),
+                request.EndUtc.ToString("o", CultureInfo.InvariantCulture), actor.ToString("D"),
+                context.TaId.ToString("D"), context.RoomId?.ToString("D") ?? "",
+                context.CareerId.ToString("D"), context.ScopeId?.ToString("D") ?? "");
+            using (var sha = SHA256.Create())
+                return BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(value))).Replace("-", "");
+        }
+
+        private static string OutcomeFingerprint(BookingProviderOutcome outcome)
+        {
+            if (outcome.ReferenceVersions != null)
+                return FencedOutcomeFingerprint(outcome.OperationId.ToString("D"), outcome.CandidateId.ToString("D"),
+                    outcome.IntentId.ToString("D"), outcome.IntentRowVersion, outcome.ActorId.ToString("D"),
+                    outcome.ScopeId?.ToString("D") ?? "", outcome.RequestFingerprint,
+                    outcome.RequestReceiptCorrelationId.ToString("D"), outcome.EventId, outcome.CandidateRowVersion,
+                    outcome.Mode.ToString(), outcome.ReferenceVersions.CvContract, outcome.ReferenceVersions.CvUrl,
+                    outcome.ReferenceVersions.TaId.ToString("D"), outcome.ReferenceVersions.TaVersion,
+                    outcome.ReferenceVersions.CareerId.ToString("D"), outcome.ReferenceVersions.CareerVersion,
+                    outcome.ReferenceVersions.RoomId?.ToString("D"), outcome.ReferenceVersions.RoomVersion);
+            var value = string.Join("|", outcome.OperationId.ToString("D"), outcome.CandidateId.ToString("D"),
+                outcome.IntentId.ToString("D"), outcome.IntentRowVersion,
+                outcome.ActorId.ToString("D"), outcome.ScopeId?.ToString("D") ?? "",
+                outcome.RequestFingerprint, outcome.RequestReceiptCorrelationId.ToString("D"),
+                outcome.EventId, outcome.CandidateRowVersion, outcome.Mode.ToString());
+            using (var sha = SHA256.Create())
+                return BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(value))).Replace("-", "");
+        }
+
+        private static string NonConfirmedFingerprint(BookingNonConfirmedOutcome outcome)
+        {
+            if (outcome.ReferenceVersions != null)
+                return FencedOutcomeFingerprint(outcome.OperationId.ToString("D"), outcome.IntentId.ToString("D"),
+                    outcome.IntentRowVersion, outcome.CandidateId.ToString("D"), outcome.ActorId.ToString("D"),
+                    outcome.ScopeId?.ToString("D") ?? "", outcome.RequestFingerprint,
+                    outcome.RequestReceiptCorrelationId.ToString("D"), outcome.EventId, outcome.State.ToString(),
+                    outcome.Code, outcome.Mode.ToString(), outcome.ReferenceVersions.CvContract,
+                    outcome.ReferenceVersions.CvUrl, outcome.CandidateRowVersion,
+                    outcome.ReferenceVersions.TaId.ToString("D"), outcome.ReferenceVersions.TaVersion,
+                    outcome.ReferenceVersions.CareerId.ToString("D"), outcome.ReferenceVersions.CareerVersion,
+                    outcome.ReferenceVersions.RoomId?.ToString("D"), outcome.ReferenceVersions.RoomVersion);
+            var value = string.Join("|", outcome.OperationId.ToString("D"),
+                outcome.IntentId.ToString("D"), outcome.IntentRowVersion,
+                outcome.CandidateId.ToString("D"), outcome.ActorId.ToString("D"),
+                outcome.ScopeId?.ToString("D") ?? "", outcome.RequestFingerprint,
+                outcome.RequestReceiptCorrelationId.ToString("D"), outcome.EventId ?? "",
+                outcome.State.ToString(), outcome.Code);
+            using (var sha = SHA256.Create())
+                return BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(value))).Replace("-", "");
+        }
+
+        private static string FencedOutcomeFingerprint(params string?[] fields)
+        {
+            var value = string.Concat(fields.Select(field => field == null
+                ? "-1:" : field.Length.ToString(CultureInfo.InvariantCulture) + ":" + field));
+            using (var sha = SHA256.Create())
+                return BitConverter.ToString(sha.ComputeHash(new UTF8Encoding(false, true).GetBytes(value)))
+                    .Replace("-", "");
+        }
+
+        private static bool IsAsciiAlphaNumeric(char value) =>
+            (value >= 'A' && value <= 'Z') || (value >= 'a' && value <= 'z') ||
+            (value >= '0' && value <= '9');
+
+        private static BookingContext ContextFromIntent(Entity intent) =>
+            new BookingContext
+            {
+                CandidateId = intent.GetAttributeValue<EntityReference>("os_sr_intv_cand")?.Id ?? Guid.Empty,
+                TaId = intent.GetAttributeValue<EntityReference>("os_sr_intv_ta")?.Id ?? Guid.Empty,
+                RoomId = intent.GetAttributeValue<EntityReference>("os_sr_intv_loc")?.Id,
+                RoomActive = intent.GetAttributeValue<EntityReference>("os_sr_intv_loc") != null,
+                CareerId = Guid.TryParseExact(intent.GetAttributeValue<string>("os_sr_intv_careid"), "D", out var careerId)
+                    ? careerId : Guid.Empty,
+                ScopeId = Guid.TryParseExact(intent.GetAttributeValue<string>("os_sr_intv_scop"), "D", out var scopeId)
+                    ? scopeId : (Guid?)null
+            };
+
+        private static BookingPersistenceResult Result(
+            Entity intent, Guid operationId, bool replay, bool confirmed = false) =>
+            new BookingPersistenceResult
+            {
+                OperationId = operationId,
+                ScheduleId = intent.Id,
+                CandidateId = intent.GetAttributeValue<EntityReference>("os_sr_intv_cand")?.Id ?? Guid.Empty,
+                Replay = replay,
+                CandidateTransitionCommitted = confirmed
+            };
     }
 
     // Superseded as the production security boundary; retained for inactive historical registrations.

@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <StartupObject>ManualMain</StartupObject>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <NoWarn>$(NoWarn);NU1701;CS8600;CS8601;CS8602;CS8603;CS8604;CS8618</NoWarn>
+    <DefineConstants>$(DefineConstants);BOOKING_RUNTIME_SOURCE</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Remove="WorkerActor/**/*.cs" />
+    <Compile Include="../RuntimeReservation/Program.cs" Link="ReservationHarness.cs" />
+    <Compile Include="../../solutions/CandidateCore/DataversePlugin.cs" Link="DataversePlugin.cs" />
+    <Compile Include="../../solutions/CandidateCore/Operation.cs" Link="Operation.cs" />
+    <Compile Include="../../solutions/CandidateCore/NormalCreateAuthorization.cs" Link="NormalCreateAuthorization.cs" />
+    <Compile Include="../../solutions/CandidateCore/Round1Availability.cs" Link="Round1Availability.cs" />
+    <Compile Include="../../solutions/CandidateCore/AsyncRound1AvailabilityProvider.cs" Link="AsyncRound1AvailabilityProvider.cs" />
+    <Compile Include="../../solutions/CandidateCore/SyntheticIsolation.cs" Link="SyntheticIsolation.cs" />
+    <Compile Include="../../solutions/CandidateCore/BookingRuntime/ReservationStore.cs" Link="ReservationStore.cs" />
+    <PackageReference Include="Microsoft.CrmSdk.CoreAssemblies" Version="9.0.2.60" />
+  </ItemGroup>
+</Project>

@@ -802,12 +802,16 @@ Assert-Test ($phase22BResumeBlock -and
     'Constrain publish-only recovery to the exact three IDs, no PATCH, one scoped POST, and strict stable identity'
 $publishOnlyWork = $deployment.IndexOf('$publishResourceIds =', $phase22BResumeEnd)
 $publishOnlyStart = $deployment.LastIndexOf('        if ($PublishOnly) {', $publishOnlyWork)
-$publishOnlyNextRefresh = $deployment.IndexOf(
-    "        foreach (`$resource in `$resources) {`r`n            `$entry = @(`$script:Journal.Dispatches | Where-Object Name -CEQ `$resource.Name)[0]`r`n            `$matches = @(`$existing.value | Where-Object name -CEQ `$resource.Name)",
-    $publishOnlyStart
-)
-$publishOnlyBlock = if ($publishOnlyStart -ge 0 -and $publishOnlyNextRefresh -gt $publishOnlyStart) {
-    $deployment.Substring($publishOnlyStart, $publishOnlyNextRefresh - $publishOnlyStart)
+$tokens = $null
+$parseErrors = $null
+$deploymentAst = [System.Management.Automation.Language.Parser]::ParseInput($deployment, [ref]$tokens, [ref]$parseErrors)
+$publishOnlyIf = @($deploymentAst.FindAll({
+    param($node)
+    $node -is [System.Management.Automation.Language.IfStatementAst] -and
+        $node.Extent.StartOffset -eq ($publishOnlyStart + 8)
+}, $true))
+$publishOnlyBlock = if ($parseErrors.Count -eq 0 -and $publishOnlyIf.Count -eq 1) {
+    $publishOnlyIf[0].Extent.Text
 } else { '' }
 Assert-Test ($deployment.Contains('[switch]$PublishOnly') -and
     $deployment.Contains('($PublishOnly -and (-not $Apply -or -not $RefreshExisting -or -not $ReleaseNeutralProfile') -and
@@ -1102,6 +1106,9 @@ $polishMap = @{}
 foreach ($resource in $polishManifest.resources) { $polishMap[[string]$resource.name] = $resource }
 $phase22DMap = @{}
 foreach ($resource in $phase22DManifest.resources) { $phase22DMap[[string]$resource.name] = $resource }
+$combinedSource = Get-Content -LiteralPath (Join-Path $root 'docs\P0_RUNTIME_COMBINED_SOURCE_MANIFEST.json') -Raw | ConvertFrom-Json
+$combinedSourceMap = @{}
+foreach ($file in $combinedSource.files) { $combinedSourceMap[[string]$file.path] = $file.sha256 }
 Assert-Test ($polishManifest.status -ceq 'LOCAL_ONLY_NOT_DEPLOYED' -and
     $polishManifest.deployment.eligible -eq $false -and
     $polishManifest.deployment.helperCompatibility -ceq 'SUPPORTED_PHASE_2_2C_POLISH_MANIFEST' -and
@@ -1125,12 +1132,16 @@ Assert-Test ($phase22DManifest.status -ceq 'LOCAL_ONLY_NOT_DEPLOYED' -and
         $_.previousSha256 -cne $polishMap[[string]$_.name].sha256 -or
         $_.webResourceId -cne $polishMap[[string]$_.name].webResourceId
     }).Count -eq 0 -and
-    $phase22DMap['os_/bso/candidate-console.html'].sha256 -ceq $currentHtmlHash -and
+    $phase22DMap['os_/bso/candidate-console.html'].sha256 -ceq '5b04b546afd835f798c6b1cd0a4b8ba876f27df97573c6c91060aeb200ce6324' -and
     $phase22DMap['os_/bso/candidate-console.css'].sha256 -ceq $currentStyleHash -and
-    $phase22DMap['os_/bso/candidate-console.js'].sha256 -ceq $currentScriptHash -and
-    $phase22DMap['os_/bso/candidate-console.html'].cacheReferences.javascript -ceq "candidate-console.js?v=$($currentScriptHash.Substring(0, 12))" -and
-    $phase22DMap['os_/bso/candidate-console.html'].cacheReferences.stylesheet -ceq "candidate-console.css?v=$($currentStyleHash.Substring(0, 12))") `
-    'Pin Phase 2.2D locally while preserving Phase 2.2C release evidence and deployment block'
+    $phase22DMap['os_/bso/candidate-console.js'].sha256 -ceq 'de47a76594281b84ae56005fd1227d4de209a77cea903eeab1d96cbf107703a6' -and
+    $phase22DMap['os_/bso/candidate-console.html'].cacheReferences.javascript -ceq 'candidate-console.js?v=de47a7659428' -and
+    $phase22DMap['os_/bso/candidate-console.html'].cacheReferences.stylesheet -ceq "candidate-console.css?v=$($currentStyleHash.Substring(0, 12))" -and
+    $combinedSource.deploymentEligible -eq $false -and
+    $combinedSourceMap['solutions/CandidateConsole/WebResources/os_/bso/candidate-console.html'] -ceq $currentHtmlHash -and
+    $combinedSourceMap['solutions/CandidateConsole/WebResources/os_/bso/candidate-console.js'] -ceq $currentScriptHash -and
+    $html.Contains("candidate-console.js?v=$($currentScriptHash.Substring(0, 12))")) `
+    'Preserve historical Phase 2.2D pins and verify current source-only Console hashes'
 Assert-Test ($deployment.Contains('[string]$CandidateConsoleReleaseManifestPath') -and
     $deployment.Contains('[string]$CandidateConsolePhase22CReleaseManifestPath') -and
     $deployment.Contains('Get-CandidateConsolePhase22CReleasePlan') -and

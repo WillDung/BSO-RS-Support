@@ -2,6 +2,17 @@
 
 This is source and a reference contract for P0 Slice 2A in the existing `os_sr_bso_rs_support` Solution. Calendar 1.0.2, three security columns, the atomic result API, its configured handler, four Calendar table guards and the Designer-saved Flow handoff are installed. Genuine requester/restricted-writer and provider runtime acceptance remain incomplete; Calendar UI is disabled. The frozen managed solution is unchanged. See [Current State](../../docs/CURRENT_STATE.md#calendar-atomic-result-api-installed-live-identity-acceptance-blocked-2026-11-11).
 
+## Offline calendar booking source (2026-12-03; not deployed)
+
+[GraphCalendarBookingAdapter.cs](GraphCalendarBookingAdapter.cs) maps Graph v1.0 Free/Busy, event create/readback, correlation lookup and attendee update requests. [CalendarBookingCoordinator.cs](CalendarBookingCoordinator.cs) gates Candidate invitation on a fresh strict-Free slot, an internal-event readback, accepted Offline room response or verified Online Teams join URL, and a final attendee readback. Both display availability and booking use 15-minute coverage. Candidate attendee updates require an entity tag and an `IGraphCalendarConditionalUpdateTransport`; the production `ServerGraphCalendarTransport` does not implement that interface and therefore fails closed before PATCH.
+
+The read-only `getSchedule` parser rejects a `Z`-suffixed schedule-item timestamp
+paired with a non-UTC timezone instead of interpreting it as local time. This
+source validation does not establish a trusted provider handoff or enable the
+availability package.
+
+`IDurableProviderAttemptClaimV2` carries actor, optional scope, operation, intent and Candidate versions, request fingerprint, receipt correlation, Career, TA, room, mode, and interval into the pre-create claim contract; no server-side persistence adapter validates those bindings yet. A persisted terminal receipt is replayed without provider calls; the legacy operation-ID-only claim is not used to authorize create. These are source contracts only: no production lifecycle bridge, claim store adapter, API registration, connector invoker, organizer value, or booking schema is wired. Candidate Console booking remains disabled without the authoritative server capability. `IsOperational=false`, manual scheduling, and existing security gates are unchanged. See [Integration Design](../../docs/INTEGRATION_DESIGN.md#combined-booking-source-checkpoint-2026-12-03-offline-and-unregistered) for exact open seams.
+
 ## Atomic result handoff (2026-11-11)
 
 [CompleteAvailabilityQuery.cs](CompleteAvailabilityQuery.cs) implements the global [API contract](availability-result-api.contract.json). It accepts the original query ID, exact expected ETag/row version, correlation, terminal status, canonical slots, safe reason/error and explicit UTC queried-at/expiry strings. Both caller and initiator must equal the configured writer. Shared validation binds the original requester/role/scope, request and correlation, freshness and Pending-to-terminal transition; unknown inputs and wildcard/malformed versions reject. Only approved result fields reach a caller-scoped SDK `UpdateRequest(IfRowVersionMatches)`. A version conflict or privilege fault throws a safe error, never a retry or successful response.

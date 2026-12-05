@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <NoWarn>$(NoWarn);NU1701;CS8600;CS8602;CS8604</NoWarn>
+    <AvailabilityQuerySourceRoot Condition="'$(AvailabilityQuerySourceRoot)' == ''">$(MSBuildProjectDirectory)/../../solutions/AvailabilityQuery</AvailabilityQuerySourceRoot>
+    <AvailabilityQueryOfflineBridgeRoot Condition="'$(AvailabilityQueryOfflineBridgeRoot)' == ''">$(MSBuildProjectDirectory)/../AvailabilityQueryOfflineBridge</AvailabilityQueryOfflineBridgeRoot>
+    <RuntimeInvokerSource Condition="'$(RuntimeInvokerSource)' == ''">$(MSBuildProjectDirectory)/../../solutions/AvailabilityQuery/BookingTransport/GraphHttpWithEntraIdActionInvoker.cs</RuntimeInvokerSource>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="$(AvailabilityQuerySourceRoot)/*.cs" Link="AvailabilityQuery/%(Filename)%(Extension)" />
+    <Compile Include="$(AvailabilityQuerySourceRoot)/BookingTransport/*.cs" Link="AvailabilityQuery/BookingTransport/%(Filename)%(Extension)" />
+    <Compile Include="$(RuntimeInvokerSource)" Condition="!Exists('$(AvailabilityQuerySourceRoot)/BookingTransport/GraphHttpWithEntraIdActionInvoker.cs')" Link="AvailabilityQuery/BookingTransport/GraphHttpWithEntraIdActionInvoker.cs" />
+    <Compile Include="$(AvailabilityQueryOfflineBridgeRoot)/JavaScriptSerializerShim.cs" Link="AvailabilityQuery/JavaScriptSerializerShim.cs" />
+    <PackageReference Include="Microsoft.CrmSdk.CoreAssemblies" Version="9.0.2.60" />
+  </ItemGroup>
+  <Target Name="ValidateRuntimeGraphSources" BeforeTargets="CoreCompile">
+    <Error Condition="!Exists('$(AvailabilityQuerySourceRoot)/GraphCalendarBookingAdapter.cs')" Text="The exact PR48 source overlay is required. Set AvailabilityQuerySourceRoot to its solutions/AvailabilityQuery directory." />
+    <Error Condition="!Exists('$(RuntimeInvokerSource)')" Text="Runtime Graph invoker source is missing." />
+    <Error Condition="!Exists('$(AvailabilityQueryOfflineBridgeRoot)/JavaScriptSerializerShim.cs')" Text="The portable serializer shim from the PR48 source overlay is missing." />
+  </Target>
+</Project>

@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <StartupObject>DispatcherRunner</StartupObject>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <DefineConstants>$(DefineConstants);BOOKING_RUNTIME_SOURCE</DefineConstants>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <NoWarn>$(NoWarn);NU1701;CS8600;CS8602;CS8604</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../BookingPersistence/*.cs" />
+    <Compile Include="../../solutions/CandidateCore/*.cs" />
+    <Compile Include="../../solutions/CandidateCore/BookingRuntime/Dispatcher*.cs" />
+    <Compile Include="../../solutions/CandidateCore/BookingRuntime/OutcomeReceiptRecovery.cs" />
+    <Compile Include="../../solutions/CandidateCore/BookingRuntime/ReservationStore.cs" />
+    <Compile Include="../../solutions/CandidateCore/BookingRuntime/WorkItem.cs" />
+    <Compile Include="../../solutions/CandidateCore/BookingRuntime/WorkItemDataverseStore.cs" />
+    <Compile Include="../../solutions/CandidateCore/BookingRuntime/WorkOutcomeEvidence.cs" />
+    <Compile Include="../../solutions/AvailabilityQuery/*.cs" />
+    <Compile Include="../../solutions/AvailabilityQuery/BookingTransport/*.cs" />
+    <Compile Include="../../solutions/AvailabilityQuery/BookingRuntime/Api*.cs" />
+    <Compile Include="../AvailabilityQueryOfflineBridge/JavaScriptSerializerShim.cs" />
+    <PackageReference Include="Microsoft.CrmSdk.CoreAssemblies" Version="9.0.2.60" />
+  </ItemGroup>
+</Project>

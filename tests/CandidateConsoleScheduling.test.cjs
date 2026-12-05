@@ -23,6 +23,8 @@ const polishReleaseManifest = JSON.parse(fs.readFileSync(path.join(__dirname, ".
   "CANDIDATE_CONSOLE_PHASE_2_2C_POLISH_RELEASE_MANIFEST.json"), "utf8"));
 const phase22DLocalManifest = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "docs",
   "CANDIDATE_CONSOLE_PHASE_2_2D_LOCAL_MANIFEST.json"), "utf8"));
+const combinedSourceManifest = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "docs",
+  "P0_RUNTIME_COMBINED_SOURCE_MANIFEST.json"), "utf8"));
 const baselineManifest = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "docs",
   "CANDIDATE_CONSOLE_PHASE_2_2A_RELEASE_MANIFEST.json"), "utf8"));
 const resourceDirectory = path.join(__dirname, "..", "solutions", "CandidateConsole",
@@ -67,6 +69,7 @@ function harness(singleUserDev = false) {
       _os_sr_cand_ta_value: taId },
     selectedSchedule: null, proposedSchedule: null, scheduleRows: [],
     scheduleMode: "new", scheduleRetryBlockedCandidateId: null,
+    resultRetryBlockedCandidateId: null, observedResultSchedule: null, observedReschedule: null,
     round1Availability: { generation: 0, capabilityGeneration: 0, providerOperational: false,
       availabilityRequestEnabled: false, manualSchedulingOperational: false,
       checking: false, evidence: null, expiryTimer: null,
@@ -96,6 +99,7 @@ function harness(singleUserDev = false) {
     showNotice: (...args) => notices.push(args), hideNotice() {},
     isCandidateCoreEnabled: () => true, isCandidateAllowedByDataMode: () => true,
     isDevFallbackEnabled: () => true, canManageSchedule: () => false,
+    canRescheduleSchedule: () => false,
     isActiveSchedule: () => true, updateCandidatePagination() {},
     logSafeFailure: (...args) => errors.push(args),
     xrm: () => ({ Navigation: { openAlertDialog: async (value) => dialogs.push(value.text) } }),
@@ -117,7 +121,9 @@ function harness(singleUserDev = false) {
   vm.runInContext([
     extract("  const STATUS = {", "\n  };"),
     extract("  const TABLES = {", "\n  };"),
+    extract("  const INTERVIEW_RESULT = {", "\n  };"),
     'TABLES.candidate.id = "os_sr_candid";',
+    'TABLES.interview.id = "os_sr_intvid";',
     extract("  const ROUND1_AVAILABILITY_STATE = Object.freeze({", "\n  });"),
     extract("  const ROUND1_AVAILABILITY_DEBOUNCE_MS = 300;", "\n"),
     extract("  function addOption("),
@@ -125,6 +131,13 @@ function harness(singleUserDev = false) {
     extract("  function normalizeGuid("),
     extract("  function sameOptionalGuid("),
     extract("  function assertCandidateCoreStatus("),
+    extract("  function isPendingInterviewResult("),
+    extract("  function canRecordInterviewResult("),
+    extract("  async function sendObservedScheduleV2("),
+    extract("  async function showInterviewResultPanel("),
+    extract("  async function showReschedulePanel("),
+    extract("  async function rescheduleThroughObservedV2("),
+    extract("  async function recordInterviewResultThroughCore("),
     extract("  function requiresTrustedScheduleAvailability("),
     extract("  function canRequestRound1Availability("),
     extract("  function selectedRound1InterviewType("),
@@ -154,6 +167,224 @@ function harness(singleUserDev = false) {
   return { context, element, notices, requests, reads, dialogs, errors, timers, timerRecords,
     clearedTimers, fireTimer, taId };
 }
+
+test("Result uses the observed schedule V2 contract and never falls back to V1", async () => {
+  const ui = harness();
+  const scheduleId = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+  const candidateId = ui.context.selectedCandidate.os_sr_candid;
+  ui.context.selectedCandidate.os_sr_cand_stat = 100010003;
+  ui.context.selectedSchedule = { os_sr_intvid: scheduleId, "@odata.etag": 'W/"42"',
+    os_sr_intv_res: 100000000 };
+  const calls = [];
+  ui.context.fetch = async (url, options) => {
+    calls.push({ url, body: JSON.parse(options.body) });
+    const result = calls.length === 1
+      ? { ResultCode: "Observed", CandidateId: candidateId, ScheduleId: scheduleId, ScheduleVersion: "42" }
+      : { ResultCode: "Applied", CurrentStatus: 100010004, PreviousStatus: 100010003,
+        CandidateId: candidateId, ScheduleId: scheduleId, CorrelationId: calls[1].body.CorrelationId,
+        HistoryId: "ffffffff-ffff-4fff-8fff-ffffffffffff" };
+    return { ok: true, text: async () => JSON.stringify(result) };
+  };
+  await ui.context.showInterviewResultPanel();
+  assert.equal(ui.element("interview-result-panel").hidden, false);
+  ui.element("interview-result-choice").value = "100000001";
+  await ui.context.recordInterviewResultThroughCore({ preventDefault() {} });
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].url, "/api/data/v9.2/os_sr_obsread2");
+  assert.equal(calls[1].url, "/api/data/v9.2/os_sr_obsact2");
+  assert.equal(calls[1].body.ActionType, "RecordPass");
+  assert.equal(calls[1].body.CandidateId, candidateId);
+  assert.equal(calls[1].body.ScheduleId, scheduleId);
+  assert.equal(calls[1].body.ScheduleVersion, "42");
+  assert.equal(ui.requests.length, 0);
+});
+
+test("Result rejects missing, stale and changed observations without a write", async () => {
+  for (const scenario of ["missing-etag", "stale-version", "wrong-schedule", "candidate-switch"]) {
+    const ui = harness();
+    const scheduleId = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+    const candidateId = ui.context.selectedCandidate.os_sr_candid;
+    ui.context.selectedCandidate.os_sr_cand_stat = 100010003;
+    ui.context.selectedSchedule = { os_sr_intvid: scheduleId, os_sr_intv_res: 100000000,
+      "@odata.etag": scenario === "missing-etag" ? undefined : 'W/"42"' };
+    let reads = 0;
+    ui.context.fetch = async () => {
+      reads++;
+      if (scenario === "candidate-switch")
+        ui.context.selectedCandidate = { os_sr_candid: "ffffffff-ffff-4fff-8fff-ffffffffffff", os_sr_cand_stat: 100010003 };
+      return { ok: true, text: async () => JSON.stringify({
+        ResultCode: "Observed", CandidateId: candidateId,
+        ScheduleId: scenario === "wrong-schedule" ? "ffffffff-ffff-4fff-8fff-ffffffffffff" : scheduleId,
+        ScheduleVersion: scenario === "stale-version" ? "43" : "42"
+      }) };
+    };
+    await ui.context.showInterviewResultPanel();
+    assert.equal(ui.context.observedResultSchedule, null, scenario);
+    assert.equal(reads, scenario === "missing-etag" ? 0 : 1, scenario);
+    assert.equal(ui.requests.length, 0, scenario);
+  }
+});
+
+test("uncertain Result dispatch requires reconciliation and cannot be resubmitted", async () => {
+  const ui = harness();
+  const candidateId = ui.context.selectedCandidate.os_sr_candid;
+  const scheduleId = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+  ui.context.selectedCandidate.os_sr_cand_stat = 100010003;
+  ui.context.selectedSchedule = { os_sr_intvid: scheduleId, os_sr_intv_res: 100000000,
+    "@odata.etag": 'W/"42"' };
+  let calls = 0;
+  ui.context.fetch = async () => {
+    calls++;
+    if (calls === 2) throw new Error("SYNTHETIC_NETWORK_FAILURE");
+    return { ok: true, text: async () => JSON.stringify({
+      ResultCode: "Observed", CandidateId: candidateId, ScheduleId: scheduleId, ScheduleVersion: "42"
+    }) };
+  };
+  await ui.context.showInterviewResultPanel();
+  ui.element("interview-result-choice").value = "100000001";
+  await ui.context.recordInterviewResultThroughCore({ preventDefault() {} });
+  assert.equal(ui.context.resultRetryBlockedCandidateId, candidateId);
+  assert.equal(ui.context.observedResultSchedule, null);
+  await ui.context.recordInterviewResultThroughCore({ preventDefault() {} });
+  assert.equal(calls, 2);
+});
+
+test("unsupported schedule management cannot invoke legacy actions in the Core release path", () => {
+  const context = {
+    OBSERVED_RESCHEDULE_OPERATIONAL: false, referenceMode: "NORMAL",
+    environmentPolicy: { syntheticDataOnly: false },
+    selectedCandidate: { status: 1 }, selectedSchedule: { result: 0 },
+    scheduleRows: [{ status: 1 }], STATUS: { round1Scheduled: 1 },
+    TABLES: { candidate: { status: "status" }, interview: { status: "status" } },
+    SCHEDULE_STATUS: { proposed: 2 },
+    isDevFallbackEnabled: () => false, isCandidateAllowedByDataMode: () => true,
+    isActiveSchedule: () => true, isKnownScheduleState: () => true,
+    isPendingInterviewResult: () => true
+  };
+  vm.createContext(context);
+  vm.runInContext([extract("  function canManageSchedule("),
+    extract("  function canRescheduleSchedule("),
+    extract("  function hasManageableSchedule(")].join("\n"), context);
+  assert.equal(context.canManageSchedule(), false);
+  assert.equal(context.canRescheduleSchedule(), false);
+  context.isDevFallbackEnabled = () => true;
+  assert.equal(context.canManageSchedule(), true);
+  assert.equal(context.canRescheduleSchedule(), true);
+});
+
+test("Reschedule V2 submits the observed schedule without a legacy write and blocks uncertain retries", async () => {
+  for (const uncertain of [false, true]) {
+    const ui = harness();
+    const candidateId = ui.context.selectedCandidate.os_sr_candid;
+    const scheduleId = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+    ui.context.environmentPolicy.syntheticDataOnly = false;
+    ui.context.isDevFallbackEnabled = () => false;
+    ui.context.canRescheduleSchedule = () => true;
+    ui.context.selectedCandidate.os_sr_cand_stat = 100010003;
+    ui.context.selectedSchedule = { os_sr_intvid: scheduleId, "@odata.etag": 'W/"42"' };
+    ui.context.getActiveReference = async (_, id) => {
+      assert.equal(ui.element("scheduling-notes").disabled, true);
+      ui.element("scheduling-notes").value = "changed during lookup";
+      return { id };
+    };
+    const calls = [];
+    ui.context.fetch = async (url, options) => {
+      const body = JSON.parse(options.body);
+      calls.push({ url, body });
+      if (calls.length === 1) return { ok: true, text: async () => JSON.stringify({
+        ResultCode: "Observed", CandidateId: candidateId, ScheduleId: scheduleId, ScheduleVersion: "42"
+      }) };
+      if (uncertain) throw new Error("SYNTHETIC_NETWORK_FAILURE");
+      return { ok: true, text: async () => JSON.stringify({
+        ResultCode: "Applied", CandidateId: candidateId, CorrelationId: body.CorrelationId,
+        PreviousStatus: 100010003, CurrentStatus: 100010000,
+        ScheduleId: scheduleId, HistoryId: "99999999-9999-4999-8999-999999999999"
+      }) };
+    };
+    await ui.context.showReschedulePanel();
+    ui.element("scheduling-interview-type-offline").checked = true;
+    ui.element("scheduling-date").value = "2099-06-01";
+    ui.element("scheduling-time").value = "12:33";
+    ui.element("scheduling-end-time").value = "13:03";
+    ui.element("scheduling-ta").value = ui.taId;
+    ui.element("scheduling-location").value = "11111111-1111-4111-8111-111111111111";
+    ui.element("scheduling-reason").value = "Synthetic reason";
+    ui.element("scheduling-notes").value = "original notes";
+    await ui.context.createSchedule({ preventDefault() {} });
+    assert.equal(calls.length, 2);
+    assert.equal(calls[1].url, "/api/data/v9.2/os_sr_obsact2");
+    assert.equal(calls[1].body.ActionType, "RequestReschedule");
+    assert.equal(calls[1].body.ScheduleId, scheduleId);
+    assert.equal(calls[1].body.ScheduleVersion, "42");
+    assert.equal(calls[1].body.StartAt, "2099-06-01T05:33:00.000Z");
+    assert.equal(calls[1].body.Notes, "original notes");
+    assert.equal(ui.requests.length, 0);
+    if (uncertain) {
+      assert.equal(ui.context.scheduleRetryBlockedCandidateId, candidateId);
+      await ui.context.createSchedule({ preventDefault() {} });
+      assert.equal(calls.length, 2);
+    }
+  }
+});
+
+test("Reschedule V2 rejects a same-local-day interval crossing a UTC date before dispatch", async () => {
+  const ui = harness();
+  const candidateId = ui.context.selectedCandidate.os_sr_candid;
+  const scheduleId = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+  ui.context.environmentPolicy.syntheticDataOnly = false;
+  ui.context.isDevFallbackEnabled = () => false;
+  ui.context.canRescheduleSchedule = () => true;
+  ui.context.selectedCandidate.os_sr_cand_stat = 100010003;
+  ui.context.selectedSchedule = { os_sr_intvid: scheduleId, "@odata.etag": 'W/"42"' };
+  let calls = 0;
+  ui.context.fetch = async () => {
+    calls++;
+    return { ok: true, text: async () => JSON.stringify({
+      ResultCode: "Observed", CandidateId: candidateId, ScheduleId: scheduleId, ScheduleVersion: "42"
+    }) };
+  };
+  await ui.context.showReschedulePanel();
+  ui.element("scheduling-interview-type-offline").checked = true;
+  ui.element("scheduling-date").value = "2099-06-01";
+  ui.element("scheduling-time").value = "06:30";
+  ui.element("scheduling-end-time").value = "07:30";
+  ui.element("scheduling-ta").value = ui.taId;
+  ui.element("scheduling-location").value = "11111111-1111-4111-8111-111111111111";
+  ui.element("scheduling-reason").value = "Synthetic reason";
+  ui.context.updateRound1AvailabilityControls();
+  assert.equal(ui.element("save-schedule").disabled, true);
+  await ui.context.createSchedule({ preventDefault() {} });
+  assert.equal(calls, 1);
+  assert.equal(ui.context.scheduleRetryBlockedCandidateId, null);
+});
+
+test("Reschedule V2 rejects missing or changed schedule observations without dispatch", async () => {
+  for (const scenario of ["missing-etag", "stale-version", "wrong-schedule", "candidate-switch"]) {
+    const ui = harness();
+    const candidateId = ui.context.selectedCandidate.os_sr_candid;
+    const scheduleId = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+    ui.context.environmentPolicy.syntheticDataOnly = false;
+    ui.context.isDevFallbackEnabled = () => false;
+    ui.context.canRescheduleSchedule = () => true;
+    ui.context.selectedCandidate.os_sr_cand_stat = 100010003;
+    ui.context.selectedSchedule = { os_sr_intvid: scheduleId,
+      "@odata.etag": scenario === "missing-etag" ? undefined : 'W/"42"' };
+    let calls = 0;
+    ui.context.fetch = async () => {
+      calls++;
+      if (scenario === "candidate-switch") ui.context.selectedCandidate = { os_sr_candid: "ffffffff-ffff-4fff-8fff-ffffffffffff" };
+      return { ok: true, text: async () => JSON.stringify({
+        ResultCode: "Observed", CandidateId: candidateId,
+        ScheduleId: scenario === "wrong-schedule" ? "ffffffff-ffff-4fff-8fff-ffffffffffff" : scheduleId,
+        ScheduleVersion: scenario === "stale-version" ? "43" : "42"
+      }) };
+    };
+    await ui.context.showReschedulePanel();
+    assert.equal(ui.context.observedReschedule, null, scenario);
+    assert.equal(calls, scenario === "missing-etag" ? 0 : 1, scenario);
+    assert.equal(ui.requests.length, 0, scenario);
+  }
+});
 
 test("scheduling controls follow the unified order with one date and disabled booking confirmation", () => {
   const positions = [
@@ -309,24 +540,37 @@ test("Phase 2.2C polish manifest remains pinned to the published release", () =>
   }
 });
 
-test("Phase 2.2D local manifest pins source bytes and stays deployment-ineligible", () => {
+test("Phase 2.2D historical pins remain intact and current source stays deployment-ineligible", () => {
   assert.equal(phase22DLocalManifest.status, "LOCAL_ONLY_NOT_DEPLOYED");
   assert.equal(phase22DLocalManifest.deployment.eligible, false);
   assert.equal(phase22DLocalManifest.ancestorManifest, "CANDIDATE_CONSOLE_PHASE_2_2C_POLISH_RELEASE_MANIFEST.json");
   assert.deepEqual(phase22DLocalManifest.resources.map(({ name }) => name),
     polishManifest.resources.map(({ name }) => name));
+  assert.deepEqual(phase22DLocalManifest.resources.map(({ sha256 }) => sha256), [
+    "5b04b546afd835f798c6b1cd0a4b8ba876f27df97573c6c91060aeb200ce6324",
+    "c6a22d22af4213cc1a50ec9deb0546603feb4c4eb5be9a501d70b25c98c7c0aa",
+    "de47a76594281b84ae56005fd1227d4de209a77cea903eeab1d96cbf107703a6"
+  ]);
+  assert.equal(combinedSourceManifest.deploymentEligible, false);
   for (const [index, resource] of phase22DLocalManifest.resources.entries()) {
     const ancestor = polishManifest.resources[index];
     assert.equal(resource.webResourceId, ancestor.webResourceId);
     assert.equal(resource.previousSha256, ancestor.sha256);
-    assert.equal(resource.sha256, crypto.createHash("sha256")
+    const sourcePath = `solutions/CandidateConsole/WebResources/os_/bso/${path.basename(resource.name)}`;
+    const current = index === 1 ? resource.sha256 :
+      combinedSourceManifest.files.find((entry) => entry.path === sourcePath)?.sha256;
+    assert.ok(current, sourcePath);
+    assert.equal(current, crypto.createHash("sha256")
       .update(fs.readFileSync(path.join(resourceDirectory, path.basename(resource.name)))).digest("hex"));
   }
   for (const [index, key] of [[1, "stylesheet"], [2, "javascript"]]) {
     const resource = phase22DLocalManifest.resources[index];
     const reference = `${path.basename(resource.name)}?v=${resource.sha256.slice(0, 12)}`;
     assert.equal(phase22DLocalManifest.resources[0].cacheReferences[key], reference);
-    assert.ok(html.includes(reference));
+    const sourcePath = `solutions/CandidateConsole/WebResources/os_/bso/${path.basename(resource.name)}`;
+    const current = index === 1 ? resource.sha256 :
+      combinedSourceManifest.files.find((entry) => entry.path === sourcePath)?.sha256;
+    assert.ok(html.includes(`${path.basename(resource.name)}?v=${current.slice(0, 12)}`));
   }
 });
 
@@ -380,8 +624,8 @@ function envelope(selection, correlationId, slots = true) {
   const availableSlots = slots ? [{ startUtc: selection.startUtc,
     endUtc: new Date(Date.parse(selection.startUtc) + 1800000).toISOString(),
     evidenceCorrelationId: correlationId }] : [];
-  const intervals = Array.from({ length: 16 }, (_, index) => {
-    const startUtc = new Date(Date.parse(selection.startUtc) + index * 1800000).toISOString();
+  const intervals = Array.from({ length: 31 }, (_, index) => {
+    const startUtc = new Date(Date.parse(selection.startUtc) + index * 900000).toISOString();
     const endUtc = new Date(Date.parse(startUtc) + 1800000).toISOString();
     return { startUtc, endUtc, state: availableSlots.some((slot) =>
       slot.startUtc === startUtc && slot.endUtc === endUtc) ? "Free" : "Unknown" };
@@ -619,12 +863,12 @@ test("ProviderUnavailable never invokes the provider for complete Offline inputs
   assert.equal(ui.element("scheduling-booking-confirm").disabled, true);
 });
 
-test("grid builds exactly sixteen Ho Chi Minh 30-minute weekday intervals", () => {
+test("grid builds 30-minute alternatives on the quarter-hour in Ho Chi Minh time", () => {
   const ui = harness();
   const intervals = ui.context.round1GridIntervals("2026-11-23");
-  assert.equal(intervals.length, 16);
+  assert.equal(intervals.length, 31);
   assert.equal(JSON.stringify(intervals.slice(0, 2).map(({ startLabel, endLabel }) => [startLabel, endLabel])),
-    JSON.stringify([["09:00", "09:30"], ["09:30", "10:00"]]));
+    JSON.stringify([["09:00", "09:30"], ["09:15", "09:45"]]));
   assert.deepEqual([intervals.at(-1).startLabel, intervals.at(-1).endLabel], ["16:30", "17:00"]);
   assert.ok(intervals.every((interval) => Date.parse(interval.endUtc) - Date.parse(interval.startUtc) === 1800000));
   assert.equal(ui.context.round1GridIntervals("2026-11-21").length, 0);
@@ -643,12 +887,34 @@ test("only verified suggestions are selectable; omitted intervals stay Unknown",
   });
   await ui.context.checkRound1Availability();
   const buttons = ui.element("scheduling-slot-grid").children;
-  assert.equal(buttons.length, 16);
+  assert.equal(buttons.length, 31);
   assert.equal(buttons.filter((button) => button.dataset.state === "available").length, 1);
-  assert.equal(buttons.filter((button) => button.dataset.state === "unknown").length, 15);
+  assert.equal(buttons.filter((button) => button.dataset.state === "unknown").length, 30);
   assert.ok(buttons.filter((button) => button.dataset.state === "unknown").every((button) => button.disabled));
   assert.equal(ui.context.round1Availability.state, "Available");
   assert.equal(ui.element("scheduling-booking-confirm").disabled, true);
+});
+
+test("quarter-hour alternatives overlap without admitting omitted or stale slots", async () => {
+  const ui = harness();
+  const selection = readySelection(ui);
+  ui.context.reply = (_, _inputs, correlationId) => {
+    const data = envelope(selection, correlationId, false);
+    const intervals = data.intervals.map((interval, index) =>
+      index === 1 || index === 2 ? { ...interval, state: "Free" } : interval);
+    return { ...data, intervals, slots: intervals.filter((interval) => interval.state === "Free")
+      .map(({ startUtc, endUtc }) => ({ startUtc, endUtc, evidenceCorrelationId: correlationId })) };
+  };
+  await ui.context.checkRound1Availability();
+  const buttons = ui.element("scheduling-slot-grid").children;
+  assert.equal(buttons.filter((button) => button.dataset.state === "available").length, 2);
+  assert.equal(buttons[1].disabled, false);
+  assert.equal(buttons[2].disabled, false);
+  assert.equal(buttons[0].disabled, true);
+  const evidence = ui.context.round1Availability.evidence;
+  assert.throws(() => ui.context.validateRound1Availability(
+    { ...evidence, expiresAtUtc: new Date(Date.now() - 1).toISOString() }, selection,
+    evidence.correlationId), /AVAILABILITY_EVIDENCE_INVALID/);
 });
 
 test("Busy and Unknown provider results never expose selectable slots", async () => {

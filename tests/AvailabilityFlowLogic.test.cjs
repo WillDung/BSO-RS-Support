@@ -39,7 +39,7 @@ const parameters = {
 function graphCalendar(scheduleId) {
   return {
     scheduleId,
-    availabilityView: '0000000000000000',
+    availabilityView: '00000000000000000000000000000000',
     scheduleItems: [],
     workingHours: {
       timeZone: { name: 'SE Asia Standard Time' },
@@ -139,7 +139,7 @@ test('Online Graph request uses only the authorized TA and passes raw response t
     dateTime: '2035-02-05T17:00:00',
     timeZone: 'SE Asia Standard Time'
   });
-  assert.equal(body.availabilityViewInterval, 30);
+  assert.equal(body.availabilityViewInterval, 15);
   const terminal = run.writes[0];
   assert.equal(terminal.actionName, 'os_sr_avq_complete');
   assert.equal(terminal['item/ExpectedRowVersion'], query['@odata.etag']);
@@ -163,6 +163,18 @@ test('Offline Graph request includes the active TA and Room and no other calenda
     ['ta@example.invalid', 'room@example.invalid']);
   assert.deepEqual(run.graphResponse.value.map(calendar => calendar.scheduleId),
     ['ta@example.invalid', 'room@example.invalid']);
+});
+
+test('configured 45-minute requests keep the quarter-hour Graph coverage contract', async () => {
+  const run = await execute({
+    query: { os_sr_avq_dur: 45 },
+    parameters: { 'Availability Allowed Durations (os_sr_avq_durs)': '30,45,60' }
+  });
+  assert.equal(run.graphCalls.length, 1);
+  const body = JSON.parse(run.graphCalls[0]['request/body']);
+  assert.equal(body.availabilityViewInterval, 15);
+  assert.equal(run.graphResponse.value[0].availabilityView.length, 32);
+  assert.equal(run.writes[0]['item/SlotsJson'], '[]');
 });
 
 test('invalid or inactive TA is rejected before Graph and completes without provider data', async () => {

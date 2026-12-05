@@ -24,10 +24,10 @@ test("isolated scheduling illustration is interactive and makes no requests", { 
       page.on("pageerror", error => errors.push(error.message));
       try {
         await page.goto(origin, { waitUntil: "networkidle" });
-        const jump = page.getByRole("link", { name: /Jump to separate scheduling illustration/ });
-        await jump.focus();
+        const disclosure = page.locator(".illustration-reference > summary");
+        await disclosure.focus();
         await page.keyboard.press("Enter");
-        assert.equal(new URL(page.url()).hash, "#illustration");
+        assert.equal(await page.locator(".illustration-reference").evaluate(el => el.open), true);
         assert.match(await page.locator("#illustration").innerText(), /SYNTHETIC · ILLUSTRATIVE ONLY/);
         assert.match(await page.locator("#illustration").innerText(), /Illustrative times · UTC\+07:00/);
         assert.equal(await page.locator("#illustration-grid button").count(), 32);

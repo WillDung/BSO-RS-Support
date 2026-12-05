@@ -1,11 +1,18 @@
 * { box-sizing: border-box; }
-body { margin: 0; font: 14px system-ui, sans-serif; background: #f3f5f8; color: #17243b; }
+body { margin: 0; min-height: 100dvh; display: flex; flex-direction: column; font: 14px system-ui, sans-serif; background: #f3f5f8; color: #17243b; }
 header { padding: .6rem 1rem; background: #713c00; color: white; }
 header strong { font-size: 1.15rem; }
 header p { margin: .25rem 0 0; }
 .illustration-link { display: inline-block; margin-top: .5rem; padding: .4rem .65rem; border: 1px solid #fff; border-radius: 6px; color: #fff; font-weight: 700; }
 .illustration-link:focus-visible { outline: 3px solid white; outline-offset: 3px; }
-iframe { display: block; border: 0; width: 100%; height: calc(100vh - 75px); min-height: 500px; background: white; }
+iframe { display: block; border: 0; width: 100%; flex: 1 1 500px; min-height: 500px; background: white; }
+.illustration-reference { flex: none; }
+.illustration-reference > summary { padding: .5rem 1rem; cursor: pointer; }
+@media (min-height: 650px) {
+  body { height: 100dvh; min-height: 0; }
+  iframe { flex: 1 1 0; min-height: 0; }
+  .illustration-reference[open] { min-height: 0; overflow: auto; flex: 1 1 0; }
+}
 #illustration { border-top: 6px solid #d99d39; padding: 48px 24px; background: #f3f5f8; }
 .illustration-shell { max-width: 1240px; margin: auto; }
 .illustration-banner { display: inline-flex; gap: .55rem; align-items: center; padding: 7px 12px; border: 1px solid #e8cf99; border-radius: 999px; background: #fff7e6; color: #805500; font-size: .73rem; font-weight: 800; letter-spacing: .09em; }

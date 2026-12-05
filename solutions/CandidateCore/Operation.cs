@@ -55,6 +55,7 @@ namespace os_sr_cact
         public IReadOnlyDictionary<string, object?> Values { get; }
         public IReadOnlyDictionary<string, ProfileFieldPatch> ProfilePatch { get; }
         public string Fingerprint { get; }
+        internal DateTime ValidationTimeUtc { get; }
         public string LegacyFingerprint { get; }
         public ObservedRound1Schedule? ObservedSchedule { get; }
 
@@ -119,8 +120,13 @@ namespace os_sr_cact
             name == "PositionId" || name == "CandidateSourceId" || name == "AssignedTaId";
 
         public ActionRequest(Guid actor, IDictionary<string, object?> input, DateTime utcNow)
+            : this(actor, input, utcNow, false) { }
+
+        private ActionRequest(Guid actor, IDictionary<string, object?> input, DateTime utcNow,
+            bool deferObservedRescheduleFutureCheck)
         {
             Actor = actor;
+            ValidationTimeUtc = utcNow;
             if (actor == Guid.Empty) throw new OperationError("INVALID_ACTOR");
             Action = Required<string>(input, "ActionType");
             if (!IsSupportedAction(Action))
@@ -266,7 +272,9 @@ namespace os_sr_cact
                     (location == Guid.Empty && Action != Round1Availability.QueryAction))
                     throw new OperationError("INVALID_SCHEDULE_REFERENCE");
                 if (start.Kind != DateTimeKind.Utc || end.Kind != DateTimeKind.Utc ||
-                    (Action != Round1Availability.QueryAction && start <= utcNow) || end <= start ||
+                    (Action != Round1Availability.QueryAction &&
+                        !(deferObservedRescheduleFutureCheck && Action == "RequestReschedule") &&
+                        start <= utcNow) || end <= start ||
                     (Action == ManualScheduleAction
                         ? Round1Availability.LocalDate(start) != Round1Availability.LocalDate(end)
                         : start.Date != end.Date))
@@ -287,7 +295,7 @@ namespace os_sr_cact
         }
 
         private ActionRequest(Guid actor, IDictionary<string, object?> input,
-            Guid scheduleId, string scheduleVersion, DateTime utcNow) : this(actor, input, utcNow)
+            Guid scheduleId, string scheduleVersion, DateTime utcNow) : this(actor, input, utcNow, true)
         {
             if (Action != "RecordPass" && Action != "RecordFail" && Action != "RequestReschedule")
                 throw new OperationError("UNSUPPORTED_SCHEDULE_CONTRACT");
@@ -562,6 +570,9 @@ namespace os_sr_cact
                     Previous = receipt.Result.Previous, Current = receipt.Result.Current,
                     CallId = receipt.Result.CallId, HistoryId = receipt.Result.HistoryId };
             }
+            if (request.ObservedSchedule != null && request.Action == "RequestReschedule" &&
+                (DateTime)request.Values["StartAt"]! <= request.ValidationTimeUtc)
+                throw new OperationError("INVALID_SCHEDULE_TIME");
             var result = new ActionResult();
             if (request.Action == "CreateCandidate")
             {

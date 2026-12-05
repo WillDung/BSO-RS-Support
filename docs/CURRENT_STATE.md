@@ -1,13 +1,17 @@
 # Current State
 
-## Observed Reschedule V2 Console (source only)
+## Observed Reschedule V2 (source only)
 
-The Console contains a proposed observed-Schedule V2 transport for manual
-Reschedule. It compares the displayed Schedule ID and ETag to the authorized
-read and blocks blind resubmission after an uncertain dispatch. The new
-Reschedule control remains disabled: the V2 host and shared reservation
-release boundary are not operational. This does not change deployed V1,
-register an API, check calendar availability, or create a booking.
+The Console and SDK host contain a proposed observed-Schedule V2 transport
+for manual Reschedule. The Console compares the displayed Schedule ID and
+ETag to the authorized read and blocks blind resubmission after an uncertain
+dispatch. The host checks caller access, binds the observation to the receipt,
+and uses existing transaction and conditional-write logic; synthetic tests use
+a test-only reservation boundary. The public host and Console reject or
+disable Reschedule because the shared reservation release boundary is not
+operational. This does not change deployed V1, register an API, check calendar
+availability, or create a booking. Target privilege, transaction, and
+concurrency behavior remain unverified.
 
 ## P0 combined runtime integration (2026-12-04; source only)
 

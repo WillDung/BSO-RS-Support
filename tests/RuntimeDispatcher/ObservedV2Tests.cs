@@ -1,8 +1,10 @@
 using System.Reflection;
+using System.ServiceModel;
 using Microsoft.Crm.Sdk.Messages;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using os_sr_cact;
+using os_sr_cact.BookingRuntime;
 
 internal static partial class Program
 {
@@ -47,7 +49,7 @@ internal static partial class Program
             submit.InputParameters["ScheduleVersion"] = version + "1";
             f.Reject(submit, "STALE_OBSERVED_SCHEDULE");
             submit.InputParameters["ScheduleVersion"] = version;
-            submit.InputParameters["ActionType"] = "RequestReschedule";
+            submit.InputParameters["ActionType"] = "CancelRound1";
             f.Reject(submit, "UNSUPPORTED_SCHEDULE_CONTRACT");
             f.Access.Candidate = 0;
             var schedulesBefore = f.Access.ScheduleReads;
@@ -156,6 +158,189 @@ internal static partial class Program
             context = ObservedContext.Create("os_sr_cact", Guid.NewGuid());
             f.Reject(context, "UNSUPPORTED_EXECUTION_CONTEXT");
         }
+        ObservedRescheduleTests();
+    }
+
+    private static void ObservedRescheduleTests()
+    {
+        {
+            var f = new ObservedFixture();
+            var submit = f.Reschedule();
+            try
+            {
+                f.Service.Transaction(() => new ObservedRound1V2().Execute(
+                    new ObservedProvider(submit, f.Access)));
+                throw new Exception("expected default boundary rejection");
+            }
+            catch (InvalidPluginExecutionException e)
+            {
+                Check(e.Message == "RESCHEDULE_BOUNDARY_UNAVAILABLE",
+                    "public host refuses reschedule without boundary");
+            }
+            f.Boundary = new DataverseManualReservationBoundary(new ReservationStoreSettings(),
+                new ReadyReservationPolicy());
+            f.Reject(submit, "MANUAL_RESERVATION_RELEASE_PROOF_UNAVAILABLE");
+            Check(f.Service.Count("os_sr_oprc") == 0 && f.Service.Count("os_sr_intv") == 1,
+                "existing shared boundary refuses reschedule without release proof");
+            f.Boundary = null;
+            f.EnableReschedule = true;
+            f.Invoke(submit);
+            var proposed = f.Access.RetrieveMultiple(new QueryExpression("os_sr_intv")
+                { ColumnSet = new ColumnSet(true) }).Entities.Single(row =>
+                    row.GetAttributeValue<OptionSetValue>("os_sr_intv_stat")?.Value ==
+                        ActionRequest.ScheduleProposed).Id;
+            Check((Guid)submit.OutputParameters["ScheduleId"] == f.Schedule && proposed != f.Schedule &&
+                !submit.OutputParameters.Contains("ProposedScheduleId") &&
+                (string)submit.OutputParameters["ResultCode"] == "Applied" &&
+                f.Service.Get("os_sr_intv", proposed).GetAttributeValue<OptionSetValue>("os_sr_intv_stat").Value ==
+                    ActionRequest.ScheduleProposed &&
+                f.Service.Get("os_sr_intv", f.Schedule).GetAttributeValue<OptionSetValue>("os_sr_intv_stat").Value ==
+                    ActionRequest.ScheduleSuperseded &&
+                f.Service.Get("os_sr_cand", Candidate).GetAttributeValue<OptionSetValue>("os_sr_cand_stat").Value ==
+                    ActionRequest.NeedCall && f.Service.Count("os_sr_csh") == 1,
+                "reschedule supersedes observed schedule and returns replacement");
+            f.Now = ((DateTime)submit.InputParameters["StartAt"]).AddMinutes(1);
+            var ta = f.Service.Get("os_sr_ta", Ta);
+            ta["statecode"] = new OptionSetValue(1);
+            f.Service.Update(ta);
+            f.Invoke(submit);
+            Check((string)submit.OutputParameters["ResultCode"] == "DuplicateReplay" &&
+                (Guid)submit.OutputParameters["ScheduleId"] == f.Schedule &&
+                f.Service.Count("os_sr_intv") == 2 && f.Service.Count("os_sr_csh") == 1,
+                "reschedule replay returns same replacement after time and reference state change");
+            submit.InputParameters["Reason"] = "different";
+            f.Reject(submit, "CORRELATION_CONFLICT");
+            submit.InputParameters["Reason"] = "Synthetic reason";
+            submit.InputParameters["ScheduleVersion"] += "changed";
+            f.Reject(submit, "CORRELATION_CONFLICT");
+            submit.InputParameters["ScheduleVersion"] = (string)f.ReadSavedVersion!;
+            submit.InputParameters["ScheduleId"] = Guid.NewGuid();
+            f.Reject(submit, "CORRELATION_CONFLICT");
+            submit.InputParameters["ScheduleId"] = f.Schedule;
+            var proxy = (ObservedContext)(object)submit;
+            proxy.User = proxy.Initiator = Guid.NewGuid();
+            f.Reject(submit, "CORRELATION_CONFLICT");
+            proxy.User = proxy.Initiator = Actor;
+            f.Access.Schedule = 0;
+            var reads = f.Access.ReceiptReads;
+            f.Reject(submit, "SCHEDULE_READ_ACCESS_REQUIRED");
+            Check(f.Access.ReceiptReads == reads, "reschedule denied before receipt lookup");
+        }
+        {
+            var f = new ObservedFixture { EnableReschedule = true };
+            var submit = f.Reschedule();
+            submit.InputParameters["Reason"] = " ";
+            f.Reject(submit, "REQUIRED_TEXT");
+            submit.InputParameters.Remove("Reason");
+            f.Reject(submit, "REASON_REQUIRED");
+            submit.InputParameters["Reason"] = "Synthetic reason";
+            submit.InputParameters["ResultNotes"] = "not applicable";
+            f.Reject(submit, "OBSERVED_INPUT_REJECTED");
+            submit.InputParameters.Remove("ResultNotes");
+            f.Now = ((DateTime)submit.InputParameters["StartAt"]).AddMinutes(1);
+            f.Reject(submit, "INVALID_SCHEDULE_TIME");
+            Check(f.Service.Count("os_sr_oprc") == 0, "expired fresh reschedule does not mutate");
+        }
+        {
+            var f = new ObservedFixture { EnableReschedule = true };
+            var submit = f.Reschedule();
+            f.Access.DeniedReference = "os_sr_loc";
+            f.Reject(submit, "REFERENCE_NOT_AVAILABLE:LocationId");
+            Check(f.Service.Count("os_sr_oprc") == 0 && f.Service.Count("os_sr_intv") == 1,
+                "inaccessible reference rolls back reschedule");
+        }
+        {
+            var f = new ObservedFixture { EnableReschedule = true };
+            var submit = f.Reschedule();
+            var proposed = f.ScheduleRow(Guid.NewGuid());
+            proposed["os_sr_intv_stat"] = new OptionSetValue(ActionRequest.ScheduleProposed);
+            f.Service.Create(proposed);
+            f.Reject(submit, "STALE_OBSERVED_SCHEDULE");
+            Check(f.Service.Count("os_sr_oprc") == 0 && f.Service.Count("os_sr_csh") == 0,
+                "existing proposed schedule fails closed");
+        }
+        {
+            var f = new ObservedFixture { EnableReschedule = true };
+            var submit = f.Reschedule();
+            var current = f.Service.Get("os_sr_intv", f.Schedule);
+            current["os_sr_intv_nts"] = "changed";
+            f.Service.Update(current);
+            f.Reject(submit, "STALE_OBSERVED_SCHEDULE");
+            Check(f.Service.Count("os_sr_oprc") == 0, "reschedule rejects stale version");
+        }
+        {
+            var f = new ObservedFixture { EnableReschedule = true };
+            var submit = f.Reschedule();
+            f.Access.Candidate = 0;
+            var receipts = f.Access.ReceiptReads;
+            f.Reject(submit, "CANDIDATE_READ_ACCESS_REQUIRED");
+            Check(f.Access.ReceiptReads == receipts, "reschedule candidate denial precedes receipt lookup");
+        }
+        {
+            var f = new ObservedFixture { EnableReschedule = true };
+            var submit = f.Reschedule();
+            f.Service.Create(f.ScheduleRow(Guid.NewGuid()));
+            f.Reject(submit, "STALE_OBSERVED_SCHEDULE");
+            Check(f.Service.Count("os_sr_oprc") == 0, "ambiguous active schedules fail closed");
+        }
+        {
+            var f = new ObservedFixture { EnableReschedule = true };
+            var submit = f.Reschedule();
+            var schedule = f.Service.Get("os_sr_intv", f.Schedule);
+            schedule["os_sr_intv_res"] = new OptionSetValue(ActionRequest.ResultPass);
+            f.Service.Update(schedule);
+            submit.InputParameters["ScheduleVersion"] = f.Service.Get("os_sr_intv", f.Schedule).RowVersion;
+            f.Reject(submit, "SCHEDULE_RESULT_ALREADY_RECORDED");
+            Check(f.Service.Count("os_sr_oprc") == 0, "terminal result blocks reschedule");
+        }
+        {
+            var f = new ObservedFixture { EnableReschedule = true };
+            var submit = f.Reschedule();
+            var ta = f.Service.Get("os_sr_ta", Ta);
+            ta["statecode"] = new OptionSetValue(1);
+            f.Service.Update(ta);
+            f.Reject(submit, "REFERENCE_NOT_AVAILABLE:InterviewerId");
+            Check(f.Service.Count("os_sr_intv") == 1 && f.Service.Count("os_sr_oprc") == 0 &&
+                f.Service.Get("os_sr_intv", f.Schedule).GetAttributeValue<OptionSetValue>("os_sr_intv_stat").Value ==
+                    ActionRequest.ScheduleActive, "inactive reference rolls back supersession");
+        }
+        {
+            var f = new ObservedFixture { EnableReschedule = true };
+            var submit = f.Reschedule();
+            f.Service.FailOnReceiptAction = "RequestReschedule";
+            try { f.Invoke(submit); throw new Exception("expected receipt failure"); }
+            catch (InvalidPluginExecutionException e) when (e.Message.Contains("CC_CREATE_RECEIPT")) { }
+            Check(f.Service.Count("os_sr_intv") == 1 && f.Service.Count("os_sr_csh") == 0 &&
+                f.Service.Count("os_sr_oprc") == 0 &&
+                f.Service.Get("os_sr_intv", f.Schedule).GetAttributeValue<OptionSetValue>("os_sr_intv_stat").Value ==
+                    ActionRequest.ScheduleActive, "reschedule receipt failure rolls back all mutations");
+        }
+        {
+            var f = new ObservedFixture { EnableReschedule = true };
+            var submit = f.Reschedule();
+            f.Service.BeforeConditionalUpdate = target =>
+            {
+                if (target.LogicalName != "os_sr_intv") return;
+                f.Service.BeforeConditionalUpdate = null;
+                f.Service.IndependentUpdate("os_sr_intv", f.Schedule);
+            };
+            try { f.Invoke(submit); throw new Exception("expected CAS failure"); }
+            catch (InvalidPluginExecutionException) { }
+            Check(f.Service.Count("os_sr_intv") == 1 && f.Service.Count("os_sr_oprc") == 0,
+                "reschedule schedule CAS fails closed");
+        }
+    }
+
+    private sealed class TestRescheduleBoundary : IManualReservationBoundary
+    {
+        public void BeforeExecution(IOrganizationService service, IPluginExecutionContext context, ActionRequest request) { }
+        public void AfterExecution(IOrganizationService service, IPluginExecutionContext context,
+            ActionRequest request, ActionResult result, DataverseStore store) { }
+    }
+
+    private sealed class ReadyReservationPolicy : IManualReservationServerPolicy
+    {
+        public void RequireReady(IPluginExecutionContext context) { }
     }
 
     private sealed class ObservedFixture
@@ -164,10 +349,20 @@ internal static partial class Program
         private readonly Guid organization = Guid.NewGuid();
         internal readonly Guid Schedule = Guid.NewGuid();
         internal readonly ObservedAccess Access;
+        internal bool EnableReschedule;
+        internal IManualReservationBoundary? Boundary;
+        internal DateTime Now = DateTime.UtcNow;
+        internal string? ReadSavedVersion;
         internal FakeOrganizationService Service => inner.Service;
         internal ObservedFixture()
         {
             inner.SetCandidateStatus(ActionRequest.Scheduled);
+            var ta = Service.Get("os_sr_ta", Ta);
+            ta["statecode"] = new OptionSetValue(0);
+            Service.Update(ta);
+            var room = Service.Get("os_sr_loc", Room);
+            room["statecode"] = new OptionSetValue(0);
+            Service.Update(room);
             Service.Create(ScheduleRow(Schedule));
             Access = new ObservedAccess(Service);
         }
@@ -205,8 +400,21 @@ internal static partial class Program
             context.InputParameters["ActionType"] = action;
             return context;
         }
+        internal IPluginExecutionContext Reschedule()
+        {
+            ReadSavedVersion = (string)Read().OutputParameters["ScheduleVersion"];
+            var context = Submit("RequestReschedule", ReadSavedVersion);
+            context.InputParameters["Reason"] = "Synthetic reason";
+            context.InputParameters["InterviewerId"] = Ta;
+            context.InputParameters["LocationId"] = Room;
+            context.InputParameters["StartAt"] = Now.Date.AddDays(2).AddHours(10);
+            context.InputParameters["EndAt"] = Now.Date.AddDays(2).AddHours(11);
+            context.InputParameters["Notes"] = "Synthetic notes";
+            return context;
+        }
         internal void Invoke(IPluginExecutionContext context) => Service.Transaction(() =>
-            new ObservedRound1V2().Execute(new ObservedProvider(context, Access)));
+            new ObservedRound1V2(Boundary ?? (EnableReschedule ? new TestRescheduleBoundary() : null), () => Now)
+                .Execute(new ObservedProvider(context, Access)));
         internal void Reject(IPluginExecutionContext context, string code)
         {
             try { Invoke(context); throw new Exception("Expected " + code); }
@@ -219,6 +427,7 @@ internal static partial class Program
         private string message = "";
         private Guid organization;
         internal Guid User = Actor;
+        internal Guid Initiator = Actor;
         internal int Depth = 1;
         private readonly ParameterCollection input = new();
         private readonly ParameterCollection output = new();
@@ -233,7 +442,7 @@ internal static partial class Program
         protected override object? Invoke(MethodInfo? method, object?[]? args) => method?.Name switch
         {
             "get_MessageName" => message, "get_OrganizationId" => organization,
-            "get_UserId" => User, "get_InitiatingUserId" => Actor,
+            "get_UserId" => User, "get_InitiatingUserId" => Initiator,
             "get_IsInTransaction" => true, "get_Stage" => 30, "get_Mode" => 0,
             "get_Depth" => Depth, "get_InputParameters" => input, "get_OutputParameters" => output,
             _ => method?.ReturnType.IsValueType == true ? Activator.CreateInstance(method.ReturnType) : null
@@ -250,7 +459,7 @@ internal static partial class Program
             type == typeof(IOrganizationServiceFactory) || type == typeof(ITracingService) ? this : null;
         public IOrganizationService CreateOrganizationService(Guid? userId)
         {
-            if (userId != null && userId != Actor) throw new Exception("unexpected SDK identity");
+            if (userId != null && userId != context.InitiatingUserId) throw new Exception("unexpected SDK identity");
             return service;
         }
         public void Trace(string format, params object[] args) { }
@@ -264,6 +473,7 @@ internal static partial class Program
         internal int ScheduleReads;
         internal int ReceiptReads;
         internal bool ScheduleMoreRecords;
+        internal string? DeniedReference;
         internal ObservedAccess(FakeOrganizationService inner) { this.inner = inner; }
         public Guid Create(Entity entity) => inner.Create(entity);
         public void Update(Entity entity) => inner.Update(entity);
@@ -272,12 +482,17 @@ internal static partial class Program
             inner.Associate(entityName, id, relationship, entities);
         public void Disassociate(string entityName, Guid id, Relationship relationship, EntityReferenceCollection entities) =>
             inner.Disassociate(entityName, id, relationship, entities);
-        public Entity Retrieve(string entityName, Guid id, ColumnSet columns) => inner.Retrieve(entityName, id, columns);
+        public Entity Retrieve(string entityName, Guid id, ColumnSet columns)
+        {
+            if (entityName == DeniedReference)
+                throw new FaultException<OrganizationServiceFault>(new OrganizationServiceFault());
+            return inner.Retrieve(entityName, id, columns);
+        }
         public OrganizationResponse Execute(OrganizationRequest request)
         {
             if (request is RetrievePrincipalAccessRequest access)
             {
-                if (access.Principal.Id != Actor || access.Principal.LogicalName != "systemuser")
+                if (access.Principal.Id == Guid.Empty || access.Principal.LogicalName != "systemuser")
                     throw new Exception("unexpected access principal");
                 var response = new RetrievePrincipalAccessResponse();
                 response.Results["AccessRights"] = access.Target.LogicalName == "os_sr_cand" ? Candidate : Schedule;

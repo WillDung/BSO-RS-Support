@@ -102,6 +102,17 @@ namespace os_sr_cact
     // Independent source-only V2 entrypoints; no registration is implied.
     public sealed class ObservedRound1V2 : IPlugin
     {
+        private readonly IManualReservationBoundary? reservationBoundary;
+        private readonly Func<DateTime> utcNow;
+
+        public ObservedRound1V2() : this(null, () => DateTime.UtcNow) { }
+
+        internal ObservedRound1V2(IManualReservationBoundary? reservationBoundary, Func<DateTime> utcNow)
+        {
+            this.reservationBoundary = reservationBoundary;
+            this.utcNow = utcNow;
+        }
+
         public void Execute(IServiceProvider serviceProvider)
         {
             var context = (IPluginExecutionContext)serviceProvider.GetService(typeof(IPluginExecutionContext));
@@ -115,8 +126,14 @@ namespace os_sr_cact
                     context.OrganizationId == Guid.Empty)
                     throw new OperationError("UNSUPPORTED_EXECUTION_CONTEXT");
                 var input = context.InputParameters;
+                var reschedule = !read && input.TryGetValue("ActionType", out var actionParameter) &&
+                    actionParameter is string actionName && actionName == "RequestReschedule";
                 var allowed = read
                     ? new[] { "CandidateId" }
+                    : reschedule
+                    ? new[] { "ActionType", "CorrelationId", "CandidateId", "ExpectedStatus",
+                        "ScheduleId", "ScheduleVersion", "Reason", "InterviewerId", "LocationId",
+                        "StartAt", "EndAt", "Notes" }
                     : new[] { "ActionType", "CorrelationId", "CandidateId", "ExpectedStatus",
                         "ResultNotes", "ScheduleId", "ScheduleVersion" };
                 if (input.Keys.Any(key => !allowed.Contains(key, StringComparer.Ordinal)))
@@ -128,7 +145,7 @@ namespace os_sr_cact
                 {
                     if (!input.TryGetValue("ActionType", out var actionValue) ||
                         !(actionValue is string action) ||
-                        (action != "RecordPass" && action != "RecordFail"))
+                        (action != "RecordPass" && action != "RecordFail" && action != "RequestReschedule"))
                         throw new OperationError("UNSUPPORTED_SCHEDULE_CONTRACT");
                     scheduleId = RequiredGuid(input, "ScheduleId");
                     if (!input.TryGetValue("ScheduleVersion", out var versionValue) ||
@@ -137,7 +154,7 @@ namespace os_sr_cact
                     var fields = input.Where(pair => pair.Key != "ScheduleId" && pair.Key != "ScheduleVersion")
                         .ToDictionary(pair => pair.Key, pair => (object?)pair.Value, StringComparer.Ordinal);
                     request = ActionRequest.ForObservedScheduleV2(context.InitiatingUserId, fields,
-                        scheduleId, version, DateTime.UtcNow);
+                        scheduleId, version, utcNow());
                     if (request.ExpectedStatus != ActionRequest.Scheduled)
                         throw new OperationError("STALE_EXPECTED_STATUS");
                 }
@@ -160,7 +177,10 @@ namespace os_sr_cact
                         if (id != found) throw new OperationError("STALE_OBSERVED_SCHEDULE");
                         RequireReadAccess(system, context.InitiatingUserId,
                             new EntityReference("os_sr_intv", id), "SCHEDULE_READ_ACCESS_REQUIRED");
-                    });
+                    },
+                    observedRescheduleReferenceValidation: reschedule
+                        ? (Action<ActionRequest>)(r => ApplyCandidateAction.ValidateCallerReferences(caller, r, trace))
+                        : null);
                 if (read)
                 {
                     var observation = CandidateOperation.ReadObservedScheduleV2(candidateId, store);
@@ -171,7 +191,11 @@ namespace os_sr_cact
                     context.OutputParameters["ScheduleVersion"] = observation.Version;
                     return;
                 }
+                if (reschedule && reservationBoundary == null)
+                    throw new OperationError("RESCHEDULE_BOUNDARY_UNAVAILABLE");
+                if (reschedule) reservationBoundary!.BeforeExecution(system, context, request!);
                 var result = CandidateOperation.Execute(request!, store);
+                if (reschedule) reservationBoundary!.AfterExecution(system, context, request!, result, store);
                 if (!result.Previous.HasValue || !result.HistoryId.HasValue)
                     throw new OperationError("RECEIPT_INTEGRITY_FAILURE");
                 context.OutputParameters["ResultCode"] = result.Replay ? "DuplicateReplay" : "Applied";
@@ -485,7 +509,7 @@ namespace os_sr_cact
                 "CANDIDATE_CORE_OPERATION_REJECTED:CREATE_CANDIDATE:{0}:{1}", stage, safeCode);
         }
 
-        private static void ValidateCallerReferences(
+        internal static void ValidateCallerReferences(
             IOrganizationService callerService,
             ActionRequest request,
             ITracingService trace)
@@ -891,6 +915,7 @@ namespace os_sr_cact
         private readonly IRound1AvailabilityProvider availabilityProvider;
         private readonly SyntheticIsolation? isolation;
         private readonly Action<Guid>? observedScheduleAuthorization;
+        private readonly Action<ActionRequest>? observedRescheduleReferenceValidation;
 
         public DataverseStore(
             IOrganizationService systemService,
@@ -900,7 +925,8 @@ namespace os_sr_cact
             Action<string> stageChanged,
             IRound1AvailabilityProvider availabilityProvider,
             SyntheticIsolation? isolation = null,
-            Action<Guid>? observedScheduleAuthorization = null)
+            Action<Guid>? observedScheduleAuthorization = null,
+            Action<ActionRequest>? observedRescheduleReferenceValidation = null)
         {
             this.systemService = systemService;
             this.context = context;
@@ -910,6 +936,7 @@ namespace os_sr_cact
             this.availabilityProvider = availabilityProvider;
             this.isolation = isolation;
             this.observedScheduleAuthorization = observedScheduleAuthorization;
+            this.observedRescheduleReferenceValidation = observedRescheduleReferenceValidation;
         }
 
         public void RequireTransaction()
@@ -1271,6 +1298,9 @@ namespace os_sr_cact
                 !(request.Action == "RequestReschedule" && scheduleStatus == ActionRequest.ScheduleProposed))
                 throw new OperationError("UNSUPPORTED_SCHEDULE_STATE");
             ValidateNormalScheduleAvailability(request);
+            if (request.ObservedSchedule != null && request.Action == "RequestReschedule")
+                (observedRescheduleReferenceValidation ??
+                    throw new OperationError("REFERENCE_VALIDATION_UNAVAILABLE"))(request);
 
             var row = new Entity("os_sr_intv");
             SetScheduleInputs(row, request, candidateId);

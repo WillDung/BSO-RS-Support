@@ -302,6 +302,23 @@ tr.candidate-row.selected { background: var(--primary-soft); box-shadow: inset 3
   #scheduling-panel > .section-heading h3 { margin: 0; }
   #scheduling-panel > .form-intro { margin-bottom: 8px; }
   .workspace-schedule .transition-actions { margin-top: 8px; }
+  #scheduling-form:has(#scheduling-method-field:not([hidden]) option[value="manual"]:checked) {
+    grid-template-columns: repeat(10, minmax(0, 1fr));
+    align-items: start;
+  }
+  #scheduling-form:has(#scheduling-method-field:not([hidden]) option[value="manual"]:checked) > * { min-width: 0; }
+  #scheduling-form:has(#scheduling-method-field:not([hidden]) option[value="manual"]:checked) #scheduling-method-field,
+  #scheduling-form:has(#scheduling-method-field:not([hidden]) option[value="manual"]:checked) #scheduling-interview-type,
+  #scheduling-form:has(#scheduling-method-field:not([hidden]) option[value="manual"]:checked) label:has(#scheduling-date),
+  #scheduling-form:has(#scheduling-method-field:not([hidden]) option[value="manual"]:checked) #scheduling-location-field,
+  #scheduling-form:has(#scheduling-method-field:not([hidden]) option[value="manual"]:checked) label:has(#scheduling-ta),
+  #scheduling-form:has(#scheduling-method-field:not([hidden]) option[value="manual"]:checked) #scheduling-time-field,
+  #scheduling-form:has(#scheduling-method-field:not([hidden]) option[value="manual"]:checked) #scheduling-end-time-field,
+  #scheduling-form:has(#scheduling-method-field:not([hidden]) option[value="manual"]:checked) label:has(#scheduling-notes) { grid-column: span 2; }
+  #scheduling-form:has(#scheduling-method-field:not([hidden]) option[value="manual"]:checked) #scheduling-selection-summary { grid-column: span 4; }
+  #scheduling-form:has(#scheduling-method-field:not([hidden]) option[value="manual"]:checked) #scheduling-validation-status { grid-column: span 3; }
+  #scheduling-form:has(#scheduling-method-field:not([hidden]) option[value="manual"]:checked) > .form-actions:has(#save-schedule) { grid-column: span 7; }
+  #scheduling-form:has(#scheduling-method-field:not([hidden]) option[value="manual"]:checked) #scheduling-dev-note { flex: 1 1 200px; }
 }
 
 @media (max-width: 560px) {

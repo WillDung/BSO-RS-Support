@@ -81,6 +81,14 @@ test("compact desktop scheduling preserves width and reachable controls", { time
           }));
         });
         console.log(`${width}x${height} native manual at pane top: ${JSON.stringify(manualVisibility)}`);
+        const manualPane = await frame.evaluate(() => {
+          const pane = document.querySelector(".workspace-schedule");
+          return { client: pane.clientHeight, scroll: pane.scrollHeight,
+            requiredHeight: pane.scrollHeight, width: pane.clientWidth };
+        });
+        console.log(`${width}x${height} populated native manual pane: ${JSON.stringify(manualPane)}`);
+        if (width === 1366) assert.ok(manualPane.scroll <= 501);
+        if (width === 1280) assert.ok(manualPane.scroll <= 516);
         assert.equal(await f.locator("#save-schedule").isEnabled(), true);
         if (width === 1920) assert.ok(Object.values(manualVisibility).every(Boolean));
         const nativeGeometry = await frame.evaluate(() => Array.from(

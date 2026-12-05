@@ -55,7 +55,16 @@ test("candidate workspace returns to the list without losing unconfirmed drafts"
       await f.locator("#preview-composition").selectOption("synthetic");
       await f.locator("#preview-grid button.free").first().click();
       const frame = page.frames().find(item => item.url().includes("candidate-console.html"));
-      await frame.evaluate(() => { window.detachedPreviewBook = document.getElementById("preview-book"); });
+      await frame.evaluate(() => {
+        window.detachedPreviewBook = document.getElementById("preview-book");
+        window.scheduleDispatches = 0;
+        const original = window.fetch;
+        window.fetch = (input, options) => {
+          if (options?.body && JSON.parse(options.body).ActionType === "RecordManualRound1Schedule")
+            window.scheduleDispatches++;
+          return original(input, options);
+        };
+      });
       await f.locator("#preview-composition").selectOption("native");
       await f.locator("#schedule-round1-button").click();
       await f.locator('label:has(#scheduling-interview-type-offline)').click();
@@ -87,11 +96,16 @@ test("candidate workspace returns to the list without losing unconfirmed drafts"
         new MouseEvent("click", { bubbles: true })));
       const before = await frame.evaluate(id => window.previewFixture.snapshot(id), id);
       assert.equal(before.schedules.length, 0);
+      assert.equal(before.receipts.length, 0);
+      assert.equal(await frame.evaluate(() => window.scheduleDispatches), 0);
       await frame.evaluate(() => window.releaseManualReference());
       await f.locator("#notice").getByText(/Manual Scheduling.*availability not checked/).waitFor();
       const after = await frame.evaluate(id => window.previewFixture.snapshot(id), id);
       assert.equal(after.schedules.length, 1);
       assert.equal(after.schedules[0]._os_sr_intv_cand_value, id);
+      assert.equal(after.histories.length, before.histories.length + 1);
+      assert.equal(after.receipts.length, 0); // Core receipts are not exposed by the workspace snapshot.
+      assert.equal(await frame.evaluate(() => window.scheduleDispatches), 1);
       assert.deepEqual(external, []);
       await context.close();
     } finally {

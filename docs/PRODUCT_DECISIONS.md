@@ -2,7 +2,19 @@
 
 This log separates explicit product rules from choices requiring confirmation. Dated entries identify the applicable decision and acceptance evidence; a design proposal is not approval.
 
+## BSO dual-role acceptance and independent Core release (OWNER APPROVED, CONDITIONAL VERIFICATION, 2026-12-06)
+
+**Source:** Product Owner approves the two existing BSO accounts and permits BSO User 2 to also be the technical Result Writer, conditional on verifying exact identities and appropriate effective access. Apply Lightweight Internal Application.
+
+- Supersedes the earlier requirement that the technical Result Writer must not be a BSO application user. The Calendar requester and Result Writer must still be distinct principals. Preserve caller/initiator checks, existing connector authorization and the single configured Calendar requester; no implicit second requester.
+- Confirm the two actual accounts locally with the owner, including the dual-role identity. Review effective Core access for both, including inherited rights and the writer's elevated access, against intended business scope. No additional privileges, new identities, role changes or blanket acceptance of unauthorized access.
+- Core Recruitment deployment qualification is independent of Calendar activation. Keep Calendar/automatic booking disabled pending separate runtime authorization and acceptance. Do not treat a Calendar-only issue as a Core blocker if independence and relevant security invariants are verified. Do not waive shared security requirements.
+- Once the approved principals and current effective security scope are verified, reconcile the candidate-specific security fingerprint and protected baseline consistently, retaining historical evidence and disclosing any unavailable historical principal snapshot. Run existing read-only Preflight. Keep identity details outside Git.
+- Preserve the qualified Core 1.0.15 package, verified 1.0.13 rollback and approved 106-row Solution membership. No rebuild, new permissions, Dataverse writes, Apply, deployment, registration, publish or activation authorized.
+
 ## Two official BSO users (OWNER APPROVED, CONDITIONAL IDENTITY VERIFICATION, 2026-12-06)
+
+**Supersession:** the dual-role decision above permits the verified second BSO to be the Result Writer; the remaining identity and security requirements below still apply.
 
 **Source:** Product Owner explicitly approves two official BSO users for ATSSug, conditional on verifying that the two existing directly assigned BSO-role accounts are the intended authorized users. Apply Lightweight Internal Application and existing rights only.
 

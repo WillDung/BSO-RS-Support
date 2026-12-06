@@ -2,15 +2,15 @@
 
 This log separates explicit product rules from choices requiring confirmation. Dated entries identify the applicable decision and acceptance evidence; a design proposal is not approval.
 
-## DEV-first delivery and separate destination acceptance (OWNER CLARIFICATION, 2026-12-06)
+## Production-to-Production delivery (OWNER CORRECTION, 2026-12-06)
 
-The owner develops and administers ATSSug in the current DEV environment; the application will later be published into another person's environment. Prioritize working business functionality in DEV rather than treating current DEV principals as the final production roster.
+Both the current environment and the future destination environment are Production environments, as explicitly confirmed by the owner. The current Production environment is used by the owner as Developer/Admin to develop and validate ATSSug; later the solution will be published into another person's Production environment. This supersedes the previous DEV-first classification. Development activity does not change the environment type.
 
-- Use existing authorized developer/admin access for DEV deployment and controlled functional validation. Do not require production two-user identity acceptance, shared-record acceptance, or ordinary-user least-privilege UAT as prerequisites to an otherwise safe DEV package update. Admin functional testing is not proof of ordinary-user access.
-- Preserve target identity, package provenance, supported configuration migration and recovery, relevant security boundaries and explicit authorization for live changes. Do not blindly repin security evidence, bypass authorization, grant new privileges or silently weaken mandatory organizational requirements.
-- Separate destination-environment identities, business record sharing, role mapping, connection references, configuration and ordinary-user UAT into destination release acceptance. Never assume DEV identities or environment-specific configuration are portable.
-- Prioritize Core 1.0.16 already built from 7a378e1bc2a37efc653c39a7eaf23da13e1cf6fa. Reuse qualified offline evidence and recovery artifact; no unnecessary rebuild. Keep Calendar activation separate.
-- Prepare the shortest supported DEV deployment and configuration sequence; distinguish actual safety blockers from deferred destination acceptance. No live Apply or configuration mutation is authorized by this documentation update alone.
+- Prioritize functional delivery in the current Production environment using existing authorized access and applicable Production change controls. Do not classify the target as DEV or use DEV-only exceptions merely to expedite release. Historical tooling labels and organization-specific development branches must be independently checked for compatibility with actual Production classification.
+- Separate current-target release acceptance from future destination acceptance. Do not require the future destination's identities, sharing or connections to qualify the current target; preserve security and authorization for all actual current-target users and data.
+- Reuse the Core 1.0.16 artifact and existing offline evidence where compatible. Verify actual target classification, supported runtime paths, exact package/configuration migration, recovery and relevant security evidence. No blind repinning, permissions expansion or bypass of mandatory controls.
+- Prepare portable solution deployment, with destination-specific connection references, environment variables, identity and role mappings, record access and business UAT. Do not carry source-environment identity bindings into destination blindly.
+- Keep Calendar activation separate. No new DEV environment or governance framework requested. No live Apply, permission or configuration mutation authorized by this documentation correction alone.
 
 ## Two equivalent business users (OWNER CLARIFICATION, 2026-12-06)
 

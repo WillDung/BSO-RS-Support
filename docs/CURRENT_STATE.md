@@ -1,5 +1,13 @@
 # Current State
 
+## Candidate Core 1.0.15 offline candidate (2026-12-06)
+
+**Status: existing updater Plan passed; this is not deployment authorization.** The separate [Core 1.0.15 candidate manifest](CANDIDATE_CORE_1.0.15_RELEASE_MANIFEST.json) pins the frozen package and exact 1.0.13 rollback artifact. The prior encrypted read-only target capture records installed assembly 1.0.13.0, package record version 1.0.0, the unchanged 25-input/11-output Custom API contract, and 50 disabled `ProtectCandidateCore` registrations. No target GET was repeated for this offline Plan.
+
+The existing updater returned `PACKAGE_UPDATE_PLAN_READY_NOT_DISPATCHED`: candidate and rollback hashes, versions, handler and plugin-type sets validated; intended mutation is limited to existing `PluginPackage` content. `NetworkOperations=0`, `ReadOnlyRequestCount=0`, `DispatchCount=0`, and `JournalWritten=False`. The security-baseline hash in the candidate manifest is the historical expected pin, not a fresh baseline; a future authorized Preflight must recapture and verify current topology and security before any Apply. The verified 1.0.13 rollback bytes are available, but restoration has not been rehearsed.
+
+**Open release gate:** source commit `ef7ce72b2d257ba7a85a103c9cfb1c98c812c828` differs from the base commit embedded in the frozen artifact's ProductVersion (`d8b21fecb9e7b11f0f7928e12d246233a1dc56cc`). The four-plugin-type package was validated without rebuilding, but exact source-to-binary reproducibility is not established. Resolve that provenance before deployment authorization. Then obtain explicit deployment authorization, perform a fresh exact-target Preflight with the existing updater, and proceed only if the installed package identity, complete API contract, guard registrations, effective security baseline, and exact rollback artifact still match. No registration, activation, deployment, or live mutation occurred.
+
 ## Local Candidate Console preview (2026-12-04)
 
 **Source-only simulation, not deployment or acceptance.** The loopback launcher and fixture under [tools/preview](../tools/preview) load the current Console assets with an integrated, candidate-bound synthetic scheduling panel. Its booking and reschedule simulations use fixture state, not the production booking handler or a provider. The fixture also provides reset and action-failure scenarios; NORMAL reschedule Save remains disabled. The cancellation-panel disabled-state fix is source-only. See [local preview instructions](UI_UX_GUIDELINES.md#local-synthetic-preview) for capabilities and validation gaps. No real availability, calendar booking, invitation, or durable receipt recovery is provided; production gates and the unconfigured environment template are unchanged.

@@ -25,6 +25,95 @@ and protected rollback evidence. The registered package record version is
 distinct from the artifact and assembly versions. No new manifest or Plan is
 qualified by the reported hashes alone, and no target operation was performed.
 
+## Core 1.0.14 offline candidate (2026-12-06)
+
+The technical lead selected package version **1.0.14** and assembly/file
+version **1.0.14.0** for offline qualification only. The
+[package project](../solutions/CandidateCorePackage/CandidateCore.Package.csproj)
+retains its package and assembly identities, net462 target and unsigned
+policy; no API, registration or provider gate is changed. The artifact has
+not been built or independently inspected here. It contains current source,
+including V2, and is not a V1-only build. Offline selection is not deployment
+approval or proof of target compatibility.
+
+On Windows, at the reviewed source commit and after offline restoration of
+the existing dependencies, use PowerShell 7.4 from the repository root:
+
+```powershell
+dotnet build .\solutions\CandidateCorePackage\CandidateCore.Package.csproj -c Release -t:Rebuild --no-restore
+if ($LASTEXITCODE -ne 0) { throw 'Package rebuild failed' }
+$package = (Resolve-Path .\solutions\CandidateCorePackage\bin\Release\os_sr_cact_pkg.1.0.14.nupkg).Path
+Get-Item -LiteralPath $package | Select-Object Name, Length
+Get-FileHash -LiteralPath $package -Algorithm SHA256
+$zip = [IO.Compression.ZipFile]::OpenRead($package)
+$dll = Join-Path ([IO.Path]::GetTempPath()) ("os_sr_cact-inspect-{0}.dll" -f [guid]::NewGuid().ToString('N'))
+try {
+    $zip.Entries | Select-Object FullName, Length
+    $reader = [IO.StreamReader]::new($zip.GetEntry('os_sr_cact_pkg.nuspec').Open())
+    try { $reader.ReadToEnd() } finally { $reader.Dispose() }
+    $inputStream = $zip.GetEntry('lib/net462/os_sr_cact.dll').Open()
+    $outputStream = [IO.File]::Create($dll)
+    try { $inputStream.CopyTo($outputStream) } finally { $outputStream.Dispose(); $inputStream.Dispose() }
+    Get-Item -LiteralPath $dll | Select-Object Length
+    Get-FileHash -LiteralPath $dll -Algorithm SHA256
+    [Reflection.AssemblyName]::GetAssemblyName($dll) | Format-List Name, Version, FullName
+    [Diagnostics.FileVersionInfo]::GetVersionInfo($dll) | Format-List FileVersion, ProductVersion
+} finally {
+    $zip.Dispose()
+    if (Test-Path -LiteralPath $dll) { Remove-Item -LiteralPath $dll -Force }
+}
+```
+
+Record the actual package and embedded DLL hashes, lengths, nuspec identity,
+assembly/file/product versions and unsigned identity. A separate reviewed
+manifest must specify the solution and package identities, actual artifact and
+assembly hashes/versions, handler and expected plug-in types, `customApi`
+`NO_CHANGE` decision and metadata fingerprint, `patchDeployment` operation
+`EXISTING_PLUGINPACKAGE_ASSEMBLY_REPLACEMENT`, zero security writes, only
+`EXISTING_PLUGINPACKAGE_CONTENT` as allowed mutation, the verified security
+baseline hash, and the actual protected rollback artifact and its versions and
+hashes. The historical 1.0.13 manifest is not a candidate or approval. The
+existing updater checks artifact details and required types; the registered
+package-record version must be verified separately rather than assumed equal
+to 1.0.14. A new reviewable manifest cannot be finalized until those inputs
+exist.
+
+Once those inputs are independently supplied and reviewed, the existing
+offline Plan can be run with the following variables set to their real values:
+`$manifestPath`, `$rollbackPath`, `$organizationUrl`, `$environmentId`,
+`$organizationId`, and `$journalPath`. Set `$packageHash` and `$assemblyHash`
+to the lowercase hashes obtained above. Do not populate them with placeholders
+or reuse historical evidence as a current baseline:
+
+```powershell
+& .\scripts\Update-BsoRsCandidatePluginPackage.ps1 -Mode Plan -TargetProfile DEV `
+  -DevelopmentSourceAheadOfFrozenRelease -AssemblyOnlyPatch `
+  -ExpectedEnvironmentDisplayName 'VN LMV IT' -OrganizationUrl $organizationUrl `
+  -ExpectedEnvironmentId $environmentId -ExpectedOrganizationId $organizationId `
+  -ArtifactPath $package -ExpectedPackageSha256 $packageHash -ExpectedAssemblySha256 $assemblyHash `
+  -ExpectedPackageUniqueName 'os_sr_cact_pkg' -ExpectedHandlerTypeName 'os_sr_cact.ApplyCandidateAction' `
+  -ExpectedSolutionUniqueName 'os_sr_bso_rs_support' -ReleaseManifestPath $manifestPath `
+  -RollbackArtifactPath $rollbackPath -JournalPath $journalPath
+```
+
+Plan validates local artifact and rollback bytes, versions and expected types
+without network, PAC identity checks, dispatch or journal writes; it briefly
+writes an extracted DLL to the local temporary directory. A successful Plan
+is not target verification or permission to apply. Fresh target package,
+handler, API, effective-access, security and rollback evidence and separate
+authorization remain required. No Plan or target operation has been run.
+For a future **separately authorized** DEV read-only preflight, use the same
+arguments as the Plan above, replace `-Mode Plan` with `-Mode Preflight`,
+and add `-ExpectedDevelopmentBaselinePath $baselinePath` for the newly
+reviewed baseline. This connects and performs PAC identity and target
+topology/security reads; it does not dispatch the package. Verify the actual
+V1 `os_sr_cact` handler, execute privilege and complete request/response
+metadata against the approved contract, not just counts: the historical
+manual-fallback manifest records 25 inputs and 11 outputs, but is not fresh
+target evidence. Also reconcile the installed package record/assembly/type
+linkage and versions, effective rights and rollback bytes. No read is
+authorized by the offline Plan.
+
 ## Read-only availability calculation (source only)
 
 The separately buildable [availability calculator](../solutions/AvailabilityReadOnly/README.md)

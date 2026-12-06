@@ -19,13 +19,13 @@ const TERMINAL_FIELDS = [
   "os_sr_avq_rsn", "os_sr_avq_slts", "os_sr_avq_stat"
 ];
 
-test("Console template cache tokens match the current executable scripts", () => {
+test("Console template cache tokens match the current executable resources", () => {
   const directory = path.join(__dirname, "..", "solutions", "CandidateConsole",
     "WebResources", "os_", "bso");
   const html = fs.readFileSync(path.join(directory, "candidate-console.html"), "utf8");
   for (const script of [
     "candidate-console-environment.js", "candidate-console-policy.js",
-    "candidate-console.js", "candidate-console-availability.js"
+    "candidate-console.js"
   ]) {
     const pattern = new RegExp(`src="${script.replace(/\./g, "\\.")}(?:\\?[^"]*)?"`, "g");
     const matches = html.match(pattern) || [];
@@ -34,6 +34,12 @@ test("Console template cache tokens match the current executable scripts", () =>
       .digest("hex").slice(0, 12);
     assert.equal(matches[0], `src="${script}?v=${hash}"`, `${script} cache token must match its source`);
   }
+  const css = "candidate-console.css";
+  const cssHash = crypto.createHash("sha256").update(fs.readFileSync(path.join(directory, css)))
+    .digest("hex").slice(0, 12);
+  assert.equal((html.match(/href="candidate-console\.css(?:\?[^"]*)?"/g) || []).length, 1);
+  assert.ok(html.includes(`href="${css}?v=${cssHash}"`));
+  assert.doesNotMatch(html, /(?:src|href)="candidate-console-availability\.js(?:\?[^"]*)?"/);
 });
 
 async function exercise({ onsite = false, roomBusy = false, empty = false, fault,

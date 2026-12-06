@@ -161,7 +161,7 @@ Assert-Test ($html.Contains('id="call-entry-panel"') -and
 Assert-Test ($script -match 'function canRecordCall\(status\) \{\r?\n\s+return status === STATUS\.needCall;\r?\n\s+\}' -and
     $script.Contains('call.hidden = !canRecordCall(candidate[TABLES.candidate.status]);') -and
     $script.Contains('$("call-entry-panel").hidden = !callAllowed;') -and
-    $script.Contains('$("submit-call").disabled = busy || !callAllowed;') -and
+    $script -match '\$\("submit-call"\)\.disabled = busy \|\| !callAllowed \|\|\r?\n\s+callRetryBlockedCandidates\.has\(candidateId\.toLowerCase\(\)\);' -and
     $script.Contains('(!selectedCandidate || !canRecordCall(selectedCandidate[TABLES.candidate.status]) ||') -and
     $script.Contains('callRetryBlockedCandidates.has(candidateId.toLowerCase())') -and
     ([regex]::Matches($script, 'if \(!canRecordCall\(').Count -eq 2) -and

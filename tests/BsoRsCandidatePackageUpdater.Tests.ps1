@@ -452,8 +452,7 @@ $preflightEnd = $updaterSource.IndexOf("if (`$Mode -ceq 'Reconcile') {", $prefli
 $preflightBlock = if ($preflightStart -ge 0 -and $preflightEnd -gt $preflightStart) {
     $updaterSource.Substring($preflightStart, $preflightEnd - $preflightStart)
 } else { '' }
-Assert-Test ($updaterSource.Contains("RequestedMode -eq 'Preflight' -and `$TargetProfile -cne 'DEV'") -and
-    $updaterSource.Contains('ExpectedDevelopmentBaselinePath') -and
+Assert-Test ($updaterSource.Contains('ExpectedDevelopmentBaselinePath') -and
     $updaterSource.Contains('ExpectedDevelopmentApiPlanPath') -and
     $updaterSource.Contains('ExpectedDevelopmentApiPlanSha256') -and
     $updaterSource.Contains('SolutionMembershipMatchesApprovedPlan') -and
@@ -489,6 +488,10 @@ $patchSecurity = [pscustomobject]@{
 }
 Assert-UnchangedPatchSecurity -Snapshot $patchSecurity
 Assert-Test ($patchPrivileges.Count -eq 65) 'Patch admits only the exact approved Availability privilege delta'
+$patchSecurity.Roles[0].State.Privileges = $expectedBsoPrivileges
+Assert-UnchangedPatchSecurity -Snapshot $patchSecurity
+Assert-Test $true 'Core security qualification does not require Calendar privileges'
+$patchSecurity.Roles[0].State.Privileges = $patchPrivileges
 $patchSecurity.Sha256 = 'b' * 64
 $failure = $null
 try { Assert-UnchangedPatchSecurity -Snapshot $patchSecurity } catch { $failure = $_.Exception.Message }
@@ -564,6 +567,174 @@ $RollbackArtifactPath = ''
 $failure = $null
 try { Assert-UpdaterInputs -RequestedMode Plan } catch { $failure = $_.Exception.Message }
 Assert-Test ($failure -ceq 'PACKAGE_ASSEMBLY_ONLY_AUTHORIZATION_REQUIRED') 'Patch authorization requires the rollback artifact even in Plan'
+
+$TargetProfile = 'PROD'
+$DevelopmentSourceAheadOfFrozenRelease = $false
+$RollbackArtifactPath = 'synthetic-rollback.nupkg'
+$ApprovalEvidencePath = 'synthetic-approval.json'
+$ManagedSolutionArtifactPath = 'synthetic-managed.zip'
+$script:Manifest.candidateCore | Add-Member -NotePropertyName rollbackArtifact -NotePropertyValue ([pscustomobject]@{}) -Force
+$script:Manifest.solution | Add-Member -NotePropertyName membershipCount -NotePropertyValue 1 -Force
+$script:Manifest.solution | Add-Member -NotePropertyName membershipSha256 -NotePropertyValue ('d' * 64) -Force
+$script:Manifest | Add-Member -NotePropertyName releaseCandidate -NotePropertyValue ([pscustomobject]@{
+    target = [pscustomobject]@{
+        environmentName = 'Synthetic'
+        environmentIdentitySha256 = Get-TestSha256 $ExpectedEnvironmentId
+        organizationIdentitySha256 = Get-TestSha256 $ExpectedOrganizationId
+    }
+    componentIdentityFingerprints = [pscustomobject]@{
+        packageRecord = 'a' * 64; assembly = 'b' * 64; handlerType = 'c' * 64; customApi = 'd' * 64
+    }
+}) -Force
+Assert-UpdaterInputs -RequestedMode Preflight
+Assert-Test $true 'PROD preflight accepts the same bounded patch inputs without a DEV opt-in'
+$savedCandidate = $script:Manifest.releaseCandidate
+$script:Manifest.PSObject.Properties.Remove('releaseCandidate')
+$failure = $null
+try { Assert-UpdaterInputs -RequestedMode Preflight } catch { $failure = $_.Exception.Message }
+Assert-Test ($failure -ceq 'PACKAGE_TARGET_IDENTITY_MISMATCH') 'PROD patch requires pinned target and component identities'
+$script:Manifest | Add-Member -NotePropertyName releaseCandidate -NotePropertyValue $savedCandidate
+$AssemblyOnlyPatch = $false
+$failure = $null
+try { Assert-UpdaterInputs -RequestedMode Apply } catch { $failure = $_.Exception.Message }
+Assert-Test ($failure -ceq 'PACKAGE_ASSEMBLY_ONLY_AUTHORIZATION_REQUIRED') 'PROD Apply cannot use the unchecked ordinary path'
+$AssemblyOnlyPatch = $true
+$script:Manifest.patchDeployment.allowedMutations = @('EXISTING_PLUGINPACKAGE_CONTENT', 'ROLE')
+$failure = $null
+try { Assert-UpdaterInputs -RequestedMode Preflight } catch { $failure = $_.Exception.Message }
+Assert-Test ($failure -ceq 'PACKAGE_ASSEMBLY_ONLY_AUTHORIZATION_REQUIRED') 'PROD patch rejects extra mutations'
+$script:Manifest.patchDeployment.allowedMutations = @('EXISTING_PLUGINPACKAGE_CONTENT')
+$ApprovalEvidencePath = ''
+$failure = $null
+try { Assert-UpdaterInputs -RequestedMode Preflight } catch { $failure = $_.Exception.Message }
+Assert-Test ($failure -ceq 'PRODUCTION_APPROVAL_REQUIRED') 'PROD preflight retains approval and managed-artifact requirements'
+
+$savedManifest = $script:Manifest
+$script:Manifest = $script:Manifest | ConvertTo-Json -Depth 50 | ConvertFrom-Json
+$script:Manifest.candidateCore | Add-Member -NotePropertyName rollbackArtifact -NotePropertyValue ([pscustomobject]@{
+    packageSha256 = 'a' * 64; embeddedAssemblySha256 = 'b' * 64
+    artifactPackageVersion = '1.0.13'; assemblyVersion = '1.0.13.0'
+    fileVersion = '1.0.13.0'; productVersion = 'synthetic'
+}) -Force
+& {
+    $Mode = 'Preflight'
+    $TargetProfile = 'PROD'
+    $DevelopmentSourceAheadOfFrozenRelease = $false
+    $ApprovalEvidencePath = Join-Path $temporaryRoot 'prod-approval.json'
+    $ManagedSolutionArtifactPath = 'synthetic-managed.zip'
+    [IO.File]::WriteAllText($ApprovalEvidencePath, '{"environmentDisplayName":"Synthetic"}')
+    $script:probe = @{ approval = 0; target = 0; topology = 0; baseline = 0; failBaseline = $false
+        security = 0; post = 0; dispatch = 0 }
+    function Get-PackageArtifactEvidence {
+        [pscustomobject]@{ Sha256 = (Get-FileHash -LiteralPath $ArtifactPath -Algorithm SHA256).Hash.ToLowerInvariant(); FullPath = $ArtifactPath }
+    }
+    function Assert-ApprovedTargetEvidence { $script:probe.approval++ }
+    function Get-PacTargetIdentity { [pscustomobject]@{ EnvironmentName = 'Synthetic' } }
+    function Assert-TargetAgreement { $script:probe.target++ }
+    function Get-PagedRows { [pscustomobject]@{ pluginpackageid = '11111111-1111-4111-8111-111111111111' } }
+    function Resolve-PackageMatch { [pscustomobject]@{ pluginpackageid = '11111111-1111-4111-8111-111111111111' } }
+    function Get-TopologySnapshot {
+        [pscustomobject]@{
+            PackageName = 'synthetic'; PackageVersion = '1.0.0'; PackageId = '11111111-1111-4111-8111-111111111111'
+            PackageIdFingerprint = 'a' * 64; AssemblyId = '22222222-2222-4222-8222-222222222222'
+            HandlerTypeId = '33333333-3333-4333-8333-333333333333'
+            LegacyAssemblyId = '44444444-4444-4444-8444-444444444444'
+            ApiMetadataSha256 = 'b' * 64; LegacyAssemblySha256 = 'c' * 64
+            PackageCount = 1; ModifiedOn = '2026-01-01T00:00:00Z'
+        }
+    }
+    function Assert-PreflightTopology { $script:probe.topology++ }
+    function Assert-DevelopmentDeploymentBaseline {
+        param($PackageSnapshot)
+        $script:probe.baseline++
+        if ($script:probe.failBaseline) { throw 'PACKAGE_SECURITY_BASELINE_CHANGED' }
+        $PackageSnapshot | Add-Member -NotePropertyName SecurityBaselineSha256 -NotePropertyValue ('d' * 64) -Force
+        [pscustomobject]@{ Verified = $true }
+    }
+    $result = Invoke-PackageUpdaterMain
+    Assert-Test ($result.Result -ceq 'PROD_ASSEMBLY_PATCH_PREFLIGHT_READY_NOT_DISPATCHED' -and
+        $result.DispatchCount -eq 0 -and -not $result.JournalWritten -and
+        $script:probe.approval -eq 1 -and $script:probe.target -eq 1 -and
+        $script:probe.topology -eq 1 -and $script:probe.baseline -eq 1) `
+        'PROD preflight routes through approval, target, topology and baseline without dispatch'
+    $script:probe.failBaseline = $true
+    $failure = $null
+    try { Invoke-PackageUpdaterMain | Out-Null } catch { $failure = $_.Exception.Message }
+    Assert-Test ($failure -ceq 'PACKAGE_SECURITY_BASELINE_CHANGED') 'PROD preflight propagates baseline failures'
+    $Mode = 'Apply'
+    $failure = $null
+    try { Invoke-PackageUpdaterMain | Out-Null } catch { $failure = $_.Exception.Message }
+    Assert-Test ($failure -ceq 'PACKAGE_SECURITY_BASELINE_CHANGED' -and $script:probe.dispatch -eq 0) `
+        'PROD Apply stops before dispatch on baseline failure'
+    $script:probe.failBaseline = $false
+    function New-PackageUpdaterJournal { [ordered]@{} }
+    function Get-SanitizedTopologyPredicates { @{} }
+    function Invoke-DataverseGet { [pscustomobject]@{ modifiedon = '2026-01-01T00:00:00Z' } }
+    function Get-UnchangedSecuritySnapshot { [pscustomobject]@{ Sha256 = 'd' * 64 } }
+    function Assert-UnchangedPatchSecurity { $script:probe.security++ }
+    function New-PacPluginPushArguments { @('synthetic') }
+    function Invoke-PacPluginPush { $script:probe.dispatch++ }
+    function Assert-ProductionPostPatchBaseline { $script:probe.post++ }
+    function Invoke-OneShotDispatchStateMachine {
+        param($Path, $Journal, $Dispatch, $Reconcile)
+        & $Dispatch
+        $null = & $Reconcile
+        [pscustomobject]@{ Result = 'SYNTHETIC_DISPATCH_RECONCILED' }
+    }
+    $result = Invoke-PackageUpdaterMain
+    Assert-Test ($result.Result -ceq 'SYNTHETIC_DISPATCH_RECONCILED' -and
+        $script:probe.dispatch -eq 1 -and $script:probe.security -eq 2 -and $script:probe.post -eq 1) `
+        'PROD Apply rechecks security before and after the single synthetic dispatch and validates post-patch baseline'
+}
+$script:Manifest.solution | Add-Member -NotePropertyName membershipCount -NotePropertyValue 1 -Force
+$script:Manifest.solution | Add-Member -NotePropertyName membershipSha256 -NotePropertyValue ('d' * 64) -Force
+& {
+    $TargetProfile = 'PROD'
+    $ExpectedDevelopmentBaselinePath = Join-Path $temporaryRoot 'prod-post-baseline.json'
+    $solutionId = '11111111-1111-4111-8111-111111111111'
+    $appId = '22222222-2222-4222-8222-222222222222'
+    $componentId = '33333333-3333-4333-8333-333333333333'
+    $baseline = @{
+        Classification = 'PRODUCTION'
+        Solution = @{ solutionid = $solutionId }
+        App = @{ appmoduleid = $appId }
+        Guards = @{ DisabledLegacySteps = 50 }
+        Memberships = @(@{ componenttype = 1; objectid = $componentId; rootcomponentbehavior = 0 })
+    }
+    [IO.File]::WriteAllText($ExpectedDevelopmentBaselinePath, ($baseline | ConvertTo-Json -Depth 10))
+    $script:postMutation = ''
+    function Get-PagedRows {
+        param([string]$Path)
+        if ($Path -like 'solutions?*') {
+            return [pscustomobject]@{ solutionid = $solutionId; uniquename = $script:Manifest.solution.uniqueName; version = $script:Manifest.solution.version }
+        }
+        if ($Path -like 'appmodules?*') {
+            return [pscustomobject]@{ appmoduleid = $appId; uniquename = 'srapp'; statecode = if ($script:postMutation -eq 'app') { 1 } else { 0 } }
+        }
+        throw 'Unexpected synthetic read'
+    }
+    function Get-DevelopmentMembershipFingerprint {
+        param([string]$SolutionId)
+        [pscustomobject]@{
+            Count = 1
+            Fingerprint = if ($script:postMutation -eq 'membership') { 'e' * 64 } else { 'd' * 64 }
+            Lines = @("1|$componentId|0")
+        }
+    }
+    $snapshot = [pscustomobject]@{ ProtectCandidateCoreStepCount = 50 }
+    Assert-ProductionPostPatchBaseline -Snapshot $snapshot
+    Assert-Test $true 'PROD post-patch validates the target app, solution, guards, and complete membership'
+    foreach ($mutation in @('app', 'membership', 'guards')) {
+        $script:postMutation = $mutation
+        $snapshot.ProtectCandidateCoreStepCount = if ($mutation -eq 'guards') { 49 } else { 50 }
+        $failure = $null
+        try { Assert-ProductionPostPatchBaseline -Snapshot $snapshot } catch { $failure = $_.Exception.Message }
+        Assert-Test ($failure -ceq 'PACKAGE_TOPOLOGY_PREFLIGHT_FAILED') "PROD post-patch rejects $mutation drift"
+    }
+}
+$script:Manifest = $savedManifest
+$TargetProfile = 'DEV'
+$DevelopmentSourceAheadOfFrozenRelease = $true
 
 $expectedPaginationMembership = @(
     '10036|33333333-3333-4333-8333-333333333333|0',

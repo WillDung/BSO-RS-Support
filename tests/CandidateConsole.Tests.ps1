@@ -1,6 +1,6 @@
 #requires -Version 7.4
 [CmdletBinding()]
-param()
+param([string]$HistoricalPaginationArtifactPath)
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -185,7 +185,7 @@ Assert-Test ($html.Contains('id="schedule-round1-button"') -and
     $script.Contains('candidate[TABLES.candidate.status] === STATUS.waitingManualScheduling') -and
     $script.Contains('$("scheduling-panel").hidden = true;')) 'Expose Schedule Round 1 only from Waiting Manual Scheduling and close stale drafts on selection changes'
 Assert-Test ($script.Contains('(scheduleMode === "reschedule"' ) -and
-    $script.Contains('? !canManageSchedule()') -and
+    $script.Contains('? !canRescheduleSchedule()') -and
     $script -match '\$\("cancellation-panel"\)\.hidden = true;\r?\n\s+setBusy\(false\);\r?\n\s+\$\("scheduling-panel"\)\.scrollIntoView') `
     'Recompute Save Schedule availability when opening a draft and use pending active schedule eligibility for rescheduling'
 Assert-Test ($html.Contains('id="scheduling-candidate"') -and
@@ -1107,8 +1107,9 @@ foreach ($resource in $polishManifest.resources) { $polishMap[[string]$resource.
 $phase22DMap = @{}
 foreach ($resource in $phase22DManifest.resources) { $phase22DMap[[string]$resource.name] = $resource }
 $combinedSource = Get-Content -LiteralPath (Join-Path $root 'docs\P0_RUNTIME_COMBINED_SOURCE_MANIFEST.json') -Raw | ConvertFrom-Json
-$combinedSourceMap = @{}
-foreach ($file in $combinedSource.files) { $combinedSourceMap[[string]$file.path] = $file.sha256 }
+$localSource = Get-Content -LiteralPath (Join-Path $root 'docs\CANDIDATE_CONSOLE_SYNTHETIC_LIST_LOCAL_MANIFEST.json') -Raw | ConvertFrom-Json
+$localSourceMap = @{}
+foreach ($file in $localSource.files) { $localSourceMap[[string]$file.path] = $file.sha256 }
 Assert-Test ($polishManifest.status -ceq 'LOCAL_ONLY_NOT_DEPLOYED' -and
     $polishManifest.deployment.eligible -eq $false -and
     $polishManifest.deployment.helperCompatibility -ceq 'SUPPORTED_PHASE_2_2C_POLISH_MANIFEST' -and
@@ -1138,8 +1139,10 @@ Assert-Test ($phase22DManifest.status -ceq 'LOCAL_ONLY_NOT_DEPLOYED' -and
     $phase22DMap['os_/bso/candidate-console.html'].cacheReferences.javascript -ceq 'candidate-console.js?v=de47a7659428' -and
     $phase22DMap['os_/bso/candidate-console.html'].cacheReferences.stylesheet -ceq "candidate-console.css?v=$($currentStyleHash.Substring(0, 12))" -and
     $combinedSource.deploymentEligible -eq $false -and
-    $combinedSourceMap['solutions/CandidateConsole/WebResources/os_/bso/candidate-console.html'] -ceq $currentHtmlHash -and
-    $combinedSourceMap['solutions/CandidateConsole/WebResources/os_/bso/candidate-console.js'] -ceq $currentScriptHash -and
+    $localSource.deploymentEligible -eq $false -and
+    $localSource.ancestorManifest -ceq 'P0_RUNTIME_COMBINED_SOURCE_MANIFEST.json' -and
+    $localSourceMap['solutions/CandidateConsole/WebResources/os_/bso/candidate-console.html'] -ceq $currentHtmlHash -and
+    $localSourceMap['solutions/CandidateConsole/WebResources/os_/bso/candidate-console.js'] -ceq $currentScriptHash -and
     $html.Contains("candidate-console.js?v=$($currentScriptHash.Substring(0, 12))")) `
     'Preserve historical Phase 2.2D pins and verify current source-only Console hashes'
 Assert-Test ($deployment.Contains('[string]$CandidateConsoleReleaseManifestPath') -and
@@ -1393,7 +1396,9 @@ $recordCallManifest = Get-Content -LiteralPath (
 ) -Raw | ConvertFrom-Json
 $recordCallResources = @{}
 foreach ($resource in $recordCallManifest.resources) { $recordCallResources[$resource.name] = $resource }
-$paginationArtifactPath = Join-Path $root 'solutions\CandidateCorePackage\bin\Release\os_sr_cact_pkg.1.0.10.nupkg'
+$paginationArtifactPath = if ([string]::IsNullOrWhiteSpace($HistoricalPaginationArtifactPath)) {
+    Join-Path $root 'solutions\CandidateCorePackage\bin\Release\os_sr_cact_pkg.1.0.10.nupkg'
+} else { $HistoricalPaginationArtifactPath }
 $paginationArtifactHash = (Get-FileHash -LiteralPath $paginationArtifactPath -Algorithm SHA256).Hash.ToLowerInvariant()
 Assert-Test ($paginationManifest.release.artifactVersion -ceq '1.0.10' -and
     $paginationManifest.release.assemblyVersion -ceq '1.0.10.0' -and

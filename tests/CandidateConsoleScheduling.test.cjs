@@ -25,6 +25,8 @@ const phase22DLocalManifest = JSON.parse(fs.readFileSync(path.join(__dirname, ".
   "CANDIDATE_CONSOLE_PHASE_2_2D_LOCAL_MANIFEST.json"), "utf8"));
 const combinedSourceManifest = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "docs",
   "P0_RUNTIME_COMBINED_SOURCE_MANIFEST.json"), "utf8"));
+const syntheticListLocalManifest = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "docs",
+  "CANDIDATE_CONSOLE_SYNTHETIC_LIST_LOCAL_MANIFEST.json"), "utf8"));
 const baselineManifest = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "docs",
   "CANDIDATE_CONSOLE_PHASE_2_2A_RELEASE_MANIFEST.json"), "utf8"));
 const resourceDirectory = path.join(__dirname, "..", "solutions", "CandidateConsole",
@@ -552,13 +554,15 @@ test("Phase 2.2D historical pins remain intact and current source stays deployme
     "de47a76594281b84ae56005fd1227d4de209a77cea903eeab1d96cbf107703a6"
   ]);
   assert.equal(combinedSourceManifest.deploymentEligible, false);
+  assert.equal(syntheticListLocalManifest.deploymentEligible, false);
+  assert.equal(syntheticListLocalManifest.ancestorManifest, "P0_RUNTIME_COMBINED_SOURCE_MANIFEST.json");
   for (const [index, resource] of phase22DLocalManifest.resources.entries()) {
     const ancestor = polishManifest.resources[index];
     assert.equal(resource.webResourceId, ancestor.webResourceId);
     assert.equal(resource.previousSha256, ancestor.sha256);
     const sourcePath = `solutions/CandidateConsole/WebResources/os_/bso/${path.basename(resource.name)}`;
     const current = index === 1 ? resource.sha256 :
-      combinedSourceManifest.files.find((entry) => entry.path === sourcePath)?.sha256;
+      syntheticListLocalManifest.files.find((entry) => entry.path === sourcePath)?.sha256;
     assert.ok(current, sourcePath);
     assert.equal(current, crypto.createHash("sha256")
       .update(fs.readFileSync(path.join(resourceDirectory, path.basename(resource.name)))).digest("hex"));
@@ -569,7 +573,7 @@ test("Phase 2.2D historical pins remain intact and current source stays deployme
     assert.equal(phase22DLocalManifest.resources[0].cacheReferences[key], reference);
     const sourcePath = `solutions/CandidateConsole/WebResources/os_/bso/${path.basename(resource.name)}`;
     const current = index === 1 ? resource.sha256 :
-      combinedSourceManifest.files.find((entry) => entry.path === sourcePath)?.sha256;
+      syntheticListLocalManifest.files.find((entry) => entry.path === sourcePath)?.sha256;
     assert.ok(html.includes(`${path.basename(resource.name)}?v=${current.slice(0, 12)}`));
   }
 });

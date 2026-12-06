@@ -2,6 +2,12 @@
 
 This log separates explicit product rules from choices requiring confirmation. Dated entries identify the applicable decision and acceptance evidence; a design proposal is not approval.
 
+## Production-to-Production delivery (OWNER CORRECTION, 2026-12-06)
+
+**Source:** owner decision at commit `b2057ca4bf599880b28f1fce03f77a87e46ab752`. Both the current environment and the future destination are Production; development activity does not change the environment type. Use existing authorized access and applicable Production controls, not DEV-only exceptions. Qualify the current target independently of the future destination's identities, sharing and connections, without weakening current-target security.
+
+Reuse the Core 1.0.16 artifact and verified evidence where compatible. Prepare a portable Solution with destination-specific identity, role, access, variable and connection mapping; do not copy source bindings blindly. Keep Calendar activation separate. This decision does not authorize live Apply, permission changes or configuration mutations.
+
 ## Two-user Core authorization (OWNER DECISION, 2026-12-06)
 
 **Source:** the owner's "FINAL AUTHORIZATION SIMPLIFICATION" directive and the earlier two-user decisions recorded at commit `43a5440f637bc95ea4c2c93015fccbc33277066d`.

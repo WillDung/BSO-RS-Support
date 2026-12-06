@@ -15,7 +15,7 @@ param(
     [string]$ExpectedPackageUniqueName,
     [string]$ExpectedHandlerTypeName,
     [string]$ExpectedSolutionUniqueName = 'os_sr_bso_rs_support',
-    [string]$ExpectedDevelopmentBaselinePath,
+    [Alias('ExpectedTargetBaselinePath')][string]$ExpectedDevelopmentBaselinePath,
     [string]$ExpectedDevelopmentApiPlanPath,
     [string]$ExpectedDevelopmentApiPlanSha256,
     [string]$JournalPath,
@@ -163,20 +163,24 @@ function Assert-UpdaterInputs {
     if (@($required | Where-Object { [string]::IsNullOrWhiteSpace([string]$_) }).Count -gt 0) {
         Stop-PackageUpdater 'PACKAGE_REQUIRED_INPUT_MISSING'
     }
-    if ($RequestedMode -in @('Apply', 'Reconcile') -and
+    if ($RequestedMode -in @('Preflight', 'Apply', 'Reconcile') -and
         $TargetProfile -cne 'DEV' -and
         ([string]::IsNullOrWhiteSpace($ApprovalEvidencePath) -or
             [string]::IsNullOrWhiteSpace($ManagedSolutionArtifactPath))) {
+        if ($TargetProfile -ceq 'PROD') {
+            Stop-PackageUpdater 'PRODUCTION_APPROVAL_REQUIRED'
+        }
         Stop-PackageUpdater 'TEST_TARGET_APPROVAL_REQUIRED'
     }
     if (($TargetProfile -ceq 'DEV') -ne [bool]$DevelopmentSourceAheadOfFrozenRelease -or
-        ($RequestedMode -eq 'Preflight' -and $TargetProfile -cne 'DEV') -or
+        ($RequestedMode -eq 'Preflight' -and $TargetProfile -ceq 'TEST') -or
         ($TargetProfile -ceq 'DEV' -and
             ([string]::IsNullOrWhiteSpace($ExpectedEnvironmentDisplayName) -or
                 $ExpectedEnvironmentDisplayName -cne 'VN LMV IT' -or
                 $ExpectedAssemblySha256 -cnotmatch '^[0-9a-f]{64}$' -or
                 $ExpectedPackageSha256 -cnotmatch '^[0-9a-f]{64}$')) -or
-        ($TargetProfile -ceq 'DEV' -and $RequestedMode -in @('Preflight', 'Apply', 'Reconcile') -and
+        (($TargetProfile -ceq 'DEV' -or ($TargetProfile -ceq 'PROD' -and $AssemblyOnlyPatch)) -and
+            $RequestedMode -in @('Preflight', 'Apply', 'Reconcile') -and
             [string]::IsNullOrWhiteSpace($ExpectedDevelopmentBaselinePath)) -or
         ($TargetProfile -ceq 'DEV' -and $RequestedMode -in @('Preflight', 'Apply') -and
             -not (Test-ManifestApiNoChange) -and
@@ -192,7 +196,7 @@ function Assert-UpdaterInputs {
         Stop-PackageUpdater 'PACKAGE_ARTIFACT_VALIDATION_FAILED'
     }
     if ($AssemblyOnlyPatch) {
-        if ($TargetProfile -cne 'DEV' -or
+        if ($TargetProfile -cnotin @('DEV', 'PROD') -or
             [string]::IsNullOrWhiteSpace($ReleaseManifestPath) -or
             -not (Test-ManifestApiNoChange) -or
             -not $script:Manifest.PSObject.Properties['patchDeployment']) {
@@ -210,6 +214,43 @@ function Assert-UpdaterInputs {
             Stop-PackageUpdater 'PACKAGE_ASSEMBLY_ONLY_AUTHORIZATION_REQUIRED'
         }
     }
+    if ($TargetProfile -ceq 'PROD' -and $RequestedMode -in @('Preflight', 'Apply', 'Reconcile') -and
+        -not $AssemblyOnlyPatch) {
+        Stop-PackageUpdater 'PACKAGE_ASSEMBLY_ONLY_AUTHORIZATION_REQUIRED'
+    }
+    if ($TargetProfile -ceq 'PROD' -and $AssemblyOnlyPatch) {
+        if (-not $script:Manifest.PSObject.Properties['releaseCandidate'] -or
+            -not $script:Manifest.releaseCandidate.PSObject.Properties['target'] -or
+            -not $script:Manifest.releaseCandidate.PSObject.Properties['componentIdentityFingerprints'] -or
+            -not $script:Manifest.candidateCore.PSObject.Properties['rollbackArtifact'] -or
+            -not $script:Manifest.solution.PSObject.Properties['membershipCount'] -or
+            -not $script:Manifest.solution.PSObject.Properties['membershipSha256']) {
+            Stop-PackageUpdater 'PACKAGE_TARGET_IDENTITY_MISMATCH'
+        }
+        $releaseCandidate = $script:Manifest.releaseCandidate
+        $targetProperties = @('environmentName', 'environmentIdentitySha256', 'organizationIdentitySha256')
+        $componentProperties = @('packageRecord', 'assembly', 'handlerType', 'customApi')
+        if ($null -eq $releaseCandidate.target -or
+            $null -eq $releaseCandidate.componentIdentityFingerprints -or
+            @($targetProperties | Where-Object { -not $releaseCandidate.target.PSObject.Properties[$_] }).Count -gt 0 -or
+            @($componentProperties | Where-Object { -not $releaseCandidate.componentIdentityFingerprints.PSObject.Properties[$_] }).Count -gt 0) {
+            Stop-PackageUpdater 'PACKAGE_TARGET_IDENTITY_MISMATCH'
+        }
+        $fingerprints = @(
+            $releaseCandidate.target.environmentIdentitySha256,
+            $releaseCandidate.target.organizationIdentitySha256,
+            $releaseCandidate.componentIdentityFingerprints.packageRecord,
+            $releaseCandidate.componentIdentityFingerprints.assembly,
+            $releaseCandidate.componentIdentityFingerprints.handlerType,
+            $releaseCandidate.componentIdentityFingerprints.customApi,
+            $script:Manifest.solution.membershipSha256
+        )
+        if ([string]::IsNullOrWhiteSpace([string]$releaseCandidate.target.environmentName) -or
+            [int]$script:Manifest.solution.membershipCount -lt 1 -or
+            @($fingerprints | Where-Object { [string]$_ -cnotmatch '^[0-9a-f]{64}$' }).Count -gt 0) {
+            Stop-PackageUpdater 'PACKAGE_TARGET_IDENTITY_MISMATCH'
+        }
+    }
     if (Test-SecurityPreservingDevelopmentUpdate) {
         $securityUpdate = $script:Manifest.securityPreservingUpdate
         $allowedMutations = @($securityUpdate.allowedMutations | ForEach-Object { [string]$_ } |
@@ -224,7 +265,7 @@ function Assert-UpdaterInputs {
             Stop-PackageUpdater 'PACKAGE_ASSEMBLY_ONLY_AUTHORIZATION_REQUIRED'
         }
     }
-    if ($TargetProfile -ceq 'DEV') {
+    if ($TargetProfile -ceq 'DEV' -or ($TargetProfile -ceq 'PROD' -and $AssemblyOnlyPatch)) {
         $candidate = $script:Manifest.candidateCore
         if ($RequestedMode -in @('Preflight', 'Apply') -and
             $candidate.PSObject.Properties['rollbackArtifact'] -and
@@ -238,7 +279,7 @@ function Assert-UpdaterInputs {
         if ($script:Manifest.PSObject.Properties['releaseCandidate'] -and
             $script:Manifest.releaseCandidate.PSObject.Properties['target']) {
             $target = $script:Manifest.releaseCandidate.target
-            if ($ExpectedEnvironmentDisplayName -cne [string]$target.environmentName -or
+            if (($TargetProfile -ceq 'DEV' -and $ExpectedEnvironmentDisplayName -cne [string]$target.environmentName) -or
                 (Get-TargetIdentityFingerprint -Identifier $ExpectedEnvironmentId) -cne
                     [string]$target.environmentIdentitySha256 -or
                 (Get-TargetIdentityFingerprint -Identifier $ExpectedOrganizationId) -cne
@@ -1041,7 +1082,8 @@ function Assert-ApprovedTargetEvidence {
     } else {
         $gate = & (Join-Path $script:Root 'scripts\Test-BsoRsSolutionImportGate.ps1') `
             -Mode PROD -ApprovalEvidencePath $ApprovalEvidencePath `
-            -ManagedArtifactPath $ManagedSolutionArtifactPath
+            -ManagedArtifactPath $ManagedSolutionArtifactPath `
+            -ExpectedSolutionVersion ([string]$script:Manifest.solution.version)
         if ($gate.Result -cne 'PRODUCTION_IMPORT_PREFLIGHT_READY_NOT_EXECUTED') {
             Stop-PackageUpdater 'PRODUCTION_APPROVAL_REQUIRED'
         }
@@ -1496,10 +1538,10 @@ function Assert-UnchangedPatchSecurity {
         -Path (Join-Path $script:Root 'solutions\Roles\BSO-RS Support - BSO.xml') `
         -ExpectedRoleName 'BSO-RS Support - BSO'
     foreach ($name in @('prvCreateos_sr_avq', 'prvReados_sr_avq', 'prvAppendos_sr_avq')) {
-        $expected.Add($name, 'Basic')
+        if ($bso.ContainsKey($name)) { $expected.Add($name, 'Basic') }
     }
     foreach ($name in @('prvAppendToos_sr_ta', 'prvAppendToos_sr_loc')) {
-        $expected.Add($name, 'Global')
+        if ($bso.ContainsKey($name)) { $expected.Add($name, 'Global') }
     }
     $referenceExpected = Get-RolePrivilegeMapFromXml `
         -Path (Join-Path $script:Root 'solutions\Roles\BSO-RS Support - Reference Admin.xml') `
@@ -2026,8 +2068,11 @@ function Assert-DevelopmentDeploymentBaseline {
     } catch {
         Stop-PackageUpdater 'PACKAGE_TARGET_IDENTITY_MISMATCH'
     }
+    $expectedClassification = if ($TargetProfile -ceq 'PROD') {
+        'PRODUCTION'
+    } else { 'OWNER_DEV_FUNCTIONAL_IDENTITY' }
     if ($null -eq $baseline -or
-        $baseline.Classification -cne 'OWNER_DEV_FUNCTIONAL_IDENTITY' -or
+        $baseline.Classification -cne $expectedClassification -or
         (ConvertTo-NormalizedOrganizationUrl -Value ([string]$baseline.OrganizationUrl)) -cne
             (ConvertTo-NormalizedOrganizationUrl -Value $OrganizationUrl) -or
         (ConvertTo-CanonicalGuid -Value ([string]$baseline.EnvironmentId)) -cne
@@ -2267,6 +2312,37 @@ function Assert-TargetAgreement {
     }
 }
 
+function Assert-ProductionPostPatchBaseline {
+    param([Parameter(Mandatory)][object]$Snapshot)
+    $baseline = Get-Content -LiteralPath $ExpectedDevelopmentBaselinePath -Raw | ConvertFrom-Json
+    if ($baseline.Classification -cne 'PRODUCTION') {
+        Stop-PackageUpdater 'PACKAGE_TARGET_IDENTITY_MISMATCH'
+    }
+    $solutionName = [string]$script:Manifest.solution.uniqueName
+    $solutions = @(Get-PagedRows -Path "solutions?%24select=solutionid,uniquename,version&%24filter=uniquename%20eq%20%27$solutionName%27")
+    $apps = @(Get-PagedRows -Path "appmodules?%24select=appmoduleid,uniquename,statecode&%24filter=uniquename%20eq%20%27srapp%27")
+    if ($solutions.Count -ne 1 -or $solutions[0].uniquename -cne $solutionName -or
+        [string]$solutions[0].solutionid -ine [string]$baseline.Solution.solutionid -or
+        [string]$solutions[0].version -cne [string]$script:Manifest.solution.version -or
+        $apps.Count -ne 1 -or $apps[0].uniquename -cne 'srapp' -or
+        [string]$apps[0].appmoduleid -ine [string]$baseline.App.appmoduleid -or
+        [int]$apps[0].statecode -ne 0 -or
+        [int]$Snapshot.ProtectCandidateCoreStepCount -ne [int]$baseline.Guards.DisabledLegacySteps) {
+        Stop-PackageUpdater 'PACKAGE_TOPOLOGY_PREFLIGHT_FAILED'
+    }
+    $membership = Get-DevelopmentMembershipFingerprint -SolutionId ([string]$solutions[0].solutionid)
+    $baselineLines = @($baseline.Memberships | ForEach-Object {
+        '{0}|{1}|{2}' -f [int]$_.componenttype, ([string]$_.objectid).ToLowerInvariant(),
+            [int]$_.rootcomponentbehavior
+    } | Sort-Object -CaseSensitive)
+    if ($membership.Count -ne [int]$script:Manifest.solution.membershipCount -or
+        $membership.Fingerprint -cne [string]$script:Manifest.solution.membershipSha256 -or
+        [string]::Join("`n", $baselineLines) -cne
+            [string]::Join("`n", @($membership.Lines | Sort-Object -CaseSensitive))) {
+        Stop-PackageUpdater 'PACKAGE_TOPOLOGY_PREFLIGHT_FAILED'
+    }
+}
+
 function Invoke-PacPluginPush {
     param(
         [Parameter(Mandatory)][string]$Executable,
@@ -2437,8 +2513,8 @@ function Invoke-PackageUpdaterMain {
         Assert-PreflightTopology -Snapshot $snapshot
         $baseline = Assert-DevelopmentDeploymentBaseline -PackageSnapshot $snapshot
         return [pscustomobject]@{
-            Result = 'P0_PROFILE_MASK_DEV_PREFLIGHT_READY_NOT_DISPATCHED'
-            Classification = 'PROFILE_FIELD_MASK_DEV_DEPLOYMENT_PREFLIGHT_READY'
+            Result = if ($TargetProfile -ceq 'PROD') { 'PROD_ASSEMBLY_PATCH_PREFLIGHT_READY_NOT_DISPATCHED' } else { 'P0_PROFILE_MASK_DEV_PREFLIGHT_READY_NOT_DISPATCHED' }
+            Classification = if ($TargetProfile -ceq 'PROD') { 'PROD_ASSEMBLY_PATCH_PREFLIGHT_READY' } else { 'PROFILE_FIELD_MASK_DEV_DEPLOYMENT_PREFLIGHT_READY' }
             EnvironmentName = $pacIdentity.EnvironmentName
             PackageUniqueName = $snapshot.PackageName
             PackageVersion = $snapshot.PackageVersion
@@ -2469,6 +2545,9 @@ function Invoke-PackageUpdaterMain {
             $snapshot | Add-Member -NotePropertyName SecurityBaselineSha256 -NotePropertyValue $security.Sha256
             $snapshot | Add-Member -NotePropertyName SecurityBaselineUnchanged -NotePropertyValue $true
         }
+        if ($TargetProfile -ceq 'PROD' -and $AssemblyOnlyPatch) {
+            Assert-ProductionPostPatchBaseline -Snapshot $snapshot
+        }
         $predicates = Get-SanitizedTopologyPredicates -Snapshot $snapshot
         $journal.reconciliation = $predicates
         $journal.finalClassification = 'READ_ONLY_RECONCILIATION_COMPLETE_OUTCOME_STILL_AMBIGUOUS'
@@ -2491,7 +2570,7 @@ function Invoke-PackageUpdaterMain {
     $packageCount = @(Get-PagedRows -Path 'pluginpackages?$select=pluginpackageid').Count
     $before = Get-TopologySnapshot -PackageRow $package -PackageCountBefore $packageCount -Before $null
     Assert-PreflightTopology -Snapshot $before
-    if ($TargetProfile -ceq 'DEV') {
+    if ($TargetProfile -ceq 'DEV' -or ($TargetProfile -ceq 'PROD' -and $AssemblyOnlyPatch)) {
         $null = Assert-DevelopmentDeploymentBaseline -PackageSnapshot $before
     }
 
@@ -2547,6 +2626,9 @@ function Invoke-PackageUpdaterMain {
                 Assert-UnchangedPatchSecurity -Snapshot $security
                 $after | Add-Member -NotePropertyName SecurityBaselineSha256 -NotePropertyValue $security.Sha256
                 $after | Add-Member -NotePropertyName SecurityBaselineUnchanged -NotePropertyValue $true
+            }
+            if ($TargetProfile -ceq 'PROD' -and $AssemblyOnlyPatch) {
+                Assert-ProductionPostPatchBaseline -Snapshot $after
             }
             $after
         }

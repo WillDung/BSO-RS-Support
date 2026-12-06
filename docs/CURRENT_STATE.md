@@ -1,5 +1,47 @@
 # Current State
 
+## Production-to-Production Core qualification (2026-12-06)
+
+The [owner's correction](PRODUCT_DECISIONS.md#production-to-production-delivery-owner-correction-2026-12-06) identifies both the current and future destination environments as Production. Earlier DEV labels describe tooling or historical records, not an authorization to use DEV exceptions on the current target. Future destination identities, sharing, connections and acceptance are separate from current-target qualification.
+
+The [package updater](../scripts/Update-BsoRsCandidatePluginPackage.ps1) now supports `PROD` read-only Preflight and guarded `AssemblyOnlyPatch` Apply. Production must pass the existing approval gate, target identity, artifact and rollback pins, topology, full membership and security baseline; Apply repeats the baseline, freshness and security checks, and post-dispatch reconciliation also checks the Solution, app, guards and membership. Production Preflight, Apply and Reconcile reject the unchecked non-patch path. The import gate accepts the manifest's expected Solution version while retaining its other Production approval requirements. The protected baseline must explicitly say `PRODUCTION`, not the historical DEV classification. Synthetic tests exercise these routes; they do not prove live compatibility or authorize deployment.
+
+The [portable builder](../scripts/Build-BsoRsPortableSolution.ps1) takes the separately qualified Core 1.0.16 package and verifies both package and embedded assembly hashes. The 24 checked-in roots are ten entities, two roles, one Custom Page, seven WebResources, one sitemap, one app and two choices. Compared with the historical 20-root authored set, the four additions are Reference Admin, the Custom Page, and the two Recruitment Dashboard WebResources. Dashboard payloads exist locally, but the declared Custom Page has no local `CanvasApps` source; the builder stops with `CANVAS_APP_SOURCE_MISSING` and produces no artifact. The XML has no explicit package root; inclusion of the package and dependencies in an eventual round-trip remains to be demonstrated, not assumed. No export or import was performed. The source Solution version is `1.0.0.1`; it must not be presented as the observed current `1.0.0.4` or as a managed destination release.
+
+The Console fixtures now model the paginated list GET and SingleUserDev page contract. The synthetic paginated Candidate filter also retains the existing linked-reference predicates; these client filters are not authorization. The current Console changes are [local-only](CANDIDATE_CONSOLE_SYNTHETIC_LIST_LOCAL_MANIFEST.json), not deployed, and historical release pins are unchanged. [Git attributes](../.gitattributes) require LF checkout for Console text resources so their byte-based cache tokens remain stable on Windows. Seven focused Node suites passed 149 tests with LF resources. The PowerShell Console suite passed 109 checks using a separately cached, hash-matched historical 1.0.10 package. The historical Production-readiness and release-source suites stop on their old 21-root assertions. These do not qualify live Console behavior.
+
+No live target operation, configuration change or release dispatch was performed. The retained security fingerprint is historical, the two identity and administrator confirmations and shared-record access remain unresolved, and the existing Production gate still requires its separately approved managed artifact and approval evidence. A conditional v2 configuration update and exact 1.0.13 package recovery path remain unverified. Calendar activation is separate.
+
+### Production package commands (prepared, not authorized for execution)
+
+After confirming the exact target and obtaining the existing Production approvals, populate these local environment variables with the target URL, environment and organization IDs, absolute qualified package and rollback paths, protected reconciled baseline, approval evidence, approved managed artifact, and a new external journal path. Never commit their values. The baseline's `Classification` must be `PRODUCTION`, with the independently verified 106-row membership and current security fingerprint; do not simply copy the historical fingerprint.
+
+```powershell
+$repo = (Get-Location).Path # corrective branch worktree root
+$updater = Join-Path $repo 'scripts\Update-BsoRsCandidatePluginPackage.ps1'
+$inputs = @{
+    TargetProfile = 'PROD'
+    OrganizationUrl = $env:BSO_TARGET_URL
+    ExpectedEnvironmentId = $env:BSO_ENVIRONMENT_ID
+    ExpectedOrganizationId = $env:BSO_ORGANIZATION_ID
+    ArtifactPath = $env:BSO_CORE_1016_PACKAGE
+    ExpectedPackageSha256 = '5067a2292132d64190749371db89e494c46ffcb59cfbf6fa97303f228c80521e'
+    ExpectedAssemblySha256 = '626c80b0c8d730dfd4ea47e7f39646b2308ff12ed79327733f8317efe060fa6b'
+    ReleaseManifestPath = Join-Path $repo 'docs\CANDIDATE_CORE_1.0.16_RELEASE_MANIFEST.json'
+    RollbackArtifactPath = $env:BSO_CORE_1013_ROLLBACK
+    ExpectedPackageUniqueName = 'os_sr_cact_pkg'
+    ExpectedHandlerTypeName = 'os_sr_cact.ApplyCandidateAction'
+    ExpectedTargetBaselinePath = $env:BSO_PROTECTED_BASELINE
+    ApprovalEvidencePath = $env:BSO_PRODUCTION_APPROVAL
+    ManagedSolutionArtifactPath = $env:BSO_APPROVED_MANAGED_ARTIFACT
+    JournalPath = $env:BSO_NEW_EXTERNAL_JOURNAL
+    AssemblyOnlyPatch = $true
+}
+& $updater -Mode Preflight @inputs
+```
+
+Only after a passing current-target Preflight, supported coordinated recovery is established, and the owner separately authorizes deployment, pause submissions and run `& $updater -Mode Apply @inputs` once. For an ambiguous outcome use `& $updater -Mode Reconcile @inputs`; do not rerun Apply. The [migration and rollback sequence](ROLLBACK_PLAN.md#core-1016-coordinated-configuration-and-package-recovery) requires both package and compatible configuration. No safe executable v2 activation or exact 1.0.13 recovery command is currently established; do not substitute the v1-only deployer.
+
 ## Corrective NORMAL business authorization (source-only, 2026-12-06)
 
 **1.0.16 offline qualification:** the unsigned V1-compatible package was rebuilt from clean detached source commit `7a378e1bc2a37efc653c39a7eaf23da13e1cf6fa`. Package SHA-256 is `5067a2292132d64190749371db89e494c46ffcb59cfbf6fa97303f228c80521e`; embedded DLL SHA-256 is `626c80b0c8d730dfd4ea47e7f39646b2308ff12ed79327733f8317efe060fa6b`. Assembly/file version is `1.0.16.0`, ProductVersion identifies that source commit, and reflection found exactly the four V1 plug-in types. The [candidate manifest](CANDIDATE_CORE_1.0.16_RELEASE_MANIFEST.json) preserves the approved 106-row membership and verified 1.0.13 rollback, but deliberately retains the historical, unreconciled security fingerprint. The updater offline Plan passed with no network, dispatch or journal write. This is not a Preflight, deployment, v2 activation or release approval.

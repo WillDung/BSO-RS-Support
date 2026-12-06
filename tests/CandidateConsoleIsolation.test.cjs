@@ -44,6 +44,7 @@ class Element {
     this.hidden = false;
     this.checked = false;
     this.dataset = {};
+    this.style = {};
     this.children = [];
     this.listeners = {};
     this.classList = { add() {}, remove() {}, toggle() {} };
@@ -55,6 +56,7 @@ class Element {
   setAttribute(name, value) { this[name] = value; }
   removeAttribute(name) { delete this[name]; }
   reportValidity() { return true; }
+  focus() {}
   requestSubmit() {}
   reset() {}
   scrollIntoView() {}
@@ -118,6 +120,19 @@ async function createConsole({ mode = "DEV", syntheticDataOnly = true, fixtures 
     window, document, URL, URLSearchParams, crypto: window.crypto,
     fetch: async (...args) => {
       fetchCalls.push(args);
+      if (args[1].method === "GET") {
+        const url = new URL(args[0]);
+        const continuation = url.searchParams.get("__fixtureContinuation");
+        const query = continuation ? Buffer.from(continuation, "base64url").toString() : url.search;
+        const result = await server.api.retrieveMultipleRecords("os_sr_cand", query);
+        const data = { value: result.entities };
+        if (result.nextLink) {
+          const next = new URL(url.pathname, url.origin);
+          next.searchParams.set("__fixtureContinuation", Buffer.from(result.nextLink).toString("base64url"));
+          data["@odata.nextLink"] = next.toString();
+        }
+        return { ok: true, json: async () => data };
+      }
       if (coreFetch) return coreFetch(...args);
       return { ok: true, text: async () => JSON.stringify({ ResultCode: "Applied" }) };
     }
@@ -310,7 +325,9 @@ test("SingleUserDev reads route through fixed scoped API actions and never use d
         ok: true,
         text: async () => JSON.stringify({
           ResultCode: "ScopedRead",
-          ScopedData: scopedReadFixture(table, proof)
+          ScopedData: scopedReadFixture(table, proof),
+          ScopedHasNextPage: false,
+          ScopedTotalCount: table === "os_sr_cand" ? 1 : 0
         })
       };
     }
@@ -333,7 +350,10 @@ test("SingleUserDev reads route through fixed scoped API actions and never use d
   assert.ok(["ReadScopedCalls", "ReadScopedHistory", "ReadScopedSchedules"]
     .every((action) => readRequests.some((request) => request.ActionType === action)));
   assert.ok(readRequests.every((request) => {
-    assert.deepEqual(Object.keys(request).sort(), ["ActionType", "CorrelationId", "SyntheticScopeId"]);
+    assert.deepEqual(Object.keys(request).sort(), Object.hasOwn(request, "CandidatePageNumber")
+      ? ["ActionType", "CandidatePageNumber", "CandidateSearchText", "CandidateStatusFilter",
+        "CorrelationId", "SyntheticScopeId"]
+      : ["ActionType", "CorrelationId", "SyntheticScopeId"]);
     assert.equal(request.SyntheticScopeId, proof.scopeId);
     return true;
   }));
@@ -395,6 +415,9 @@ function scopedFixtures() {
       { [`${table}id`]: guid("8"), [name]: "[DEV] inactive fixture", statecode: 1 },
       { [`${table}id`]: guid("9"), [name]: "[DEV] unapproved fixture", statecode: 0 }
     ];
+    if (table === "os_sr_loc") {
+      for (const row of fixtures[table]) row.os_sr_loc_rmeml = "room@example.invalid";
+    }
   }
   for (const row of fixtures.os_sr_cand) {
     row.os_sr_cand_pos = fixtures.os_sr_pos[0];
@@ -446,7 +469,7 @@ test("simulated server scope plus emitted Candidate and reference predicates exc
     simulatedIsolation: true, fixtures: fixture.fixtures, configuration: { approvedReferences: [guid("9")] },
     serverOptions: { authorized: fixture.authorized }
   });
-  assert.equal(ui.methods.isCandidateCoreEnabled(), true);
+  assert.equal(ui.methods.isCandidateCoreEnabled(), true, ui.element("notice").textContent);
   const candidateResponse = lastResponse(ui.server, "os_sr_cand");
   assert.deepEqual(candidateResponse.entities.map((row) => row.os_sr_candid), [id]);
   const candidateFilter = new URLSearchParams(candidateResponse.query.slice(1)).get("$filter");
@@ -465,7 +488,8 @@ test("simulated server scope plus emitted Candidate and reference predicates exc
     const response = lastResponse(ui.server, table);
     assert.deepEqual(response.entities.map((row) => row[`${table}id`]), [guid("6")]);
     const filter = new URLSearchParams(response.query.slice(1)).get("$filter");
-    assert.equal(filter, `statecode eq 0 and startswith(${referenceNames[table]},'[[]DEV]')`);
+    const roomFilter = table === "os_sr_loc" ? " and os_sr_loc_rmeml ne null" : "";
+    assert.equal(filter, `statecode eq 0${roomFilter} and startswith(${referenceNames[table]},'[[]DEV]')`);
     assert.ok(response.entities.every((row) => row[`${table}id`] !== guid("9")));
   }
   const position = await ui.methods.getActiveReference("os_sr_pos", guid("6"));
@@ -622,7 +646,7 @@ test("filtered Candidate and reference failures never retry with a broader query
       assert.ok(afterDirect.every((request) => request.operation === "retrieveMultipleRecords" &&
         new URLSearchParams(request.query.slice(1)).get("$filter").includes("startswith(")));
       await assert.rejects(() => ui.methods.invokeCandidateCore("RecordCall", { CandidateId: id }, id));
-      assert.deepEqual(ui.fetchCalls, []);
+      assert.equal(ui.fetchCalls.filter((call) => call[1].method === "POST").length, 0);
     }
   }
 });
@@ -687,6 +711,7 @@ test("synthetic paging reuses the server continuation link without broadening th
   });
   const paged = ui.server.responses.filter((response) => response.nextLink);
   assert.equal(paged.length, 2);
+  await ui.element("candidate-next-page").listeners.click();
   for (const response of paged) {
     assert.ok(ui.server.requests.some((request) =>
       request.table === response.table && request.query === response.nextLink));
@@ -785,7 +810,8 @@ test("explicit NORMAL mode loads non-synthetic Candidate Core and excludes inact
   });
 
   assert.equal(ui.methods.isCandidateCoreEnabled(), true);
-  assert.deepEqual(ui.fetchCalls, []);
+  assert.equal(ui.fetchCalls.length, 1);
+  assert.equal(ui.fetchCalls[0][1].method, "GET");
   assert.equal(ui.element("workflow-path-badge").textContent, "CANDIDATE CORE PATH");
   const response = ui.server.responses.find((entry) => entry.table === "os_sr_pos");
   assert.ok(response);
@@ -796,9 +822,9 @@ test("explicit NORMAL mode loads non-synthetic Candidate Core and excludes inact
   assert.equal(ui.element("detail-heading").textContent, "Synthetic candidate");
   const result = await ui.methods.invokeCandidateCore("RecordCall", { CandidateId: id }, id);
   assert.equal(result.result.ResultCode, "Applied");
-  assert.equal(ui.fetchCalls.length, 1);
-  assert.equal(ui.fetchCalls[0][0], "/api/data/v9.2/os_sr_cact");
-  assert.equal(JSON.parse(ui.fetchCalls[0][1].body).ActionType, "RecordCall");
+  assert.equal(ui.fetchCalls.length, 2);
+  assert.equal(ui.fetchCalls[1][0], "/api/data/v9.2/os_sr_cact");
+  assert.equal(JSON.parse(ui.fetchCalls[1][1].body).ActionType, "RecordCall");
 });
 
 test("NORMAL Create Candidate sends selected references once and reports the server-generated number", async () => {
@@ -864,7 +890,8 @@ test("NORMAL Create Candidate sends selected references once and reports the ser
   assert.equal(requestBody.CandidateCvUrl, "https://careers.example.invalid/candidate");
   assert.equal(Object.hasOwn(requestBody, "SyntheticScopeId"), false);
   assert.equal(Object.hasOwn(requestBody, "CandidateNumber"), false);
-  assert.equal(ui.fetchCalls.length, 1, "NORMAL mode does not request synthetic isolation proof.");
+  assert.equal(ui.fetchCalls.filter((call) => call[1].method === "POST").length, 1,
+    "NORMAL mode does not request synthetic isolation proof.");
 
   fixtures.os_sr_cand.push({
     os_sr_candid: candidateId,
@@ -893,7 +920,7 @@ test("NORMAL Create Candidate sends selected references once and reports the ser
 
   assert.equal(ui.element("notice").textContent,
     "Candidate CAND-NORMAL-0001 created successfully through Candidate Core.");
-  assert.equal(ui.element("detail-panel").hidden, false);
+  assert.equal(ui.element("detail-panel").hidden, true);
   assert.equal(lastResponse(ui.server, "os_sr_cand").entities[0].os_sr_candid, candidateId);
 });
 

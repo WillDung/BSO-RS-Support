@@ -1,0 +1,15 @@
+{
+  "status": "LOCAL_ONLY_NOT_DEPLOYED",
+  "deploymentEligible": false,
+  "ancestorManifest": "P0_RUNTIME_COMBINED_SOURCE_MANIFEST.json",
+  "files": [
+    {
+      "path": "solutions/CandidateConsole/WebResources/os_/bso/candidate-console.html",
+      "sha256": "9828d7c6ff2cadc44d4fbbceb0a20b2ad380bf69c715d9dc600a8cfec4ec23b4"
+    },
+    {
+      "path": "solutions/CandidateConsole/WebResources/os_/bso/candidate-console.js",
+      "sha256": "4fc4dac2d70cf4ad1dde5a9e66b9412178ebb4985137e140a11e63bc42b03d45"
+    }
+  ]
+}

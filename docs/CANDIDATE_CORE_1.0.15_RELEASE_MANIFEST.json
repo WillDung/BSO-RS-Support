@@ -7,11 +7,14 @@
     "artifactVersion": "1.0.15",
     "assemblyVersion": "1.0.15.0",
     "sourceCommit": "ef7ce72b2d257ba7a85a103c9cfb1c98c812c828",
-    "artifactProductVersion": "1.0.15+d8b21fecb9e7b11f0f7928e12d246233a1dc56cc",
-    "sourceProvenanceStatus": "PRODUCT_VERSION_RECORDS_BASE_COMMIT_SOURCE_TO_BINARY_REPRODUCIBILITY_UNVERIFIED"
+    "artifactProductVersion": "1.0.15+ef7ce72b2d257ba7a85a103c9cfb1c98c812c828",
+    "sourceProvenanceStatus": "REBUILT_AT_FROZEN_COMMIT_IN_CLEAN_DETACHED_WORKTREE"
   },
   "solution": {
-    "uniqueName": "os_sr_bso_rs_support"
+    "uniqueName": "os_sr_bso_rs_support",
+    "version": "1.0.0.1",
+    "membershipCount": 96,
+    "membershipSha256": "c7645858855fe610dc3209fcde35545709b61fde56ee2f47c0a90928c849fccd"
   },
   "releaseTooling": {
     "pacCliVersion": "2.13.1+g251dee1"
@@ -21,6 +24,12 @@
       "environmentName": "VN LMV IT",
       "environmentIdentitySha256": "724d152cea43ea1cf19978494556677e6b381ef1b6f7cbffcdb964adc4ca0764",
       "organizationIdentitySha256": "a83b798811cbe9943a16d9f01764b1464f28abc8196719eaf14865b0ffb2c171"
+    },
+    "componentIdentityFingerprints": {
+      "packageRecord": "bb0e2fb654f6ead9ca6233a72cd3ed46f8f31c98775a60259813a844cd6506fd",
+      "assembly": "6eb30a44506ab5de2d616b476121e83ff8a8bf462f95d088472ec2128a17e9c9",
+      "handlerType": "f6a86990264829dd9f5f579d1e7f7ab7a51c2406e861bd7891b3495d9e0f76f1",
+      "customApi": "187aa3517409c21c159fdd230e40cc16683d988515513d21ad5a3e95789a9206"
     }
   },
   "patchDeployment": {
@@ -36,12 +45,14 @@
     "packageUniqueName": "os_sr_cact_pkg",
     "registeredPackageRecordVersion": "1.0.0",
     "artifactPackageVersion": "1.0.15",
-    "packageSha256": "f772d4a3046ccb14a7b72d46f802dae2cfe44ec856a09d02de805d5e575a2997",
+    "packageSha256": "7350c261b4852c02abd3329e59cdbd614a978db3569e793994cae48a86f09e65",
     "embeddedAssemblyTypeName": "os_sr_cact.ApplyCandidateAction",
-    "embeddedAssemblySha256": "a317e1fe737a0fbebd05606c86bbe89f85d602495858f689638373aea84b3cd3",
+    "embeddedAssemblySha256": "8e48b87c76346b2bd2172319f054cccb05f2201f9ffd8bbca04f0fc3a22fde32",
     "assemblyVersion": "1.0.15.0",
     "fileVersion": "1.0.15.0",
-    "productVersion": "1.0.15+d8b21fecb9e7b11f0f7928e12d246233a1dc56cc",
+    "productVersion": "1.0.15+ef7ce72b2d257ba7a85a103c9cfb1c98c812c828",
+    "preDeploymentAssemblyVersion": "1.0.13.0",
+    "preDeploymentDisabledGuardStepCount": 50,
     "publicKeyToken": null,
     "customApiHandlerTypeName": "os_sr_cact.ApplyCandidateAction",
     "expectedPluginTypes": [

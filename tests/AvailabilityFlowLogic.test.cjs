@@ -139,7 +139,7 @@ test('Online Graph request uses only the authorized TA and passes raw response t
     dateTime: '2035-02-05T17:00:00',
     timeZone: 'SE Asia Standard Time'
   });
-  assert.equal(body.availabilityViewInterval, 30);
+  assert.equal(body.availabilityViewInterval, 15);
   const terminal = run.writes[0];
   assert.equal(terminal.actionName, 'os_sr_avq_complete');
   assert.equal(terminal['item/ExpectedRowVersion'], query['@odata.etag']);

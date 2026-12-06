@@ -111,7 +111,15 @@ function assertReviewedDelta(candidate) {
   for (const [name, property, expectedHash] of changedProperties) {
     assert.ok(original.has(name) && actual.has(name), `${name} remains present.`);
     assert.ok(Object.hasOwn(actual.get(name), property), `${name}.${property} remains present.`);
-    assert.equal(digest(actual.get(name)[property]), expectedHash, `${name}.${property} is pinned.`);
+    let reviewed = actual.get(name)[property];
+    if (name === 'Find_meeting_times' && property === 'inputs') {
+      reviewed = structuredClone(reviewed);
+      const body = reviewed.parameters['request/body'];
+      assert.equal((body.match(/"availabilityViewInterval":15/g) || []).length, 1);
+      reviewed.parameters['request/body'] = body.replace('"availabilityViewInterval":15',
+        '"availabilityViewInterval":30');
+    }
+    assert.equal(digest(reviewed), expectedHash, `${name}.${property} retains its historical pin apart from the reviewed interval.`);
     original.get(name)[property] = structuredClone(actual.get(name)[property]);
   }
   for (const [name, parent, expectedHash] of validators) {
@@ -165,7 +173,7 @@ const terminalParameters = {
 const graphParameters = {
   'request/method': 'POST',
   'request/url': '/v1.0/me/calendar/getSchedule',
-  'request/body': "@concat('{\"schedules\":[\"', variables('v_ta')['email'], '\"', if(equals(body('Read_query')?['os_sr_avq_mod'], 100000001), concat(',\"', variables('v_loc')['email'], '\"'), ''), '],\"startTime\":{\"dateTime\":\"', convertFromUtc(body('Read_query')?['os_sr_avq_strt'], 'SE Asia Standard Time', 'yyyy-MM-dd'), 'T09:00:00\",\"timeZone\":\"SE Asia Standard Time\"},\"endTime\":{\"dateTime\":\"', convertFromUtc(body('Read_query')?['os_sr_avq_strt'], 'SE Asia Standard Time', 'yyyy-MM-dd'), 'T17:00:00\",\"timeZone\":\"SE Asia Standard Time\"},\"availabilityViewInterval\":30}')"
+  'request/body': "@concat('{\"schedules\":[\"', variables('v_ta')['email'], '\"', if(equals(body('Read_query')?['os_sr_avq_mod'], 100000001), concat(',\"', variables('v_loc')['email'], '\"'), ''), '],\"startTime\":{\"dateTime\":\"', convertFromUtc(body('Read_query')?['os_sr_avq_strt'], 'SE Asia Standard Time', 'yyyy-MM-dd'), 'T09:00:00\",\"timeZone\":\"SE Asia Standard Time\"},\"endTime\":{\"dateTime\":\"', convertFromUtc(body('Read_query')?['os_sr_avq_strt'], 'SE Asia Standard Time', 'yyyy-MM-dd'), 'T17:00:00\",\"timeZone\":\"SE Asia Standard Time\"},\"availabilityViewInterval\":15}')"
 };
 
 function assertExecutionBoundary(candidate) {
@@ -254,6 +262,11 @@ test('every changed property, added validator and unrelated mutation is detected
   const changedWrite = structuredClone(source);
   changedWrite.properties.definition.actions.Write_terminal_result.inputs.parameters['item/TerminalStatus'] = 'synthetic';
   assert.throws(() => assertReviewedDelta(changedWrite), 'Unexpected terminal expression changes reject.');
+  const changedInterval = structuredClone(source);
+  const graphInputs = index(changedInterval.properties.definition.actions).get('Find_meeting_times').inputs;
+  graphInputs.parameters['request/body'] = graphInputs.parameters['request/body'].replace(
+    '"availabilityViewInterval":15', '"availabilityViewInterval":30');
+  assert.throws(() => assertReviewedDelta(changedInterval), 'The Graph interval must remain 15 minutes.');
   const moved = structuredClone(source);
   const movedActions = index(moved.properties.definition.actions);
   movedActions.get('Evaluate').actions.Validate_provider_response =

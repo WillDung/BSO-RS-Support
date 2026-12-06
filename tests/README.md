@@ -1,5 +1,9 @@
 # Tests
 
+## Quarter-hour Graph coverage (local source)
+
+Run `dotnet run --project .\tests\AvailabilityQuerySdk\AvailabilityQuerySdk.Tests.csproj` to build the Calendar bridge, `dotnet run --project .\tests\CandidateCoreSdk\CandidateCoreSdk.Tests.csproj -- --round1-availability`, then `node --test .\tests\AvailabilityFlowIntegrity.test.cjs .\tests\AvailabilityFlowLogic.test.cjs .\tests\CandidateConsoleScheduling.test.cjs .\tests\CheckCalendar.Integration.test.cjs`. These synthetic offline checks cover 32 fifteen-minute provider blocks, requested interview durations, mode-specific calendars, quarter-hour starts, evidence binding and manual scheduling. They do not establish live provider acceptance or Flow activation.
+
 ## Phase 2.2C automatic slot discovery UI
 
 Run `node --test .\tests\CandidateConsoleScheduling.test.cjs` and `pwsh -NoLogo -NoProfile -File .\tests\CandidateConsole.Tests.ps1` for the focused UI/state-machine tests and static source-integrity checks. Run `node --check .\solutions\CandidateConsole\WebResources\os_\bso\candidate-console.js` for JavaScript syntax validation. The tests cover the requested field order and requiredness, automatic trigger guards, debounce/generation behavior, stale response invalidation, non-selectable Unknown/ProviderUnavailable states, disabled booking, and Manual Scheduling preservation. Provider responses in the harness are synthetic in-memory fixtures; no provider, Dataverse, business-write, or invitation request is sent. The [historical Phase 2.2C source snapshot](../docs/CANDIDATE_CONSOLE_PHASE_2_2C_LOCAL_MANIFEST.json) and [published release manifest](../docs/CANDIDATE_CONSOLE_PHASE_2_2C_RELEASE_MANIFEST.json) preserve the Phase 2.2B ancestry.

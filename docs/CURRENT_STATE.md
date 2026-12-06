@@ -1,5 +1,9 @@
 # Current State
 
+## Local quarter-hour availability source
+
+The local Flow and Graph adapter request and validate 32 fifteen-minute blocks over 09:00–17:00. Online requires TA coverage; Offline requires TA and Room. Requested 30/45/60-minute Graph slots retain their duration on quarter-hour starts; Candidate Console's 30-minute slots can overlap. Candidate Core retains exact returned starts so reconstructed evidence cannot invent an omitted slot. Manual non-grid scheduling remains separate. These are source-only changes and synthetic tests, not live acceptance or deployment; the latest recorded Flow state below remains Draft/OFF.
+
 ## Local Candidate Console preview (2026-12-04)
 
 **Source-only simulation, not deployment or acceptance.** The loopback launcher and fixture under [tools/preview](../tools/preview) load the current Console assets with an integrated, candidate-bound synthetic scheduling panel. Its booking and reschedule simulations use fixture state, not the production booking handler or a provider. The fixture also provides reset and action-failure scenarios; NORMAL reschedule Save remains disabled. The cancellation-panel disabled-state fix is source-only. See [local preview instructions](UI_UX_GUIDELINES.md#local-synthetic-preview) for capabilities and validation gaps. No real availability, calendar booking, invitation, or durable receipt recovery is provided; production gates and the unconfigured environment template are unchanged.

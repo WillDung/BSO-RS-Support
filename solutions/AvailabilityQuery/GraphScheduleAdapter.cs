@@ -24,12 +24,13 @@ namespace os_sr_avqg
         public string Start { get; }
         public string End { get; }
         public string TimeZone => AvailabilitySettings.TimeZoneId;
-        public int AvailabilityViewInterval => 30;
+        public int AvailabilityViewInterval => AvailabilitySettings.IntervalMinutes;
     }
 
     public static class GraphScheduleAdapter
     {
-        private const int IntervalCount = 16;
+        private const int IntervalCount = 32;
+        private const int IntervalMinutes = 15;
         private const int MaximumResponseLength = 1048576;
         private static readonly string[] TimestampFormats =
         {
@@ -50,8 +51,8 @@ namespace os_sr_avqg
             var zone = settings.TimeZone;
             var localStart = TimeZoneInfo.ConvertTimeFromUtc(query.StartUtc, zone);
             var localEnd = TimeZoneInfo.ConvertTimeFromUtc(query.EndUtc, zone);
-            if (query.DurationMinutes < 30 || query.DurationMinutes > IntervalCount * 30 ||
-                query.DurationMinutes % 30 != 0 ||
+            if (query.DurationMinutes < 30 || query.DurationMinutes > IntervalCount * IntervalMinutes ||
+                query.DurationMinutes % IntervalMinutes != 0 ||
                 localStart.TimeOfDay != TimeSpan.FromHours(9) ||
                 localEnd.TimeOfDay != TimeSpan.FromHours(17) ||
                 localStart.Date != localEnd.Date ||
@@ -76,15 +77,15 @@ namespace os_sr_avqg
                 var request = CreateRequest(query, settings, nowUtc);
                 var schedules = ReadSchedules(providerResponse, request, query, settings);
                 var slots = new List<AvailableSlot>();
-                var intervalCount = query.DurationMinutes / 30;
+                var intervalCount = query.DurationMinutes / IntervalMinutes;
                 for (var index = 0; index <= IntervalCount - intervalCount; index++)
                 {
-                    var start = query.StartUtc.AddMinutes(index * 30);
+                    var start = query.StartUtc.AddMinutes(index * IntervalMinutes);
                     var end = start.AddMinutes(query.DurationMinutes);
                     if (schedules.All(schedule => Enumerable.Range(index, intervalCount)
                         .All(interval => IsStrictlyFree(schedule, interval,
-                            query.StartUtc.AddMinutes(interval * 30),
-                            query.StartUtc.AddMinutes((interval + 1) * 30)))))
+                            query.StartUtc.AddMinutes(interval * IntervalMinutes),
+                            query.StartUtc.AddMinutes((interval + 1) * IntervalMinutes)))))
                     {
                         var slot = new AvailableSlot(start, end);
                         if (AvailabilityRules.IsEligibleSlot(slot, query, settings, nowUtc))

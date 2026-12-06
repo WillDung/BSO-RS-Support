@@ -22,7 +22,7 @@ function buildFixture(now = new Date()) {
     .map((day) => [day, { opens: "09:00", closes: "17:00" }]));
   const settings = {
     os_sr_avq_bhrs: JSON.stringify(hours),
-    os_sr_avq_durs: "30,60",
+    os_sr_avq_durs: "30,45,60",
     os_sr_avq_lead: "15",
     os_sr_avq_hzn: "7",
     os_sr_avq_exp: "10",
@@ -53,8 +53,8 @@ function buildFixture(now = new Date()) {
 function providerResult({ schedules, roomBusy = false, empty = false, timezone } = {}) {
   return { value: schedules.map((address, index) => ({
     scheduleId: address,
-    availabilityView: empty || (roomBusy && index === 1) ? "2".repeat(16) :
-      "00" + "2".repeat(14),
+    availabilityView: empty || (roomBusy && index === 1) ? "2".repeat(32) :
+      "0000" + "2".repeat(28),
     scheduleItems: [],
     workingHours: { timeZone: { name: timezone || "SE Asia Standard Time" } }
   })) };

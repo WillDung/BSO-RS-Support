@@ -16,7 +16,7 @@
     { "sequence": 3, "operation": "Read the referenced TA and, for Onsite only, Location" },
     { "sequence": 4, "operation": "Validate active references, permitted normalized addresses, mode, window and duration; fail closed before the provider call if invalid" },
     { "sequence": 5, "operation": "Retain only the validated reference snapshots in Flow memory" },
-    { "sequence": 6, "operation": "Call Microsoft Graph POST /v1.0/me/calendar/getSchedule using the existing shared_webcontents connection reference, dynamically supplying only the validated TA for Online and TA plus Location Room for Offline; request 09:00-17:00 SE Asia Standard Time in 30-minute intervals" },
+    { "sequence": 6, "operation": "Call Microsoft Graph POST /v1.0/me/calendar/getSchedule using the existing shared_webcontents connection reference, dynamically supplying only the validated TA for Online and TA plus Location Room for Offline; request 09:00-17:00 SE Asia Standard Time in 15-minute intervals" },
     { "sequence": 7, "operation": "Pass the raw provider response only to the secure os_sr_avq_complete ProviderResponse input; GraphScheduleAdapter validates exact identities, mode, timezone, complete coverage, availabilityView, scheduleItems, and strict-Free intervals before persistence" },
     { "sequence": 8, "operation": "Capture current UTC after the provider call. The API evaluates the response against the original request and current authorized references; the Flow's legacy suggestion parser is bypassed and cannot establish availability" },
     { "sequence": 9, "operation": "Before every terminal write, re-read TA and, for Onsite only, Location" },
@@ -41,16 +41,16 @@
       "schedules": "TA only for Online; TA then active Room for Offline, both from validated Dataverse reference snapshots",
       "startTime": "09:00 local date in SE Asia Standard Time",
       "endTime": "17:00 local date in SE Asia Standard Time",
-      "availabilityViewInterval": 30
+      "availabilityViewInterval": 15
     },
     "noInputs": ["Candidate", "Interview Schedule", "Timezone"],
     "evaluationClock": "Capture current UTC after the provider call. Use that same instant as queried-at and for lead-time filtering; never backdate it to the request or call start.",
     "response": {
       "requiredTopLevel": ["value"],
       "requiredCalendar": ["scheduleId", "availabilityView", "scheduleItems", "workingHours.timeZone.name"],
-      "coverage": "Exact requested-calendar identities and 16 complete 30-minute intervals per calendar. Partial, duplicate, mismatched, unknown, or malformed coverage fails closed.",
+      "coverage": "Exact requested-calendar identities and 32 complete 15-minute intervals per calendar. Partial, duplicate, mismatched, unknown, or malformed coverage fails closed.",
       "acceptedAvailability": "availabilityView code 0 only, and no overlapping non-Free scheduleItems. Working Elsewhere, Unknown, Busy, Tentative, OOF, missing or partial evidence is never Free.",
-      "persistence": "Only sorted, distinct UTC startUtc/endUtc slots on the verified 30-minute grid, spanning the requested duration, subject to count and JSON-length limits. Never persist or expose provider response, mailbox addresses, connector diagnostics, schedule-item details, or raw provider errors."
+      "persistence": "Only sorted, distinct UTC startUtc/endUtc slots on the verified 15-minute grid, spanning the requested duration, subject to count and JSON-length limits. Never persist or expose provider response, mailbox addresses, connector diagnostics, schedule-item details, or raw provider errors."
     },
     "implementation": "GraphScheduleAdapter is the local strict evaluator called by CompleteAvailabilityQuery. The existing Flow's legacy suggestion parser is bypassed; only the API may derive result slots from the raw Graph response. Local Flow/API source is not deployed or live-accepted. See availability-result-api.contract.json."
   },
@@ -198,7 +198,7 @@
     "state": "DEPLOYED_GRAPH_FLOW_AND_API_RUNTIME_HANDOFF_UNVERIFIED",
     "pending": "Read_query must match the triggering row id and still be Pending; otherwise cancel without a write.",
     "request": "Validate required GUID references, mode, integer duration and explicit-Z UTC timestamps before reference connectors; validate business-hour and provider JSON schemas with fail-closed error mapping.",
-    "provider": "Parse the Microsoft Graph getSchedule response with a strict schema. Require exact requested calendar identities, full 16-interval coverage, SE Asia Standard Time working hours, supported dateTime timezones, known availabilityView codes, and known schedule-item statuses. Reject unknown, partial, duplicated, mismatched, or malformed response content.",
+    "provider": "Parse the Microsoft Graph getSchedule response with a strict schema. Require exact requested calendar identities, full 32-interval coverage, SE Asia Standard Time working hours, supported dateTime timezones, known availabilityView codes, and known schedule-item statuses. Reject unknown, partial, duplicated, mismatched, or malformed response content.",
     "attendees": "Absent or duplicate expected TA/room entries are not free. Never evaluate first() on an empty attendee array.",
     "references": "Initial reference response ids must match the request lookups; final id/state/normalized-email re-read still overrides all provider results on drift.",
     "retryPolicy": "inputs.retryPolicy type none is the executable WDL retry setting on every connector action, including terminal persistence; no root-level retryPolicy is relied upon.",

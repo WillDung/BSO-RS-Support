@@ -47,20 +47,21 @@ test("Graph fixture supplies one hour of common availability or no common interv
   const open = providerResult({ schedules });
   assert.deepEqual(open.value.map((calendar) => calendar.scheduleId), schedules);
   assert.deepEqual(open.value.map((calendar) => calendar.availabilityView), [
-    "0022222222222222", "0022222222222222"
+    "0000" + "2".repeat(28), "0000" + "2".repeat(28)
   ]);
   assert.deepEqual(open.value.map((calendar) => calendar.workingHours.timeZone.name),
     ["SE Asia Standard Time", "SE Asia Standard Time"]);
   const busyRoom = providerResult({ schedules, roomBusy: true });
-  assert.equal(busyRoom.value[1].availabilityView, "2".repeat(16));
+  assert.equal(busyRoom.value[1].availabilityView, "2".repeat(32));
   assert.ok(providerResult({ schedules, empty: true }).value.every(
-    (calendar) => calendar.availabilityView === "2".repeat(16)));
+    (calendar) => calendar.availabilityView === "2".repeat(32)));
   assert.equal(providerResult({ schedules, timezone: "Pacific Standard Time" })
     .value[0].workingHours.timeZone.name, "Pacific Standard Time");
 });
 
 async function exercise({ onsite = false, roomBusy = false, empty = false, fault,
-  drift = false, timezone, duplicate = false, referenceChangedBeforeProvider } = {}) {
+  drift = false, timezone, duplicate = false, referenceChangedBeforeProvider,
+  duration = 60, incompleteCoverage = false } = {}) {
   assertGuardAvailable();
   const fixture = buildFixture();
   const references = structuredClone(fixture.references);
@@ -68,6 +69,7 @@ async function exercise({ onsite = false, roomBusy = false, empty = false, fault
   let original;
   let graphResponse;
   let providerAttempts = 0;
+  const readStates = [];
   const providerInputs = [];
   const terminalWrites = [];
   const connectorCalls = [];
@@ -84,13 +86,14 @@ async function exercise({ onsite = false, roomBusy = false, empty = false, fault
       "availability-mode": onsite ? "100000001" : "100000000",
       "availability-start": fixture.localStart,
       "availability-end": fixture.localEnd,
-      "availability-duration": "60"
+      "availability-duration": String(duration)
     },
     create(table, payload) {
       assert.equal(table, schema.logicalName);
       assert.equal(payload.os_sr_avq_mod, onsite ? 100000001 : 100000000);
       assert.equal(payload.os_sr_avq_strt, fixture.start.toISOString());
       assert.equal(payload.os_sr_avq_end, fixture.end.toISOString());
+      assert.equal(payload.os_sr_avq_dur, duration);
       const admitted = guard("Create", payload);
       assert.equal(admitted.accepted, true, admitted.error);
       persisted = { ...admitted.row, os_sr_avqid: IDS.query };
@@ -101,17 +104,20 @@ async function exercise({ onsite = false, roomBusy = false, empty = false, fault
     read(id, table) {
       assert.equal(table, schema.logicalName);
       assert.equal(id, IDS.query);
+      readStates.push(persisted.os_sr_avq_stat);
       return structuredClone(persisted);
     }
   });
 
   await ui.submit();
   assert.equal(ui.calls.creates.length, 1);
+  assert.deepEqual(readStates, [100000000], "Submit reads the Pending row immediately.");
   assert.match(ui.get("availability-result").textContent, /pending/i);
   assert.equal(ui.calls.timers.length, 1);
   if (duplicate) {
     await ui.submit();
     assert.equal(ui.calls.creates.length, 1, "Pending submissions must not create another request.");
+    assert.deepEqual(readStates, [100000000], "Duplicate submission must not read or restart polling.");
   }
   if (referenceChangedBeforeProvider === "ta") references.ta.email = "other-ta@example.invalid";
   if (referenceChangedBeforeProvider === "location") references.location.roomEmail = "other-room@example.invalid";
@@ -153,7 +159,7 @@ async function exercise({ onsite = false, roomBusy = false, empty = false, fault
         schedules: [references.ta.email, ...(onsite ? [references.location.roomEmail] : [])],
         startTime: { dateTime: `${fixture.localStart}:00`, timeZone: "SE Asia Standard Time" },
         endTime: { dateTime: `${fixture.localEnd}:00`, timeZone: "SE Asia Standard Time" },
-        availabilityViewInterval: 30
+        availabilityViewInterval: 15
       });
       providerInputs.push({
         ta: request.schedules[0],
@@ -166,6 +172,8 @@ async function exercise({ onsite = false, roomBusy = false, empty = false, fault
         throw error;
       }
       graphResponse = providerResult({ schedules: request.schedules, roomBusy, empty, timezone });
+      if (incompleteCoverage)
+        graphResponse.value[0].availabilityView = graphResponse.value[0].availabilityView.slice(0, -1);
       return graphResponse;
     },
     async completeQuery(parameters, actionName) {
@@ -206,7 +214,8 @@ async function exercise({ onsite = false, roomBusy = false, empty = false, fault
   await ui.calls.timers.shift()();
   assert.equal(ui.calls.timers.length, 0);
   assert.equal(ui.calls.creates.length, 1);
-  assert.equal(ui.calls.reads.length, 1);
+  assert.equal(ui.calls.reads.length, 2, "One initial read and one terminal poll are expected.");
+  assert.deepEqual(readStates, [100000000, terminal.os_sr_avq_stat]);
   assert.equal(connectorCalls.every((call) =>
     ["os_sr_avqs", "os_sr_tas", "os_sr_locs"].includes(call.entity)), true);
   return { ui, terminal, fixture, connectorCalls, providerInputs };
@@ -249,6 +258,22 @@ for (const onsite of [false, true]) {
     });
 }
 
+for (const duration of [30, 45]) {
+  test(`With simulated isolation: ${duration}-minute slots retain duration on quarter-hour starts`,
+    async () => {
+      const { terminal, ui, fixture } = await exercise({ duration });
+      assert.equal(terminal.os_sr_avq_stat, 100000001);
+      const slots = JSON.parse(terminal.os_sr_avq_slts);
+      const expectedCount = duration === 30 ? 3 : 2;
+      assert.equal(slots.length, expectedCount);
+      for (const [index, slot] of slots.entries()) {
+        assert.equal(Date.parse(slot.startUtc), fixture.start.getTime() + index * 900000);
+        assert.equal(Date.parse(slot.endUtc) - Date.parse(slot.startUtc), duration * 60000);
+      }
+      assert.equal(ui.get("availability-result").children[1].children.length, expectedCount);
+    });
+}
+
 for (const scenario of [{ onsite: true, roomBusy: true }, { empty: true }]) {
   test(scenario.roomBusy ? "With simulated isolation: a busy room is excluded from the complete path" :
     "With simulated isolation: no free Graph intervals produce safe NoSlots in Console", async () => {
@@ -264,10 +289,13 @@ for (const scenario of [{ onsite: true, roomBusy: true }, { empty: true }]) {
 for (const scenario of [
   { options: { fault: 429 }, error: "PROVIDER_THROTTLED", display: /Calendar service is busy/ },
   { options: { drift: true }, error: "PROVIDER_RESPONSE_INVALID", display: /Availability data could not be verified/ },
+  { options: { incompleteCoverage: true }, error: "PROVIDER_RESPONSE_INVALID",
+    display: /Availability data could not be verified/ },
   { options: { timezone: "Pacific Standard Time" }, error: "PROVIDER_TIMEZONE_UNSUPPORTED",
     display: /timezone could not be verified/ }
 ]) {
-  test(`With simulated isolation: complete path fails closed with ${scenario.error}`, async () => {
+  test(`With simulated isolation: ${scenario.options.incompleteCoverage ? "incomplete coverage" :
+    "complete path"} fails closed with ${scenario.error}`, async () => {
     const { terminal, ui } = await exercise(scenario.options);
     assert.equal(terminal.os_sr_avq_stat, 100000003);
     assert.equal(terminal.os_sr_avq_rsn, null);

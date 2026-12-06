@@ -49,6 +49,7 @@ class Element {
     this.hidden = false;
     this.checked = false;
     this.dataset = {};
+    this.style = {};
     this.children = [];
     this.listeners = {};
     this.classList = { add() {}, remove() {}, toggle() {} };
@@ -75,7 +76,8 @@ class Element {
 
 async function createConsole({ mode = "DEV", syntheticDataOnly = true, fixtures = {},
   configuration = {}, serverOptions = {}, simulatedIsolation = false, verifier,
-  coreFetch, missingPolicy = false, beforeInitialize, testReferenceMode = "CONFIGURED" } = {}) {
+  coreFetch, missingPolicy = false, beforeInitialize, testReferenceMode = "CONFIGURED",
+  mutateCandidateNextLink, beforeCandidateGet, policyOverrides } = {}) {
   const server = createServer(fixtures, serverOptions);
   const elements = new Map();
   const element = (name) => {
@@ -131,6 +133,7 @@ async function createConsole({ mode = "DEV", syntheticDataOnly = true, fixtures 
   };
   if (testReferenceMode !== null) window.__testReferenceMode = testReferenceMode;
   const fetchCalls = [];
+  const candidateContinuations = new Map();
   if (verifier) window.fetch = verifier;
   const context = vm.createContext({
     window, document, URL, URLSearchParams, crypto: window.crypto,
@@ -140,14 +143,24 @@ async function createConsole({ mode = "DEV", syntheticDataOnly = true, fixtures 
         const url = new URL(args[0]);
         assert.equal(url.origin, orgUrl);
         assert.equal(url.pathname, "/api/data/v9.2/os_sr_cands");
-        const result = await server.api.retrieveMultipleRecords("os_sr_cand", url.search);
-        return { ok: true, json: async () => ({ value: result.entities }) };
+        if (beforeCandidateGet) await beforeCandidateGet();
+        const query = candidateContinuations.get(url.toString()) || url.search;
+        const result = await server.api.retrieveMultipleRecords("os_sr_cand", query);
+        const data = { value: result.entities };
+        if (result.nextLink) {
+          const next = new URL(url.toString());
+          next.searchParams.set("$skiptoken", result.nextLink);
+          data["@odata.nextLink"] = mutateCandidateNextLink
+            ? mutateCandidateNextLink(next) : next.toString();
+          candidateContinuations.set(next.toString(), result.nextLink);
+        }
+        return { ok: true, json: async () => data };
       }
       if (coreFetch) return coreFetch(...args);
       return { ok: true, text: async () => JSON.stringify({ ResultCode: "Applied" }) };
     }
   });
-  if (simulatedIsolation) window.BsoRsCandidateConsolePolicy = createSimulatedIsolatedPolicy();
+  if (simulatedIsolation) window.BsoRsCandidateConsolePolicy = createSimulatedIsolatedPolicy(policyOverrides);
   else if (!missingPolicy) vm.runInContext(policySource, context);
   vm.runInContext(consoleSource, context);
   if (beforeInitialize) beforeInitialize({ element, server });
@@ -290,6 +303,20 @@ test("real Console policy consumes a verifier before references/list reads and s
   assert.equal(verified, true);
   assert.equal(ui.methods.isCandidateCoreEnabled(), true);
   assert.equal(ui.element("create-button").disabled, false);
+  const filter = new URL(ui.fetchCalls[0][0]).searchParams.get("$filter");
+  assert.match(filter, new RegExp(`os_sr_candid eq ${guid("4")}`));
+  for (const [navigation, field, scope] of [
+    ["os_sr_cand_pos", "os_sr_posid", guid("5")],
+    ["os_sr_cand_csrc", "os_sr_csrcid", guid("6")],
+    ["os_sr_cand_ta", "os_sr_taid", guid("7")]
+  ]) assert.ok(filter.includes(`${navigation}/${field} eq ${scope}`));
+  ui.element("candidate-search").value = "O'Neil";
+  ui.element("candidate-status-filter").value = "100010000";
+  await ui.methods.refreshCandidates();
+  const searchFilter = new URL(ui.fetchCalls.at(-1)[0]).searchParams.get("$filter");
+  assert.ok(searchFilter.includes("contains(os_sr_cand_nm,'O''Neil')"));
+  assert.ok(searchFilter.includes("os_sr_cand_stat eq 100010000"));
+  assert.ok(searchFilter.includes(`os_sr_candid eq ${guid("4")}`));
   await ui.methods.invokeCandidateCore("RecordCall", { CandidateId: guid("4") }, guid("9"));
   const mutation = JSON.parse(ui.fetchCalls.at(-1)[1].body);
   assert.equal(mutation.SyntheticScopeId, guid("4"));
@@ -304,6 +331,48 @@ test("real Console policy consumes a verifier before references/list reads and s
   await assert.rejects(ui.methods.invokeCandidateCore("RecordCall", { CandidateId: guid("4") }, guid("9")),
     /SYNTHETIC_VERIFIER_UNAVAILABLE/);
   assert.equal(ui.fetchCalls.length, dispatches);
+  assert.equal(ui.element("create-button").disabled, true);
+});
+
+test("expiry during an in-flight synthetic Candidate GET prevents rendering its response", async () => {
+  let release;
+  let requests = 0;
+  const ui = await createConsole({
+    verifier: async () => ({ ok: true, json: async () => ({
+      ResultCode: "SyntheticIsolationVerified",
+      IsolationContract: JSON.stringify({
+        version: 2, boundary: "ScopedCandidateCoreApi", nativeWritesDenied: true,
+        readback: "CallerOwnedScope", organizationId: orgId, environmentId: id, actorId: guid("3"),
+        scopeId: guid("4"), candidateId: guid("4"), positionId: guid("5"), sourceId: guid("6"),
+        taId: guid("7"), locationId: guid("8"), validUntil: new Date(Date.now() + 60000).toISOString(),
+        calendarEnabled: false
+      })
+    }) }),
+    beforeCandidateGet: async () => {
+      if (++requests > 1) await new Promise((resolve) => { release = resolve; });
+    }
+  });
+  const previous = ui.element("candidate-rows").children;
+  const pending = ui.methods.refreshCandidates();
+  while (!release) await new Promise((resolve) => setImmediate(resolve));
+  ui.expireProof();
+  release();
+  await assert.rejects(pending, /CONSOLE_DATA_ACCESS_BLOCKED/);
+  assert.equal(ui.element("candidate-rows").children, previous);
+  assert.equal(ui.element("create-button").disabled, true);
+});
+
+test("expiry during synthetic filter construction sends no Candidate GET", async () => {
+  let valid = true;
+  const ui = await createConsole({
+    simulatedIsolation: true,
+    policyOverrides: {
+      hasSyntheticIsolation: () => valid,
+      syntheticCandidateFilter: () => { valid = false; return "os_sr_candid eq null"; }
+    }
+  });
+  assert.equal(ui.fetchCalls.length, 0);
+  assert.equal(ui.methods.isCandidateCoreEnabled(), false);
   assert.equal(ui.element("create-button").disabled, true);
 });
 
@@ -432,6 +501,9 @@ function scopedFixtures() {
       { [`${table}id`]: guid("8"), [name]: "[DEV] inactive fixture", statecode: 1 },
       { [`${table}id`]: guid("9"), [name]: "[DEV] unapproved fixture", statecode: 0 }
     ];
+    if (table === "os_sr_loc") {
+      for (const row of fixtures[table]) row.os_sr_loc_rmeml = "room@example.invalid";
+    }
   }
   for (const row of fixtures.os_sr_cand) {
     row.os_sr_cand_pos = fixtures.os_sr_pos[0];
@@ -502,7 +574,8 @@ test("simulated server scope plus emitted Candidate and reference predicates exc
     const response = lastResponse(ui.server, table);
     assert.deepEqual(response.entities.map((row) => row[`${table}id`]), [guid("6")]);
     const filter = new URLSearchParams(response.query.slice(1)).get("$filter");
-    assert.equal(filter, `statecode eq 0 and startswith(${referenceNames[table]},'[[]DEV]')`);
+    const roomFilter = table === "os_sr_loc" ? " and os_sr_loc_rmeml ne null" : "";
+    assert.equal(filter, `statecode eq 0${roomFilter} and startswith(${referenceNames[table]},'[[]DEV]')`);
     assert.ok(response.entities.every((row) => row[`${table}id`] !== guid("9")));
   }
   const position = await ui.methods.getActiveReference("os_sr_pos", guid("6"));
@@ -659,7 +732,8 @@ test("filtered Candidate and reference failures never retry with a broader query
       assert.ok(afterDirect.every((request) => request.operation === "retrieveMultipleRecords" &&
         new URLSearchParams(request.query.slice(1)).get("$filter").includes("startswith(")));
       await assert.rejects(() => ui.methods.invokeCandidateCore("RecordCall", { CandidateId: id }, id));
-      assert.deepEqual(ui.fetchCalls, []);
+      assert.equal(ui.fetchCalls.length, failingTable === "os_sr_cand" ? 1 : 0);
+      assert.equal(ui.fetchCalls.every((call) => call[1].method === "GET"), true);
     }
   }
 });
@@ -724,14 +798,66 @@ test("synthetic paging reuses the server continuation link without broadening th
   });
   const paged = ui.server.responses.filter((response) => response.nextLink);
   assert.equal(paged.length, 2);
-  for (const response of paged) {
+  for (const response of paged.filter((entry) => entry.table !== "os_sr_cand")) {
     assert.ok(ui.server.requests.some((request) =>
       request.table === response.table && request.query === response.nextLink));
   }
+  assert.equal(ui.server.responses.filter((response) => response.table === "os_sr_cand").length, 1);
+  await ui.element("candidate-next-page").listeners.click();
+  const candidatePage = paged.find((entry) => entry.table === "os_sr_cand");
+  assert.ok(ui.server.requests.some((request) =>
+    request.table === "os_sr_cand" && request.query === candidatePage.nextLink));
   const candidateIds = ui.server.responses.filter((response) => response.table === "os_sr_cand")
     .flatMap((response) => response.entities.map((row) => row.os_sr_candid));
   assert.deepEqual(candidateIds, [id, guid("d")]);
   assert.equal(candidateIds.includes(guid("4")), false);
+});
+
+test("synthetic Candidate paging rejects broadened continuations before a second GET", async () => {
+  for (const mutateCandidateNextLink of [
+    (url) => { url.searchParams.delete("$filter"); return url.toString(); },
+    (url) => { url.searchParams.append("$filter", "statecode eq 0"); return url.toString(); },
+    (url) => { url.searchParams.set("$expand", "ownerid"); return url.toString(); },
+    (url) => { url.host = "other.invalid"; return url.toString(); }
+  ]) {
+    const fixture = scopedFixtures();
+    fixture.fixtures.os_sr_cand.push({ ...fixture.candidate, os_sr_candid: guid("d") });
+    const ui = await createConsole({
+      simulatedIsolation: true, fixtures: fixture.fixtures, mutateCandidateNextLink,
+      serverOptions: {
+        pageSize: 1,
+        authorized: (table, row) => fixture.authorized(table, row) ||
+          (table === "os_sr_cand" && row.os_sr_candid === guid("d"))
+      }
+    });
+    assert.equal(ui.methods.isCandidateCoreEnabled(), true);
+    const getCount = ui.fetchCalls.filter((call) => call[1].method === "GET").length;
+    await ui.element("candidate-next-page").listeners.click();
+    assert.equal(ui.fetchCalls.filter((call) => call[1].method === "GET").length, getCount);
+    assert.equal(ui.methods.isCandidateCoreEnabled(), false);
+    assert.equal(ui.element("create-button").disabled, true);
+  }
+});
+
+test("a failed synthetic Candidate continuation closes without a broader retry", async () => {
+  const fixture = scopedFixtures();
+  fixture.fixtures.os_sr_cand.push({ ...fixture.candidate, os_sr_candid: guid("d") });
+  const ui = await createConsole({
+    simulatedIsolation: true, fixtures: fixture.fixtures,
+    serverOptions: {
+      pageSize: 1,
+      authorized: (table, row) => fixture.authorized(table, row) ||
+        (table === "os_sr_cand" && row.os_sr_candid === guid("d")),
+      fail: (table, query) => table === "os_sr_cand" && query.startsWith("https:")
+        ? Object.assign(new Error("SYNTHETIC_CONTINUATION_FAILURE"), { status: 429 }) : null
+    }
+  });
+  await ui.element("candidate-next-page").listeners.click();
+  const attempts = ui.server.requests.filter((request) => request.table === "os_sr_cand");
+  assert.equal(attempts.length, 2);
+  assert.equal(attempts[1].query, lastResponse(ui.server, "os_sr_cand").nextLink);
+  assert.equal(ui.methods.isCandidateCoreEnabled(), false);
+  assert.doesNotMatch(ui.element("notice").textContent, /SYNTHETIC_CONTINUATION_FAILURE/);
 });
 
 test("a failed synthetic continuation closes the Console without replaying a broader query", async () => {

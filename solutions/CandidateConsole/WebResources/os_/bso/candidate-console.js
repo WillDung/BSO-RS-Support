@@ -1056,7 +1056,10 @@
     query.set("$select", candidateColumns().join(","));
     query.set("$orderby", `createdon desc,${filterAttribute(c.id)} asc`);
     query.set("$count", "true");
-    const filter = candidateServerFilter(searchText, statusFilter);
+    const filter = candidateReferenceScope(candidateScope(candidateServerFilter(searchText, statusFilter)));
+    if (environmentPolicy.syntheticDataOnly && !isCandidateCoreEnabled()) {
+      throw new Error("CONSOLE_DATA_ACCESS_BLOCKED");
+    }
     if (filter) query.set("$filter", filter);
     url.search = query.toString();
     return url;
@@ -1066,6 +1069,26 @@
     const url = requestUrl
       ? candidateApiUrl(requestUrl)
       : initialCandidateApiUrl(searchText, statusFilter);
+    if (requestUrl && environmentPolicy.syntheticDataOnly) {
+      const expected = initialCandidateApiUrl(searchText, statusFilter);
+      const allowed = new Set(["$filter", "$select", "$orderby", "$count", "$skiptoken"]);
+      if ([...url.searchParams.keys()].some((key) => !allowed.has(key)) ||
+          url.searchParams.getAll("$skiptoken").length !== 1 ||
+          !url.searchParams.get("$skiptoken")) {
+        throw new Error("CANDIDATE_LIST_PAGING_RESPONSE_INVALID");
+      }
+      for (const key of ["$filter", "$select", "$orderby", "$count"]) {
+        const values = url.searchParams.getAll(key);
+        const expectedValues = expected.searchParams.getAll(key);
+        if (values.length !== expectedValues.length ||
+            values.some((value, index) => value !== expectedValues[index])) {
+          throw new Error("CANDIDATE_LIST_PAGING_RESPONSE_INVALID");
+        }
+      }
+    }
+    if (environmentPolicy.syntheticDataOnly && !isCandidateCoreEnabled()) {
+      throw new Error("CONSOLE_DATA_ACCESS_BLOCKED");
+    }
     const response = await fetch(url.toString(), {
       method: "GET",
       credentials: "same-origin",
@@ -1141,6 +1164,7 @@
       throw error;
     }
     if (requestId !== candidateListRequestId) return false;
+    if (!isCandidateCoreEnabled()) throw new Error("CONSOLE_DATA_ACCESS_BLOCKED");
     requireSyntheticCandidates(page.rows);
     candidateHasNextPage = page.hasNextPage;
     if (page.totalCount !== null) candidateTotalCount = page.totalCount;

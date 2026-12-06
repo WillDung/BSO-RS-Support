@@ -2,6 +2,17 @@
 
 This log separates explicit product rules from choices requiring confirmation. Dated entries identify the applicable decision and acceptance evidence; a design proposal is not approval.
 
+## Two official BSO users (OWNER APPROVED, CONDITIONAL IDENTITY VERIFICATION, 2026-12-06)
+
+**Source:** Product Owner explicitly approves two official BSO users for ATSSug, conditional on verifying that the two existing directly assigned BSO-role accounts are the intended authorized users. Apply Lightweight Internal Application and existing rights only.
+
+- This supersedes the historical single-BSO application-user headcount, not the existing Calendar runtime's single configured requester binding. The second user's Calendar access remains subject to the existing authorization boundary; do not enable a second requester or change routing implicitly.
+- Confirm both actual principals against owner-authorized identities using protected local evidence. The observed count of two direct assignments is not identity approval by itself. Preserve the distinct technical result-writer identity; it is not automatically an approved BSO user.
+- Reconcile the current security baseline using the exact verified assignment set, canonical privilege maps, relevant security metadata and existing effective access. Verify no unauthorized principal, privilege expansion or unexpected team assignment. If the historical hash cannot be decomposed, record that limitation and review the current scope explicitly; do not claim historical equality.
+- Once identity and security scope are verified, update only the candidate-specific security fingerprint and associated protected baseline consistently. Do not change historical pins, roles, team membership, privileges or Dataverse data to satisfy release tooling. Keep identity values and detailed evidence outside Git.
+- Run the existing read-only Core 1.0.15 Preflight after reconciliation; preserve the qualified artifact and verified rollback. No rebuild, new permissions, registration, Apply, deployment, publish or activation is authorized by this decision.
+- Any future implementation for two-user Calendar requester support must preserve caller/initiator checks and requester/result-writer separation and use existing authorized rights. This decision is not live Calendar acceptance.
+
 ## Lightweight Internal Application (OWNER REQUIREMENT, 2026-12-06)
 
 **Source:** Product Owner directive: ATSSug serves only two users; avoid excessive barriers. Apply **Lightweight Internal Application — BUSINESS FIRST** across development, release and operations.
@@ -30,6 +41,8 @@ This log separates explicit product rules from choices requiring confirmation. D
 Actual mapping, privilege-preservation and provider results are recorded in [Current State](CURRENT_STATE.md).
 
 ## Single-BSO Check Calendar (APPROVED, 2026-11-07)
+
+**2026-12-06 clarification:** the two-official-BSO decision above supersedes the historical application-user headcount only; the existing single Calendar requester binding and technical identity separation remain unchanged.
 
 **Source:** the owner's "SIMPLIFY TO SINGLE-BSO CHECK CALENDAR" request.
 

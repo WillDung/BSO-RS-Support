@@ -71,6 +71,8 @@ string WorkingHours(string fields) => withContext.Replace("\"workingHours\":{\"t
 foreach (var fields in new[]
 {
     "\"daysOfWeek\":[\"monday\",\"wednesday\",\"friday\"],\"startTime\":\"08:00:00.0000000\",\"endTime\":\"17:00:00.0000000\",",
+    "\"daysOfWeek\":[\"Sunday\",\"Monday\",\"Tuesday\",\"Wednesday\",\"Thursday\",\"Friday\",\"Saturday\"],",
+    "\"daysOfWeek\":[\"MONDAY\",\"tUeSdAy\"],",
     "\"daysOfWeek\":[],\"startTime\":\"00:00\",\"endTime\":\"23:59:60.123456789012\","
 })
 {
@@ -83,9 +85,10 @@ foreach (var fields in new[]
     "\"daysOfWeek\":null,",
     "\"daysOfWeek\":\"monday\",",
     "\"daysOfWeek\":[1],",
-    "\"daysOfWeek\":[\"Monday\"],",
     "\"daysOfWeek\":[\"monday\",\"monday\"],",
+    "\"daysOfWeek\":[\"monday\",\"Monday\"],",
     "\"daysOfWeek\":[\"notaday\"],",
+    "\"daysOfWeek\":[\" Monday\"],",
     "\"daysOfWeek\":[\"monday\"],\"daysOfWeek\":[\"tuesday\"],",
     "\"startTime\":null,",
     "\"startTime\":123,",

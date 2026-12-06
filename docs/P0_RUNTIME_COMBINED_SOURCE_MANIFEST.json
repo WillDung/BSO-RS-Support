@@ -59,7 +59,7 @@
     {"path":"solutions/AvailabilityQuery/CandidateCoreCalendarBookingLifecycle.cs","sha256":"a52eca13880316b20366180be2642e43a91667764d7a4eccedd222416a9a0aa9"},
     {"path":"solutions/AvailabilityQuery/CompleteAvailabilityQuery.cs","sha256":"566d26d878718084d6f6d0f1728a8a4197c6a6b230532c890fce9b26b4d54c1b"},
     {"path":"solutions/AvailabilityQuery/GraphCalendarBookingAdapter.cs","sha256":"ff1d253b5eee2882b49d884ca31a9d955d1625e6aa483f7d2694e682f67c352b"},
-    {"path":"solutions/AvailabilityQuery/GraphScheduleAdapter.cs","sha256":"8d9e424486c66c06c9ea08e049555ed49affda57e5620a6440a5c2040f055022"},
+    {"path":"solutions/AvailabilityQuery/GraphScheduleAdapter.cs","sha256":"550decced53da1158fdc67b3ac3a90108396a760feb3e478f3591554745c0de7"},
     {"path":"solutions/AvailabilityQuery/OutlookMeetingTimesAdapter.cs","sha256":"3738490100c2f506783b75ef262d123818cd87b33390db891278c9f10e237842"},
     {"path":"solutions/AvailabilityQuery/ReferenceDriftPolicy.cs","sha256":"aa8f2c14bb1fe0e480b8ed4406ce48b52c800bdba579afc814f0e18e3a62cf74"},
     {"path":"solutions/CandidateConsole/WebResources/os_/bso/candidate-console.html","sha256":"46d7b1e278a7636711fde5d36eda78842576146143a26462702b88d9e182f736"},

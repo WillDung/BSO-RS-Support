@@ -47,7 +47,7 @@ namespace os_sr_avqg
             StringComparer.Ordinal);
         private static readonly HashSet<string> DaysOfWeek = new HashSet<string>(
             new[] { "sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday" },
-            StringComparer.Ordinal);
+            StringComparer.OrdinalIgnoreCase);
         private static readonly Regex TimeOfDayPattern = new Regex(
             @"\A(?:[01][0-9]|2[0-3]):[0-5][0-9](?::(?:[0-5][0-9]|60)(?:\.[0-9]{1,12})?)?\z",
             RegexOptions.CultureInvariant);
@@ -199,7 +199,7 @@ namespace os_sr_avqg
         {
             if (hours.TryGetValue("daysOfWeek", out var days))
             {
-                var seen = new HashSet<string>(StringComparer.Ordinal);
+                var seen = new HashSet<string>(DaysOfWeek.Comparer);
                 foreach (var day in Array(days))
                 {
                     var value = String(day);

@@ -34,6 +34,20 @@ internal static partial class Program
         Equal(Utc("2026-12-02T02:00:00Z"), onlineResult.Slots[0].StartUtc,
             "Vietnam-local 09:00 is serialized as UTC 02:00.");
 
+        const string lowerDays = "\"monday\",\"tuesday\",\"wednesday\",\"thursday\",\"friday\"";
+        const string pascalDays = "\"Monday\",\"Tuesday\",\"Wednesday\",\"Thursday\",\"Friday\"";
+        var pascalDaysResult = GraphScheduleAdapter.Evaluate(online,
+            ownerReportedOnlineFixture.Replace(lowerDays, pascalDays), Settings(), now);
+        Equal(QueryState.Available, pascalDaysResult.State, "PascalCase weekday names are accepted.");
+        Equal(31, pascalDaysResult.Slots.Count, "Weekday casing does not change availability.");
+        foreach (var invalidDays in new[]
+        {
+            "\"Monday\",\"monday\"", "\"Monday\",\"Monday\"", "\"Monday\",\"Funday\"",
+            "\" Monday\"", "null", "1"
+        })
+            AssertGraphFailure(online, ownerReportedOnlineFixture.Replace(lowerDays, invalidDays),
+                "PROVIDER_RESPONSE_INVALID", "Invalid or duplicate weekday");
+
         var hourQuery = Query(InterviewMode.Online, start, end, 60,
             locationActive: null, roomEmail: null);
         var hourResult = GraphScheduleAdapter.Evaluate(hourQuery,

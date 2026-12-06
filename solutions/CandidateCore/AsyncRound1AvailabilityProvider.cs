@@ -256,10 +256,11 @@ namespace os_sr_cact
             var workEnd = ToUtc(selection.Date.Add(selection.Closes));
             var slots = new HashSet<DateTime>(availableSlots.Select(slot => slot.StartUtc));
             var intervals = new List<Round1ProviderInterval>();
-            for (var start = workStart; start < workEnd; start = start.AddMinutes(MeetingMinutes))
+            for (var start = workStart; start < workEnd; start = start.AddMinutes(15))
             {
-                var end = start.AddMinutes(MeetingMinutes);
-                var state = slots.Contains(start) ? Round1BusyState.Free : Round1BusyState.Unknown;
+                var end = start.AddMinutes(15);
+                var state = availableSlots.Any(slot => slot.StartUtc <= start && slot.EndUtc >= end)
+                    ? Round1BusyState.Free : Round1BusyState.Unknown;
                 intervals.Add(new Round1ProviderInterval(new DateTimeOffset(start),
                     new DateTimeOffset(end), state));
             }
@@ -269,7 +270,8 @@ namespace os_sr_cact
                     workStart, workEnd, true, intervals);
             return new Round1ProviderEvidence(selection, evidenceId,
                 selection.Mode == Round1InterviewMode.Offline ? Resource(selection.Room) : null,
-                Resource(selection.Ta), Round1CoverageStatus.Complete, Round1ProviderStatus.VerifiedFreeBusy);
+                Resource(selection.Ta), Round1CoverageStatus.Complete, Round1ProviderStatus.VerifiedFreeBusy,
+                slots);
         }
 
         private static IReadOnlyList<AvailableSlot> ParseSlots(string? json, Round1Selection selection)
@@ -296,7 +298,7 @@ namespace os_sr_cact
                 if (end - start != TimeSpan.FromMinutes(MeetingMinutes) ||
                     start < ToUtc(selection.Date.Add(selection.Opens)) ||
                     end > ToUtc(selection.Date.Add(selection.Closes)) ||
-                    start.Ticks % TimeSpan.FromMinutes(MeetingMinutes).Ticks != 0 ||
+                    start.Ticks % TimeSpan.FromMinutes(15).Ticks != 0 ||
                     slots.Count > 0 && start <= slots[slots.Count - 1].StartUtc)
                     throw new OperationError("AVAILABILITY_RESULT_INVALID");
                 slots.Add(new AvailableSlot(start, end));

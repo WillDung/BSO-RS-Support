@@ -44,6 +44,90 @@ static class Program
 
     static void Main()
     {
+        foreach (var action in new[] { "RecordPass", "RecordFail", "RequestReschedule" })
+        {
+            var store = new MemoryStore { Status = ActionRequest.Scheduled };
+            store.SeedActiveSchedule();
+            var observed = CandidateOperation.ReadObservedScheduleV2(Candidate, store);
+            var input = Input(action);
+            var request = ActionRequest.ForObservedScheduleV2(Actor, input, observed.ScheduleId, observed.Version, Now);
+            var applied = store.Atomic(request);
+            Check(!applied.Replay && store.Histories == 1 && store.Receipts.Count == 1,
+                "Observed schedule action records one history and receipt: " + action);
+            Check(store.Atomic(request).Replay && store.Histories == 1 && store.Receipts.Count == 1,
+                "Observed schedule exact replay has no mutations: " + action);
+            var changed = ActionRequest.ForObservedScheduleV2(Actor, input, Guid.NewGuid(), observed.Version, Now);
+            Reject(() => store.Atomic(changed), "CORRELATION_CONFLICT");
+            var changedVersion = ActionRequest.ForObservedScheduleV2(Actor, input, observed.ScheduleId, "different", Now);
+            Reject(() => store.Atomic(changedVersion), "CORRELATION_CONFLICT");
+            var changedActor = ActionRequest.ForObservedScheduleV2(Guid.NewGuid(), input,
+                observed.ScheduleId, observed.Version, Now);
+            Reject(() => store.Atomic(changedActor), "CORRELATION_CONFLICT");
+
+            var replacement = new MemoryStore { Status = ActionRequest.Scheduled };
+            replacement.SeedActiveSchedule();
+            var old = CandidateOperation.ReadObservedScheduleV2(Candidate, replacement);
+            replacement.SeedActiveSchedule();
+            var stale = ActionRequest.ForObservedScheduleV2(Actor, Input(action), old.ScheduleId, old.Version, Now);
+            Reject(() => replacement.Atomic(stale), "STALE_OBSERVED_SCHEDULE");
+            Check(replacement.Mutation == 0 && replacement.Histories == 0 && replacement.Receipts.Count == 0,
+                "Replacement before submit causes no writes: " + action);
+
+            var updated = new MemoryStore { Status = ActionRequest.Scheduled };
+            var updatedRow = updated.SeedActiveSchedule();
+            var prior = CandidateOperation.ReadObservedScheduleV2(Candidate, updated);
+            updatedRow.RowVersion = "2";
+            var staleVersion = ActionRequest.ForObservedScheduleV2(Actor, Input(action),
+                prior.ScheduleId, prior.Version, Now);
+            Reject(() => updated.Atomic(staleVersion), "STALE_OBSERVED_SCHEDULE");
+            Check(updated.Mutation == 0 && updated.Receipts.Count == 0,
+                "Changed version before submit causes no writes: " + action);
+
+            var racing = new MemoryStore { Status = ActionRequest.Scheduled };
+            racing.SeedActiveSchedule();
+            var current = CandidateOperation.ReadObservedScheduleV2(Candidate, racing);
+            var raceRequest = ActionRequest.ForObservedScheduleV2(Actor, Input(action),
+                current.ScheduleId, current.Version, Now);
+            racing.StaleScheduleVersion = true;
+            Reject(() => racing.Atomic(raceRequest), "ROW_VERSION_CONFLICT");
+            Check(racing.Mutation == 0 && racing.Histories == 0 && racing.Receipts.Count == 0 &&
+                racing.Status == ActionRequest.Scheduled, "Schedule CAS conflict rolls back: " + action);
+
+            var rollback = new MemoryStore { Status = ActionRequest.Scheduled, FailMutation = 2 };
+            rollback.SeedActiveSchedule();
+            var rollbackObservation = CandidateOperation.ReadObservedScheduleV2(Candidate, rollback);
+            var rollbackRequest = ActionRequest.ForObservedScheduleV2(Actor, Input(action),
+                rollbackObservation.ScheduleId, rollbackObservation.Version, Now);
+            Reject(() => rollback.Atomic(rollbackRequest), "SYNTHETIC_MUTATION_FAILURE");
+            Check(rollback.Mutation == 0 && rollback.ScheduleUpdates == 0 && rollback.Histories == 0 &&
+                rollback.Receipts.Count == 0 && rollback.ActiveSchedule?.Result == ActionRequest.ResultPending &&
+                rollback.Status == ActionRequest.Scheduled, "Later failure rolls back schedule change: " + action);
+        }
+        var observedStore = new MemoryStore { Status = ActionRequest.Scheduled };
+        var observedRow = observedStore.SeedActiveSchedule();
+        Reject(() => ActionRequest.ForObservedScheduleV2(Actor, Input("RecordPass"), Guid.Empty, "1", Now),
+            "INVALID_OBSERVED_SCHEDULE");
+        Reject(() => ActionRequest.ForObservedScheduleV2(Actor, Input("RecordPass"), observedRow.Id, "", Now),
+            "INVALID_OBSERVED_SCHEDULE");
+        observedRow.CandidateId = Guid.NewGuid();
+        Reject(() => CandidateOperation.ReadObservedScheduleV2(Candidate, observedStore),
+            "SCHEDULE_INTEGRITY_FAILURE");
+        var mismatch = ActionRequest.ForObservedScheduleV2(Actor, Input("RecordPass"), observedRow.Id, "1", Now);
+        Reject(() => observedStore.Atomic(mismatch), "STALE_OBSERVED_SCHEDULE");
+        observedStore.CandidateExists = false;
+        Reject(() => CandidateOperation.ReadObservedScheduleV2(Candidate, observedStore), "INVALID_CANDIDATE");
+        Check(observedStore.Mutation == 0, "Denied Candidate read creates no mutations");
+        var noObservedSchedule = new MemoryStore { Status = ActionRequest.Scheduled };
+        Reject(() => CandidateOperation.ReadObservedScheduleV2(Candidate, noObservedSchedule),
+            "ACTIVE_SCHEDULE_REQUIRED");
+        noObservedSchedule.AmbiguousActiveSchedule = true;
+        Reject(() => CandidateOperation.ReadObservedScheduleV2(Candidate, noObservedSchedule),
+            "ACTIVE_SCHEDULE_REQUIRED");
+        Reject(() => ActionRequest.ForObservedScheduleV2(Actor, Input("RecordCall"), Guid.NewGuid(), "1", Now),
+            "UNSUPPORTED_SCHEDULE_CONTRACT");
+        Reject(() => ActionRequest.ForObservedScheduleV2(Actor, Input("RecordPass"), Guid.NewGuid(), "\n", Now),
+            "INVALID_OBSERVED_SCHEDULE");
+
         foreach (var scenario in new[]
         {
             ("CreateCandidate", ActionRequest.NeedCall, -1, "RECEIPT_READ,CANDIDATE_CREATE,RECEIPT_CREATE"),
@@ -776,7 +860,7 @@ static class Program
     {
         public int Status = ActionRequest.NeedCall, Calls, Histories, Updates, Creates,
             ScheduleCreates, ScheduleUpdates, Version = 1, FailMutation, Mutation;
-        public bool Audit, StaleVersion, CandidateExists = true, HideReceiptOnce, AmbiguousActiveSchedule;
+        public bool Audit, StaleVersion, StaleScheduleVersion, CandidateExists = true, HideReceiptOnce, AmbiguousActiveSchedule;
         public Dictionary<Guid, Receipt> Receipts = new();
         public InterviewScheduleState? ActiveSchedule;
         public InterviewScheduleState? ProposedSchedule;
@@ -897,6 +981,7 @@ static class Program
         public InterviewScheduleState UpdateRound1Schedule(
             ActionRequest request, InterviewScheduleState schedule, int scheduleStatus)
         {
+            if (StaleScheduleVersion) throw new OperationError("ROW_VERSION_CONFLICT");
             Events.Add("INTERVIEW_SCHEDULE_UPDATE"); Mutate(); ScheduleUpdates++;
             InterviewScheduleState? target;
             if (ProposedSchedule?.Id == schedule.Id) target = ProposedSchedule;
@@ -928,6 +1013,7 @@ static class Program
         }
         public void RecordRound1Result(ActionRequest request, InterviewScheduleState schedule, int result)
         {
+            if (StaleScheduleVersion) throw new OperationError("ROW_VERSION_CONFLICT");
             if (string.IsNullOrEmpty(schedule.RowVersion)) throw new OperationError("ROW_VERSION_UNAVAILABLE");
             Events.Add("INTERVIEW_SCHEDULE_UPDATE"); Mutate(); ScheduleUpdates++;
             if (ActiveSchedule == null || ActiveSchedule.Id != schedule.Id)

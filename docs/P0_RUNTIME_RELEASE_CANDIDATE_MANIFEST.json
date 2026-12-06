@@ -1,0 +1,268 @@
+{
+  "manifestVersion": 1,
+  "candidate": "P0_RUNTIME_E_BOOKING_SOURCE_CANDIDATE",
+  "status": "BLOCKED_APPROVED_INPUTS_MISSING",
+  "deploymentEligible": false,
+  "packageBuilt": false,
+  "sourceProvenance": {
+    "taskBranchBase": "58d10c0d0c5109679bae8b5f9eb9e6faf6e8beba",
+    "pr48Baseline": "3052cabcb032c3231e811e3e1fa083ebabd394e0",
+    "pr46Dependency": "bf0cff9dadf268cdbdd2ab8b02ed4086b2e8c3f8",
+    "pr48SourceCandidateManifest": {
+      "path": "docs/P0_BOOKING_SOURCE_CANDIDATE_MANIFEST.json",
+      "sha256": "c317d5c155c576ba69df507b84892b67156bf8ab68f12fcb625d0e04f802f960",
+      "status": "HISTORICAL_PIN_PRESENT_EXACT_OVERLAY_NOT_APPROVED"
+    }
+  },
+  "schemaProposal": {
+    "path": "docs/P0_RUNTIME_SCHEMA_PROPOSAL.json",
+    "sha256": "5d6693056f47636680b277e507b991f1683cb66a184948d1108fd13346b90820",
+    "status": "PROPOSAL_ONLY_NOT_APPROVED_NOT_EXPORTED"
+  },
+  "combinedSourceProvenance": {
+    "path": "docs/P0_RUNTIME_COMBINED_SOURCE_MANIFEST.json",
+    "status": "OFFLINE_SOURCE_ONLY_NOT_APPROVED",
+    "validation": "Run scripts/Test-BsoRsBookingRuntimeCandidate.ps1 -OfflineCombinedSource. This compares a separate current-source inventory and reports all original live blockers. It is not signed provenance and does not replace PR48 pins or approve a handoff, package, registration, or deployment."
+  },
+  "sourceDependencies": [
+    {
+      "path": "docs/CANDIDATE_CONSOLE_PHASE_2_2D_LOCAL_MANIFEST.json",
+      "sha256": "e7fa07618414d2e07ec0b093829a4e90f4f8d2009e590a48bc62aaae9408ef96"
+    },
+    {
+      "path": "docs/CURRENT_STATE.md",
+      "sha256": "f75baa66dbcd41ffb65fc5cab47384b772cf5773d696a2bb16c07e4ef4c0b2a3"
+    },
+    {
+      "path": "docs/DATA_MODEL.md",
+      "sha256": "e6dfba02c5e5d788bedd55dba72801a039a757b9bb9993531936f80be9dbd201"
+    },
+    {
+      "path": "docs/P0_BOOKING_PR46_REVIEW.md",
+      "sha256": "207efd50a4398c6f8ffca0231c4be1c65637a814f44c6be8faa22f561fa12a93"
+    },
+    {
+      "path": "solutions/AvailabilityQuery/BookingCapabilityGrantStore.cs",
+      "sha256": "2936500d22413c9f21116bf8d8d711b3327a53e730864c3fae9db2b81bfd6621"
+    },
+    {
+      "path": "solutions/AvailabilityQuery/CandidateBookingContractService.cs",
+      "sha256": "6457424486fd69e4018340053cd1d259e6a7914acc7f3ac0f756fc78656668c3"
+    },
+    {
+      "path": "solutions/CandidateConsole/WebResources/os_/bso/candidate-console.html",
+      "sha256": "5b04b546afd835f798c6b1cd0a4b8ba876f27df97573c6c91060aeb200ce6324"
+    },
+    {
+      "path": "solutions/CandidateConsole/WebResources/os_/bso/candidate-console.js",
+      "sha256": "de47a76594281b84ae56005fd1227d4de209a77cea903eeab1d96cbf107703a6"
+    },
+    {
+      "path": "tests/BookingPersistence/BookingBridge.cs",
+      "sha256": "c5a76570613c7563a802838e01b81ccba841e2dd01824bc7f5ac6103162b0b3a"
+    },
+    {
+      "path": "tests/BookingPersistence/IntegratedCalendarBooking.cs",
+      "sha256": "9dfc85a70f9b58b41a6c49a661d978437420abdf5a4dd24ae0b5c86cc4e68474"
+    },
+    {
+      "path": "tests/BookingPersistence/Program.cs",
+      "sha256": "f6964f81217ef09bbd83b79fb8480a9100dfc9790f1764390f3f5d2248a3d5b2"
+    },
+    {
+      "path": "tests/CandidateConsoleBookingApi.test.cjs",
+      "sha256": "24a3e0e31080046ac0c08c49276ae4efad400ddbd5d3faa363044ccff1181ecd"
+    }
+  ],
+  "historicalPins": [
+    {
+      "path": "docs/RELEASE_INPUT_MANIFEST.json",
+      "sha256": "e0a1e4f1a68cb692d213d219f399eac7bdce722f5bbde838b9e80007c95217da"
+    },
+    {
+      "path": "docs/ROLLBACK_MANIFEST.json",
+      "sha256": "96d95cae88a4a39e9459d8054a3e2ed0e9cd846241dea1c5411c4045f720a80a"
+    },
+    {
+      "path": "docs/CANDIDATE_ROUND1_1.0.13_RELEASE_MANIFEST.json",
+      "sha256": "469721af595b6d22364cabd63c61d06ecaaee0c60b059a3e60d84ac80e3557e3"
+    },
+    {
+      "path": "scripts/Build-BsoRsPortableSolution.ps1",
+      "sha256": "a4fdbb605245b96a03c9b14791e14f1fcd610b7bdc0c31c09070b70d01c13be2"
+    },
+    {
+      "path": "solutions/Other/Solution.xml",
+      "sha256": "1b20be566b053a736bf9cd78b26fe6cd3c218ee850452ed958f085c19bc24473"
+    }
+  ],
+  "allowedRepositoryRoots": [
+    "solutions/BookingRuntimeMetadata",
+    "solutions/AvailabilityQuery",
+    "solutions/CandidateCore",
+    "solutions/CandidateCorePackage",
+    "solutions/Other",
+    "solutions/customapis",
+    "solutions/pluginpackages"
+  ],
+  "requiredInputHandoffs": [
+    {
+      "id": "complete-source-overlay",
+      "kind": "exact-pr48-runtime-source",
+      "status": "PINNED_DEPENDENCY_EXACT_OVERLAY_NOT_APPROVED",
+      "path": null,
+      "sha256": null,
+      "approvalEvidenceSha256": null
+    },
+    {
+      "id": "complete-unmanaged-export",
+      "kind": "solution-export",
+      "status": "MISSING_APPROVED_EXPORT",
+      "path": null,
+      "sha256": null,
+      "approvalEvidenceSha256": null
+    },
+    {
+      "id": "approved-booking-schema",
+      "kind": "schema-metadata-export",
+      "status": "PROPOSAL_ONLY_NOT_APPROVED_OR_EXPORTED",
+      "path": null,
+      "sha256": null,
+      "approvalEvidenceSha256": null
+    },
+    {
+      "id": "typed-api-plugin-metadata",
+      "kind": "custom-api-plugin-step-export",
+      "status": "NOT_PROVIDED_NOT_REGISTERED",
+      "path": null,
+      "sha256": null,
+      "approvalEvidenceSha256": null
+    },
+    {
+      "id": "worker-outbox-source",
+      "kind": "approved-worker-orchestration-source",
+      "status": "NOT_PROVIDED",
+      "path": null,
+      "sha256": null,
+      "approvalEvidenceSha256": null
+    },
+    {
+      "id": "connector-binding-evidence",
+      "kind": "connector-identity-and-binding-evidence",
+      "status": "NOT_VERIFIED",
+      "path": null,
+      "sha256": null,
+      "approvalEvidenceSha256": null
+    },
+    {
+      "id": "approved-runtime-configuration",
+      "kind": "nonsecret-runtime-configuration",
+      "status": "UNCONFIGURED",
+      "path": null,
+      "sha256": null,
+      "approvalEvidenceSha256": null
+    }
+  ],
+  "handoffContract": {
+    "version": 1,
+    "requiredIds": [
+      "complete-source-overlay",
+      "complete-unmanaged-export",
+      "approved-booking-schema",
+      "typed-api-plugin-metadata",
+      "worker-outbox-source",
+      "connector-binding-evidence",
+      "approved-runtime-configuration"
+    ],
+    "approvalStatus": "All inputs require separately recorded approval evidence; no value is supplied by this manifest. The validator checks evidence-file integrity only; the authorized human approval process must verify approver identity and authority.",
+    "paths": "Input and approval-evidence paths are relative to one explicit external input root; reject traversal, symlinks, missing files, duplicate IDs and extra items.",
+    "approvalEvidence": "Each APPROVED item supplies approvalEvidencePath and approvalEvidenceSha256 for an evidence file within the external input root; an asserted hash without that file is rejected.",
+    "secrets": "Never include credential values, access tokens, tenant IDs, production URLs, candidate data, or connection secrets."
+  },
+  "candidateOutput": {
+    "sourceBundleFormat": "deterministic ZIP of approved source/evidence inputs only; non-importable",
+    "sourceBundleBuilt": false,
+    "dataverseSolutionExportBuilt": false,
+    "managedPackageBuilt": false,
+    "deploymentEligible": false,
+    "deploymentOrPublishAllowed": false,
+    "outputRoot": "MUST_BE_OUTSIDE_REPOSITORY",
+    "missingInputs": "Do not synthesize, infer, or hash-pin absent inputs."
+  },
+  "runtimeGates": {
+    "productionBookingEnabled": false,
+    "isOperational": false,
+    "manualScheduling": "UNCHANGED",
+    "b1": "UNRESOLVED",
+    "b2": "UNRESOLVED",
+    "bsOPrivilegesChanged": false,
+    "flowRegistrationChanged": false,
+    "connectorIdentityVerified": false
+  },
+  "auditAndRetention": {
+    "organizationAudit": "OFF_IN_LAST_READ; no environment change authorized",
+    "retentionPolicy": "UNRESOLVED",
+    "tableAudit": "Proposal only for new metadata",
+    "source": "docs/DATAVERSE_AUDIT_POLICY.md"
+  },
+  "dependencyInventory": [
+    {
+      "dependency": "PR48 booking source",
+      "state": "Historical exact source dependency pinned; current source overlay differs and is not an approved exact handoff."
+    },
+    {
+      "dependency": "PR46 booking contract",
+      "state": "Exact dependency commit pinned; PR46 not merged by this workstream."
+    },
+    {
+      "dependency": "Booking schema and keys",
+      "state": "Proposal only; no approved schema/export or key activation."
+    },
+    {
+      "dependency": "Custom API and plug-in steps",
+      "state": "Proposed names only; unregistered."
+    },
+    {
+      "dependency": "Outbox worker and connector",
+      "state": "Host, identity, connection, timeout, redirect and conditional-header guarantees unresolved."
+    },
+    {
+      "dependency": "Audit, security, migration and rollback",
+      "state": "Policy/privileges and booking-specific rehearsal remain unresolved."
+    },
+    {
+      "dependency": "Windows combined-source validation",
+      "state": "Approval-gated; do not wait or bypass."
+    }
+  ],
+  "baselineValidation": [
+    {
+      "command": "dotnet run --project tests/BookingPersistence/BookingPersistence.Tests.csproj",
+      "result": "PASS",
+      "count": 80,
+      "exitCode": 0,
+      "tree": "PR48 exact detached baseline"
+    },
+    {
+      "command": "node --test tests/CandidateConsoleBookingApi.test.cjs tests/CandidateConsoleBookingContext.test.cjs",
+      "result": "PASS",
+      "count": "12/12",
+      "exitCode": 0,
+      "tree": "PR48 exact detached baseline"
+    },
+    {
+      "command": "node --test tests/CheckCalendar.Integration.test.cjs",
+      "result": "PASS",
+      "count": "13/13",
+      "exitCode": 0,
+      "tree": "PR48 exact detached baseline"
+    },
+    {
+      "command": "node --test tests/CandidateConsoleScheduling.test.cjs",
+      "result": "PASS",
+      "count": "40/40",
+      "exitCode": 0,
+      "tree": "PR48 exact detached baseline"
+    }
+  ]
+}

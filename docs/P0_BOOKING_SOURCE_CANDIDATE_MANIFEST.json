@@ -1,0 +1,86 @@
+{
+  "manifestVersion": 1,
+  "status": "SOURCE_ONLY_NOT_RELEASEABLE",
+  "deploymentEligible": false,
+  "packageBuilt": false,
+  "exportAvailable": false,
+  "environmentConfigured": false,
+  "sourceOverlay": {
+    "repository": "WillDung/BSO-RS-Support",
+    "pullRequest": 46,
+    "head": "bf0cff9dadf268cdbdd2ab8b02ed4086b2e8c3f8",
+    "base": "58d10c0d0c5109679bae8b5f9eb9e6faf6e8beba",
+    "overlaidPathCount": 47,
+    "provenance": "Exact source overlay; no merge or cherry-pick."
+  },
+  "implementationDelta": [
+    "Replace process-local booking capability grants with a fail-closed Dataverse-backed store source.",
+    "Preserve case-sensitive URL-safe capability tokens in the Console contract.",
+    "Exercise grant persistence, expiry, revocation, replay, active-operation recheck, and concurrent consumption with synthetic SDK fixtures."
+  ],
+  "missingInputs": [
+    "Approved and exported booking grant schema with the unique Candidate and token-hash keys.",
+    "Production typed Custom API dispatchers and plug-in registration metadata.",
+    "Approved runtime identity bindings, permissions, and source composition.",
+    "Durable Candidate/Round and shared TA/room time-slot reservations covering manual scheduling.",
+    "Supported asynchronous worker/outbox host and durable recovery registration.",
+    "Verified production connector binding and effective timeout, redirect, retry, and If-Match behavior.",
+    "Complete production schema/source export set and validated package build inputs."
+  ],
+  "validationCommands": [
+    "dotnet run --project tests/BookingPersistence/BookingPersistence.Tests.csproj",
+    "node --test tests/CandidateConsoleBookingApi.test.cjs tests/CandidateConsoleBookingContext.test.cjs",
+    "node --test tests/CheckCalendar.Integration.test.cjs",
+    "node --test tests/CandidateConsoleScheduling.test.cjs"
+  ],
+  "files": [
+    {
+      "path": "docs/CANDIDATE_CONSOLE_PHASE_2_2D_LOCAL_MANIFEST.json",
+      "sha256": "e7fa07618414d2e07ec0b093829a4e90f4f8d2009e590a48bc62aaae9408ef96"
+    },
+    {
+      "path": "docs/CURRENT_STATE.md",
+      "sha256": "f75baa66dbcd41ffb65fc5cab47384b772cf5773d696a2bb16c07e4ef4c0b2a3"
+    },
+    {
+      "path": "docs/DATA_MODEL.md",
+      "sha256": "e6dfba02c5e5d788bedd55dba72801a039a757b9bb9993531936f80be9dbd201"
+    },
+    {
+      "path": "docs/P0_BOOKING_PR46_REVIEW.md",
+      "sha256": "207efd50a4398c6f8ffca0231c4be1c65637a814f44c6be8faa22f561fa12a93"
+    },
+    {
+      "path": "solutions/AvailabilityQuery/BookingCapabilityGrantStore.cs",
+      "sha256": "2936500d22413c9f21116bf8d8d711b3327a53e730864c3fae9db2b81bfd6621"
+    },
+    {
+      "path": "solutions/AvailabilityQuery/CandidateBookingContractService.cs",
+      "sha256": "6457424486fd69e4018340053cd1d259e6a7914acc7f3ac0f756fc78656668c3"
+    },
+    {
+      "path": "solutions/CandidateConsole/WebResources/os_/bso/candidate-console.html",
+      "sha256": "5b04b546afd835f798c6b1cd0a4b8ba876f27df97573c6c91060aeb200ce6324"
+    },
+    {
+      "path": "solutions/CandidateConsole/WebResources/os_/bso/candidate-console.js",
+      "sha256": "de47a76594281b84ae56005fd1227d4de209a77cea903eeab1d96cbf107703a6"
+    },
+    {
+      "path": "tests/BookingPersistence/BookingBridge.cs",
+      "sha256": "c5a76570613c7563a802838e01b81ccba841e2dd01824bc7f5ac6103162b0b3a"
+    },
+    {
+      "path": "tests/BookingPersistence/IntegratedCalendarBooking.cs",
+      "sha256": "9dfc85a70f9b58b41a6c49a661d978437420abdf5a4dd24ae0b5c86cc4e68474"
+    },
+    {
+      "path": "tests/BookingPersistence/Program.cs",
+      "sha256": "f6964f81217ef09bbd83b79fb8480a9100dfc9790f1764390f3f5d2248a3d5b2"
+    },
+    {
+      "path": "tests/CandidateConsoleBookingApi.test.cjs",
+      "sha256": "24a3e0e31080046ac0c08c49276ae4efad400ddbd5d3faa363044ccff1181ecd"
+    }
+  ]
+}

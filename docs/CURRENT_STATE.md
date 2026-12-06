@@ -1,5 +1,308 @@
 # Current State
 
+## Calendar create-timeout reconciliation (source only)
+
+After an unknown create outcome, the booking coordinator performs one
+correlation lookup and verifies the returned event and its ID-bound readback
+against the intent, time, required participants and meeting mode before
+continuing the existing confirmation path. Missing, ambiguous, failed or
+mismatched lookup remains Indeterminate without an attendee update or event
+reference. This is not a provider-origin assertion or proof that a delayed
+provider call has quiesced. Automatic booking and its Stage 2 gates remain
+disabled; the checks use synthetic transport and are not live evidence.
+
+The owner reported a Windows offline Release build of
+`os_sr_cact_pkg.1.0.13.nupkg` (71,773 bytes, SHA-256
+`062ff58014671ce25036a296cbf22436b5c123e4be77d21ba09a263eb4aba3c9`)
+containing `os_sr_cact.dll` 1.0.13.0 (176,640 bytes, SHA-256
+`487776c44949be5ff7579cf6dd28105e5805640378c86054b2a76a11ef7527f5`).
+These bytes were not independently inspected here; the binary includes V2 as
+well as V1. They differ from the historical installed 1.0.13 artifact pins
+below, and must not be substituted into that immutable manifest. A separate
+reviewed candidate needs a supported new artifact/assembly version and rebuilt
+hashes, verified plug-in types and API/security baseline, target identity,
+and protected rollback evidence. The registered package record version is
+distinct from the artifact and assembly versions. No new manifest or Plan is
+qualified by the reported hashes alone, and no target operation was performed.
+
+## Core 1.0.14 offline candidate (2026-12-06)
+
+The technical lead selected package version **1.0.14** and assembly/file
+version **1.0.14.0** for offline qualification only. The
+[package project](../solutions/CandidateCorePackage/CandidateCore.Package.csproj)
+retains its package and assembly identities, net462 target and unsigned
+policy; no API, registration or provider gate is changed. The artifact has
+not been built or independently inspected here. It contains current source,
+including V2, and is not a V1-only build. Offline selection is not deployment
+approval or proof of target compatibility.
+
+On Windows, at the reviewed source commit and after offline restoration of
+the existing dependencies, use PowerShell 7.4 from the repository root:
+
+```powershell
+dotnet build .\solutions\CandidateCorePackage\CandidateCore.Package.csproj -c Release -t:Rebuild --no-restore
+if ($LASTEXITCODE -ne 0) { throw 'Package rebuild failed' }
+$package = (Resolve-Path .\solutions\CandidateCorePackage\bin\Release\os_sr_cact_pkg.1.0.14.nupkg).Path
+Get-Item -LiteralPath $package | Select-Object Name, Length
+Get-FileHash -LiteralPath $package -Algorithm SHA256
+$zip = [IO.Compression.ZipFile]::OpenRead($package)
+$dll = Join-Path ([IO.Path]::GetTempPath()) ("os_sr_cact-inspect-{0}.dll" -f [guid]::NewGuid().ToString('N'))
+try {
+    $zip.Entries | Select-Object FullName, Length
+    $reader = [IO.StreamReader]::new($zip.GetEntry('os_sr_cact_pkg.nuspec').Open())
+    try { $reader.ReadToEnd() } finally { $reader.Dispose() }
+    $inputStream = $zip.GetEntry('lib/net462/os_sr_cact.dll').Open()
+    $outputStream = [IO.File]::Create($dll)
+    try { $inputStream.CopyTo($outputStream) } finally { $outputStream.Dispose(); $inputStream.Dispose() }
+    Get-Item -LiteralPath $dll | Select-Object Length
+    Get-FileHash -LiteralPath $dll -Algorithm SHA256
+    [Reflection.AssemblyName]::GetAssemblyName($dll) | Format-List Name, Version, FullName
+    [Diagnostics.FileVersionInfo]::GetVersionInfo($dll) | Format-List FileVersion, ProductVersion
+} finally {
+    $zip.Dispose()
+    if (Test-Path -LiteralPath $dll) { Remove-Item -LiteralPath $dll -Force }
+}
+```
+
+Record the actual package and embedded DLL hashes, lengths, nuspec identity,
+assembly/file/product versions and unsigned identity. A separate reviewed
+manifest must specify the solution and package identities, actual artifact and
+assembly hashes/versions, handler and expected plug-in types, `customApi`
+`NO_CHANGE` decision and metadata fingerprint, `patchDeployment` operation
+`EXISTING_PLUGINPACKAGE_ASSEMBLY_REPLACEMENT`, zero security writes, only
+`EXISTING_PLUGINPACKAGE_CONTENT` as allowed mutation, the verified security
+baseline hash, and the actual protected rollback artifact and its versions and
+hashes. The historical 1.0.13 manifest is not a candidate or approval. The
+existing updater checks artifact details and required types; the registered
+package-record version must be verified separately rather than assumed equal
+to 1.0.14. A new reviewable manifest cannot be finalized until those inputs
+exist.
+
+Once those inputs are independently supplied and reviewed, the existing
+offline Plan can be run with the following variables set to their real values:
+`$manifestPath`, `$rollbackPath`, `$organizationUrl`, `$environmentId`,
+`$organizationId`, and `$journalPath`. Set `$packageHash` and `$assemblyHash`
+to the lowercase hashes obtained above. Do not populate them with placeholders
+or reuse historical evidence as a current baseline:
+
+```powershell
+& .\scripts\Update-BsoRsCandidatePluginPackage.ps1 -Mode Plan -TargetProfile DEV `
+  -DevelopmentSourceAheadOfFrozenRelease -AssemblyOnlyPatch `
+  -ExpectedEnvironmentDisplayName 'VN LMV IT' -OrganizationUrl $organizationUrl `
+  -ExpectedEnvironmentId $environmentId -ExpectedOrganizationId $organizationId `
+  -ArtifactPath $package -ExpectedPackageSha256 $packageHash -ExpectedAssemblySha256 $assemblyHash `
+  -ExpectedPackageUniqueName 'os_sr_cact_pkg' -ExpectedHandlerTypeName 'os_sr_cact.ApplyCandidateAction' `
+  -ExpectedSolutionUniqueName 'os_sr_bso_rs_support' -ReleaseManifestPath $manifestPath `
+  -RollbackArtifactPath $rollbackPath -JournalPath $journalPath
+```
+
+Plan validates local artifact and rollback bytes, versions and expected types
+without network, PAC identity checks, dispatch or journal writes; it briefly
+writes an extracted DLL to the local temporary directory. A successful Plan
+is not target verification or permission to apply. Fresh target package,
+handler, API, effective-access, security and rollback evidence and separate
+authorization remain required. No Plan or target operation has been run.
+For a future **separately authorized** DEV read-only preflight, use the same
+arguments as the Plan above, replace `-Mode Plan` with `-Mode Preflight`,
+and add `-ExpectedDevelopmentBaselinePath $baselinePath` for the newly
+reviewed baseline. This connects and performs PAC identity and target
+topology/security reads; it does not dispatch the package. Verify the actual
+V1 `os_sr_cact` handler, execute privilege and complete request/response
+metadata against the approved contract, not just counts: the historical
+manual-fallback manifest records 25 inputs and 11 outputs, but is not fresh
+target evidence. Also reconcile the installed package record/assembly/type
+linkage and versions, effective rights and rollback bytes. No read is
+authorized by the offline Plan.
+
+## Read-only availability calculation (source only)
+
+The separately buildable [availability calculator](../solutions/AvailabilityReadOnly/README.md)
+uses the existing Graph slot rules to produce untrusted previews from supplied
+responses. It makes no connector or Dataverse calls, and its verified-result
+entrypoint fails closed. Optional Graph context metadata and schedule items
+overlapping the query boundary are handled by the shared evaluator; neither
+establishes provider origin. The existing completion API still accepts
+writer-supplied response data, so authenticated connector-to-completion
+provenance, effective identity and registration privileges remain unverified.
+This is not an independently releasable availability service.
+
+## Observed Reschedule V2 (source only)
+
+The Console and SDK host contain a proposed observed-Schedule V2 transport
+for manual Reschedule. The Console compares the displayed Schedule ID and
+ETag to the authorized read and blocks blind resubmission after an uncertain
+dispatch. The host checks caller access, binds the observation to the receipt,
+and uses existing transaction and conditional-write logic. A source-only
+real reservation boundary verifies schedule-linked manual proof and releases
+claims transactionally; synthetic SDK tests exercise it, including manual
+scheduling followed by Reschedule and exact replay. The boundary remains
+unbound to the public host, and the Console disables Reschedule. This does
+not change deployed V1, register an API, check calendar
+availability, or create a booking. Target privilege, transaction, and
+concurrency behavior remain unverified; modeled race tests do not establish
+live overlapping isolation.
+
+## P0 combined runtime integration (2026-12-04; source only)
+
+The owner approved an offline design using exact half-open resource intervals:
+manual scheduling retains valid non-grid times, while automatic booking retains
+its existing grid and Free-only requirements. Resource serialization,
+backfill, key activation and transaction isolation require explicit live
+verification before enabling this design. Adjacent intervals do not overlap.
+The existing manual path remains in force while the runtime gate is off.
+
+**Offline composition update:** Source adapters now compose the v1 API,
+capability grant, Core intent and receipt, exact-interval reservations and
+work-item enqueue within a transaction-scoped SDK invocation. An offline
+synthetic SDK harness exercises Online and Onsite submission, rollback and
+replay through those source components. It does not execute the worker or
+provider or confirm a booking, and does not establish Dataverse isolation.
+The host must supply trusted scope, writer and shared-boundary policies;
+the caller Write-access requirement is not established for the BSO role.
+
+The combined source is a draft, not an installed or registered runtime.
+A gated manual reservation adapter, keyed reference provenance and independent
+readback verification are present as source, with synthetic checks. The
+public manual path remains unchanged: there is no approved host binding.
+The gated adapter rejects cancellation and releases manual Reschedule claims
+only with schedule-linked proof; missing claims do not establish backfill.
+Backfill, every competing scheduling path and live isolation still require
+verification.
+
+The owner approved an immutable snapshot with separate mutable concurrency
+state. Source now supports a bound v2 digest using the original intent
+version as historical provenance and separately resolves the current version.
+The resolver and key are not bound to a production host; the existing Stage 1
+composition still permits legacy unkeyed fingerprints when no policy is
+supplied. Such rows cannot satisfy v2 verification and need migration or
+rejection before enabling runtime.
+
+The worker/coordinator dispatch and Stage 2 claim, checkpoint and outcome
+entrypoints remain disabled. A source proof store can verify and consume
+preseeded synthetic MAC-bound rows, but issuance and authenticated provider
+handoff are unavailable. The bound event checkpoint now requires the intended
+row identity and version and uses the validated version for its conditional
+update rather than rereading and adopting a newer version. The direct terminal
+persistence methods now require an intent ID and expected version, use that
+version for their conditional update, and include both in the receipt
+fingerprint. Direct confirmed persistence optionally uses conditional technical
+field writes on Candidate, Career, Location and TA in deterministic order,
+followed by reference readback; CV URL is Candidate-owned. The Candidate status
+CAS then uses the version read after its own fence write. Failed, indeterminate
+and reconciliation-required outcomes can use the same source fence without a
+Candidate status transition; if references or Candidate have drifted, that
+outcome is rejected and reconciliation remains necessary. The legacy direct
+test path without reference versions remains unfenced and is not an approved
+runtime path. The owner approved URL-reference-only scope for CP1.1-A.2 on
+4 December 2026. Fenced outcomes require the explicit `candidate-url-v1`
+contract and the exact Candidate-owned URL, alongside the expected Candidate
+identity and row version. Bound provenance uses a separate keyed URL-v3 domain;
+prior v1/v2 evidence is not silently converted and old bound work must fail
+closed pending an approved migration. Earlier fenced terminal receipt
+fingerprints likewise do not replay under the new contract; legacy unfenced
+test fingerprints are unchanged. External file identity and content
+verification are deferred, not satisfied: unchanged URL does not establish
+unchanged bytes, and no external content is locked. Synthetic Online and
+Offline tests exercise the source path and modeled waiting writers after commit
+and rollback, not Dataverse isolation or an authenticated snapshot. Terminal dispatcher commands
+remain disabled: the expected versions and full immutable snapshot are not yet
+authenticated, and live fence metadata, write privileges, auditing and locking
+semantics have not been verified. External CV content behind the URL is not
+protected by a Candidate row lock. The proposed Stage 2
+operations are disabled rather than claiming those races are resolved.
+There is no complete worker host or atomic
+Candidate/Schedule/history/receipt/work outcome transaction.
+The partial Console/SDK harness does not execute Graph or confirm a booking,
+and must not be reported as a full end-to-end success. Acquisition/manual
+scheduling replay after its reservation has been released fails closed.
+Exact manual Reschedule replay instead verifies the released claims and their
+schedule-linked proof.
+Provider calls must remain outside transactions; a lease or an empty provider
+lookup cannot prove that a delayed external call is quiescent. Uncertain
+provider outcomes require reconciliation and retain reservations. Production
+booking and the availability provider remain disabled. No tenant, connector,
+schema, role, Flow, or deployment changes are implied by this source.
+
+## P0 combined booking source integration (2026-12-04; offline only)
+
+**Status: executable synthetic integration source; no registered or live booking service.**
+The owner-approved offline architecture is implemented across the existing
+booking coordinator, Candidate Core persistence store, Graph transport, and
+Candidate Console contract. `CandidateCoreCalendarBookingLifecycle` maps the
+coordinator lifecycle and V2 provider-attempt claim to typed Candidate Core
+commands. The SDK-backed store validates claim bindings against persisted
+intent and current Candidate/reference context, uses row-version compare-and-
+swap before provider creation, records event identifiers write-once, and
+atomically commits confirmed schedule, Candidate, history, and receipt state.
+The external provider stage is separate from those short transactional stages.
+
+`CandidateBookingContractService` implements the Console v1 capability, submit,
+and status contract with per-request authorization, scoped version/mode/time
+checks, active-operation recheck, bounded capability expiry, and exact
+operation replay. The source now uses `DataverseBookingCapabilityGrantStore`:
+it stores only token hashes, requires a proposed unique Candidate key, and
+consumes grants with row-version compare-and-swap. A new capability invalidates
+the prior row for that Candidate; revocation and operation binding are
+implemented in source. The offline integration uses a synthetic SDK service
+to exercise store recreation, expiry, revocation, same-operation replay, and
+competing consumption. This synthetic store does not establish Dataverse
+alternate-key or transaction behavior.
+
+The Console sends the server-issued capability token and waits for persisted
+readback before displaying confirmation. A line-oriented offline host composes
+the service with the SDK-backed store, coordinator, Graph request mapping,
+and synthetic conditional connector; its transaction assertion rejects
+provider I/O while an SDK transaction is active. The integrated harness
+exercises Online and Onsite success, replay, changed fingerprints, and
+capability expiry. The persistence harness also exercises claim races, stale
+Candidate/reference checks, forged outcome rejection, and rollback. These
+synthetic tests do not establish live connector or Dataverse behavior.
+
+**Remaining runtime gates:** production command dispatchers and API/plug-in
+registration are absent; the proposed grant schema, unique keys, permissions,
+and trusted runtime identity bindings are not approved or enabled. The
+Candidate/Round and shared TA/room time-slot reservation is not implemented;
+check-then-create and manual-schedule races remain. The synthetic connector
+verifies request mapping and conditional `If-Match` behavior only; effective
+URL, timeout, redirect, and header-preservation guarantees of a real connector
+remain unverified. The Console consumer and booking composition remain disabled
+by default.
+`IsOperational=false`, manual scheduling, the BSO verifier, and B1/B2 gates are
+unchanged. No Graph/Outlook/Teams calls, tenant reads or writes, invitations,
+registration, role changes, deployment, or production enablement occurred.
+See [Workstream A](P0_BOOKING_WORKSTREAM_A.md),
+[Workstream B](P0_BOOKING_WORKSTREAM_B.md),
+[Workstream C](P0_BOOKING_WORKSTREAM_C.md), and
+[Workstream D](P0_BOOKING_WORKSTREAM_D.md) for related gates.
+
+The [source-candidate manifest](P0_BOOKING_SOURCE_CANDIDATE_MANIFEST.json)
+pins the exact PR46 overlay provenance and incremental source hashes. Its local
+validator is [Test-BsoRsBookingSourceCandidate.ps1](../scripts/Test-BsoRsBookingSourceCandidate.ps1).
+It explicitly records that a package/export is unavailable and that the source
+is not eligible for deployment; it does not replace the existing solution
+builder or authorize a package, publish, or import.
+
+**Focused local validation (2026-12-04):**
+
+- `dotnet run --project tests/BookingPersistence/BookingPersistence.Tests.csproj`: **80 assertions passed**; compiles source-linked Candidate Core/AvailabilityQuery sources.
+- `node --test tests/CandidateConsoleBookingApi.test.cjs tests/CandidateConsoleBookingContext.test.cjs`: **12/12 passed**.
+- `node --test tests/CheckCalendar.Integration.test.cjs`: **13/13 passed**.
+- `node --test tests/CandidateConsoleScheduling.test.cjs`: **40/40 passed**.
+- `pwsh -NoProfile -File scripts/Test-BsoRsBookingSourceCandidate.ps1`: `SOURCE_CANDIDATE_VALIDATION_PASSED` (47 overlaid paths, 12 pinned incremental files, deployment ineligible).
+- `git diff --check`: passed.
+
+These harnesses use synthetic identities, records, and an intercepted provider
+only.
+
+The separate net48 SDK harness was not run:
+
+- `dotnet run --project tests/AvailabilityQuerySdk/AvailabilityQuerySdk.Tests.csproj` exited 1 with NU5128 treated as an error (the package declares net462 without a matching `lib/ref` assembly).
+- `dotnet build solutions/AvailabilityQuery/AvailabilityQuery.csproj --no-restore` exited 1 with MSB3644 because net462 reference assemblies are unavailable.
+
+The pending Windows workflow was not approved or bypassed. The Phase 2.2D
+local-only manifest and Console cache references match current local asset
+bytes; historical release manifests and pins remain unchanged.
+
 ## Phase 2.2D owner-authorized live follow-up (2026-12-02; 14:14-14:16 UTC)
 
 **Status: no deployment or live availability acceptance; fail-closed behavior remains.** This fresh read-only follow-up supersedes the earlier statement below that the official BSO session was not verified.

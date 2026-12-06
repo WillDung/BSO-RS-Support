@@ -55,7 +55,9 @@ namespace os_sr_cact
         public IReadOnlyDictionary<string, object?> Values { get; }
         public IReadOnlyDictionary<string, ProfileFieldPatch> ProfilePatch { get; }
         public string Fingerprint { get; }
+        internal DateTime ValidationTimeUtc { get; }
         public string LegacyFingerprint { get; }
+        public ObservedRound1Schedule? ObservedSchedule { get; }
 
         private static readonly string[] DeclaredInputNames =
         {
@@ -118,8 +120,13 @@ namespace os_sr_cact
             name == "PositionId" || name == "CandidateSourceId" || name == "AssignedTaId";
 
         public ActionRequest(Guid actor, IDictionary<string, object?> input, DateTime utcNow)
+            : this(actor, input, utcNow, false) { }
+
+        private ActionRequest(Guid actor, IDictionary<string, object?> input, DateTime utcNow,
+            bool deferObservedRescheduleFutureCheck)
         {
             Actor = actor;
+            ValidationTimeUtc = utcNow;
             if (actor == Guid.Empty) throw new OperationError("INVALID_ACTOR");
             Action = Required<string>(input, "ActionType");
             if (!IsSupportedAction(Action))
@@ -265,7 +272,9 @@ namespace os_sr_cact
                     (location == Guid.Empty && Action != Round1Availability.QueryAction))
                     throw new OperationError("INVALID_SCHEDULE_REFERENCE");
                 if (start.Kind != DateTimeKind.Utc || end.Kind != DateTimeKind.Utc ||
-                    (Action != Round1Availability.QueryAction && start <= utcNow) || end <= start ||
+                    (Action != Round1Availability.QueryAction &&
+                        !(deferObservedRescheduleFutureCheck && Action == "RequestReschedule") &&
+                        start <= utcNow) || end <= start ||
                     (Action == ManualScheduleAction
                         ? Round1Availability.LocalDate(start) != Round1Availability.LocalDate(end)
                         : start.Date != end.Date))
@@ -277,6 +286,27 @@ namespace os_sr_cact
             LegacyFingerprint = Action == "UpdateCandidate"
                 ? FingerprintFor(actor, values.Where(pair => pair.Key != "ProfileFieldMask"))
                 : Fingerprint;
+        }
+
+        public static ActionRequest ForObservedScheduleV2(Guid actor, IDictionary<string, object?> input,
+            Guid scheduleId, string scheduleVersion, DateTime utcNow)
+        {
+            return new ActionRequest(actor, input, scheduleId, scheduleVersion, utcNow);
+        }
+
+        private ActionRequest(Guid actor, IDictionary<string, object?> input,
+            Guid scheduleId, string scheduleVersion, DateTime utcNow) : this(actor, input, utcNow, true)
+        {
+            if (Action != "RecordPass" && Action != "RecordFail" && Action != "RequestReschedule")
+                throw new OperationError("UNSUPPORTED_SCHEDULE_CONTRACT");
+            ObservedSchedule = new ObservedRound1Schedule(CandidateId!.Value, scheduleId, scheduleVersion);
+            Fingerprint = FingerprintFor(actor, Values.Concat(new[]
+            {
+                new KeyValuePair<string, object?>("ScheduleContract", "observed-round1-v2"),
+                new KeyValuePair<string, object?>("ObservedScheduleId", scheduleId),
+                new KeyValuePair<string, object?>("ObservedScheduleVersion", scheduleVersion)
+            }));
+            LegacyFingerprint = Fingerprint;
         }
 
         private static string NormalizeProfileFieldMask(
@@ -381,6 +411,23 @@ namespace os_sr_cact
         public string RowVersion { get; set; } = "";
     }
 
+    public sealed class ObservedRound1Schedule
+    {
+        public Guid CandidateId { get; }
+        public Guid ScheduleId { get; }
+        public string Version { get; }
+
+        public ObservedRound1Schedule(Guid candidateId, Guid scheduleId, string version)
+        {
+            if (candidateId == Guid.Empty || scheduleId == Guid.Empty ||
+                string.IsNullOrWhiteSpace(version) || version.Length > 256 || version.Any(char.IsControl))
+                throw new OperationError("INVALID_OBSERVED_SCHEDULE");
+            CandidateId = candidateId;
+            ScheduleId = scheduleId;
+            Version = version;
+        }
+    }
+
     public sealed class ActionResult
     {
         public bool Replay { get; set; }
@@ -421,6 +468,33 @@ namespace os_sr_cact
 
     public static class CandidateOperation
     {
+        public static ObservedRound1Schedule ReadObservedScheduleV2(Guid candidateId, IOperationStore store)
+        {
+            if (candidateId == Guid.Empty) throw new OperationError("INVALID_CANDIDATE");
+            store.RequireTransaction();
+            var candidate = store.GetCandidate(candidateId);
+            if (candidate.Id != candidateId || candidate.Status != ActionRequest.Scheduled)
+                throw new OperationError("STALE_EXPECTED_STATUS");
+            var schedule = store.GetCurrentRound1Schedule(candidateId) ??
+                throw new OperationError("ACTIVE_SCHEDULE_REQUIRED");
+            if (schedule.CandidateId != candidateId ||
+                (schedule.Status.HasValue && schedule.Status != ActionRequest.ScheduleActive) ||
+                (schedule.Result.HasValue && schedule.Result != ActionRequest.ResultPending))
+                throw new OperationError("SCHEDULE_INTEGRITY_FAILURE");
+            return new ObservedRound1Schedule(candidateId, schedule.Id, schedule.RowVersion);
+        }
+
+        private static void RequireObservedSchedule(ActionRequest request, InterviewScheduleState schedule)
+        {
+            var observed = request.ObservedSchedule;
+            if (observed != null &&
+                (observed.CandidateId != request.CandidateId || schedule.CandidateId != observed.CandidateId ||
+                 schedule.Id != observed.ScheduleId ||
+                 !string.Equals(schedule.RowVersion, observed.Version, StringComparison.Ordinal) ||
+                 (schedule.Status.HasValue && schedule.Status != ActionRequest.ScheduleActive)))
+                throw new OperationError("STALE_OBSERVED_SCHEDULE");
+        }
+
         private static readonly IReadOnlyDictionary<string, IReadOnlyCollection<string>> AllowedMutations =
             new ReadOnlyDictionary<string, IReadOnlyCollection<string>>(
                 new Dictionary<string, IReadOnlyCollection<string>>(StringComparer.Ordinal)
@@ -496,6 +570,9 @@ namespace os_sr_cact
                     Previous = receipt.Result.Previous, Current = receipt.Result.Current,
                     CallId = receipt.Result.CallId, HistoryId = receipt.Result.HistoryId };
             }
+            if (request.ObservedSchedule != null && request.Action == "RequestReschedule" &&
+                (DateTime)request.Values["StartAt"]! <= request.ValidationTimeUtc)
+                throw new OperationError("INVALID_SCHEDULE_TIME");
             var result = new ActionResult();
             if (request.Action == "CreateCandidate")
             {
@@ -536,6 +613,7 @@ namespace os_sr_cact
                         result.Current = ResultTransition(request.Action, candidate.Status);
                         var schedule = store.GetCurrentRound1Schedule(candidate.Id) ??
                             throw new OperationError("ACTIVE_SCHEDULE_REQUIRED");
+                        RequireObservedSchedule(request, schedule);
                         if (schedule.Result.HasValue && schedule.Result.Value != ActionRequest.ResultPending)
                             throw new OperationError("SCHEDULE_RESULT_ALREADY_RECORDED");
                         store.RecordRound1Result(request, schedule,
@@ -546,6 +624,7 @@ namespace os_sr_cact
                         result.Current = Transition(request.Action, candidate.Status, outcome);
                         var schedule = store.GetCurrentRound1Schedule(candidate.Id) ??
                             throw new OperationError("ACTIVE_SCHEDULE_REQUIRED");
+                        RequireObservedSchedule(request, schedule);
                         if (schedule.Result.HasValue && schedule.Result.Value != ActionRequest.ResultPending)
                             throw new OperationError("SCHEDULE_RESULT_ALREADY_RECORDED");
                         if (request.Action == "RequestReschedule")

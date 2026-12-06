@@ -112,7 +112,54 @@ The Flow retains reference IDs, active states and normalized mailbox addresses i
 
 Also proposed for 2B: Choice value `Withdrawn` on `os_sr_intv_stat` for a Proposed row whose booking definitely did not occur (Cancelled stays reserved for the business cancel action), and relaxing `os_sr_intv_loc` to optional with the Onsite rule enforced in the plug-in (D7). No tokens, secrets, or connection credentials are stored in any field.
 
-Approved Slice 2A dictionary additions: `avq` = Availability Query; `dur` = duration; `slts` = computed slots; `qat` = queried at; `exp` = expires at; `bhrs` = business hours; `durs` = allowed durations; `lead` = lead time; `hzn` = horizon; `dom` = allowed email domain; `avqg` = availability-query guard; `avchk` = availability check; `cr` = connection reference; `avqint` = Availability Integration. These names do not imply provisioned components. Technical Lead approved `maxc` = Maximum Candidates and `os_sr_avq_maxc` on 2026-11-05; its offline bound is 1-200 and the live definition remains absent at the continuation stop. Slice 2B+ tokens `bkst`, `ical`, `ckey`, `atsn`, `avat`, `bkat`, `xcxat`, and `join` remain proposals.
+### P0 booking capability grant table (PROPOSED; local source only)
+
+The local `DataverseBookingCapabilityGrantStore` expects a future internal table
+`os_sr_bkgr`. This schema is not approved, provisioned, registered, or enabled.
+The source requires a unique active key on Candidate (`os_sr_bkgr_ak_cand`) so
+at most one grant row exists per Candidate, plus a unique key on token hash
+(`os_sr_bkgr_ak_hash`). The Candidate key arbitrates competing grants across
+service instances; row-version compare-and-swap binds one token to one
+operation. The source fails closed unless the unique Candidate key and trusted
+API identity are explicitly configured. The existing active-operation lookup
+is rechecked at submit; this is not an atomic reservation against a concurrent
+booking or manual schedule.
+
+| Proposed column | Type / constraints | Use |
+|---|---|---|
+| `os_sr_bkgr_nm` | Required Text(36), primary name | Random nonpersonal row identity |
+| `os_sr_bkgr_cand` | Required lookup to Candidate | Unique alternate key; one grant row per Candidate |
+| `os_sr_bkgr_actor` | Required lookup to `systemuser` | Initiating interactive actor; never the connector identity |
+| `os_sr_bkgr_scop` | Required Text(36) | Authorized Candidate scope binding |
+| `os_sr_bkgr_hash` | Required Text(64), unique alternate key | SHA-256 token digest; raw bearer token is returned once and never stored |
+| `os_sr_bkgr_cvrv` | Required Text(100) | Candidate row-version binding |
+| `os_sr_bkgr_mods` | Required Text(32) | Bounded serialized mode values |
+| `os_sr_bkgr_durs` | Required Text(64) | Bounded serialized duration values in minutes |
+| `os_sr_bkgr_expat` | Required DateTime (UTC) | Server expiry, at most 120 seconds after issue |
+| `os_sr_bkgr_revok` | Required Boolean | Explicit revocation state |
+| `os_sr_bkgr_opid` | Optional Text(36) | One-operation binding; set with row-version CAS on first consume |
+
+No Choices are proposed. Proposed table ownership is OrganizationOwned and
+table auditing enabled; only the approved synchronous server API may read or
+write it. No end-user table privileges, UI, direct export, or connector access
+are proposed. The exact execution identity, role privileges, audit policy and
+retention/cleanup period remain open decisions; no retention period is
+invented. No migration of existing Candidate, Schedule, receipt, or grant
+records is authorized. Rollback means keep the runtime gate off, preserve
+existing rows and remove only the future table/keys after an approved backup
+and dependency check; no rollback operation is claimed or performed.
+
+The separate P0 exclusive reservation store is still a proposal, not an
+implemented guarantee. It must reserve Candidate/Round and each 15-minute
+TA/room resource interval under transactional unique keys, retain reservations
+for Confirmed and uncertain operations, and release them only after a
+persisted safe terminal outcome. Both manual scheduling and booking must
+participate for local mutual exclusion; external calendar changes remain
+outside Dataverse's atomic boundary. Its table, API metadata, ownership,
+audit/security privileges, and cleanup/migration plan require review before
+enablement.
+
+Approved Slice 2A dictionary additions: `avq` = Availability Query; `dur` = duration; `slts` = computed slots; `qat` = queried at; `exp` = expires at; `bhrs` = business hours; `durs` = allowed durations; `lead` = lead time; `hzn` = horizon; `dom` = allowed email domain; `avqg` = availability-query guard; `avchk` = availability check; `cr` = connection reference; `avqint` = Availability Integration. These names do not imply provisioned components. Technical Lead approved `maxc` = Maximum Candidates and `os_sr_avq_maxc` on 2026-11-05; its offline bound is 1-200 and the live definition remains absent at the continuation stop. Slice 2B+ tokens `bkst`, `ical`, `ckey`, `atsn`, `avat`, `bkat`, `xcxat`, and `join` remain proposals. Proposed dictionary addition: `bkgr` = booking capability grant; this does not approve the table or its technical name.
 
 ## Naming standard and private abbreviation dictionary
 

@@ -1,0 +1,54 @@
+name: Booking SDK offline (combined source)
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/booking-sdk-offline.yml'
+      - 'solutions/AvailabilityQuery/**'
+      - 'solutions/CandidateCore/**'
+      - 'solutions/CandidateConsole/WebResources/os_/bso/candidate-console.js'
+      - 'scripts/Test-BsoRsBookingSdkOffline.ps1'
+      - 'tests/AvailabilityQuerySdk/**'
+      - 'tests/BookingPersistence/**'
+      - 'tests/RuntimeDispatcher/**'
+      - 'tests/RuntimeCombined/**'
+      - 'tests/RuntimeReservation/**'
+      - 'tests/RuntimeRecovery/**'
+      - 'tests/RuntimeGraphConnector/**'
+      - 'tests/RuntimeRelease/**'
+      - 'tests/CandidateConsoleBookingApi.test.cjs'
+      - 'docs/P0_BOOKING_WORKSTREAM_D.md'
+
+permissions:
+  contents: read
+
+jobs:
+  booking-sdk:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      DOTNET_NOLOGO: '1'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with:
+          dotnet-version: '8.0.428'
+      - name: Validate runner contract
+        shell: pwsh
+        run: ./tests/AvailabilityQuerySdk/BookingSdkOfflineRunner.Tests.ps1
+      - name: Execute booking and full SDK harness
+        shell: pwsh
+        run: ./scripts/Test-BsoRsBookingSdkOffline.ps1 -EvidenceDirectory (Join-Path $env:RUNNER_TEMP 'booking-sdk-evidence')
+      - name: Retain raw output, exit codes and provenance
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: booking-sdk-offline-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/booking-sdk-evidence
+          if-no-files-found: error
+          retention-days: 7

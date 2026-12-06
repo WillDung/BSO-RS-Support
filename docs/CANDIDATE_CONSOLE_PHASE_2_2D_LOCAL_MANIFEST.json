@@ -21,23 +21,23 @@
       "name": "os_/bso/candidate-console.html",
       "webResourceId": "d83e5079-ced1-f111-a05a-7c1e52376817",
       "previousSha256": "18916a06106b62b55669a90bb531ba3bec90e543f77ee02f160e2fd1554fabcc",
-      "sha256": "a3f9ca6692ffe6d76602b42b9211cceb09b91bb585ba264e04b57c833fb40e14",
+      "sha256": "5b04b546afd835f798c6b1cd0a4b8ba876f27df97573c6c91060aeb200ce6324",
       "cacheReferences": {
-        "stylesheet": "candidate-console.css?v=5a70ee6e3a21",
-        "javascript": "candidate-console.js?v=22c45807a15b"
+        "stylesheet": "candidate-console.css?v=c6a22d22af42",
+        "javascript": "candidate-console.js?v=de47a7659428"
       }
     },
     {
       "name": "os_/bso/candidate-console.css",
       "webResourceId": "dbf3efa7-ced1-f111-a05a-002248a1ba20",
       "previousSha256": "5a70ee6e3a218a351a6e546e446f303f8bf95a2b4662c2e5b457bda3f192eacd",
-      "sha256": "5a70ee6e3a218a351a6e546e446f303f8bf95a2b4662c2e5b457bda3f192eacd"
+      "sha256": "c6a22d22af4213cc1a50ec9deb0546603feb4c4eb5be9a501d70b25c98c7c0aa"
     },
     {
       "name": "os_/bso/candidate-console.js",
       "webResourceId": "564803aa-ced1-f111-a05c-70a8a581cbfa",
       "previousSha256": "e48fcb905870c5fd84b56d49b2c21a092a56d81c85569599d97a1e44a408b6c9",
-      "sha256": "22c45807a15bc07abf68304a971233123c16211d5d48fbbd9d1cd0deb3dd10ee"
+      "sha256": "de47a76594281b84ae56005fd1227d4de209a77cea903eeab1d96cbf107703a6"
     }
   ]
 }

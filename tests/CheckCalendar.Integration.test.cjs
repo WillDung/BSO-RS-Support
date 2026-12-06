@@ -19,14 +19,11 @@ const TERMINAL_FIELDS = [
   "os_sr_avq_rsn", "os_sr_avq_slts", "os_sr_avq_stat"
 ];
 
-test("Console template cache tokens match the current executable scripts", () => {
+test("Console cache checks distinguish source scripts from target-bound environment configuration", () => {
   const directory = path.join(__dirname, "..", "solutions", "CandidateConsole",
     "WebResources", "os_", "bso");
   const html = fs.readFileSync(path.join(directory, "candidate-console.html"), "utf8");
-  for (const script of [
-    "candidate-console-environment.js", "candidate-console-policy.js",
-    "candidate-console.js", "candidate-console-availability.js"
-  ]) {
+  for (const script of ["candidate-console-policy.js", "candidate-console.js"]) {
     const pattern = new RegExp(`src="${script.replace(/\./g, "\\.")}(?:\\?[^"]*)?"`, "g");
     const matches = html.match(pattern) || [];
     assert.equal(matches.length, 1, `${script} must have exactly one versioned reference`);
@@ -34,17 +31,32 @@ test("Console template cache tokens match the current executable scripts", () =>
       .digest("hex").slice(0, 12);
     assert.equal(matches[0], `src="${script}?v=${hash}"`, `${script} cache token must match its source`);
   }
+  const environmentReferences = html.match(
+    /src="candidate-console-environment\.js\?v=([a-f0-9]{12})"/g) || [];
+  assert.equal(environmentReferences.length, 1,
+    "The target-bound environment resource must retain one versioned reference.");
+  const environment = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "docs",
+    "CANDIDATE_CONSOLE_NORMAL_MODE_RELEASE_MANIFEST.json"), "utf8"))
+    .resources.find((resource) => resource.name === "os_/bso/candidate-console-environment.js");
+  assert.equal(environment.sha256, "EXTERNAL_TARGET_CONFIGURATION",
+    "The deployment manifest intentionally does not store generated target configuration.");
+  assert.match(fs.readFileSync(path.join(directory, "candidate-console-environment.js"), "utf8"),
+    /mode:\s*"UNCONFIGURED"/,
+    "The checked-in environment file is a template, not the target-bound cache source.");
 });
 
 async function exercise({ onsite = false, roomBusy = false, empty = false, fault,
-  drift = false, timezone, duplicate = false, referenceChangedBeforeProvider } = {}) {
+  drift = false, timezone, duplicate = false, referenceChangedBeforeProvider,
+  duration = 60, freeIntervals, itemStatus, responseMutation } = {}) {
   const fixture = buildFixture();
   const references = structuredClone(fixture.references);
   let persisted;
   let original;
+  let graphResponse;
   let providerAttempts = 0;
-  const providerInputs = [];
+  const graphRequests = [];
   const terminalWrites = [];
+  const completionResults = [];
   const connectorCalls = [];
   const guard = (operation, payload, expectedEtag) => invokeGuard({
     operation, payload, query: persisted, references,
@@ -59,13 +71,14 @@ async function exercise({ onsite = false, roomBusy = false, empty = false, fault
       "availability-mode": onsite ? "100000001" : "100000000",
       "availability-start": fixture.localStart,
       "availability-end": fixture.localEnd,
-      "availability-duration": "60"
+      "availability-duration": String(duration)
     },
     create(table, payload) {
       assert.equal(table, schema.logicalName);
       assert.equal(payload.os_sr_avq_mod, onsite ? 100000001 : 100000000);
       assert.equal(payload.os_sr_avq_strt, fixture.start.toISOString());
       assert.equal(payload.os_sr_avq_end, fixture.end.toISOString());
+      assert.equal(payload.os_sr_avq_dur, duration);
       const admitted = guard("Create", payload);
       assert.equal(admitted.accepted, true, admitted.error);
       persisted = { ...admitted.row, os_sr_avqid: IDS.query };
@@ -91,7 +104,7 @@ async function exercise({ onsite = false, roomBusy = false, empty = false, fault
   if (referenceChangedBeforeProvider === "ta") references.ta.email = "other-ta@example.invalid";
   if (referenceChangedBeforeProvider === "location") references.location.roomEmail = "other-room@example.invalid";
 
-  await runFlow({
+  const flowResult = await runFlow({
     query: persisted,
     parameters: fixture.parameters,
     now: fixture.now,
@@ -115,33 +128,65 @@ async function exercise({ onsite = false, roomBusy = false, empty = false, fault
         os_sr_loc_rmeml: references.location.roomEmail
       };
     },
-    async outlook(parameters) {
+    async graph(parameters, actionName) {
       providerAttempts++;
-      assert.equal(parameters["body/RequiredAttendees"], references.ta.email);
-      assert.equal(parameters["body/ResourceAttendees"],
-        onsite ? references.location.roomEmail : "");
-      assert.equal(parameters["body/MeetingDuration"], 60);
-      assert.equal(parameters["body/MinimumAttendeePercentage"], "100");
-      assert.equal(parameters["body/IsOrganizerOptional"], true);
-      assert.equal(parameters["body/ActivityDomain"], "Work");
-      assert.deepEqual(Object.keys(parameters).sort(), [
-        "body/RequiredAttendees", "body/ResourceAttendees", "body/MeetingDuration",
-        "body/Start", "body/End", "body/MaxCandidates", "body/MinimumAttendeePercentage",
-        "body/IsOrganizerOptional", "body/ActivityDomain"
-      ].sort());
-      providerInputs.push({
-        ta: parameters["body/RequiredAttendees"],
-        room: parameters["body/ResourceAttendees"]
+      assert.equal(actionName, "Find_meeting_times");
+      assert.deepEqual(Object.keys(parameters).sort(),
+        ["request/body", "request/method", "request/url"]);
+      assert.equal(parameters["request/method"], "POST");
+      assert.equal(parameters["request/url"], "/v1.0/me/calendar/getSchedule");
+      const request = JSON.parse(parameters["request/body"]);
+      const requestedSchedules = [
+        references.ta.email,
+        ...(onsite ? [references.location.roomEmail] : [])
+      ];
+      assert.deepEqual(request.schedules, requestedSchedules);
+      assert.equal(request.availabilityViewInterval, 15);
+      assert.deepEqual(request.startTime, {
+        dateTime: `${fixture.localStart.slice(0, 10)}T09:00:00`,
+        timeZone: "SE Asia Standard Time"
       });
+      assert.deepEqual(request.endTime, {
+        dateTime: `${fixture.localStart.slice(0, 10)}T17:00:00`,
+        timeZone: "SE Asia Standard Time"
+      });
+      graphRequests.push(request);
+      connectorCalls.push({ operation: "InvokeHttp", actionName, entity: "graph" });
       if (drift) references.ta.email = "changed@example.invalid";
       if (fault) {
         const error = new Error("SYNTHETIC_PROVIDER_BODY_NOT_FOR_PERSISTENCE");
         error.statusCode = fault;
         throw error;
       }
-      const response = providerResult(fixture, { onsite, roomBusy, empty });
-      if (timezone) response.meetingTimeSuggestions[0].meetingTimeSlot.start.timeZone = timezone;
-      return response;
+      graphResponse = providerResult(fixture, {
+        schedules: request.schedules, roomBusy, empty, freeIntervals, itemStatus, timezone
+      });
+      if (responseMutation === "malformed") {
+        graphResponse.value[0].availabilityView = graphResponse.value[0].availabilityView.slice(1);
+      } else if (responseMutation === "wrongIdentity") {
+        graphResponse.value[0].scheduleId = "unexpected@example.invalid";
+      } else if (responseMutation === "missingCalendar") {
+        graphResponse.value.pop();
+      } else if (responseMutation === "duplicateCalendar") {
+        graphResponse.value.push(structuredClone(graphResponse.value[0]));
+      } else if (responseMutation === "extraCalendar") {
+        graphResponse.value.push({
+          ...structuredClone(graphResponse.value[0]),
+          scheduleId: "extra@example.invalid"
+        });
+      } else if (["contradictoryUtc", "utcBusy", "localBusy"].includes(responseMutation)) {
+        const day = fixture.localStart.slice(0, 10);
+        const utc = responseMutation === "utcBusy";
+        const local = responseMutation === "localBusy";
+        graphResponse.value[0].scheduleItems = [{
+          start: { dateTime: `${day}T${utc ? "02" : "09"}:00:00${local ? "" : "Z"}`,
+            timeZone: utc ? "UTC" : "SE Asia Standard Time" },
+          end: { dateTime: `${day}T${utc ? "02" : "09"}:15:00${local ? "" : "Z"}`,
+            timeZone: utc ? "UTC" : "SE Asia Standard Time" },
+          status: "busy"
+        }];
+      }
+      return graphResponse;
     },
     async completeQuery(parameters, actionName) {
       connectorCalls.push({ operation: "PerformUnboundAction", actionName, entity: "os_sr_avqs" });
@@ -151,9 +196,11 @@ async function exercise({ onsite = false, roomBusy = false, empty = false, fault
         .filter(([key]) => key.startsWith("item/")).map(([key, value]) => [key.slice(5), value]));
       assert.deepEqual(Object.keys(inputs).sort(), [
         "QueryId", "ExpectedRowVersion", "CorrelationId", "TerminalStatus",
-        "SlotsJson", "ReasonCode", "ErrorCode", "QueriedAt", "ExpiresAt"
+        "SlotsJson", "ReasonCode", "ErrorCode", "QueriedAt", "ExpiresAt", "ProviderResponse"
       ].sort());
       assert.equal(inputs.ExpectedRowVersion, persisted["@odata.etag"]);
+      if (graphResponse) assert.deepEqual(JSON.parse(inputs.ProviderResponse), graphResponse);
+      else assert.equal(inputs.ProviderResponse, null);
       const admitted = guard("Complete", inputs);
       assert.equal(admitted.accepted, true, admitted.error);
       assert.equal(admitted.resultCode, "Applied");
@@ -161,12 +208,15 @@ async function exercise({ onsite = false, roomBusy = false, empty = false, fault
       const patch = Object.fromEntries(TERMINAL_FIELDS.map(key => [key, admitted.row[key]]));
       terminalWrites.push(patch);
       persisted = admitted.row;
+      completionResults.push(admitted.resultCode);
       return { ResultCode: admitted.resultCode };
     }
   });
 
   assert.equal(providerAttempts, 1);
   assert.equal(terminalWrites.length, 1, "The Flow must persist exactly one acknowledged terminal result.");
+  assert.equal(flowResult.outputs.Write_terminal_result.body.ResultCode, "Applied");
+  assert.deepEqual(completionResults, ["Applied"]);
   const terminal = terminalWrites[0];
   const validStates = schema.choices.os_sr_avq_stat.map((choice) => choice.value);
   assert.equal(validStates.includes(terminal.os_sr_avq_stat), true);
@@ -179,8 +229,10 @@ async function exercise({ onsite = false, roomBusy = false, empty = false, fault
   assert.equal(ui.calls.timers.length, 0);
   assert.equal(ui.calls.creates.length, 1);
   assert.equal(connectorCalls.every((call) =>
-    ["os_sr_avqs", "os_sr_tas", "os_sr_locs"].includes(call.entity)), true);
-  return { ui, terminal, fixture, connectorCalls, providerInputs };
+    ["os_sr_avqs", "os_sr_tas", "os_sr_locs", "graph"].includes(call.entity)), true);
+  return {
+    ui, terminal, fixture, connectorCalls, graphRequests, graphResponse, completionResults, flowResult
+  };
 }
 
 test("Console payload and existing Pending trigger agree with the schema", () => {
@@ -206,13 +258,20 @@ test("The actual policy blocks synthetic availability until isolation is establi
 });
 
 for (const onsite of [false, true]) {
-  test(`With simulated isolation: ${onsite ? "Onsite" : "Online"} Console -> real guard -> actual Flow -> real guard -> visible slots`,
+  test(`With simulated isolation: ${onsite ? "Offline" : "Online"} Console module -> Graph -> guarded evaluator -> visible slots`,
     async () => {
       const result = await exercise({ onsite, duplicate: true });
       assert.equal(result.terminal.os_sr_avq_stat, 100000001);
       assert.equal(result.terminal.os_sr_avq_rsn, null);
       assert.equal(result.terminal.os_sr_avq_err, null);
       assert.equal(result.terminal.os_sr_avq_slts, result.fixture.canonicalSlots);
+      assert.deepEqual(result.graphRequests[0].schedules, [
+        result.fixture.references.ta.email,
+        ...(onsite ? [result.fixture.references.location.roomEmail] : [])
+      ]);
+      assert.equal(result.graphRequests[0].availabilityViewInterval, 15);
+      assert.equal(result.graphResponse.value[0].availabilityView.length, 32);
+      assert.equal(result.flowResult.outputs.Write_terminal_result.body.ResultCode, "Applied");
       const children = result.ui.get("availability-result").children;
       assert.equal(children[0].textContent, "Available slots:");
       assert.equal(children[1].children.length, 1);
@@ -220,21 +279,68 @@ for (const onsite of [false, true]) {
     });
 }
 
-for (const scenario of [{ onsite: true, roomBusy: true }, { empty: true }]) {
-  test(scenario.roomBusy ? "With simulated isolation: a busy room is excluded from the complete path" :
-    "With simulated isolation: empty Outlook suggestions produce safe NoSlots in Console", async () => {
-    const { terminal, ui } = await exercise(scenario);
-    assert.equal(terminal.os_sr_avq_stat, 100000002);
-    assert.equal(terminal.os_sr_avq_rsn, "NO_COMMON_SLOT");
-    assert.equal(terminal.os_sr_avq_err, null);
-    assert.equal(terminal.os_sr_avq_slts, "[]");
-    assert.match(ui.get("availability-result").textContent, /No common slots/);
+test("With simulated isolation: the guarded Graph evaluator returns exact 45-minute quarter-hour slots", async () => {
+  const { terminal, fixture, graphRequests, graphResponse, ui, flowResult } = await exercise({
+    duration: 45, freeIntervals: [1, 2, 3, 4, 5]
   });
-}
+  const slots = JSON.parse(terminal.os_sr_avq_slts);
+  const iso = (date) => date.toISOString().replace(".000Z", "Z");
+  assert.deepEqual(slots.map((slot) => slot.startUtc), [1, 2, 3].map((index) =>
+    iso(new Date(fixture.start.getTime() + index * 15 * 60000))));
+  assert.ok(slots.every((slot) => Date.parse(slot.endUtc) - Date.parse(slot.startUtc) === 45 * 60000));
+  assert.equal(graphRequests[0].availabilityViewInterval, 15);
+  assert.equal(graphResponse.value[0].availabilityView.length, 32);
+  assert.equal(flowResult.outputs.Write_terminal_result.body.ResultCode, "Applied");
+  assert.match(ui.get("availability-result").textContent, /09:15.*09:30.*09:45/s);
+});
+
+test("The actual Graph evaluator rejects unknown, malformed, and mismatched coverage", async () => {
+  const busyRoom = await exercise({ onsite: true, roomBusy: true });
+  assert.equal(busyRoom.terminal.os_sr_avq_stat, 100000002);
+  assert.equal(busyRoom.terminal.os_sr_avq_rsn, "NO_COMMON_SLOT");
+  assert.equal(busyRoom.terminal.os_sr_avq_slts, "[]");
+  assert.equal(busyRoom.completionResults[0], "Applied");
+
+  const noFreeIntervals = await exercise({ empty: true });
+  assert.equal(noFreeIntervals.terminal.os_sr_avq_stat, 100000002);
+  assert.equal(noFreeIntervals.terminal.os_sr_avq_rsn, "NO_COMMON_SLOT");
+  assert.equal(noFreeIntervals.terminal.os_sr_avq_slts, "[]");
+
+  const unknown = await exercise({ itemStatus: "unknown" });
+  assert.equal(unknown.terminal.os_sr_avq_stat, 100000002);
+  assert.equal(unknown.terminal.os_sr_avq_slts, "[]");
+
+  for (const itemStatus of ["busy", "tentative", "workingElsewhere"]) {
+    const occupied = await exercise({ itemStatus, freeIntervals: [0, 1, 2, 3] });
+    assert.equal(occupied.terminal.os_sr_avq_stat, 100000002, itemStatus);
+    assert.equal(occupied.terminal.os_sr_avq_slts, "[]", itemStatus);
+  }
+
+  for (const responseMutation of [
+    "malformed", "wrongIdentity", "missingCalendar", "duplicateCalendar", "extraCalendar",
+    "contradictoryUtc"
+  ]) {
+    const result = await exercise({ onsite: true, responseMutation });
+    assert.equal(result.terminal.os_sr_avq_stat, 100000003, responseMutation);
+    assert.equal(result.terminal.os_sr_avq_err, "PROVIDER_RESPONSE_INVALID", responseMutation);
+    assert.equal(result.terminal.os_sr_avq_slts, "[]", responseMutation);
+    assert.equal(result.completionResults[0], "Applied", responseMutation);
+  }
+});
+
+test("Matching UTC and local schedule items both exclude the occupied interval", async () => {
+  for (const responseMutation of ["utcBusy", "localBusy"]) {
+    const result = await exercise({ responseMutation, freeIntervals: [0, 1, 2, 3], duration: 30 });
+    const slots = JSON.parse(result.terminal.os_sr_avq_slts);
+    assert.equal(result.terminal.os_sr_avq_stat, 100000001, responseMutation);
+    assert.equal(slots.some((slot) => Date.parse(slot.startUtc) === result.fixture.start.getTime()),
+      false, responseMutation);
+  }
+});
 
 for (const scenario of [
   { options: { fault: 429 }, error: "PROVIDER_THROTTLED", display: /Calendar service is busy/ },
-  { options: { drift: true }, error: "REFERENCE_CHANGED", display: /changed during this query/ },
+  { options: { drift: true }, error: "PROVIDER_RESPONSE_INVALID", display: /Availability data could not be verified/ },
   { options: { timezone: "Pacific Standard Time" }, error: "PROVIDER_TIMEZONE_UNSUPPORTED",
     display: /timezone could not be verified/ }
 ]) {
@@ -253,15 +359,17 @@ for (const [reference, target, changedAddress] of [
   ["ta", "ta", "other-ta@example.invalid"],
   ["location", "room", "other-room@example.invalid"]
 ]) {
-  test(`Characterization: same-ID ${reference} mailbox changed after Create reaches the local Outlook callback`,
+  test(`Characterization: same-ID ${reference} mailbox changed before Graph request uses the new address`,
     async () => {
-      const { providerInputs } = await exercise({ onsite: true, referenceChangedBeforeProvider: reference });
-      assert.equal(providerInputs.length, 1);
-      assert.equal(providerInputs[0][target], changedAddress);
+      const { graphRequests } = await exercise({
+        onsite: true, referenceChangedBeforeProvider: reference
+      });
+      assert.equal(graphRequests.length, 1);
+      assert.equal(graphRequests[0].schedules[target === "ta" ? 0 : 1], changedAddress);
     });
 }
 
-test("With simulated isolation: an invalid Console window never reaches Dataverse or Outlook", async () => {
+test("With simulated isolation: an invalid Console window never reaches Dataverse or Graph", async () => {
   const ui = await createUi({
     policy: createSimulatedIsolatedPolicy(),
     values: { "availability-start": "2099-01-05T09:00+07:00" }

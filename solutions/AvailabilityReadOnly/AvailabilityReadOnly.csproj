@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <Deterministic>true</Deterministic>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../AvailabilityQuery/AvailabilityRules.cs" Link="Existing/AvailabilityRules.cs" />
+    <Compile Include="../AvailabilityQuery/GraphScheduleAdapter.cs" Link="Existing/GraphScheduleAdapter.cs" />
+    <Compile Include="../AvailabilityQuery/OutlookMeetingTimesAdapter.cs" Link="Existing/OutlookMeetingTimesAdapter.cs" />
+  </ItemGroup>
+</Project>

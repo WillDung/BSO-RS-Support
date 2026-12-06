@@ -10,6 +10,9 @@ $baselineSha256 = 'F901BAAE0ABC5F2A2ECCF74BF59E76FE05189A6E13BF86A981D6D6E4DBEB8
 $hardenedCommit = 'b658d7502ef9664efa498e4d1a4b54c7242aa934'
 $hardenedBlob = '2efbcd4b17ff72bce4edc60ad295ef76b797e00f'
 $hardenedSha256 = '0E1A1DE9CFECE98440B1EC8B52DCD76648A25826A06BCF36FAFCEFBB39C701B0'
+$functionalCommit = 'c5d5ffe625f7112fa445d526f5e2d108fea03097'
+$functionalBlob = '346b807c1cf417d6a6094b416bbcb5e6b6584f14'
+$functionalSha256 = '952CDE7797F26CDC9676DF09B4CCA4843C127357A7A6B5F7EE65FC1B3464D029'
 $script:checks = 0
 
 function Assert-Test([bool]$Condition, [string]$Name) {
@@ -331,7 +334,8 @@ function Assert-Plan(
 }
 
 function Get-PinnedHistoricalFlow([string]$GitPath, [string]$Commit, [string]$Blob, [string]$Sha256) {
-    $tree = @(& $GitPath --no-lazy-fetch --no-optional-locks --no-replace-objects -C $root ls-tree -r --full-tree $Commit -- $flowPath 2>$null)
+    $gitFlowPath = $flowPath.Replace([char]92, [char]47)
+    $tree = @(& $GitPath --no-lazy-fetch --no-optional-locks --no-replace-objects -C $root ls-tree -r --full-tree $Commit -- $gitFlowPath 2>$null)
     if ($LASTEXITCODE -ne 0 -or $tree.Count -ne 1) {
         throw 'Required pre-hardening Git commit/tree is unavailable; no fallback is permitted.'
     }
@@ -374,6 +378,7 @@ $null = & $git.Source --no-lazy-fetch --no-optional-locks --no-replace-objects -
 if ($LASTEXITCODE -ne 0) { throw 'Git cannot enforce offline historical-object reads; no fallback is permitted.' }
 $baselineText = Get-PinnedHistoricalFlow $git.Source $baselineCommit $baselineBlob $baselineSha256
 $hardenedText = Get-PinnedHistoricalFlow $git.Source $hardenedCommit $hardenedBlob $hardenedSha256
+$functionalText = Get-PinnedHistoricalFlow $git.Source $functionalCommit $functionalBlob $functionalSha256
 Assert-Rejected { Get-PinnedHistoricalFlow $git.Source ('0' * 40) $baselineBlob $baselineSha256 } 'Missing historical commit rejects' 'commit/tree is unavailable'
 Assert-Rejected { Get-PinnedHistoricalFlow $git.Source $baselineCommit ('0' * 40) $baselineSha256 } 'Unexpected historical blob rejects' 'path or blob does not match'
 Assert-Rejected { Get-PinnedHistoricalFlow $git.Source $baselineCommit $baselineBlob ('0' * 64) } 'Unexpected historical SHA-256 rejects' 'does not match the pinned SHA-256'
@@ -382,7 +387,10 @@ $baselineDocument = Read-StrictJson $baselineText
 $baselineDocument.Dispose()
 $currentDocument = Read-StrictJson $currentText
 $currentDocument.Dispose()
-$sourceDigest = 'D3C708F5BAAEC88134741E55C73B436B82D3B2521AD11BB02141232039447FF4'
+$historicalFunctionalDigest = 'D3C708F5BAAEC88134741E55C73B436B82D3B2521AD11BB02141232039447FF4'
+Assert-Test ((Get-CanonicalJsonHash $functionalText) -ceq $historicalFunctionalDigest) `
+    'The historical functional source retains its original strict canonical digest.'
+$sourceDigest = '7C728946473E0F59573B1090DB7DB858A176CF48E1AE92E70B8A75DCDC23415B'
 Assert-Test ((Get-CanonicalJsonHash $currentText) -ceq $sourceDigest) `
     'The complete functional source matches its independently pinned strict canonical digest.'
 Assert-Test ((Get-CanonicalJsonHash '{"b":[1,true],"a":"x"}') -ceq
@@ -511,25 +519,53 @@ try {
         Assert-Test ($buildActions.ContainsKey($name) -and
             $buildActions[$name]['type'].GetValue[string]() -ceq $currentActions[$name]['type'].GetValue[string]()) `
             "The functional build retains original protected action $name and its type."
-        Assert-SecureData $buildActions[$name] '{"properties":["inputs","outputs"]}' $name
+        if ($buildActions[$name]['type'].GetValue[string]() -notin @('If', 'Scope', 'Foreach')) {
+            Assert-SecureData $buildActions[$name] '{"properties":["inputs","outputs"]}' $name
+        } else {
+            Assert-Test (-not (Test-HasSecureData $buildActions[$name])) `
+                "The current container $name has no unsupported secureData setting."
+        }
     }
     Assert-SecureData $buildNode['properties']['definition']['triggers'][$triggerName] `
         '{"properties":["outputs"]}' $triggerName
-    foreach ($name in @('Check_pending', 'Validate_request_shape', 'Validate_ta_response',
+    foreach ($name in @('Validate_request_shape', 'Validate_ta_response',
         'Validate_location_response', 'Validate_provider_response', 'Validate_UTC_timestamps')) {
         Assert-SecureData $buildActions[$name] '{"properties":["inputs","outputs"]}' $name
     }
-    Assert-Test (@($buildActions.Keys | Where-Object { Test-HasSecureData $buildActions[$_] }).Count -eq 39) `
-        'All 33 original and six additional sensitive actions remain protected.'
-    Assert-JsonTextsEqual $currentNode['properties']['connectionReferences'].ToJsonString() `
-        $buildNode['properties']['connectionReferences'].ToJsonString()
+    Assert-Test (@($buildActions.Keys | Where-Object { Test-HasSecureData $buildActions[$_] }).Count -eq 29) `
+        'The current build retains 29 protected leaf actions.'
+    $buildReferences = $buildNode['properties']['connectionReferences']
+    Assert-JsonTextsEqual $currentNode['properties']['connectionReferences']['shared_commondataserviceforapps'].ToJsonString() `
+        $buildReferences['shared_commondataserviceforapps'].ToJsonString()
+    Assert-JsonTextsEqual '{"runtimeSource":"embedded","connection":{"connectionReferenceLogicalName":"new_sharedwebcontents_8b646"},"api":{"name":"shared_webcontents"}}' `
+        $buildReferences['shared_webcontents'].ToJsonString()
+    Assert-Test ($buildReferences.AsObject().Count -eq 2) 'The current build uses exactly the Dataverse and Graph connection references.'
     Assert-JsonTextsEqual $currentNode['properties']['definition']['triggers'].ToJsonString() `
         $buildNode['properties']['definition']['triggers'].ToJsonString()
     Assert-JsonTextsEqual $currentNode['properties']['definition']['parameters'].ToJsonString() `
         $buildNode['properties']['definition']['parameters'].ToJsonString()
-    Assert-Test $true 'The functional build preserves complete reference mappings, trigger and parameter contracts.'
+    Assert-Test $true 'The functional build preserves the trigger and parameter contracts.'
 
-    $providerSchema = $buildActions['Validate_provider_response']['inputs']['schema']['properties']
+    $graph = $buildActions['Find_meeting_times']['inputs']
+    Assert-JsonTextsEqual '{"connectionName":"shared_webcontents","operationId":"InvokeHttp","apiId":"/providers/Microsoft.PowerApps/apis/shared_webcontents"}' `
+        $graph['host'].ToJsonString()
+    Assert-Test ($graph['parameters']['request/method'].GetValue[string]() -ceq 'POST' -and
+        $graph['parameters']['request/url'].GetValue[string]() -ceq '/v1.0/me/calendar/getSchedule' -and
+        $graph['parameters']['request/body'].GetValue[string]().Contains('"availabilityViewInterval":15') -and
+        $graph['parameters']['request/body'].GetValue[string]().Contains("variables('v_ta')['email']") -and
+        $graph['parameters']['request/body'].GetValue[string]().Contains("variables('v_loc')['email']") -and
+        $graph['retryPolicy']['type'].GetValue[string]() -ceq 'none') `
+        'The current Graph request uses TA and conditional room coverage at 15-minute intervals without retries.'
+    Assert-Test ($buildActions['For_each_suggestion']['foreach'].GetValue[string]() -ceq "@json('[]')" -and
+        $buildActions['Validate_provider_response']['inputs']['content']['emptySuggestionsReason'].GetValue[string]() -ceq 'GraphResultEvaluatedByDataverse' -and
+        $buildActions['Write_terminal_result']['inputs']['parameters']['item/ProviderResponse'].GetValue[string]().Contains("string(body('Find_meeting_times'))")) `
+        'The legacy suggestion loop is disabled and the bounded Graph response is handed to completion.'
+
+    $historicalFunctionalNode = [System.Text.Json.Nodes.JsonNode]::Parse($functionalText)
+    $historicalActions = Get-FlowActionIndex $historicalFunctionalNode
+    Assert-Test (@($historicalActions.Keys | Where-Object { Test-HasSecureData $historicalActions[$_] }).Count -eq 39) `
+        'The historical functional build retains its 39 protected actions.'
+    $providerSchema = $historicalActions['Validate_provider_response']['inputs']['schema']['properties']
     $suggestionSchema = $providerSchema['meetingTimeSuggestions']['items']['properties']
     $attendeeSchema = $suggestionSchema['attendeeAvailability']['items']['properties']['attendee']['properties']
     $providerPattern = $attendeeSchema['emailAddress']['properties']['address']['pattern'].GetValue[string]()
@@ -557,7 +593,7 @@ try {
         } catch [System.FormatException] {}
         Assert-Test ($referenceValid -eq $case.Valid -and
             [regex]::IsMatch($case.Address, $providerPattern) -eq $case.Valid) `
-            'The .NET pattern matches the reference parser for a selected synthetic mailbox.'
+            'The historical Outlook schema pattern matches the reference parser for a synthetic mailbox.'
     }
 
     $expectedDocument.Dispose()
@@ -568,6 +604,7 @@ try {
     foreach ($name in @($changedNames) + @($retainedNames)) {
         $mutant = [System.Text.Json.Nodes.JsonNode]::Parse($currentText)
         $mutantActions = Get-FlowActionIndex $mutant
+        if (-not (Test-HasSecureData $mutantActions[$name])) { continue }
         $null = $mutantActions[$name]['runtimeConfiguration'].AsObject().Remove('secureData')
         Assert-Rejected { Assert-ExpectedFlow $expectedDocument $mutant.ToJsonString() } "Removing protection from $name rejects" 'JSON_MISMATCH'
     }
@@ -592,11 +629,16 @@ try {
         [System.Text.Json.Nodes.JsonValue]::Create('fixed')
     Assert-Rejected { Assert-ExpectedFlow $expectedDocument $mutant.ToJsonString() } 'Connector retry-policy mutation rejects' 'JSON_MISMATCH'
     $mutant = [System.Text.Json.Nodes.JsonNode]::Parse($currentText)
+    $mutantGraph = (Get-FlowActionIndex $mutant)['Find_meeting_times']['inputs']['parameters']
+    $mutantGraph['request/body'] = [System.Text.Json.Nodes.JsonValue]::Create(
+        $mutantGraph['request/body'].GetValue[string]().Replace('"availabilityViewInterval":15', '"availabilityViewInterval":30'))
+    Assert-Rejected { Assert-ExpectedFlow $expectedDocument $mutant.ToJsonString() } 'Graph interval mutation rejects' 'JSON_MISMATCH'
+    $mutant = [System.Text.Json.Nodes.JsonNode]::Parse($currentText)
     (Get-FlowActionIndex $mutant)['Write_terminal_result']['inputs']['parameters']['item/TerminalStatus'] =
         [System.Text.Json.Nodes.JsonValue]::Create('synthetic-changed-expression')
     Assert-Rejected { Assert-ExpectedFlow $expectedDocument $mutant.ToJsonString() } 'Terminal-write mutation rejects' 'JSON_MISMATCH'
     $mutant = [System.Text.Json.Nodes.JsonNode]::Parse($currentText)
-    $mutant['properties']['connectionReferences']['shared_office365']['connection']['connectionReferenceLogicalName'] =
+    $mutant['properties']['connectionReferences']['shared_webcontents']['connection']['connectionReferenceLogicalName'] =
         [System.Text.Json.Nodes.JsonValue]::Create('synthetic-other-reference')
     Assert-Rejected { Assert-ExpectedFlow $expectedDocument $mutant.ToJsonString() } 'Connection-reference mutation rejects' 'JSON_MISMATCH'
     foreach ($replacement in @(

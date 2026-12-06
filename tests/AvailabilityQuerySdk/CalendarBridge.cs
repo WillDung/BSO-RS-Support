@@ -3,11 +3,16 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Reflection;
+#if NETFRAMEWORK
 using System.Runtime.Remoting.Messaging;
+#endif
 using System.ServiceModel;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Query;
+#if !NETFRAMEWORK
+using System.Web.Script.Serialization;
+#endif
 using os_sr_avqg;
 
 internal static partial class Program
@@ -269,6 +274,7 @@ internal static partial class Program
 
         public object GetService(Type type)
         {
+#if NETFRAMEWORK
             if (type == typeof(IPluginExecutionContext))
                 return Proxy<IPluginExecutionContext>(call => context[call.MethodName.Substring(4)]);
             if (type == typeof(ITracingService)) return Proxy<ITracingService>(call => null);
@@ -278,12 +284,29 @@ internal static partial class Program
                     if ((Guid?)call.Args[0] != caller) throw new InvalidOperationException();
                     return Proxy<IOrganizationService>(Retrieve);
                 });
+#else
+            if (type == typeof(IPluginExecutionContext))
+                return BridgeProxy<IPluginExecutionContext>((method, _) => context[method.Name.Substring(4)]);
+            if (type == typeof(ITracingService)) return BridgeProxy<ITracingService>((_, _) => null);
+            if (type == typeof(IOrganizationServiceFactory))
+                return BridgeProxy<IOrganizationServiceFactory>((_, args) =>
+                {
+                    if ((Guid?)args[0] != caller) throw new InvalidOperationException();
+                    return BridgeProxy<IOrganizationService>(Retrieve);
+                });
+#endif
             throw new InvalidOperationException();
         }
 
-        private object Retrieve(IMethodCallMessage call)
+#if NETFRAMEWORK
+        private object Retrieve(IMethodCallMessage call) => Retrieve(call.MethodName, call.Args)!;
+#else
+        private object? Retrieve(MethodInfo method, object?[] args) => Retrieve(method.Name, args);
+#endif
+
+        private object? Retrieve(string methodName, object?[] args)
         {
-            if (call.MethodName == "Execute" && call.Args[0] is UpdateRequest update &&
+            if (methodName == "Execute" && args[0] is UpdateRequest update &&
                 update.ConcurrencyBehavior == ConcurrencyBehavior.IfRowVersionMatches)
             {
                 var stored = rows.Single(item => item.LogicalName == "os_sr_avq" && item.Id == update.Target.Id);
@@ -301,25 +324,52 @@ internal static partial class Program
                 }
                 return new UpdateResponse();
             }
-            if (call.MethodName == "RetrieveMultiple")
+            if (methodName == "RetrieveMultiple")
             {
                 var roles = new EntityCollection();
                 roles.Entities.Add(new Entity("role", SecurityRole));
                 return roles;
             }
-            if (call.MethodName != "Retrieve") throw new InvalidOperationException();
-            var table = (string)call.Args[0];
-            var id = (Guid)call.Args[1];
+            if (methodName != "Retrieve") throw new InvalidOperationException();
+            var table = (string)args[0]!;
+            var id = (Guid)args[1]!;
             Reads.Add(table);
             var row = rows.SingleOrDefault(item => item.LogicalName == table && item.Id == id);
-            if (row == null) throw new FaultException<OrganizationServiceFault>(
-                new OrganizationServiceFault(), "Synthetic reference unavailable.");
+            if (row == null)
+#if NETFRAMEWORK
+                throw new FaultException<OrganizationServiceFault>(
+                    new OrganizationServiceFault(), "Synthetic reference unavailable.");
+#else
+                throw new FaultException<OrganizationServiceFault>(
+                    new OrganizationServiceFault());
+#endif
             var result = new Entity(table, id) { RowVersion = row.RowVersion };
-            var columns = (ColumnSet)call.Args[2];
+            var columns = (ColumnSet)args[2]!;
             foreach (var pair in row.Attributes)
                 if (columns.Columns.Contains(pair.Key)) result[pair.Key] = pair.Value;
             return result;
         }
+
+#if !NETFRAMEWORK
+        private static T BridgeProxy<T>(Func<MethodInfo, object?[], object?> invoke)
+            where T : class
+        {
+            var proxy = DispatchProxy.Create<T, CalendarBridgeDispatchProxy<T>>();
+            ((CalendarBridgeDispatchProxy<T>)(object)proxy).Configure(invoke);
+            return proxy;
+        }
+
+        private class CalendarBridgeDispatchProxy<T> : DispatchProxy where T : class
+        {
+            private Func<MethodInfo, object?[], object?>? invoke;
+
+            public void Configure(Func<MethodInfo, object?[], object?> handler) => invoke = handler;
+
+            protected override object? Invoke(MethodInfo? targetMethod, object?[]? args) =>
+                invoke!(targetMethod ?? throw new InvalidOperationException(),
+                    args ?? Array.Empty<object>());
+        }
+#endif
     }
 
     private static void TestCalendarBridge()
@@ -388,6 +438,7 @@ internal static partial class Program
     // Reuse the adapter's existing framework JSON dependency without adding a test-project dependency.
     private sealed class BridgeJsonSerializer
     {
+#if NETFRAMEWORK
         private readonly Type type;
         private readonly object instance;
 
@@ -416,5 +467,28 @@ internal static partial class Program
 
         public string Serialize(object value) =>
             (string)type.GetMethod("Serialize", new[] { typeof(object) }).Invoke(instance, new[] { value });
+#else
+        private readonly JavaScriptSerializer serializer = new JavaScriptSerializer
+        {
+            MaxJsonLength = 131072,
+            RecursionLimit = 32
+        };
+
+        public object DeserializeObject(string json)
+        {
+            if (json.Length > 131072) throw new FormatException();
+            try
+            {
+                return serializer.DeserializeObject(json) ?? throw new FormatException();
+            }
+            catch (ArgumentException)
+            {
+                throw new FormatException();
+            }
+        }
+
+        public string Serialize(object value) =>
+            serializer.Serialize(value);
+#endif
     }
 }

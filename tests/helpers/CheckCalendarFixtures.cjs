@@ -16,13 +16,13 @@ const IDS = Object.freeze({
 function buildFixture(now = new Date()) {
   const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1, 2));
   while ([0, 6].includes(start.getUTCDay())) start.setUTCDate(start.getUTCDate() + 1);
-  const end = new Date(start.getTime() + 3 * 3600000);
+  const end = new Date(start.getTime() + 8 * 3600000);
   const slotEnd = new Date(start.getTime() + 3600000);
   const hours = Object.fromEntries(["monday", "tuesday", "wednesday", "thursday", "friday"]
     .map((day) => [day, { opens: "09:00", closes: "17:00" }]));
   const settings = {
     os_sr_avq_bhrs: JSON.stringify(hours),
-    os_sr_avq_durs: "30,60",
+    os_sr_avq_durs: "15,30,45,60",
     os_sr_avq_lead: "15",
     os_sr_avq_hzn: "7",
     os_sr_avq_exp: "10",
@@ -45,27 +45,39 @@ function buildFixture(now = new Date()) {
   return {
     now: now.toISOString(), start, end, slotEnd, settings, parameters, references,
     localStart: start.toISOString().slice(0, 10) + "T09:00",
-    localEnd: end.toISOString().slice(0, 10) + "T12:00",
+    localEnd: end.toISOString().slice(0, 10) + "T17:00",
     canonicalSlots: JSON.stringify([{ startUtc: canonicalTime(start), endUtc: canonicalTime(slotEnd) }])
   };
 }
 
-function providerResult(fixture, { onsite = false, roomBusy = false, empty = false } = {}) {
-  const attendee = (address, type, availability) => ({
-    attendee: { emailAddress: { address }, type }, availability
-  });
-  const attendees = [attendee(fixture.references.ta.email, "required", "free")];
-  if (onsite) attendees.push(attendee(fixture.references.location.roomEmail, "resource",
-    roomBusy ? "busy" : "free"));
+function providerResult(fixture, options = {}) {
+  const { onsite = false, roomBusy = false, empty = false, schedules, freeIntervals, itemStatus,
+    timezone = "SE Asia Standard Time" } = options;
+  const requestedSchedules = schedules || [
+    fixture.references.ta.email,
+    ...(onsite ? [fixture.references.location.roomEmail] : [])
+  ];
+  const freeIntervalIndexes = new Set(empty ? [] : freeIntervals || [0, 1, 2, 3]);
+  const day = fixture.localStart.slice(0, 10);
   return {
-    emptySuggestionsReason: empty ? "SYNTHETIC_PROVIDER_REASON_NOT_FOR_PERSISTENCE" : "",
-    meetingTimeSuggestions: empty ? [] : [{
-      meetingTimeSlot: {
-        start: { dateTime: fixture.start.toISOString().slice(0, 19), timeZone: "UTC" },
-        end: { dateTime: fixture.slotEnd.toISOString().slice(0, 19), timeZone: "UTC" }
-      },
-      attendeeAvailability: attendees
-    }]
+    value: requestedSchedules.map((scheduleId) => ({
+      scheduleId,
+      availabilityView: Array.from({ length: 32 }, (_, index) =>
+        freeIntervalIndexes.has(index) &&
+          !(roomBusy && scheduleId === fixture.references.location.roomEmail)
+          ? "0" : "2").join(""),
+      scheduleItems: itemStatus ? [{
+        start: { dateTime: `${day}T09:00:00`, timeZone: "SE Asia Standard Time" },
+        end: { dateTime: `${day}T17:00:00`, timeZone: "SE Asia Standard Time" },
+        status: itemStatus
+      }] : [],
+      workingHours: {
+        daysOfWeek: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"],
+        startTime: "09:00:00",
+        endTime: "17:00:00",
+        timeZone: { name: timezone }
+      }
+    }))
   };
 }
 

@@ -69,6 +69,7 @@ class Element {
   reportValidity() { return true; }
   requestSubmit() {}
   reset() {}
+  focus() {}
   scrollIntoView() {}
 }
 
@@ -135,6 +136,13 @@ async function createConsole({ mode = "DEV", syntheticDataOnly = true, fixtures 
     window, document, URL, URLSearchParams, crypto: window.crypto,
     fetch: async (...args) => {
       fetchCalls.push(args);
+      if (args[1]?.method === "GET") {
+        const url = new URL(args[0]);
+        assert.equal(url.origin, orgUrl);
+        assert.equal(url.pathname, "/api/data/v9.2/os_sr_cands");
+        const result = await server.api.retrieveMultipleRecords("os_sr_cand", url.search);
+        return { ok: true, json: async () => ({ value: result.entities }) };
+      }
       if (coreFetch) return coreFetch(...args);
       return { ok: true, text: async () => JSON.stringify({ ResultCode: "Applied" }) };
     }
@@ -814,7 +822,8 @@ test("explicit NORMAL mode loads non-synthetic Candidate Core and excludes inact
   });
 
   assert.equal(ui.methods.isCandidateCoreEnabled(), true);
-  assert.deepEqual(ui.fetchCalls, []);
+  assert.equal(ui.fetchCalls.length, 1);
+  assert.equal(ui.fetchCalls[0][1].method, "GET");
   assert.equal(ui.element("workflow-path-badge").textContent, "CANDIDATE CORE PATH");
   const response = ui.server.responses.find((entry) => entry.table === "os_sr_pos");
   assert.ok(response);
@@ -825,9 +834,9 @@ test("explicit NORMAL mode loads non-synthetic Candidate Core and excludes inact
   assert.equal(ui.element("detail-heading").textContent, "Synthetic candidate");
   const result = await ui.methods.invokeCandidateCore("RecordCall", { CandidateId: id }, id);
   assert.equal(result.result.ResultCode, "Applied");
-  assert.equal(ui.fetchCalls.length, 1);
-  assert.equal(ui.fetchCalls[0][0], "/api/data/v9.2/os_sr_cact");
-  assert.equal(JSON.parse(ui.fetchCalls[0][1].body).ActionType, "RecordCall");
+  assert.equal(ui.fetchCalls.length, 2);
+  assert.equal(ui.fetchCalls[1][0], "/api/data/v9.2/os_sr_cact");
+  assert.equal(JSON.parse(ui.fetchCalls[1][1].body).ActionType, "RecordCall");
 });
 
 test("NORMAL Create Candidate sends selected references once and reports the server-generated number", async () => {
@@ -893,7 +902,8 @@ test("NORMAL Create Candidate sends selected references once and reports the ser
   assert.equal(requestBody.CandidateCvUrl, "https://careers.example.invalid/candidate");
   assert.equal(Object.hasOwn(requestBody, "SyntheticScopeId"), false);
   assert.equal(Object.hasOwn(requestBody, "CandidateNumber"), false);
-  assert.equal(ui.fetchCalls.length, 1, "NORMAL mode does not request synthetic isolation proof.");
+  assert.deepEqual(ui.fetchCalls.map((call) => call[1].method), ["GET", "POST"],
+    "NORMAL mode reads the list and submits one action without a synthetic isolation proof.");
 
   fixtures.os_sr_cand.push({
     os_sr_candid: candidateId,
@@ -922,7 +932,9 @@ test("NORMAL Create Candidate sends selected references once and reports the ser
 
   assert.equal(ui.element("notice").textContent,
     "Candidate CAND-NORMAL-0001 created successfully through Candidate Core.");
-  assert.equal(ui.element("detail-panel").hidden, false);
+  assert.equal(ui.element("candidate-create-panel").hidden, true);
+  assert.equal(ui.element("candidate-browse-view").hidden, false);
+  assert.equal(ui.element("detail-panel").hidden, true);
   assert.equal(lastResponse(ui.server, "os_sr_cand").entities[0].os_sr_candid, candidateId);
 });
 

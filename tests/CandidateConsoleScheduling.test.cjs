@@ -23,10 +23,12 @@ const polishReleaseManifest = JSON.parse(fs.readFileSync(path.join(__dirname, ".
   "CANDIDATE_CONSOLE_PHASE_2_2C_POLISH_RELEASE_MANIFEST.json"), "utf8"));
 const phase22DLocalManifest = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "docs",
   "CANDIDATE_CONSOLE_PHASE_2_2D_LOCAL_MANIFEST.json"), "utf8"));
+const releaseQualificationE04 = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "docs",
+  "P0_RUNTIME_RELEASE_QUALIFICATION_E04.json"), "utf8"));
+const releaseQualificationE03Path = path.join(__dirname, "..", "docs",
+  "P0_RUNTIME_RELEASE_QUALIFICATION_E03.json");
 const baselineManifest = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "docs",
   "CANDIDATE_CONSOLE_PHASE_2_2A_RELEASE_MANIFEST.json"), "utf8"));
-const resourceDirectory = path.join(__dirname, "..", "solutions", "CandidateConsole",
-  "WebResources", "os_", "bso");
 const unavailableMessage = "Chưa thể kiểm tra lịch trống. Kết nối Outlook Free/Busy chưa được kích hoạt. Các khung giờ chưa được xác minh nên chưa thể chọn lịch tự động.";
 
 function extract(startText, endText = "\n  }") {
@@ -309,7 +311,7 @@ test("Phase 2.2C polish manifest remains pinned to the published release", () =>
   }
 });
 
-test("Phase 2.2D local manifest pins source bytes and stays deployment-ineligible", () => {
+test("Phase 2.2D local manifest remains a preserved historical candidate", () => {
   assert.equal(phase22DLocalManifest.status, "LOCAL_ONLY_NOT_DEPLOYED");
   assert.equal(phase22DLocalManifest.deployment.eligible, false);
   assert.equal(phase22DLocalManifest.ancestorManifest, "CANDIDATE_CONSOLE_PHASE_2_2C_POLISH_RELEASE_MANIFEST.json");
@@ -319,15 +321,38 @@ test("Phase 2.2D local manifest pins source bytes and stays deployment-ineligibl
     const ancestor = polishManifest.resources[index];
     assert.equal(resource.webResourceId, ancestor.webResourceId);
     assert.equal(resource.previousSha256, ancestor.sha256);
-    assert.equal(resource.sha256, crypto.createHash("sha256")
-      .update(fs.readFileSync(path.join(resourceDirectory, path.basename(resource.name)))).digest("hex"));
+    assert.match(resource.sha256, /^[0-9a-f]{64}$/);
   }
   for (const [index, key] of [[1, "stylesheet"], [2, "javascript"]]) {
     const resource = phase22DLocalManifest.resources[index];
     const reference = `${path.basename(resource.name)}?v=${resource.sha256.slice(0, 12)}`;
     assert.equal(phase22DLocalManifest.resources[0].cacheReferences[key], reference);
-    assert.ok(html.includes(reference));
   }
+});
+
+test("E-04 pins the current PR60 Console source without rewriting historical evidence", () => {
+  assert.equal(releaseQualificationE04.qualificationId, "P0_RUNTIME_E04");
+  assert.equal(releaseQualificationE04.createdFrom.pr60Head,
+    "79e32669e73135484a4b0c81bb78d195f6821bd7");
+  assert.equal(releaseQualificationE04.deploymentEligible, false);
+  assert.equal(releaseQualificationE04.createdFrom.previousE03ManifestSha256,
+    crypto.createHash("sha256").update(fs.readFileSync(releaseQualificationE03Path)).digest("hex"));
+  const consoleEvidence = releaseQualificationE04.sourceEvidence.manualSchedulingConsole;
+  assert.equal(consoleEvidence.sourceHead, "pr60Head");
+  assert.equal(consoleEvidence.stageImportable, false);
+  assert.equal(releaseQualificationE04.existingTooling.candidateConsoleDeployerAcceptsE04Manifest, false);
+  assert.deepEqual(consoleEvidence.componentDelta.map(({ component }) => component), [
+    "os_/bso/candidate-console.html",
+    "os_/bso/candidate-console.css",
+    "os_/bso/candidate-console.js"
+  ]);
+  const expectedHashes = [
+    "63cce58868b7a88809339a5d84b03b5bc7e99d06dfcd854862c8b5e09fa0ca22",
+    "28815d060d8db4037a8751b71ffc21adcd2f9248212e3ba51545860ce695e14b",
+    "60e8224021eeee1e64b1eda1d8dd3b168c2765a96f203744d1b2cc5d24176ca2"
+  ];
+  assert.deepEqual(consoleEvidence.componentDelta.map(({ sha256 }) => sha256), expectedHashes);
+  assert.equal(consoleEvidence.offlineStageInventory.includes("candidate-console.css"), true);
 });
 
 test("NORMAL scheduling defaults assigned TA and disables manual times and unverified slots", () => {

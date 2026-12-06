@@ -1,5 +1,6 @@
 const assert = require("node:assert/strict");
 const crypto = require("node:crypto");
+const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
@@ -25,8 +26,6 @@ const phase22DLocalManifest = JSON.parse(fs.readFileSync(path.join(__dirname, ".
   "CANDIDATE_CONSOLE_PHASE_2_2D_LOCAL_MANIFEST.json"), "utf8"));
 const baselineManifest = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "docs",
   "CANDIDATE_CONSOLE_PHASE_2_2A_RELEASE_MANIFEST.json"), "utf8"));
-const resourceDirectory = path.join(__dirname, "..", "solutions", "CandidateConsole",
-  "WebResources", "os_", "bso");
 const unavailableMessage = "Chưa thể kiểm tra lịch trống. Kết nối Outlook Free/Busy chưa được kích hoạt. Các khung giờ chưa được xác minh nên chưa thể chọn lịch tự động.";
 
 function extract(startText, endText = "\n  }") {
@@ -43,7 +42,7 @@ function harness(singleUserDev = false) {
   const taId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
   function element(id) {
     if (!elements.has(id)) elements.set(id, {
-      id, value: "", checked: false, children: [], options: [], hidden: false, disabled: false,
+      id, value: "", checked: false, children: [], options: [], hidden: false, disabled: false, isConnected: true,
       dataset: {}, replaceChildren(...children) { this.children = children; },
       appendChild(child) { this.children.push(child); },
       listeners: new Map(),
@@ -59,14 +58,16 @@ function harness(singleUserDev = false) {
   }
   let correlationSequence = 0;
   const context = {
-    busy: false, referencesReady: true, workspaceReady: true,
+    busy: false, normalScheduleOwner: null, activityGeneration: 0,
+    referencesReady: true, workspaceReady: true,
     referenceMode: singleUserDev ? "CONFIGURED" : "NORMAL",
     environmentPolicy: { allowed: true, syntheticDataOnly: singleUserDev,
       candidateOperationMode: singleUserDev ? "SingleUserDev" : "BsoSynthetic" },
     selectedCandidate: { os_sr_candid: candidateId, os_sr_cand_stat: 100010002,
       _os_sr_cand_ta_value: taId },
     selectedSchedule: null, proposedSchedule: null, scheduleRows: [],
-    scheduleMode: "new", scheduleRetryBlockedCandidateId: null,
+    scheduleMode: "new", scheduleRetryBlockedCandidates: new Set(),
+    resultRetryBlockedCandidates: new Set(), candidateCreateRetryBlocked: false,
     round1Availability: { generation: 0, capabilityGeneration: 0, providerOperational: false,
       availabilityRequestEnabled: false, manualSchedulingOperational: false,
       checking: false, evidence: null, expiryTimer: null,
@@ -83,7 +84,7 @@ function harness(singleUserDev = false) {
     AVAILABILITY_POLL_ATTEMPTS: 60,
     currentUserId: () => "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
     newCorrelationId: () => `dddddddd-dddd-4ddd-8ddd-${String(++correlationSequence).padStart(12, "0")}`,
-    $: element,
+    $: element, schedulingControl: element, schedulingPanel: element("scheduling-panel"),
     document: { createElement: (tag) => ({
       tagName: tag.toUpperCase(), dataset: {}, listeners: new Map(), disabled: false,
       addEventListener(type, listener) {
@@ -137,7 +138,8 @@ function harness(singleUserDev = false) {
       "selectRound1Slot", "round1InterviewTypeChanged"].map((name) => extract(`  function ${name}(`)),
     ...["readRound1Availability", "loadRound1SchedulingCapabilities", "pollRound1Availability",
       "checkRound1Availability",
-      "saveNormalRound1Schedule"].map((name) => extract(`  async function ${name}(`)),
+      "saveNormalRound1Schedule", "saveNormalRound1ScheduleOwned"].map((name) => extract(`  async function ${name}(`)),
+    extract("  function isSchedulingPresentationActive("),
     extract("  function configureSchedulingAvailability("),
     extract("  function setBusy("),
     extract("  function showSchedulingPanel("),
@@ -154,6 +156,72 @@ function harness(singleUserDev = false) {
   return { context, element, notices, requests, reads, dialogs, errors, timers, timerRecords,
     clearedTimers, fireTimer, taId };
 }
+
+test("uncertain Core interview results block only the dispatched candidate", async () => {
+  const ui = harness();
+  const c = ui.context;
+  vm.runInContext([
+    extract("  const INTERVIEW_RESULT = {", "\n  };"),
+    extract("  function isPendingInterviewResult("),
+    extract("  function canRecordInterviewResult("),
+    extract("  async function recordInterviewResultThroughCore(")
+  ].join("\n"), c);
+  const first = c.selectedCandidate.os_sr_candid;
+  const second = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+  vm.runInContext('TABLES.interview.id = "os_sr_intvid"', c);
+  c.selectedCandidate.os_sr_cand_stat = vm.runInContext("STATUS.round1Scheduled", c);
+  c.selectedSchedule = { os_sr_intvid: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb" };
+  ui.element("interview-result-choice").value = "100000001";
+  ui.element("interview-result-notes").value = "Synthetic notes";
+  let dispatches = 0;
+  c.invokeCandidateCore = async (action, values, correlation, onDispatch) => {
+    assert.equal(action, "RecordPass");
+    assert.equal(values.CandidateId, first);
+    assert.equal(values.ResultNotes, "Synthetic notes");
+    onDispatch();
+    dispatches++;
+    throw new Error("Synthetic lost response");
+  };
+  await c.recordInterviewResultThroughCore({ preventDefault() {} });
+  assert.equal(c.resultRetryBlockedCandidates.has(first), true);
+  assert.equal(c.canRecordInterviewResult(), false);
+  await c.recordInterviewResultThroughCore({ preventDefault() {} });
+  assert.equal(dispatches, 1);
+  c.selectedCandidate.os_sr_candid = second;
+  assert.equal(c.canRecordInterviewResult(), true);
+  c.invokeCandidateCore = async () => { throw new Error("Synthetic pre-dispatch failure"); };
+  await c.recordInterviewResultThroughCore({ preventDefault() {} });
+  assert.equal(c.resultRetryBlockedCandidates.has(second), false);
+  let resets = 0;
+  ui.element("interview-result-form").reset = () => { resets++; };
+  c.invokeCandidateCore = async (action, values, correlation, onDispatch) => {
+    onDispatch();
+    return { result: { CurrentStatus: vm.runInContext("STATUS.offerExtended", c) } };
+  };
+  c.assertCandidateCoreStatus = () => {};
+  c.refreshCoreCandidate = async () => { throw new Error("Synthetic readback failure"); };
+  await c.recordInterviewResultThroughCore({ preventDefault() {} });
+  assert.equal(c.resultRetryBlockedCandidates.has(second), true);
+  assert.equal(resets, 0);
+  assert.equal(ui.element("interview-result-notes").value, "Synthetic notes");
+  const third = "ffffffff-ffff-4fff-8fff-ffffffffffff";
+  c.selectedCandidate.os_sr_candid = third;
+  c.refreshCoreCandidate = async () => {};
+  await c.recordInterviewResultThroughCore({ preventDefault() {} });
+  assert.equal(c.resultRetryBlockedCandidates.has(third), true);
+  assert.equal(resets, 0);
+  const fourth = "11111111-1111-4111-8111-111111111111";
+  c.selectedCandidate.os_sr_candid = fourth;
+  c.refreshCoreCandidate = async () => {
+    c.selectedCandidate.os_sr_cand_stat = vm.runInContext("STATUS.offerExtended", c);
+    c.selectedSchedule.os_sr_intv_res = 100000001;
+    c.selectedSchedule.os_sr_intv_rnts = "Synthetic notes";
+  };
+  await c.recordInterviewResultThroughCore({ preventDefault() {} });
+  assert.equal(c.resultRetryBlockedCandidates.has(fourth), false);
+  assert.equal(resets, 1);
+  assert.equal(ui.element("interview-result-panel").hidden, true);
+});
 
 test("scheduling controls follow the unified order with one date and disabled booking confirmation", () => {
   const positions = [
@@ -182,7 +250,7 @@ test("Interview Type uses a required native radio group with visible selected an
   }
   assert.match(css, /\.segmented-option input:checked\s*\+\s*span/);
   assert.match(css, /\.segmented-option input:focus-visible\s*\+\s*span/);
-  assert.match(source, /for \(const id of \["scheduling-interview-type-online", "scheduling-interview-type-offline"\]\)\s*\{\s*\$\(id\)\.addEventListener\("change", round1InterviewTypeChanged\)/);
+  assert.match(source, /for \(const id of \["scheduling-interview-type-online", "scheduling-interview-type-offline"\]\)\s*\{\s*schedulingControl\(id\)\.addEventListener\("change", activeSchedulingHandler\(round1InterviewTypeChanged\)\)/);
 });
 
 test("Phase 2.2B published release record preserves its immutable 2.2A ancestry", () => {
@@ -309,7 +377,9 @@ test("Phase 2.2C polish manifest remains pinned to the published release", () =>
   }
 });
 
-test("Phase 2.2D local manifest pins source bytes and stays deployment-ineligible", () => {
+test("Phase 2.2D local manifest pins historical CRLF source bytes and stays deployment-ineligible", () => {
+  const revision = "fd526ef6f9c22c9ef6c2ca776f03168c86e21b67";
+  const historical = new Map();
   assert.equal(phase22DLocalManifest.status, "LOCAL_ONLY_NOT_DEPLOYED");
   assert.equal(phase22DLocalManifest.deployment.eligible, false);
   assert.equal(phase22DLocalManifest.ancestorManifest, "CANDIDATE_CONSOLE_PHASE_2_2C_POLISH_RELEASE_MANIFEST.json");
@@ -319,14 +389,20 @@ test("Phase 2.2D local manifest pins source bytes and stays deployment-ineligibl
     const ancestor = polishManifest.resources[index];
     assert.equal(resource.webResourceId, ancestor.webResourceId);
     assert.equal(resource.previousSha256, ancestor.sha256);
-    assert.equal(resource.sha256, crypto.createHash("sha256")
-      .update(fs.readFileSync(path.join(resourceDirectory, path.basename(resource.name)))).digest("hex"));
+    const file = `solutions/CandidateConsole/WebResources/os_/bso/${path.basename(resource.name)}`;
+    const bytes = execFileSync("git", ["show", `${revision}:${file}`], {
+      cwd: path.join(__dirname, ".."), maxBuffer: 1024 * 1024
+    });
+    assert.equal(bytes.includes(Buffer.from("\r\n")), false, "Historical Git blob must use LF");
+    const publishedBytes = Buffer.from(bytes.toString("utf8").replace(/\n/g, "\r\n"), "utf8");
+    assert.equal(resource.sha256, crypto.createHash("sha256").update(publishedBytes).digest("hex"));
+    historical.set(resource.name, publishedBytes.toString("utf8"));
   }
   for (const [index, key] of [[1, "stylesheet"], [2, "javascript"]]) {
     const resource = phase22DLocalManifest.resources[index];
     const reference = `${path.basename(resource.name)}?v=${resource.sha256.slice(0, 12)}`;
     assert.equal(phase22DLocalManifest.resources[0].cacheReferences[key], reference);
-    assert.ok(html.includes(reference));
+    assert.ok(historical.get(phase22DLocalManifest.resources[0].name).includes(reference));
   }
 });
 
@@ -350,6 +426,8 @@ test("NORMAL scheduling defaults assigned TA and disables manual times and unver
   for (const busy of [true, false, false]) {
     ui.context.setBusy(busy);
     assert.equal(ui.element("save-schedule").disabled, true);
+    assert.equal(ui.element("call-outcome").disabled, busy);
+    assert.equal(ui.element("call-notes").disabled, busy);
   }
   assert.equal(ui.requests.length, 0);
 });
@@ -829,6 +907,36 @@ test("confirmed save sends exact refs, derived times and Notes, then verifies re
   assert.equal(ui.dialogs.length, 1);
 });
 
+test("pending automatic recheck owns scheduling and rejects competing submits or changed candidate", async () => {
+  for (const changeCandidate of [false, true]) {
+    const ui = harness();
+    const selection = readySelection(ui);
+    ui.context.reply = (_, inputs, correlationId) => envelope(selection, correlationId);
+    await ui.context.checkRound1Availability();
+    ui.element("scheduling-slot").value = ui.context.round1Availability.evidence.slots[0].startUtc;
+    let release;
+    ui.context.reply = (_, inputs, correlationId) => new Promise(resolve => {
+      release = () => resolve(envelope(selection, correlationId));
+    });
+    const pending = ui.context.createSchedule({ preventDefault() {} });
+    assert.equal(ui.context.busy, true);
+    assert.ok(ui.context.normalScheduleOwner);
+    await ui.context.createSchedule({ preventDefault() {} });
+    await ui.context.createScheduleThroughCore({ preventDefault() {} });
+    assert.equal(ui.requests.length, 0);
+    if (changeCandidate) {
+      ui.context.activityGeneration++;
+      ui.context.selectedCandidate = { ...ui.context.selectedCandidate,
+        os_sr_candid: "ffffffff-ffff-4fff-8fff-ffffffffffff" };
+    }
+    release();
+    await pending;
+    assert.equal(ui.requests.length, changeCandidate ? 0 : 1);
+    assert.equal(ui.context.busy, false);
+    assert.equal(ui.context.normalScheduleOwner, null);
+  }
+});
+
 test("HTTP failure or mismatched persisted schedule never shows success and blocks blind resubmission", async () => {
   for (const failedResponse of [true, false]) {
     const ui = harness();
@@ -843,8 +951,48 @@ test("HTTP failure or mismatched persisted schedule never shows success and bloc
     };
     await ui.context.createSchedule({ preventDefault() {} });
     assert.equal(ui.dialogs.length, 0);
-    assert.equal(ui.context.scheduleRetryBlockedCandidateId, selection.candidateId);
+    assert.equal(ui.context.scheduleRetryBlockedCandidates.has(selection.candidateId), true);
     assert.equal(ui.element("save-schedule").disabled, true);
+  }
+});
+
+test("uncertain schedule submissions remain blocked separately for both candidates", async () => {
+  const ui = harness();
+  let dispatches = 0;
+  ui.context.invokeCandidateCore = async (_action, _inputs, _correlationId, onDispatch) => {
+    dispatches++;
+    onDispatch();
+    throw new Error("synthetic uncertain response");
+  };
+  const firstId = ui.context.selectedCandidate.os_sr_candid;
+  const secondId = "ffffffff-ffff-4fff-8fff-ffffffffffff";
+  for (const id of [firstId, secondId]) {
+    ui.context.selectedCandidate.os_sr_candid = id;
+    const selection = readySelection(ui);
+    ui.context.reply = (_, inputs, correlationId) => envelope(selection, correlationId);
+    await ui.context.checkRound1Availability();
+    ui.element("scheduling-slot").value = ui.context.round1Availability.evidence.slots[0].startUtc;
+    await ui.context.createSchedule({ preventDefault() {} });
+  }
+  assert.equal(dispatches, 2);
+  assert.equal(ui.context.scheduleRetryBlockedCandidates.has(firstId), true);
+  assert.equal(ui.context.scheduleRetryBlockedCandidates.has(secondId), true);
+  ui.context.selectedCandidate.os_sr_candid = firstId;
+  await ui.context.createSchedule({ preventDefault() {} });
+  assert.equal(dispatches, 2);
+  ui.context.showSchedulingPanel();
+  assert.match(ui.notices.at(-1)[0], /authoritative reconciliation/i);
+  assert.match(ui.notices.at(-1)[0], /refresh or reload alone/i);
+  assert.equal(dispatches, 2);
+});
+
+test("uncertain Create and Call failure messages do not treat reload as reconciliation", () => {
+  const ui = harness();
+  vm.runInContext(extract("  function failureMessage("), ui.context);
+  for (const category of ["CANDIDATE_CREATE_FAILED", "CANDIDATE_READBACK_FAILED", "CALL_LOG_CREATE_FAILED"]) {
+    const message = ui.context.failureMessage(category);
+    assert.match(message, /authoritatively reconcile/i);
+    assert.match(message, /refresh or reload alone does not confirm/i);
   }
 });
 
@@ -1014,6 +1162,17 @@ async function manualTransportHarness(response) {
   return { ...ui, selection };
 }
 
+test("failure reporting requires authoritative reconciliation after a successful refresh", async () => {
+  const ui = await manualTransportHarness();
+  await ui.context.reportCandidateCoreFailure("RecordCall", ui.selection.candidateId, new Error("uncertain"));
+  assert.match(ui.notices.at(-1)[0], /authoritatively reconcile/i);
+  assert.match(ui.notices.at(-1)[0], /refresh or reload alone does not confirm/i);
+  ui.context.candidateCreateRetryBlocked = true;
+  await ui.context.reportCandidateCoreFailure("CreateCandidate", "", new Error("uncertain"));
+  assert.match(ui.notices.at(-1)[0], /authoritatively reconcile/i);
+  assert.match(ui.notices.at(-1)[0], /reload alone does not confirm/i);
+});
+
 test("real manual transport retains HTTP, safe schedule stage and correlation without retrying", async () => {
   const ui = await manualTransportHarness({
     ok: false, status: 400,
@@ -1034,8 +1193,9 @@ test("real manual transport retains HTTP, safe schedule stage and correlation wi
   assert.match(message, /HTTP 400/);
   assert.match(message, /CC_CREATE_INTERVIEW_SCHEDULE:0x80040265/);
   assert.ok(message.includes(ui.requests[0].CorrelationId));
+  assert.match(message, /reconcile/i);
   assert.equal(ui.dialogs.length, 0);
-  assert.equal(ui.context.scheduleRetryBlockedCandidateId, ui.selection.candidateId);
+  assert.equal(ui.context.scheduleRetryBlockedCandidates.has(ui.selection.candidateId), true);
   await ui.context.createSchedule({ preventDefault() {} });
   assert.equal(ui.requests.length, 1);
 });
@@ -1045,7 +1205,7 @@ test("real transport preflight rejection does not falsely mark a manual mutation
   ui.context.environmentPolicy.syntheticDataOnly = true;
   await ui.context.createSchedule({ preventDefault() {} });
   assert.equal(ui.requests.length, 0);
-  assert.equal(ui.context.scheduleRetryBlockedCandidateId, null);
+  assert.equal(ui.context.scheduleRetryBlockedCandidates.size, 0);
   assert.match(ui.notices.at(-1)[0], /Schedule was not submitted/);
   assert.equal(ui.dialogs.length, 0);
 });
@@ -1062,14 +1222,14 @@ test("manual failure feedback excludes raw provider text and preserves non-JSON 
     assert.match(message, /HTTP 503/);
     assert.doesNotMatch(message, /synthetic@example|private|<html>/);
     assert.equal(ui.dialogs.length, 0);
-    assert.equal(ui.context.scheduleRetryBlockedCandidateId, ui.selection.candidateId);
+    assert.equal(ui.context.scheduleRetryBlockedCandidates.has(ui.selection.candidateId), true);
   }
 });
 
 test("real manual transport network failure remains ambiguous and never resubmits automatically", async () => {
   const ui = await manualTransportHarness(new Error("Synthetic private upstream connection detail"));
   await ui.context.createSchedule({ preventDefault() {} });
-  assert.equal(ui.context.scheduleRetryBlockedCandidateId, ui.selection.candidateId);
+  assert.equal(ui.context.scheduleRetryBlockedCandidates.has(ui.selection.candidateId), true);
   assert.match(ui.notices.at(-1)[0], /Reconcile/);
   assert.doesNotMatch(ui.notices.at(-1)[0], /private upstream/);
   assert.equal(ui.dialogs.length, 0);
@@ -1116,7 +1276,7 @@ test("each manual field and workflow gate explains why Save is disabled", async 
     [(ui) => { ui.context.isCandidateAllowedByDataMode = () => false; }, /Candidate.*data mode/],
     [(ui) => { ui.context.scheduleMode = "reschedule"; }, /Reschedule/],
     [(ui) => { ui.context.selectedSchedule = {}; }, /active Round 1 Schedule/],
-    [(ui) => { ui.context.scheduleRetryBlockedCandidateId = ui.selection.candidateId; }, /reconcil/],
+    [(ui) => { ui.context.scheduleRetryBlockedCandidates.add(ui.selection.candidateId); }, /reconcil/],
     [(ui) => { ui.context.round1Availability.manualSchedulingOperational = false; }, /server.*manual scheduling/i],
     [(ui) => { ui.context.busy = true; }, /request.*progress/],
     [(ui) => { ui.context.workspaceReady = false; }, /workspace/],
@@ -1138,7 +1298,7 @@ test("actual required-field events recalculate manual Save without erasing expli
   ui.context.Date = class extends Date {
     static now() { return Date.parse("2026-11-18T05:36:36.815Z"); }
   };
-  const start = source.indexOf('    $("scheduling-form").addEventListener');
+  const start = source.indexOf('    schedulingControl("scheduling-form").addEventListener');
   const end = source.indexOf('    $("cancellation-form").addEventListener', start);
   assert.ok(start >= 0 && end > start);
   vm.runInContext(source.slice(start, end), ui.context);

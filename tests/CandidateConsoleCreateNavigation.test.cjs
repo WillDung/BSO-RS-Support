@@ -28,14 +28,15 @@ function harness({ rejectCreate = false, rejectRefresh = false } = {}) {
     return elements.get(id);
   };
   const context = vm.createContext({
-    $, busy: false, referenceMode: "NORMAL", TABLES: { candidate: {} },
+    $, busy: false, candidateCreateRetryBlocked: false, referenceMode: "NORMAL", TABLES: { candidate: {} },
     environmentPolicy: { syntheticDataOnly: false },
     isCandidateCoreEnabled: () => true,
     isValidCandidateCvUrl: () => true,
     newCorrelationId: () => "synthetic-correlation",
     normalizeGuid: (id) => id,
     getSelectedActiveReference: async (_, id) => ({ id }),
-    invokeCandidateCore: async (action, inputs, correlation) => {
+    invokeCandidateCore: async (action, inputs, correlation, onDispatch) => {
+      onDispatch();
       requests.push([action, inputs, correlation]);
       if (rejectCreate) throw new Error("Synthetic rejection");
       return { result: { CreatedCandidateId: "synthetic-id", CandidateNumber: "TEST-001" } };
@@ -110,8 +111,13 @@ test("existing Create action refreshes page one only after confirmation and pres
       assert.equal(ui.events.includes("page-one-refresh"), false);
       assert.equal(ui.events.at(-1), "create-failure");
       assert.equal(ui.$("candidate-name").value, "Synthetic candidate");
+      assert.equal(ui.context.candidateCreateRetryBlocked, true);
+      await ui.submit();
+      assert.equal(ui.requests.length, 1);
+      assert.equal(ui.$("candidate-name").value, "Synthetic candidate");
     } else {
       assert.equal(ui.events.includes("page-one-refresh"), true);
+      assert.equal(ui.context.candidateCreateRetryBlocked, false);
       assert.match(ui.events.at(-1), options.rejectRefresh ? /was created, but the list could not be refreshed/ : /created successfully/);
     }
   }

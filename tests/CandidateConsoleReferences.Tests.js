@@ -7,6 +7,8 @@ const vm = require("node:vm");
 
 const source = fs.readFileSync(path.join(__dirname,
   "..", "solutions", "CandidateConsole", "WebResources", "os_", "bso", "candidate-console.js"), "utf8");
+const html = fs.readFileSync(path.join(__dirname,
+  "..", "solutions", "CandidateConsole", "WebResources", "os_", "bso", "candidate-console.html"), "utf8");
 const elements = new Map();
 function makeElement() {
   return {
@@ -27,6 +29,17 @@ function element(id) {
   }
   return elements.get(id);
 }
+const schedulingMarkup = html.match(/<section id="scheduling-panel"[\s\S]*?<\/section>/);
+assert.ok(schedulingMarkup, "scheduling panel markup must exist");
+const schedulingIds = new Set([...schedulingMarkup[0].matchAll(/\bid="([^"]+)"/g)]
+  .map((match) => match[1]));
+element("scheduling-panel").querySelector = (selector) => {
+  const match = /^\[id="([^"]+)"\]$/.exec(selector);
+  assert.ok(match, `Unsupported scheduling selector: ${selector}`);
+  return schedulingIds.has(match[1]) && match[1] !== "scheduling-panel" ? element(match[1]) : null;
+};
+assert.equal(element("scheduling-panel").querySelector('[id="scheduling-form"]'), element("scheduling-form"));
+assert.equal(element("scheduling-panel").querySelector('[id="candidate-form"]'), null);
 const ids = ["11111111-1111-4111-8111-111111111111",
   "22222222-2222-4222-8222-222222222222", "33333333-3333-4333-8333-333333333333"];
 const metadata = {

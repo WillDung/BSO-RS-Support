@@ -3,8 +3,8 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
 const { createSimulatedIsolatedPolicy, createUi: createRawUi, row } =
-  require(".\\helpers\\AvailabilityConsoleHarness.cjs");
-const { createServer } = require(".\\CandidateConsoleServerFixture.cjs");
+  require("./helpers/AvailabilityConsoleHarness.cjs");
+const { createServer } = require("./CandidateConsoleServerFixture.cjs");
 const simulatedIsolatedPolicy = createSimulatedIsolatedPolicy();
 
 // These panel-unit tests simulate a future isolation prerequisite, not its authorization.

@@ -1,5 +1,19 @@
 # Current State
 
+## Candidate Core 1.0.15 qualification (2026-12-06)
+
+**Status: offline candidate qualified; exact-target Preflight blocked; no deployment authorization.** The separate [Core 1.0.15 candidate manifest](CANDIDATE_CORE_1.0.15_RELEASE_MANIFEST.json) pins the frozen source, rebuilt package, and exact 1.0.13 rollback artifact.
+
+The original artifact did not establish source-to-binary provenance, so it was preserved and one clean detached Release rebuild was completed at source commit `ef7ce72b2d257ba7a85a103c9cfb1c98c812c828`. The build succeeded with zero warnings and errors. The rebuilt unsigned package is version 1.0.15, assembly/file version 1.0.15.0, and ProductVersion `1.0.15+ef7ce72b2d257ba7a85a103c9cfb1c98c812c828`; package SHA-256 is `7350c261b4852c02abd3329e59cdbd614a978db3569e793994cae48a86f09e65`, and embedded assembly SHA-256 is `8e48b87c76346b2bd2172319f054cccb05f2201f9ffd8bbca04f0fc3a22fde32`. The embedded assembly has exactly the four plugin types pinned by the candidate manifest. The existing offline updater Plan passed; its scope is limited to replacing existing PluginPackage content. The exact rollback artifact remains hash-pinned; restoration has not been rehearsed.
+
+The authorized existing-updater Preflight returned `DEPLOYMENT_NOT_DISPATCHED` with `FailureCode=PACKAGE_TARGET_IDENTITY_MISMATCH`. It completed 28 read-only requests and one PAC identity check (`NetworkOperations=29`); dispatch count, prior dispatch count, and retry count were zero, credentials and raw fault text were not logged, and no journal was written. The updater reports only a sanitized failure code, so this run does not identify which target identity/topology assertion failed or certify the complete current API and security baseline. The protected local baseline was derived from the existing encrypted capture; its local manifest pins align, but that does not resolve the fresh Preflight failure.
+
+**Open release gate:** isolate the exact cause of `PACKAGE_TARGET_IDENTITY_MISMATCH` using permitted evidence before another Preflight. Do not change candidate pins based on assumption or run Apply. No registration, activation, deployment, or live mutation occurred.
+
+## Local Candidate Console preview (2026-12-04)
+
+**Source-only simulation, not deployment or acceptance.** The loopback launcher and fixture under [tools/preview](../tools/preview) load the current Console assets with an integrated, candidate-bound synthetic scheduling panel. Its booking and reschedule simulations use fixture state, not the production booking handler or a provider. The fixture also provides reset and action-failure scenarios; NORMAL reschedule Save remains disabled. The cancellation-panel disabled-state fix is source-only. See [local preview instructions](UI_UX_GUIDELINES.md#local-synthetic-preview) for capabilities and validation gaps. No real availability, calendar booking, invitation, or durable receipt recovery is provided; production gates and the unconfigured environment template are unchanged.
+
 ## Phase 2.2D owner-authorized live follow-up (2026-12-02; 14:14-14:16 UTC)
 
 **Status: no deployment or live availability acceptance; fail-closed behavior remains.** This fresh read-only follow-up supersedes the earlier statement below that the official BSO session was not verified.

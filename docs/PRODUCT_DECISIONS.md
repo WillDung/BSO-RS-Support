@@ -2,6 +2,15 @@
 
 This log separates explicit product rules from choices requiring confirmation. Dated entries identify the applicable decision and acceptance evidence; a design proposal is not approval.
 
+## Two equivalent business users (OWNER CLARIFICATION, 2026-12-06)
+
+**Source:** Owner confirms one of the two users is the owner personally and the other performs equivalent business duties. ATSSug is a Lightweight Internal Application for two equivalent recruitment users.
+
+- Both users require the same business capabilities, not necessarily identical Dataverse administrative roles. Preserve legitimate existing administrative assignments subject to organizational policy; do not treat administrator rights as proof of ordinary-user authorization or rely on bypass/impersonation to implement business operations.
+- Verify both actual identities locally and their permitted Core access. The observed System Administrator inheritance for BSO 2 requires confirmation of legitimate existing scope; the reported missing Candidate Create privilege for BSO 1 requires checking the actual server-side authorization path. Do not grant privileges, elevate execution, or bypass checks to make tests pass.
+- Both users are intended to use recruitment workflows including Create/Edit, Record Call, Manual Scheduling and results/history; Calendar and booking are separate acceptance scope. Existing requester/writer runtime authorization remains unchanged until separately qualified.
+- Reconcile only verified candidate-specific security baseline evidence after resolving the actual access findings. Do not require identical roles or historical headcount. Preserve Core 1.0.15, verified rollback, and 106-row membership. Read-only Preflight only; no rebuild, new rights, role changes, Apply, deploy or activation.
+
 ## BSO dual-role acceptance and independent Core release (OWNER APPROVED, CONDITIONAL VERIFICATION, 2026-12-06)
 
 **Source:** Product Owner approves the two existing BSO accounts and permits BSO User 2 to also be the technical Result Writer, conditional on verifying exact identities and appropriate effective access. Apply Lightweight Internal Application.

@@ -2,6 +2,16 @@
 
 This log separates explicit product rules from choices requiring confirmation. Dated entries identify the applicable decision and acceptance evidence; a design proposal is not approval.
 
+## DEV-first delivery and separate destination acceptance (OWNER CLARIFICATION, 2026-12-06)
+
+The owner develops and administers ATSSug in the current DEV environment; the application will later be published into another person's environment. Prioritize working business functionality in DEV rather than treating current DEV principals as the final production roster.
+
+- Use existing authorized developer/admin access for DEV deployment and controlled functional validation. Do not require production two-user identity acceptance, shared-record acceptance, or ordinary-user least-privilege UAT as prerequisites to an otherwise safe DEV package update. Admin functional testing is not proof of ordinary-user access.
+- Preserve target identity, package provenance, supported configuration migration and recovery, relevant security boundaries and explicit authorization for live changes. Do not blindly repin security evidence, bypass authorization, grant new privileges or silently weaken mandatory organizational requirements.
+- Separate destination-environment identities, business record sharing, role mapping, connection references, configuration and ordinary-user UAT into destination release acceptance. Never assume DEV identities or environment-specific configuration are portable.
+- Prioritize Core 1.0.16 already built from 7a378e1bc2a37efc653c39a7eaf23da13e1cf6fa. Reuse qualified offline evidence and recovery artifact; no unnecessary rebuild. Keep Calendar activation separate.
+- Prepare the shortest supported DEV deployment and configuration sequence; distinguish actual safety blockers from deferred destination acceptance. No live Apply or configuration mutation is authorized by this documentation update alone.
+
 ## Two equivalent business users (OWNER CLARIFICATION, 2026-12-06)
 
 **Source:** Owner confirms one of the two users is the owner personally and the other performs equivalent business duties. ATSSug is a Lightweight Internal Application for two equivalent recruitment users.

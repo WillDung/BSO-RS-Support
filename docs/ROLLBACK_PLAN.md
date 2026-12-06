@@ -2,6 +2,19 @@
 
 **Status:** `ROLLBACK_PLAN_OFFLINE_READY`; the owner explicitly approved use of the existing LMV BI DEV pre-deployment checkpoint/recovery procedure for the bounded BSO-RS-Support Test rehearsal (`TEST_RECOVERY_PROCEDURE_APPROVED_FOR_BOUNDED_REHEARSAL`). This does not establish a safe bootstrap cleanup path or authorize routine whole-environment restore. No bootstrap import has occurred.
 
+## Core 1.0.16 coordinated configuration and package recovery
+
+**Status:** proposed sequence, not rehearsed or authorized for execution. The protected 1.0.13 package is verified; the supported exact-package recovery procedure and the coordinated configuration change still need target-specific verification. The existing [NORMAL Create deployer](../scripts/Deploy-BsoRsNormalCreateRelease.ps1) is pinned to v1 configuration and its own earlier release artifacts; its activation or recovery modes are not a 1.0.16 migration or 1.0.13 recovery procedure.
+
+| Package | `os_sr_ncrcfg` v1 | `os_sr_ncrcfg` v2 |
+| --- | --- | --- |
+| 1.0.13 or 1.0.15 | Existing v1 policy, subject to its own checks | NORMAL operations fail closed |
+| 1.0.16 | NORMAL operations fail closed | Explicit enabled, exact-organization two-actor policy, subject to all authorization checks |
+
+For a separately authorized rollout, stop submissions and reconcile outstanding operations first. Capture the exact prior v1 current value, its row identity and ETag in protected custody; independently verify the target, both approved actors, configuration control, relevant guards, security and record scope. Verify the candidate and rollback artifacts and a supported recovery method. Replace only the existing package using the guarded updater and reconcile its outcome. Then have the authorized configuration administrator set the exact verified v2 value, using a supported conditional update with a fresh row ETag, and read it back; reconcile any uncertain outcome before considering another write. The existing v1-only deployer does not perform this update. Resume only after package, configuration, authorization, shared-record behavior, history and receipt checks pass. Both intermediate package/configuration combinations block NORMAL operations; neither is a usable migration state.
+
+For separately authorized recovery, stop submissions and reconcile uncertain operations. Establish fresh exact-target evidence and a new recovery-specific journal, verify the pinned 1.0.13 package, and use a verified supported recovery operation to restore it; restore the captured v1 configuration with a fresh conditional ETag and read back both states. If configuration is restored first, 1.0.16 with v1 remains blocked; if the package is restored first, 1.0.13 with v2 remains blocked. Never blindly redispatch an uncertain write or reuse a consumed journal. Preserve Candidate records, history and receipts; do not change roles, API/guard registrations, or Calendar. Resume only after the restored combination and business behavior are verified. No executable recovery or v2 configuration-update command is asserted until its existing supported mechanism and target compatibility are verified.
+
 ## Manual Save input validation correction rollback
 
 The [validation manifest](CANDIDATE_MANUAL_SAVE_VALIDATION_RELEASE_MANIFEST.json) permits only the HTML/JavaScript pair. The immediately preceding feedback-only target HTML `2ceefc64cd6ab58a1d2007909e5fee679a81cead23f86121f08ac319d2db4dc8` and JavaScript `f4194615b48cf6828e031b06178d60f0242a60c255de12ffd66625863f2f718f` were captured before dispatch with current/published agreement and a genuine solution export.

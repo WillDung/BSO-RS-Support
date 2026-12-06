@@ -1,5 +1,9 @@
 # Tests
 
+## NORMAL business authorization (corrective source)
+
+Run `dotnet run --project .\tests\CandidateCoreSdk\CandidateCoreSdk.Tests.csproj -- --business-authorization` for the two synthetic principals, NORMAL business actions, an elevated-access fixture using the same API policy and actor audit, explicit-policy and record-access denials, caller-native write simulation, authorization-version change, and receipt replay. The full SDK harness also tests an installed synthetic write guard rejecting an unscoped NORMAL Create for a profile-bound actor and retains synthetic isolation and scheduling regressions. These are in-memory SDK fixtures: they do not prove Dataverse security enforcement, transaction isolation, live guard registration or deployment readiness.
+
 ## Calendar integration guard bridge
 
 Run `node --test .\tests\CheckCalendar.Integration.test.cjs` for the

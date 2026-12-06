@@ -319,14 +319,14 @@ namespace os_sr_cact
                 SyntheticIsolation? isolation = null;
                 var requestedAction = context.InputParameters.TryGetValue("ActionType", out var actionInput)
                     ? actionInput as string : null;
-                var requestedScope = context.InputParameters.TryGetValue("SyntheticScopeId", out var scopeInput) &&
-                    scopeInput is Guid scopeId && scopeId != Guid.Empty;
+                context.InputParameters.TryGetValue("SyntheticScopeId", out var scopeInput);
+                if (scopeInput != null && !(scopeInput is Guid))
+                    throw new OperationError("SYNTHETIC_SCOPE_INVALID");
+                var requestedScope = scopeInput is Guid scopeId && scopeId != Guid.Empty;
                 if (requestedAction == ActionRequest.ManualScheduleAction && requestedScope)
                     throw new OperationError("MANUAL_SCHEDULE_NORMAL_CONTEXT_REQUIRED");
-                var normalCall = !requestedScope &&
-                    (requestedAction == "RecordCall" || requestedAction == "ProceedToScheduling");
-                var normalScheduling = !requestedScope &&
-                    (ActionRequest.IsScheduleConfirmation(requestedAction) ||
+                var normalBusiness = !requestedScope && requestedAction != null &&
+                    (CandidateOperation.MutationMatrix.ContainsKey(requestedAction) ||
                         requestedAction == Round1Availability.CapabilitiesAction);
                 var isSyntheticVerifier = requestedAction == SyntheticIsolation.VerifyAction;
                 var isSingleUserDevVerifier = requestedAction == SyntheticIsolation.VerifySingleUserDevAction;
@@ -358,7 +358,7 @@ namespace os_sr_cact
                         context.OutputParameters["IsolationContract"] = isolation.Contract();
                         return;
                     }
-                    if ((requestedAction == "CreateCandidate" && !requestedScope) || normalCall || normalScheduling)
+                    if (normalBusiness)
                     {
                         isolation = null;
                     }
@@ -402,22 +402,18 @@ namespace os_sr_cact
                 action = request.Action;
                 if (action == "CreateCandidate") createCandidateStage = "REFERENCE_VALIDATION";
                 ValidateCallerReferences(callerService, request, trace);
-                if (action == "CreateCandidate" && isolation == null)
+                string? authorizedCandidateVersion = null;
+                if (normalBusiness && isolation == null)
                 {
-                    createCandidateStage = "AUTHORIZATION";
-                    NormalCreateAuthorization.Require(service: factory.CreateOrganizationService(null),
-                        organizationId: context.OrganizationId, actorId: context.InitiatingUserId);
+                    if (action == "CreateCandidate") createCandidateStage = "AUTHORIZATION";
+                    authorizedCandidateVersion = NormalBusinessAuthorization.Require(service: factory.CreateOrganizationService(null),
+                        organizationId: context.OrganizationId, actorId: context.InitiatingUserId,
+                        action: request.Action, candidateId: request.CandidateId);
                 }
-                if (normalCall)
-                    NormalCreateAuthorization.RequireCall(factory.CreateOrganizationService(null),
-                        context.OrganizationId, context.InitiatingUserId, request.CandidateId!.Value);
-                if (normalScheduling)
-                    NormalCreateAuthorization.RequireScheduling(factory.CreateOrganizationService(null),
-                        context.OrganizationId, context.InitiatingUserId, request.CandidateId!.Value);
                 if (Round1Availability.IsReadAction(request.Action))
                 {
                     var syntheticRead = controlledAvailabilityRead && isolation != null;
-                    if (!normalScheduling && !syntheticRead)
+                    if (!normalBusiness && !syntheticRead)
                         throw new OperationError("AVAILABILITY_NORMAL_CONTEXT_REQUIRED");
                     var candidate = callerService.Retrieve("os_sr_cand", request.CandidateId!.Value,
                         new ColumnSet("os_sr_cand_stat"));
@@ -442,7 +438,8 @@ namespace os_sr_cact
                 }
                 var systemService = factory.CreateOrganizationService(null);
                 var store = new DataverseStore(systemService, context, trace, request.Action,
-                    stage => createCandidateStage = stage, availabilityProvider, isolation);
+                    stage => createCandidateStage = stage, availabilityProvider, isolation,
+                    authorizedCandidateVersion: authorizedCandidateVersion);
                 manualReservationBoundary?.BeforeExecution(systemService, context, request);
                 var result = CandidateOperation.Execute(request, store);
                 manualReservationBoundary?.AfterExecution(systemService, context, request, result, store);
@@ -944,6 +941,7 @@ namespace os_sr_cact
         private readonly SyntheticIsolation? isolation;
         private readonly Action<Guid>? observedScheduleAuthorization;
         private readonly Action<ActionRequest>? observedRescheduleReferenceValidation;
+        private readonly string? authorizedCandidateVersion;
 
         public DataverseStore(
             IOrganizationService systemService,
@@ -954,7 +952,8 @@ namespace os_sr_cact
             IRound1AvailabilityProvider availabilityProvider,
             SyntheticIsolation? isolation = null,
             Action<Guid>? observedScheduleAuthorization = null,
-            Action<ActionRequest>? observedRescheduleReferenceValidation = null)
+            Action<ActionRequest>? observedRescheduleReferenceValidation = null,
+            string? authorizedCandidateVersion = null)
         {
             this.systemService = systemService;
             this.context = context;
@@ -965,6 +964,7 @@ namespace os_sr_cact
             this.isolation = isolation;
             this.observedScheduleAuthorization = observedScheduleAuthorization;
             this.observedRescheduleReferenceValidation = observedRescheduleReferenceValidation;
+            this.authorizedCandidateVersion = authorizedCandidateVersion;
         }
 
         public void RequireTransaction()
@@ -1023,6 +1023,9 @@ namespace os_sr_cact
             if (isolation != null) columns.AddColumns(isolation.VerificationColumns("os_sr_cand"));
             var row = ExecuteAtStage("CC_READ_CANDIDATE",
                 () => systemService.Retrieve("os_sr_cand", id, columns));
+            if (authorizedCandidateVersion != null &&
+                !string.Equals(row.RowVersion, authorizedCandidateVersion, StringComparison.Ordinal))
+                throw new OperationError("NORMAL_BUSINESS_AUTHORIZATION_STALE");
             isolation?.ValidateRow(row);
             if (!row.Contains("os_sr_cand_stat")) throw new OperationError("CANDIDATE_INTEGRITY_FAILURE");
             int status = row.GetAttributeValue<OptionSetValue>("os_sr_cand_stat").Value;

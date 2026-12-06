@@ -1,5 +1,11 @@
 # Security Model
 
+## NORMAL Core and platform administration (owner decision, 2026-12-06)
+
+The [owner's two-user decision](PRODUCT_DECISIONS.md#two-user-core-authorization-owner-decision-2026-12-06) supersedes a blanket requirement that every operational BSO lack an existing legitimate System Administrator assignment. The canonical ordinary BSO role's protected-table mutation restrictions remain unchanged. An administrator may retain native Dataverse write and administrative capabilities outside the application; the NORMAL Custom API does not prevent or authorize their use.
+
+The corrective NORMAL API still checks the initiating caller, enabled exact-organization/two-actor business policy and record access, and uses the existing bounded SYSTEM mutation matrix, not an administrative caller bypass or impersonation. Synthetic profile eligibility and guards remain a separate, restrictive contract; older sections below describe that synthetic scope or historical decisions, not a blanket prohibition on an approved administrator being a NORMAL user. Live role enforcement, configuration control and transaction isolation are not established by offline fixtures.
+
 ## SingleUserDev owner functional scope (owner direction, 2026-11-12; local source, not deployed)
 
 The owner designated the existing administrator as the sole interactive functional-test operator; a second non-admin BSO is not a prerequisite for this DEV functional path. The local Candidate Core 1.0.6 candidate adds an opt-in child scope to the existing `os_sr_siso` profile, preserving its BSO root bindings and v2 proof while requiring the authenticated operator, a distinct Candidate row scope with the unchanged approved synthetic marker, exact configured references, and a separate v3 server-issued proof. The Console generator permits this mode only in synthetic-only DEV with direct-write fallback and Calendar disabled. See the [Candidate Core contract](../solutions/CandidateCore/README.md#singleuserdev-functional-scope-106-source-not-deployed).

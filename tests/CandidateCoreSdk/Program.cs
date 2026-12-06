@@ -18,8 +18,8 @@ internal static partial class Program
     private static readonly Guid Candidate = Guid.Parse("00000000-0000-0000-0000-000000000002");
     private static readonly Guid Organization = Guid.Parse("00000000-0000-0000-0000-000000000003");
     private static readonly Guid SystemActor = Guid.NewGuid();
-    private static readonly Guid NormalCreatePrivilegeId = Guid.Parse("00000000-0000-0000-0000-000000000005");
     private static readonly Guid NormalCreatePolicyId = Guid.Parse("00000000-0000-0000-0000-000000000006");
+    private static readonly Guid SecondBusinessActor = Guid.Parse("00000000-0000-0000-0000-000000000007");
     private static readonly Dictionary<Guid, Entity> Registrations = new Dictionary<Guid, Entity>();
     private static int registrationReads;
     private static EntityReference RegisterImplementation()
@@ -189,6 +189,12 @@ internal static partial class Program
             Console.WriteLine("Record Call SDK checks passed: " + passed);
             return;
         }
+        if (args.Length == 1 && args[0] == "--business-authorization")
+        {
+            TestBusinessAuthorization();
+            Console.WriteLine("Business authorization SDK checks passed: " + passed);
+            return;
+        }
         if (args.Length == 1 && args[0] == "--persistent-profile")
         {
             TestPersistentDevProfile();
@@ -205,6 +211,7 @@ internal static partial class Program
             return;
         }
         if (args.Length != 0) throw new ArgumentException("Unsupported test filter.");
+        TestBusinessAuthorization();
         TestSyntheticIsolation();
         var devCreate = new Host(-1, createCandidate: true);
         ConfigureDevHost(devCreate);
@@ -368,7 +375,7 @@ internal static partial class Program
             "DEV NORMAL Create uses its exact server authorization gate; scoped SingleUserDev remains separately tested");
         Check(createWithoutOptionalGuids.ServiceOperations.SequenceEqual(new[]
             { "RetrieveMultiple:environmentvariabledefinition", "RetrieveMultiple:environmentvariablevalue",
-                "RetrieveMultiple:privilege", "RetrieveMultiple:os_sr_oprc", "Create:os_sr_cand",
+                "RetrieveMultiple:os_sr_oprc", "Create:os_sr_cand",
                 "Retrieve:os_sr_cand", "Create:os_sr_oprc" }) &&
             createWithoutOptionalGuids.TraceMessages.Where(message => message.StartsWith("CC_STAGE:", StringComparison.Ordinal))
                 .SequenceEqual(new[] { "CC_STAGE:CC_READ_RECEIPT", "CC_STAGE:CC_CREATE_CANDIDATE",
@@ -414,8 +421,12 @@ internal static partial class Program
                 Code: "NORMAL_CREATE_DISABLED"),
             (Setup: (Action<Host>)(host => host.NormalCreatePolicyOrganizationId = Guid.NewGuid()),
                 Code: "NORMAL_CREATE_ORGANIZATION_REJECTED"),
-            (Setup: (Action<Host>)(host => host.NormalCreatePrivilege = false),
-                Code: "NORMAL_CREATE_PRIVILEGE_REQUIRED")
+            (Setup: (Action<Host>)(host => host.NormalPolicyFirstActor = Guid.NewGuid()),
+                Code: "NORMAL_BUSINESS_ACTOR_REJECTED"),
+            (Setup: (Action<Host>)(host => host.NormalPolicySecondActor = Actor),
+                Code: "NORMAL_CREATE_CONFIGURATION_REJECTED"),
+            (Setup: (Action<Host>)(host => host.NormalPolicyValue = "v1|enabled=true|organizationId=" + Organization),
+                Code: "NORMAL_CREATE_CONFIGURATION_REJECTED")
         })
         {
             var rejectedCreate = CreateCandidateHost();
@@ -449,8 +460,8 @@ internal static partial class Program
             createWithoutOptionalGuids.Receipt != null &&
             createWithoutOptionalGuids.Receipt.GetAttributeValue<EntityReference>("ownerid").Id == SystemActor,
             "SYSTEM-owned Receipt replays without duplicate Candidate or Receipt effects");
-        createWithoutOptionalGuids.MainValues["UserId"] = Guid.Parse("00000000-0000-0000-0000-000000000004");
-        createWithoutOptionalGuids.MainValues["InitiatingUserId"] = Guid.Parse("00000000-0000-0000-0000-000000000004");
+        createWithoutOptionalGuids.MainValues["UserId"] = SecondBusinessActor;
+        createWithoutOptionalGuids.MainValues["InitiatingUserId"] = SecondBusinessActor;
         Reject(() => new ApplyCandidateAction().Execute(createWithoutOptionalGuids),
             "CANDIDATE_CORE_OPERATION_REJECTED:CREATE_CANDIDATE:RECEIPT_READ:CORRELATION_CONFLICT");
         Check(createWithoutOptionalGuids.CreatedCandidates == 1 &&
@@ -486,7 +497,7 @@ internal static partial class Program
             "CANDIDATE_CORE_OPERATION_REJECTED:CREATE_CANDIDATE:CANDIDATE_CREATE:0x80040220");
         Check(candidateCreateFault.ServiceOperations.SequenceEqual(new[]
             { "RetrieveMultiple:environmentvariabledefinition", "RetrieveMultiple:environmentvariablevalue",
-                "RetrieveMultiple:privilege", "RetrieveMultiple:os_sr_oprc", "Create:os_sr_cand" }) &&
+                "RetrieveMultiple:os_sr_oprc", "Create:os_sr_cand" }) &&
             candidateCreateFault.Receipt == null,
             "Candidate Create fault terminates before Receipt Create");
         Check(candidateCreateFault.TraceMessages.Contains("CC_STAGE:CC_CREATE_CANDIDATE") &&
@@ -500,7 +511,7 @@ internal static partial class Program
             "CANDIDATE_CORE_OPERATION_REJECTED:CREATE_CANDIDATE:RECEIPT_READ:0x80040220");
         Check(receiptReadFault.ServiceOperations.SequenceEqual(new[]
             { "RetrieveMultiple:environmentvariabledefinition", "RetrieveMultiple:environmentvariablevalue",
-                "RetrieveMultiple:privilege", "RetrieveMultiple:os_sr_oprc" }) &&
+                "RetrieveMultiple:os_sr_oprc" }) &&
             receiptReadFault.CreatedCandidates == 0 &&
             !receiptReadMessage.Contains("SENSITIVE_SENTINEL") &&
             !receiptReadMessage.Contains(Actor.ToString("D")),
@@ -523,7 +534,7 @@ internal static partial class Program
             "CANDIDATE_CORE_OPERATION_REJECTED:CREATE_CANDIDATE:RECEIPT_CREATE:0x80040221");
         Check(receiptCreateFault.ServiceOperations.SequenceEqual(new[]
             { "RetrieveMultiple:environmentvariabledefinition", "RetrieveMultiple:environmentvariablevalue",
-                "RetrieveMultiple:privilege", "RetrieveMultiple:os_sr_oprc", "Create:os_sr_cand",
+                "RetrieveMultiple:os_sr_oprc", "Create:os_sr_cand",
                 "Retrieve:os_sr_cand", "Create:os_sr_oprc" }),
             "Receipt Create fault terminates after the failing final service operation");
         Check(receiptCreateFault.TraceMessages.Contains("CC_STAGE:CC_CREATE_RECEIPT") &&
@@ -537,7 +548,7 @@ internal static partial class Program
             "CANDIDATE_CORE_OPERATION_REJECTED:CREATE_CANDIDATE:CANDIDATE_CREATE:0x80040265");
         Check(legacyGuardFault.ServiceOperations.SequenceEqual(new[]
             { "RetrieveMultiple:environmentvariabledefinition", "RetrieveMultiple:environmentvariablevalue",
-                "RetrieveMultiple:privilege", "RetrieveMultiple:os_sr_oprc", "Create:os_sr_cand" }) &&
+                "RetrieveMultiple:os_sr_oprc", "Create:os_sr_cand" }) &&
             !legacyGuardMessage.Contains("DIRECT_CANDIDATE_CORE_WRITE_BLOCKED"),
             "Dataverse privilege faults use sanitized platform rejection without guard-specific authorization");
         var tamperedCreate = CreateCandidateHost();
@@ -560,7 +571,7 @@ internal static partial class Program
             "CANDIDATE_CORE_OPERATION_REJECTED:CREATE_CANDIDATE:CANDIDATE_CREATE:INVALID_OPERATION");
         Check(unknownFailure.ServiceOperations.SequenceEqual(new[]
             { "RetrieveMultiple:environmentvariabledefinition", "RetrieveMultiple:environmentvariablevalue",
-                "RetrieveMultiple:privilege", "RetrieveMultiple:os_sr_oprc", "Create:os_sr_cand" }) &&
+                "RetrieveMultiple:os_sr_oprc", "Create:os_sr_cand" }) &&
             !unknownFailureMessage.Contains("SENSITIVE_SENTINEL"),
             "Unknown service exception is categorized, sanitized, and terminates immediately");
         var invalidCreateInput = CreateCandidateHost();
@@ -598,7 +609,7 @@ internal static partial class Program
         var inaccessibleCandidate = new Host(100010000);
         inaccessibleCandidate.CallerReadDeniedTables.Add("os_sr_cand");
         Reject(() => new ApplyCandidateAction().Execute(inaccessibleCandidate),
-            "NORMAL_CALL_WRITE_ACCESS_REQUIRED");
+            "NORMAL_BUSINESS_RECORD_ACCESS_REQUIRED");
         Check(inaccessibleCandidate.CallerReadAccessChecks.SequenceEqual(new[] { "os_sr_cand" }) &&
             !inaccessibleCandidate.ServiceOperations.Contains("Retrieve:os_sr_cand") &&
             !inaccessibleCandidate.ServiceOperations.Any(operation => operation.StartsWith("Create:", StringComparison.Ordinal) ||
@@ -627,7 +638,7 @@ internal static partial class Program
         inaccessibleSchedule.MainContext = Execution(inaccessibleSchedule.MainValues);
         Reject(() => new ApplyCandidateAction().Execute(inaccessibleSchedule),
             "CALLER_READ_ACCESS_REQUIRED");
-        Check(inaccessibleSchedule.CallerReadAccessChecks.SequenceEqual(new[] { "os_sr_cand", "os_sr_intv" }) &&
+        Check(inaccessibleSchedule.CallerReadAccessChecks.SequenceEqual(new[] { "os_sr_cand", "os_sr_cand", "os_sr_intv" }) &&
             !inaccessibleSchedule.ServiceOperations.Contains("Retrieve:os_sr_intv") &&
             inaccessibleSchedule.ProtectedScheduleReadOrder.SequenceEqual(
                 new[] { "ID_QUERY", "ACCESS_CHECK" }) &&
@@ -849,7 +860,8 @@ internal static partial class Program
             resultHost.ScheduleRequests.Single().Target.GetAttributeValue<OptionSetValue>("os_sr_intv_res")?.Value == resultAction.Item2,
             "SDK " + resultAction.Item1 + " uses conditional SYSTEM update on the fixed Interview Schedule row");
             Check(resultHost.ServiceOperations.SequenceEqual(new[]
-            { "RetrieveMultiple:os_sr_oprc", "Retrieve:os_sr_cand", "RetrieveMultiple:os_sr_intv",
+            { "RetrieveMultiple:environmentvariabledefinition", "RetrieveMultiple:environmentvariablevalue",
+                "Retrieve:os_sr_cand", "RetrieveMultiple:os_sr_oprc", "Retrieve:os_sr_cand", "RetrieveMultiple:os_sr_intv",
                 "Retrieve:os_sr_intv",
                 "Execute:Update:os_sr_intv", "Execute:Update:os_sr_cand", "Create:os_sr_csh", "Create:os_sr_oprc" }) &&
             resultHost.ServiceFactorySelections.Contains(Actor) && resultHost.ServiceFactorySelections.Contains(null) &&
@@ -1693,11 +1705,11 @@ internal static partial class Program
             var denied = new Host(ActionRequest.NeedCall);
             denied.MainValues["OrganizationId"] = DevOrganization;
             denied.NormalCreatePolicyOrganizationId = DevOrganization;
-            if (denial == "write") denied.CandidateWriteAccess = false;
+            if (denial == "write") { denied.CandidateWriteAccess = false; denied.CandidateOwnerId = Guid.NewGuid(); }
             if (denial == "disabled") denied.NormalCreatePolicyEnabled = false;
             if (denial == "organization") denied.NormalCreatePolicyOrganizationId = Guid.NewGuid();
             Reject(() => new ApplyCandidateAction().Execute(denied), denial == "write"
-                ? "NORMAL_CALL_WRITE_ACCESS_REQUIRED" : denial == "disabled"
+                ? "NORMAL_BUSINESS_RECORD_ACCESS_REQUIRED" : denial == "disabled"
                 ? "NORMAL_CREATE_DISABLED" : "NORMAL_CREATE_ORGANIZATION_REJECTED");
             Check(denied.Calls == 0 && denied.Updates == 0 && denied.Histories == 0 && denied.Receipt == null,
                 "NORMAL Call rejects " + denial + " before writes");
@@ -1718,11 +1730,15 @@ internal static partial class Program
         public int Calls, Histories, Updates, ScheduleCreates, ScheduleUpdates, CreatedCandidates,
             OrganizationReads, CallerProtectedWriteAttempts, Status = 100010000;
         public bool OrganizationAuditEnabled = true, TamperTarget, TamperCreateReadback;
+        public bool TamperAuthorizationVersion;
+        public int CandidateReads;
         public bool CandidateNumberWasSupplied;
         public bool CandidateWriteAccess = true;
-        public bool NormalCreatePolicyPresent = true, NormalCreatePolicyEnabled = true,
-            NormalCreatePrivilege = true;
+        public bool NormalCreatePolicyPresent = true, NormalCreatePolicyEnabled = true;
         public Guid NormalCreatePolicyOrganizationId = Organization;
+        public Guid NormalPolicyFirstActor = Actor, NormalPolicySecondActor = SecondBusinessActor;
+        public Guid CandidateOwnerId = Actor;
+        public string? NormalPolicyValue;
         public List<Guid?> ServiceFactorySelections = new List<Guid?>();
         public List<string> CallerReadAccessChecks = new List<string>();
         public List<string> ProtectedScheduleReadOrder = new List<string>();
@@ -1804,12 +1820,12 @@ internal static partial class Program
                 var referenceTable = table == "os_sr_pos" || table == "os_sr_csrc" ||
                     table == "os_sr_ta" || table == "os_sr_loc";
                 var devSlice = MainContext.MessageName == "os_sr_devcs";
-                var availabilityRead = table == "os_sr_cand" && serviceUser == Actor &&
+                var availabilityRead = table == "os_sr_cand" && serviceUser == MainContext.InitiatingUserId &&
                     Round1Availability.IsReadAction(Input["ActionType"] as string) &&
                     (Guid)call.Args[1] == Candidate &&
                     ((ColumnSet)call.Args[2]).Columns.SequenceEqual(new[] { "os_sr_cand_stat" });
                 if ((protectedTable && serviceUser != (devSlice ? Actor : null) && !availabilityRead) ||
-                    (referenceTable && serviceUser != Actor) ||
+                    (referenceTable && serviceUser != MainContext.InitiatingUserId) ||
                     (table != "organization" && !protectedTable && !referenceTable))
                     throw new Exception("Unexpected read identity or table");
                 ServiceOperations.Add("Retrieve:" + table);
@@ -1824,6 +1840,7 @@ internal static partial class Program
                 }
                 if (table == "os_sr_cand")
                 {
+                    CandidateReads++;
                     if (CreatedCandidate != null)
                     {
                         if (!TamperCreateReadback) return CreatedCandidate;
@@ -1835,17 +1852,17 @@ internal static partial class Program
                     }
                     return new Entity(table, Candidate)
                     {
-                        RowVersion = "1",
+                        RowVersion = TamperAuthorizationVersion && CandidateReads > 1 ? "2" : "1",
                         ["os_sr_cand_nm"] = "[SYNTHETIC-E2E] Existing SDK test candidate",
                         ["os_sr_cand_eml"] = "existing-sdk@example.invalid",
                         ["os_sr_cand_cnum"] = "CAND-00000001",
-                        ["ownerid"] = new EntityReference("systemuser", Actor),
+                        ["ownerid"] = new EntityReference("systemuser", CandidateOwnerId),
                         ["os_sr_cand_stat"] = new OptionSetValue(Status)
                     };
                 }
                 if (table == "os_sr_pos" || table == "os_sr_csrc")
                 {
-                    if (serviceUser != Actor) throw new Exception("Reference read escaped caller context");
+                    if (serviceUser != MainContext.InitiatingUserId) throw new Exception("Reference read escaped caller context");
                     if (table == ReferenceReadFailureTable)
                         throw new FaultException<OrganizationServiceFault>(
                             new OrganizationServiceFault { ErrorCode = unchecked((int)0x80040220), Message = "SENSITIVE_SENTINEL" },
@@ -1899,18 +1916,12 @@ internal static partial class Program
                         new Entity(query.EntityName, Guid.NewGuid())
                         {
                             ["statecode"] = new OptionSetValue(0),
-                            ["value"] = "v1|enabled=" + (NormalCreatePolicyEnabled ? "true" : "false") +
-                                "|organizationId=" + NormalCreatePolicyOrganizationId.ToString("D")
+                            ["value"] = NormalPolicyValue ??
+                                "v2|enabled=" + (NormalCreatePolicyEnabled ? "true" : "false") +
+                                "|organizationId=" + NormalCreatePolicyOrganizationId.ToString("D") +
+                                "|firstActor=" + NormalPolicyFirstActor.ToString("D") +
+                                "|secondActor=" + NormalPolicySecondActor.ToString("D")
                         }
-                    });
-                }
-                if (query.EntityName == "privilege")
-                {
-                    if (serviceUser != null) throw new Exception("Privilege lookup escaped SYSTEM identity");
-                    return new EntityCollection(new List<Entity>
-                    {
-                        new Entity(query.EntityName, NormalCreatePrivilegeId)
-                        { ["name"] = "prvCreateos_sr_cand" }
                     });
                 }
                 if (query.EntityName == "os_sr_oprc")
@@ -1967,8 +1978,8 @@ internal static partial class Program
                         new FaultReason("Synthetic service fault"));
                 if (row.LogicalName == UnknownFailureOnCreateTable)
                     throw new InvalidOperationException("SENSITIVE_SENTINEL " + Actor.ToString("D"));
-                if (row.LogicalName == "os_sr_call") { Calls++; CreatedCall = row; Check(row.GetAttributeValue<EntityReference>("os_sr_call_ctby").Id == Actor, "SDK Contacted By"); }
-                else if (row.LogicalName == "os_sr_csh") { Histories++; CreatedHistory = row; Check(row.GetAttributeValue<EntityReference>("os_sr_csh_actr").Id == Actor, "SDK History Actor"); }
+                if (row.LogicalName == "os_sr_call") { Calls++; CreatedCall = row; Check(row.GetAttributeValue<EntityReference>("os_sr_call_ctby").Id == MainContext.InitiatingUserId, "SDK Contacted By"); }
+                else if (row.LogicalName == "os_sr_csh") { Histories++; CreatedHistory = row; Check(row.GetAttributeValue<EntityReference>("os_sr_csh_actr").Id == MainContext.InitiatingUserId, "SDK History Actor"); }
                 else if (row.LogicalName == "os_sr_cand")
                 {
                     CreatedCandidates++;
@@ -2041,23 +2052,6 @@ internal static partial class Program
                         }
                     };
                 }
-                if (call.Args[0] is RetrieveUserSetOfPrivilegesByNamesRequest privilegeRequest)
-                {
-                    if (serviceUser != null || privilegeRequest.UserId != MainContext.InitiatingUserId ||
-                        !privilegeRequest.PrivilegeNames.SequenceEqual(new[] { "prvCreateos_sr_cand" }))
-                        throw new Exception("Normal Candidate Create privilege check escaped the initiating-user identity");
-                    return new RetrieveUserSetOfPrivilegesByNamesResponse
-                    {
-                        Results = new ParameterCollection
-                        {
-                            ["RolePrivileges"] = NormalCreatePrivilege
-                                ? new[] { new RolePrivilege
-                                    { PrivilegeId = NormalCreatePrivilegeId, Depth = PrivilegeDepth.Basic } }
-                                : Array.Empty<RolePrivilege>()
-                        }
-                    };
-                }
-
                 var request = (UpdateRequest)call.Args[0];
                 if (serviceUser != null || (request.Target.LogicalName != "os_sr_cand" &&
                     request.Target.LogicalName != "os_sr_intv"))

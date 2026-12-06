@@ -2,6 +2,15 @@
 
 This log separates explicit product rules from choices requiring confirmation. Dated entries identify the applicable decision and acceptance evidence; a design proposal is not approval.
 
+## Two-user Core authorization (OWNER DECISION, 2026-12-06)
+
+**Source:** the owner's "FINAL AUTHORIZATION SIMPLIFICATION" directive and the earlier two-user decisions recorded at commit `43a5440f637bc95ea4c2c93015fccbc33277066d`.
+
+- The owner approved two users for equivalent recruitment duties, subject to identity verification; identical platform roles are not required. Preserve legitimate existing System Administrator access, while retaining direct-write restrictions for ordinary BSO users. An administrator's native Dataverse capabilities remain available outside the application and are not an application authorization mechanism.
+- NORMAL operations must still validate the authenticated caller, explicit business policy, record scope, transaction, audit and idempotency; neither administrator bypass nor impersonation is part of the application workflow. The corrective policy requires actor ownership or effective record Write in addition to Read, so shared-record coverage must be verified separately.
+- Synthetic isolation retains its separate restrictive caller and guard contract. Core Recruitment qualification is independent of Calendar activation; the existing Calendar requester/writer boundary is not expanded.
+- This decision does not authorize role or Dataverse changes, policy activation, deployment or Apply. Source-only test results do not establish live authorization or transaction behavior.
+
 ## Combined Calendar participants (APPROVED, 2026-11-11)
 
 **Source:** the owner's latest "UPDATE CALENDAR PARTICIPANT REQUIREMENTS" directive. This supersedes any assumption that BSO, TA and room are all mandatory for availability.

@@ -10,7 +10,7 @@ These invariants govern design and implementation. See [Project Decisions](docs/
 
 ## Identity and roles
 
-- Exactly one intended BSO is the interactive application user, under the [2026-11-07 single-BSO decision](docs/PRODUCT_DECISIONS.md#single-bso-check-calendar-approved-2026-11-07). TA is the assigned interviewer/directory contact, not automatically a separate interactive role or approval stage. Check Calendar must not introduce multi-BSO routing or a new isolation architecture.
+- The owner approved two BSO users for equivalent recruitment duties, subject to identity verification, under the [2026-12-06 decision](docs/PRODUCT_DECISIONS.md#two-user-core-authorization-owner-decision-2026-12-06). The existing Calendar requester remains separately scoped; no additional requester routing is implied. TA is the assigned interviewer/directory contact, not automatically a separate interactive role or approval stage.
 - Additional interactive roles require an explicit product decision. Entra authentication, Dataverse authorization, and Microsoft 365 connector identity are separate boundaries.
 - Email and calendar actions use the intended, verified Microsoft 365 identity. A fixed Flow-owner connection must never silently impersonate the current BSO.
 

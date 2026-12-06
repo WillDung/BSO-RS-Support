@@ -264,7 +264,8 @@ internal static partial class Program
         }
         var denied = SchedulingHost(Round1Availability.CapabilitiesAction);
         denied.CandidateWriteAccess = false;
-        Reject(() => new ApplyCandidateAction().Execute(denied), "NORMAL_SCHEDULE_WRITE_ACCESS_REQUIRED");
+        denied.CandidateOwnerId = Guid.NewGuid();
+        Reject(() => new ApplyCandidateAction().Execute(denied), "NORMAL_BUSINESS_RECORD_ACCESS_REQUIRED");
         var fabricated = SchedulingHost(Round1Availability.QueryAction);
         fabricated.Input["FreeBusy"] = "Free";
         Reject(() => new ApplyCandidateAction().Execute(fabricated), "AVAILABILITY_ACCEPTANCE_DEV_ONLY");
@@ -323,8 +324,8 @@ internal static partial class Program
             string error;
             switch (denial)
             {
-                case "write": manual.CandidateWriteAccess = false; error = "NORMAL_SCHEDULE_WRITE_ACCESS_REQUIRED"; break;
-                case "read": manual.CallerReadDeniedTables.Add("os_sr_cand"); error = "NORMAL_SCHEDULE_WRITE_ACCESS_REQUIRED"; break;
+                case "write": manual.CandidateWriteAccess = false; manual.CandidateOwnerId = Guid.NewGuid(); error = "NORMAL_BUSINESS_RECORD_ACCESS_REQUIRED"; break;
+                case "read": manual.CallerReadDeniedTables.Add("os_sr_cand"); error = "NORMAL_BUSINESS_RECORD_ACCESS_REQUIRED"; break;
                 case "disabled": manual.NormalCreatePolicyEnabled = false; error = "NORMAL_CREATE_DISABLED"; break;
                 case "organization": manual.NormalCreatePolicyOrganizationId = Guid.NewGuid(); error = "NORMAL_CREATE_ORGANIZATION_REJECTED"; break;
                 case "scope": manual.Input["SyntheticScopeId"] = Guid.NewGuid(); error = "MANUAL_SCHEDULE_NORMAL_CONTEXT_REQUIRED"; break;

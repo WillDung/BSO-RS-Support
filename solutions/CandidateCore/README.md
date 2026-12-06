@@ -1,5 +1,15 @@
 # Candidate Core server operations
 
+## NORMAL business authorization (1.0.16 corrective source; not deployed)
+
+The existing `os_sr_cact` handler uses an explicitly enabled, exact-organization server policy for NORMAL business actions. Its existing `os_sr_ncrcfg` value must use the strict format `v2|enabled=true|organizationId=<organization-guid>|firstActor=<systemuser-guid>|secondActor=<systemuser-guid>`; the two nonempty actor IDs must differ. Missing, disabled, malformed, duplicate or legacy v1 values fail closed. These placeholders are not tenant configuration. Only an authorized administrator may control the value; secure configuration and the exact two identities require separate organizational verification and approval.
+
+The authenticated initiating actor must match the policy for Create, Edit, Call, Proceed, manual or automatic scheduling, results, reschedule and cancellation. Existing records additionally require effective Candidate Read and either direct system-user ownership or existing effective record Write. Read alone does not grant business mutation; without effective Write, one actor cannot change the other actor's Candidate. The authorization read's row version is checked against the subsequent business read; existing optimistic updates and receipt fingerprints remain in force. This does not establish Dataverse transaction isolation against concurrent ownership or access changes.
+
+Native Candidate Create/Write grants remain unnecessary for policy-authorized owned records, and existing direct-write role restrictions for ordinary BSO users are unchanged. An existing legitimate platform administrator retains native administrative capabilities outside the application; the policy neither removes nor relies on them. The policy authorizes only the fixed Custom API operation matrix, not native Dataverse writes or impersonation. Synthetic isolation and its stricter privilege checks remain separate. An offline SDK fixture confirms that an installed synthetic write guard rejects an unscoped NORMAL Create by a profile-bound actor; verify actual guard registration and compatibility before activation rather than bypassing those guards. Calendar and automatic booking remain independently gated.
+
+This source does not establish live configuration, role scope, direct-write enforcement, API registration, business UAT or organizational compatibility. Verify the policy's administrator-only control, identity and record scope, concurrency, existing guard registrations and actual synthetic-profile interaction before separately approved deployment and activation. Existing v1 configuration is intentionally incompatible and must not be changed under this offline task.
+
 ## Observed Round 1 V2 (source-only proposal)
 
 `ObservedRound1V2` proposes two unregistered messages, independently versioned at the contract level; no registration, deployment or authorization configuration is provided. Approved packaging, a versioned release and registration remain dependencies.

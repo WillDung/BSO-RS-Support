@@ -132,6 +132,16 @@ internal static partial class Program
         RejectContains(() => unrelated.OrdinaryCreate(), "NORMAL_CREATE_CONFIGURATION_REJECTED");
         Check(unrelated.Writes == 0,
             "Unscoped NORMAL Create stays closed in DEV without an approved organization configuration");
+        var boundActor = new IsolationHost
+        {
+            NormalBusinessPolicy = "v2|enabled=true|organizationId=" + DevOrganization +
+                "|firstActor=" + Actor + "|secondActor=" + SingleUserActor
+        };
+        RejectContains(() => boundActor.OrdinaryCreate(),
+            "CANDIDATE_CORE_OPERATION_REJECTED:CREATE_CANDIDATE:CANDIDATE_CREATE:PLUGIN_EXECUTION");
+        Check(boundActor.LastGuardRejection == "SYNTHETIC_DIRECT_WRITE_REJECTED" &&
+            boundActor.Writes == 0 && boundActor.Rows.Count == 0,
+            "Installed synthetic guard blocks unscoped NORMAL writes for the profile-bound actor");
         var metadataOnly = new IsolationHost { MissingConfiguration = true };
         metadataOnly.ReadProbe(new QueryExpression("systemuser"), new Entity("systemuser", Guid.NewGuid()));
         Check(metadataOnly.ProfileLoads == 0, "Unrelated metadata/system reads do not depend on profile availability");
@@ -979,7 +989,10 @@ internal static partial class Program
         public bool CandidateTotalCountExceeded;
         public string? TeamPrivilegeName;
         public string? ProfileOverride;
+        public string? NormalBusinessPolicy;
+        public string? LastGuardRejection;
         public int EffectivePrivilegeRequests;
+        private readonly Guid normalPolicyId = Guid.NewGuid();
         private readonly Guid apiId = Guid.NewGuid(), typeId = Guid.NewGuid(), assemblyId = Guid.NewGuid();
         public bool GuardsInstalled = true;
         public Guid OrganizationId = DevOrganization;
@@ -1193,6 +1206,11 @@ internal static partial class Program
                 if (message == "Retrieve" || message == "RetrieveMultiple") new SyntheticIsolationReadGuard().Execute(this);
                 else new SyntheticIsolationGuard().Execute(this);
             }
+            catch (InvalidPluginExecutionException error)
+            {
+                LastGuardRejection = error.Message;
+                throw;
+            }
             finally { stack.Pop(); }
         }
         private object? ServiceCall(IMethodCallMessage call, bool asCaller = false)
@@ -1229,12 +1247,21 @@ internal static partial class Program
                 if (query.EntityName == "environmentvariabledefinition")
                 {
                     ProfileLoads++;
+                    if (NormalBusinessPolicy != null && query.Criteria.Conditions.Any(condition =>
+                        condition.AttributeName == "schemaname" &&
+                        condition.Values.Cast<object>().Any(value => Equals(value, "os_sr_ncrcfg"))))
+                        return ReadResult(query.EntityName, Collection(new[] {
+                            new Entity(query.EntityName, normalPolicyId) { ["statecode"] = new OptionSetValue(0) } }));
                     return ReadResult(query.EntityName, Collection(MissingConfiguration ? Array.Empty<Entity>() : new[] {
                         new Entity(query.EntityName, Reference) { ["statecode"] = new OptionSetValue(0) } }));
                 }
                 if (query.EntityName == "environmentvariablevalue")
                     return ReadResult(query.EntityName, Collection(new[] { new Entity(query.EntityName, Reference)
-                        { ["value"] = ProfileOverride ?? IsolationXml, ["statecode"] = new OptionSetValue(0) } }));
+                        { ["value"] = NormalBusinessPolicy != null && query.Criteria.Conditions.Any(condition =>
+                            condition.AttributeName == "environmentvariabledefinitionid" &&
+                            condition.Values.Cast<object>().Any(value => Equals(value, normalPolicyId)))
+                                ? NormalBusinessPolicy : ProfileOverride ?? IsolationXml,
+                          ["statecode"] = new OptionSetValue(0) } }));
                 if (query.EntityName == "customapi")
                     return Collection(new[] { new Entity("customapi", apiId)
                     {

@@ -72,6 +72,29 @@ test("launcher, isolation and actual Console lifecycle", { timeout: 120000 }, as
         const rows = f.locator("#candidate-rows tr.candidate-row");
         await rows.first().waitFor();
         await f.getByText("Page 1 of 3 (23 candidates)").waitFor();
+        await page.frames()[1].evaluate(() => {
+          const panel = document.getElementById("scheduling-panel");
+          window.detachedSchedulingPanel = panel;
+          window.detachedSchedulingNextSibling = panel.nextSibling;
+          window.detachedSchedulingParent = panel.parentNode;
+          panel.querySelector("#scheduling-time").value = "09:10";
+          panel.remove();
+          document.getElementById("refresh-button").click();
+        });
+        await page.waitForTimeout(300);
+        assert.deepEqual(errors, [], "refresh must maintain detached scheduling controls without errors");
+        assert.equal(await page.frames()[1].evaluate(() =>
+          window.detachedSchedulingPanel.querySelector("#scheduling-time").value), "");
+        await f.locator("#refresh-references").click();
+        await f.locator("#notice").getByText("Active reference options refreshed.").waitFor();
+        assert.ok(await page.frames()[1].evaluate(() =>
+          window.detachedSchedulingPanel.querySelector("#scheduling-ta").options.length > 1));
+        await page.frames()[1].evaluate(() => {
+          window.detachedSchedulingParent.insertBefore(window.detachedSchedulingPanel, window.detachedSchedulingNextSibling);
+          delete window.detachedSchedulingPanel;
+          delete window.detachedSchedulingNextSibling;
+          delete window.detachedSchedulingParent;
+        });
         await shot("list");
         await f.getByRole("button", { name: "Next", exact: true }).click();
         await f.getByText("Page 2 of 3 (23 candidates)").waitFor();
@@ -126,6 +149,33 @@ test("launcher, isolation and actual Console lifecycle", { timeout: 120000 }, as
         await f.locator("#submit-call").click();
         await f.locator("#notice").getByText(/Waiting Manual Scheduling/).waitFor();
         await f.locator("#scheduling-panel").waitFor({ state: "visible" });
+        const detachedSubmission = await page.frames()[1].evaluate(() => {
+          const panel = document.getElementById("scheduling-panel");
+          const candidateId = document.querySelector("#candidate-rows tr.selected").dataset.candidateId;
+          let dispatches = 0;
+          const count = () => { dispatches++; };
+          document.addEventListener("preview-core-dispatch", count);
+          const before = window.previewFixture.snapshot(candidateId).schedules.length;
+          window.detachedSchedulingPanel = panel;
+          window.detachedSchedulingNextSibling = panel.nextSibling;
+          window.detachedSchedulingParent = panel.parentNode;
+          panel.remove();
+          panel.querySelector("#scheduling-form").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+          const after = window.previewFixture.snapshot(candidateId).schedules.length;
+          document.removeEventListener("preview-core-dispatch", count);
+          document.getElementById("refresh-button").click();
+          return { dispatches, before, after };
+        });
+        assert.deepEqual(detachedSubmission, { dispatches: 0, before: 0, after: 0 });
+        await f.locator("#schedule-round1-button").waitFor({ state: "visible" });
+        assert.deepEqual(errors, [], "candidate refresh must maintain detached scheduling controls");
+        await page.frames()[1].evaluate(() => {
+          window.detachedSchedulingParent.insertBefore(window.detachedSchedulingPanel, window.detachedSchedulingNextSibling);
+          delete window.detachedSchedulingPanel;
+          delete window.detachedSchedulingNextSibling;
+          delete window.detachedSchedulingParent;
+        });
+        await f.locator("#schedule-round1-button").click();
         await f.locator("#scheduling-panel").scrollIntoViewIfNeeded();
         await shot("scheduling");
         await f.locator('label:has(#scheduling-interview-type-offline)').click();

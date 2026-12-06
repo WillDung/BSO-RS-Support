@@ -25,12 +25,13 @@ function harness({ manage = false, foreign = false, denyTA = false, beforeCandid
     if (!elements.has(id)) elements.set(id, node());
     return elements.get(id);
   };
+  $("scheduling-location").options.push({ value: "room-id", cloneNode: () => ({ value: "room-id" }) });
   const candidate = { id: candidateId, number: "T-100", name: "Synthetic", email: "test@example.invalid",
     ta: "ta-id", status: manage ? 2 : 1, statecode: 0 };
   const schedules = manage ? [{ id: scheduleId, candidate: foreign ? scheduleId : candidateId,
     status: 1, start: "start", end: "end", location: "room-id" }] : [];
   const context = vm.createContext({
-    $, document: { createElement: node }, selectedCandidate: candidate, busy: false,
+    $, schedulingControl: $, document: { createElement: node }, selectedCandidate: candidate, busy: false,
     workspaceReady: true, referencesReady: true, referenceMode: "NORMAL",
     environmentPolicy: { syntheticDataOnly: false }, isCandidateCoreEnabled: () => true,
     TABLES: {
@@ -69,6 +70,7 @@ test("booking opens against exact authorized Candidate and applies Online/Offlin
   await context.showBookingContext();
   assert.equal($("booking-context").open, true);
   assert.deepEqual($("booking-operation").children, ["create"]);
+  assert.deepEqual($("booking-room").children.map((option) => option.value), ["room-id"]);
   const shown = $("booking-context-details").children.map((term) => term.children[1].textContent);
   for (const value of [candidateId, "T-100", "Synthetic", "test@example.invalid", "Assigned TA label"]) {
     assert.ok(shown.includes(value));

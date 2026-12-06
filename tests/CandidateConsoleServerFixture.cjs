@@ -66,6 +66,8 @@ function matchesFilter(row, filter) {
     if (conjunction.length > 1) return conjunction.every(evaluate);
     const isNull = /^([a-z0-9_/]+) eq null$/i.exec(part);
     if (isNull) return attributeValue(row, isNull[1]) == null;
+    const isNotNull = /^([a-z0-9_/]+) ne null$/i.exec(part);
+    if (isNotNull) return attributeValue(row, isNotNull[1]) != null;
     const equal = /^([a-z0-9_/]+) eq (\d+)$/i.exec(part);
     if (equal) return attributeValue(row, equal[1]) === Number(equal[2]);
     const equalGuid = /^([a-z0-9_/]+) eq ([0-9a-f-]{36})$/i.exec(part);

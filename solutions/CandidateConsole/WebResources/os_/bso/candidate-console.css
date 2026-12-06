@@ -257,6 +257,10 @@ tr.candidate-row.selected { background: var(--primary-soft); box-shadow: inset 3
   #detail-panel { display: flex; flex-direction: column; overflow: hidden; }
   #detail-panel > .section-heading { margin-bottom: 8px; }
   #detail-context { margin: 3px 0 0; }
+  .recruitment-progress { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
+  .recruitment-progress h3 { flex: none; margin: 0; }
+  #recruitment-progress { flex: 1; min-width: 0; margin: 0; }
+  .recruitment-step { padding: 6px; }
   .workspace-grid > section > h3 { margin-bottom: 6px; }
   .workspace-call .call-entry-panel .section-heading { margin-bottom: 6px; }
   .workspace-call #call-candidate-label { margin: 4px 0; }
@@ -264,7 +268,7 @@ tr.candidate-row.selected { background: var(--primary-soft); box-shadow: inset 3
   .workspace-call .form-grid { grid-template-columns: 1fr; gap: 8px; }
   #detail-panel > .section-heading, .recruitment-progress { flex: none; }
   .workspace-grid {
-    flex: 1; min-height: 0; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.6fr);
+    flex: 1; min-height: 0; gap: 10px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.6fr);
     grid-template-rows: minmax(0, 1fr) auto;
     grid-template-areas: "profile call schedule" "history history history";
   }
@@ -272,7 +276,77 @@ tr.candidate-row.selected { background: var(--primary-soft); box-shadow: inset 3
   .workspace-call { grid-area: call; }
   .workspace-schedule { grid-area: schedule; }
   .workspace-profile, .workspace-call, .workspace-schedule { min-height: 0; overflow: auto; }
-  .workspace-history { grid-area: history; max-height: 35vh; overflow: auto; }
+  .workspace-history { grid-area: history; max-height: 35vh; padding: 8px; overflow: auto; }
+  #detail-panel[data-stage="scheduling"] .workspace-grid,
+  #detail-panel[data-stage="interview"] .workspace-grid,
+  #detail-panel[data-stage="result"] .workspace-grid {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 3fr);
+    grid-template-rows: minmax(0, 1fr) auto auto;
+    grid-template-areas: "profile schedule" "call schedule" "history schedule";
+  }
+  #detail-panel[data-stage="scheduling"] .workspace-call,
+  #detail-panel[data-stage="interview"] .workspace-call,
+  #detail-panel[data-stage="result"] .workspace-call { max-height: 110px; }
+  .workspace-schedule .call-entry-panel { margin-top: 8px; padding-top: 8px; }
+  .workspace-schedule > .muted { margin: 4px 0 8px; }
+  #scheduling-form { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px 12px; }
+  #scheduling-form .field-wide { grid-column: 1 / -1; }
+  #scheduling-form #scheduling-method-field { grid-column: auto; }
+  #scheduling-form #scheduling-selection-summary { grid-column: span 3; }
+  #scheduling-form #scheduling-validation-status { grid-column: span 2; }
+  #scheduling-form p { margin: 0; }
+  #scheduling-form textarea { min-height: 40px; height: 40px; }
+  #scheduling-form .segmented-option span { padding: 8px; }
+  #scheduling-form .selection-summary { padding: 8px; }
+  #scheduling-panel > .section-heading { margin-bottom: 6px; }
+  #scheduling-panel > .section-heading h3 { margin: 0; }
+  #scheduling-panel > .form-intro { margin-bottom: 8px; }
+  .workspace-schedule .transition-actions { margin-top: 8px; }
+  #scheduling-form:has(#scheduling-method-field:not([hidden]) option[value="manual"]:checked) {
+    grid-template-columns: repeat(10, minmax(0, 1fr));
+    align-items: start;
+    row-gap: 4px;
+  }
+  #scheduling-form:has(#scheduling-method-field:not([hidden]) option[value="manual"]:checked) > * { min-width: 0; }
+  #scheduling-form:has(#scheduling-method-field:not([hidden]) option[value="manual"]:checked) #scheduling-method-field,
+  #scheduling-form:has(#scheduling-method-field:not([hidden]) option[value="manual"]:checked) #scheduling-interview-type,
+  #scheduling-form:has(#scheduling-method-field:not([hidden]) option[value="manual"]:checked) label:has(#scheduling-date),
+  #scheduling-form:has(#scheduling-method-field:not([hidden]) option[value="manual"]:checked) #scheduling-location-field,
+  #scheduling-form:has(#scheduling-method-field:not([hidden]) option[value="manual"]:checked) label:has(#scheduling-ta),
+  #scheduling-form:has(#scheduling-method-field:not([hidden]) option[value="manual"]:checked) #scheduling-time-field,
+  #scheduling-form:has(#scheduling-method-field:not([hidden]) option[value="manual"]:checked) #scheduling-end-time-field,
+  #scheduling-form:has(#scheduling-method-field:not([hidden]) option[value="manual"]:checked) label:has(#scheduling-notes) { grid-column: span 2; }
+  #scheduling-form:has(#scheduling-method-field:not([hidden]) option[value="manual"]:checked) #scheduling-selection-summary { grid-column: span 4; }
+  #scheduling-form:has(#scheduling-method-field:not([hidden]) option[value="manual"]:checked) #scheduling-validation-status { grid-column: span 3; }
+  #scheduling-form:has(#scheduling-method-field:not([hidden]) option[value="manual"]:checked) > .form-actions:has(#save-schedule) { grid-column: span 7; }
+  #scheduling-form:has(#scheduling-method-field:not([hidden]) option[value="manual"]:checked) #scheduling-dev-note { flex: 1 1 200px; }
+  #scheduling-form:has(#scheduling-method-field:not([hidden]) option[value="manual"]:checked) > .form-actions:has(#scheduling-booking-confirm),
+  #scheduling-form:has(#scheduling-method-field:not([hidden]) option[value="manual"]:checked) #scheduling-manual-warning { grid-column: span 5; }
+  #scheduling-form:has(#scheduling-method-field:not([hidden]) option[value="manual"]:checked) #scheduling-booking-status { flex: 1 1 200px; }
+  .workspace-schedule:has(#scheduling-method-field:not([hidden]) option[value="manual"]:checked) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-content: start;
+    align-items: center;
+    gap: 6px 12px;
+  }
+  .workspace-schedule:has(#scheduling-method-field:not([hidden]) option[value="manual"]:checked) > h3,
+  .workspace-schedule:has(#scheduling-method-field:not([hidden]) option[value="manual"]:checked) > .muted,
+  .workspace-schedule:has(#scheduling-method-field:not([hidden]) option[value="manual"]:checked) > .transition-actions { margin: 0; }
+  .workspace-schedule:has(#scheduling-method-field:not([hidden]) option[value="manual"]:checked) > section {
+    grid-column: 1 / -1;
+  }
+  #scheduling-panel:not([hidden]):has(#scheduling-method-field:not([hidden]) option[value="manual"]:checked) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: 6px 12px;
+    margin: 0;
+    padding-top: 6px;
+  }
+  #scheduling-panel:has(#scheduling-method-field:not([hidden]) option[value="manual"]:checked) > .section-heading,
+  #scheduling-panel:has(#scheduling-method-field:not([hidden]) option[value="manual"]:checked) > .form-intro { margin: 0; }
+  #scheduling-panel:has(#scheduling-method-field:not([hidden]) option[value="manual"]:checked) > #scheduling-form { grid-column: 1 / -1; }
 }
 
 @media (max-width: 560px) {

@@ -191,6 +191,28 @@ function deferred(pending, correlationId) {
   });
 }
 
+function syntheticAvailable(body) {
+  const start = Date.parse(body.StartAt);
+  const intervals = Array.from({ length: 16 }, (_, index) => {
+    const time = start + index * 1800000;
+    return { startUtc: new Date(time).toISOString(),
+      endUtc: new Date(time + 1800000).toISOString(), state: index === 0 ? "Free" : "Unknown" };
+  });
+  return { schemaVersion: 1, state: "Ready", queryId: body.CorrelationId,
+    correlationId: body.CorrelationId, candidateId: body.CandidateId, actorId: actor,
+    roomId: body.LocationId, taId: body.InterviewerId,
+    date: new Date(start + 7 * 3600000).toISOString().slice(0, 10),
+    interviewType: "Offline", timeZone: "SE Asia Standard Time",
+    requestedCalendars: [{ role: "TA", referenceId: body.InterviewerId },
+      { role: "Room", referenceId: body.LocationId }],
+    coverageStatus: "Complete", providerStatus: "VerifiedFreeBusy", intervals,
+    evidenceId: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+    observedAtUtc: new Date(Date.now() - 1000).toISOString(),
+    expiresAtUtc: new Date(Date.now() + 60000).toISOString(),
+    slots: [{ startUtc: intervals[0].startUtc, endUtc: intervals[0].endUtc,
+      evidenceCorrelationId: body.CorrelationId }] };
+}
+
 async function releaseResponse(page, release, response) {
   release(response);
   await page.waitForFunction((id) => window.consumedCoreResponses.includes(id), release.correlationId);
@@ -208,6 +230,91 @@ test("actual scheduling Console: manual, unavailable provider and delayed respon
   try {
     browser = await chromium.launch({ executablePath: "/usr/bin/chromium", headless: true,
       args: ["--disable-background-networking", "--disable-crash-reporter"], timeout: 10000 });
+
+    await t.test("detached scheduling controls reject events and survive refresh and remount", async () => {
+      const h = await openConsole(browser, async (body) => {
+        if (body.ActionType === "GetRound1SchedulingCapabilities") return { json: reply(capability()) };
+        throw new Error(`Unexpected action ${body.ActionType}`);
+      });
+      try {
+        const p = h.page;
+        await openCandidate(p);
+        await openSchedule(p);
+        await p.waitForFunction(() => !document.querySelector("#scheduling-manual-option").disabled);
+        const initialRequests = h.requests.length;
+        await p.evaluate(() => {
+          const panel = document.getElementById("scheduling-panel");
+          window.heldSchedule = { panel, parent: panel.parentNode, next: panel.nextSibling };
+          panel.remove();
+          for (const id of ["scheduling-method", "scheduling-date", "scheduling-ta", "scheduling-location",
+            "scheduling-interview-type-offline", "scheduling-slot"]) {
+            panel.querySelector(`#${id}`).dispatchEvent(new Event("change", { bubbles: true }));
+          }
+          panel.querySelector("#scheduling-form").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+          document.getElementById("refresh-button").click();
+        });
+        await p.locator("#schedule-round1-button").waitFor({ state: "visible" });
+        await p.waitForFunction(() => document.getElementById("refresh-button").disabled === false);
+        assert.equal(h.requests.length, initialRequests);
+        assert.equal(await p.evaluate(() => window.heldSchedule.panel.querySelector("#scheduling-time").value), "");
+        await p.evaluate(() => {
+          const { panel, parent, next } = window.heldSchedule;
+          parent.insertBefore(panel, next);
+          delete window.heldSchedule;
+        });
+        await openSchedule(p);
+        await p.waitForFunction(() => !document.querySelector("#scheduling-manual-option").disabled);
+        await fillOffline(p);
+        await p.locator("#scheduling-method").selectOption("manual");
+        await p.locator("#scheduling-time").fill("09:10");
+        await p.locator("#scheduling-end-time").fill("09:25");
+        assert.equal(await p.locator("#save-schedule").isEnabled(), true);
+        assert.equal(h.requests.some(x => ["MarkRound1Scheduled", "RecordManualRound1Schedule"].includes(x.ActionType)), false);
+      } finally { await closeHarness(h); }
+    });
+
+    await t.test("pending automatic recheck rejects competing submits and navigation", async () => {
+      let availabilityReads = 0, pendingBody;
+      const h = await openConsole(browser, async (body, pending) => {
+        if (body.ActionType === "GetRound1SchedulingCapabilities") {
+          return { json: reply({ ...capability(true), providerOperational: true }) };
+        }
+        if (body.ActionType === "GetRound1Availability") {
+          availabilityReads++;
+          if (availabilityReads === 1) return { json: reply(syntheticAvailable(body)) };
+          pendingBody = body;
+          return deferred(pending, body.CorrelationId);
+        }
+        if (body.ActionType === "MarkRound1Scheduled") {
+          return { status: 503, json: { error: { code: "0x80040265" } } };
+        }
+        throw new Error(`Unexpected action ${body.ActionType}`);
+      });
+      try {
+        const p = h.page;
+        await openCandidate(p);
+        await openSchedule(p);
+        await p.waitForFunction(() => !document.querySelector("#scheduling-manual-option").disabled);
+        await fillOffline(p);
+        await p.locator("#scheduling-slot-grid button:not(:disabled)").first().click();
+        await p.locator("#save-schedule").click();
+        await p.waitForFunction(() => document.querySelector("#scheduling-form").getAttribute("aria-busy") === "true");
+        assert.equal(h.pending.size, 1);
+        await p.evaluate(() => {
+          document.querySelector("#scheduling-form").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+          document.querySelector("#close-detail").click();
+        });
+        assert.equal(await p.locator("#detail-panel").isVisible(), true);
+        assert.equal(h.requests.filter(x => x.ActionType === "MarkRound1Scheduled").length, 0);
+        await releaseResponse(p, [...h.pending][0], { json: reply(syntheticAvailable(pendingBody)) });
+        await p.locator("#notice").getByText(/Schedule persistence or refresh could not be confirmed/).waitFor();
+        const writes = h.requests.filter(x => x.ActionType === "MarkRound1Scheduled");
+        assert.equal(writes.length, 1);
+        assert.equal(writes[0].CandidateId, candidates[0].os_sr_candid);
+        assert.equal(writes[0].InterviewerId, ta[0]);
+        assert.equal(writes[0].LocationId, rooms[0]);
+      } finally { await closeHarness(h); }
+    });
 
     await t.test("provider unavailable, Online and Offline fail closed; manual server rejection is not success", async () => {
       const h = await openConsole(browser, async (body) => {
@@ -240,6 +347,21 @@ test("actual scheduling Console: manual, unavailable provider and delayed respon
         await p.locator("#scheduling-end-time").fill("09:25");
         assert.equal(await p.locator("#save-schedule").isEnabled(), true);
         assert.match(await p.locator("#scheduling-manual-warning").textContent(), /availability not checked/i);
+        const prevented = await p.evaluate(() => {
+          const panel = document.getElementById("scheduling-panel");
+          const form = document.getElementById("scheduling-form");
+          const submit = () => !form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+          panel.hidden = true;
+          const hidden = submit();
+          panel.hidden = false;
+          const parent = panel.parentNode, next = panel.nextSibling;
+          panel.remove();
+          const detached = submit();
+          parent.insertBefore(panel, next);
+          return { hidden, detached };
+        });
+        assert.deepEqual(prevented, { hidden: true, detached: true });
+        assert.equal(h.requests.filter(x => x.ActionType === "RecordManualRound1Schedule").length, 0);
         await p.locator("#save-schedule").click();
         await p.locator("#notice").getByText(/Schedule persistence or refresh could not be confirmed/).waitFor();
         const mutations = h.requests.filter(x => x.ActionType === "RecordManualRound1Schedule");
@@ -350,6 +472,44 @@ test("actual scheduling Console: manual, unavailable provider and delayed respon
           assert.equal(await p.locator("#save-schedule").isDisabled(), true);
           await noSlots(p);
           assert.equal(h.requests.some(x => ["MarkRound1Scheduled", "RecordManualRound1Schedule"].includes(x.ActionType)), false);
+        } finally { await closeHarness(h); }
+      });
+    }
+
+    for (const changed of ["method", "generation", "candidate-return"]) {
+      await t.test(`late successful availability cannot revive stale ${changed}`, async () => {
+        const h = await openConsole(browser, async (body, pending) => {
+          if (body.ActionType === "GetRound1SchedulingCapabilities") return { json: reply(capability(true, true)) };
+          if (body.ActionType === "GetRound1Availability") return deferred(pending, body.CorrelationId);
+          throw new Error(`Unexpected action ${body.ActionType}`);
+        });
+        try {
+          const p = h.page;
+          await openCandidate(p);
+          await openSchedule(p);
+          await p.waitForFunction(() => !document.querySelector("#scheduling-manual-option").disabled);
+          await fillOffline(p);
+          await p.waitForFunction(() => document.querySelector("#scheduling-availability-status").textContent.includes("Checking availability"));
+          const request = h.requests.find(x => x.ActionType === "GetRound1Availability");
+          const original = [...h.pending][0];
+          if (changed === "method") await p.locator("#scheduling-method").selectOption("manual");
+          if (changed === "generation") {
+            await p.locator("#scheduling-date").fill(futureWeekday(14));
+            await p.locator("#scheduling-date").fill(futureWeekday());
+          }
+          if (changed === "candidate-return") {
+            await openCandidate(p, 1);
+            await openSchedule(p);
+            await openCandidate(p, 0);
+            await openSchedule(p);
+            await p.waitForFunction(() => !document.querySelector("#scheduling-manual-option").disabled);
+          }
+          const previous = await p.locator("#scheduling-availability-status").textContent();
+          await releaseResponse(p, original, { json: reply(syntheticAvailable(request)) });
+          assert.equal(await p.locator("#scheduling-availability-status").textContent(), previous);
+          await noSlots(p);
+          assert.equal(await p.locator("#save-schedule").isDisabled(), true);
+          assert.equal(h.requests.filter(x => ["MarkRound1Scheduled", "RecordManualRound1Schedule"].includes(x.ActionType)).length, 0);
         } finally { await closeHarness(h); }
       });
     }

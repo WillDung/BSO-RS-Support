@@ -1,5 +1,6 @@
 const assert = require("node:assert/strict");
 const crypto = require("node:crypto");
+const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
@@ -25,8 +26,6 @@ const phase22DLocalManifest = JSON.parse(fs.readFileSync(path.join(__dirname, ".
   "CANDIDATE_CONSOLE_PHASE_2_2D_LOCAL_MANIFEST.json"), "utf8"));
 const baselineManifest = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "docs",
   "CANDIDATE_CONSOLE_PHASE_2_2A_RELEASE_MANIFEST.json"), "utf8"));
-const resourceDirectory = path.join(__dirname, "..", "solutions", "CandidateConsole",
-  "WebResources", "os_", "bso");
 const unavailableMessage = "Chưa thể kiểm tra lịch trống. Kết nối Outlook Free/Busy chưa được kích hoạt. Các khung giờ chưa được xác minh nên chưa thể chọn lịch tự động.";
 
 function extract(startText, endText = "\n  }") {
@@ -43,7 +42,7 @@ function harness(singleUserDev = false) {
   const taId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
   function element(id) {
     if (!elements.has(id)) elements.set(id, {
-      id, value: "", checked: false, children: [], options: [], hidden: false, disabled: false,
+      id, value: "", checked: false, children: [], options: [], hidden: false, disabled: false, isConnected: true,
       dataset: {}, replaceChildren(...children) { this.children = children; },
       appendChild(child) { this.children.push(child); },
       listeners: new Map(),
@@ -59,7 +58,8 @@ function harness(singleUserDev = false) {
   }
   let correlationSequence = 0;
   const context = {
-    busy: false, referencesReady: true, workspaceReady: true,
+    busy: false, normalScheduleOwner: null, activityGeneration: 0,
+    referencesReady: true, workspaceReady: true,
     referenceMode: singleUserDev ? "CONFIGURED" : "NORMAL",
     environmentPolicy: { allowed: true, syntheticDataOnly: singleUserDev,
       candidateOperationMode: singleUserDev ? "SingleUserDev" : "BsoSynthetic" },
@@ -84,7 +84,7 @@ function harness(singleUserDev = false) {
     AVAILABILITY_POLL_ATTEMPTS: 60,
     currentUserId: () => "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
     newCorrelationId: () => `dddddddd-dddd-4ddd-8ddd-${String(++correlationSequence).padStart(12, "0")}`,
-    $: element,
+    $: element, schedulingControl: element, schedulingPanel: element("scheduling-panel"),
     document: { createElement: (tag) => ({
       tagName: tag.toUpperCase(), dataset: {}, listeners: new Map(), disabled: false,
       addEventListener(type, listener) {
@@ -138,7 +138,8 @@ function harness(singleUserDev = false) {
       "selectRound1Slot", "round1InterviewTypeChanged"].map((name) => extract(`  function ${name}(`)),
     ...["readRound1Availability", "loadRound1SchedulingCapabilities", "pollRound1Availability",
       "checkRound1Availability",
-      "saveNormalRound1Schedule"].map((name) => extract(`  async function ${name}(`)),
+      "saveNormalRound1Schedule", "saveNormalRound1ScheduleOwned"].map((name) => extract(`  async function ${name}(`)),
+    extract("  function isSchedulingPresentationActive("),
     extract("  function configureSchedulingAvailability("),
     extract("  function setBusy("),
     extract("  function showSchedulingPanel("),
@@ -249,7 +250,7 @@ test("Interview Type uses a required native radio group with visible selected an
   }
   assert.match(css, /\.segmented-option input:checked\s*\+\s*span/);
   assert.match(css, /\.segmented-option input:focus-visible\s*\+\s*span/);
-  assert.match(source, /for \(const id of \["scheduling-interview-type-online", "scheduling-interview-type-offline"\]\)\s*\{\s*\$\(id\)\.addEventListener\("change", round1InterviewTypeChanged\)/);
+  assert.match(source, /for \(const id of \["scheduling-interview-type-online", "scheduling-interview-type-offline"\]\)\s*\{\s*schedulingControl\(id\)\.addEventListener\("change", activeSchedulingHandler\(round1InterviewTypeChanged\)\)/);
 });
 
 test("Phase 2.2B published release record preserves its immutable 2.2A ancestry", () => {
@@ -376,7 +377,9 @@ test("Phase 2.2C polish manifest remains pinned to the published release", () =>
   }
 });
 
-test("Phase 2.2D local manifest pins source bytes and stays deployment-ineligible", () => {
+test("Phase 2.2D local manifest pins historical CRLF source bytes and stays deployment-ineligible", () => {
+  const revision = "fd526ef6f9c22c9ef6c2ca776f03168c86e21b67";
+  const historical = new Map();
   assert.equal(phase22DLocalManifest.status, "LOCAL_ONLY_NOT_DEPLOYED");
   assert.equal(phase22DLocalManifest.deployment.eligible, false);
   assert.equal(phase22DLocalManifest.ancestorManifest, "CANDIDATE_CONSOLE_PHASE_2_2C_POLISH_RELEASE_MANIFEST.json");
@@ -386,14 +389,20 @@ test("Phase 2.2D local manifest pins source bytes and stays deployment-ineligibl
     const ancestor = polishManifest.resources[index];
     assert.equal(resource.webResourceId, ancestor.webResourceId);
     assert.equal(resource.previousSha256, ancestor.sha256);
-    assert.equal(resource.sha256, crypto.createHash("sha256")
-      .update(fs.readFileSync(path.join(resourceDirectory, path.basename(resource.name)))).digest("hex"));
+    const file = `solutions/CandidateConsole/WebResources/os_/bso/${path.basename(resource.name)}`;
+    const bytes = execFileSync("git", ["show", `${revision}:${file}`], {
+      cwd: path.join(__dirname, ".."), maxBuffer: 1024 * 1024
+    });
+    assert.equal(bytes.includes(Buffer.from("\r\n")), false, "Historical Git blob must use LF");
+    const publishedBytes = Buffer.from(bytes.toString("utf8").replace(/\n/g, "\r\n"), "utf8");
+    assert.equal(resource.sha256, crypto.createHash("sha256").update(publishedBytes).digest("hex"));
+    historical.set(resource.name, publishedBytes.toString("utf8"));
   }
   for (const [index, key] of [[1, "stylesheet"], [2, "javascript"]]) {
     const resource = phase22DLocalManifest.resources[index];
     const reference = `${path.basename(resource.name)}?v=${resource.sha256.slice(0, 12)}`;
     assert.equal(phase22DLocalManifest.resources[0].cacheReferences[key], reference);
-    assert.ok(html.includes(reference));
+    assert.ok(historical.get(phase22DLocalManifest.resources[0].name).includes(reference));
   }
 });
 
@@ -898,6 +907,36 @@ test("confirmed save sends exact refs, derived times and Notes, then verifies re
   assert.equal(ui.dialogs.length, 1);
 });
 
+test("pending automatic recheck owns scheduling and rejects competing submits or changed candidate", async () => {
+  for (const changeCandidate of [false, true]) {
+    const ui = harness();
+    const selection = readySelection(ui);
+    ui.context.reply = (_, inputs, correlationId) => envelope(selection, correlationId);
+    await ui.context.checkRound1Availability();
+    ui.element("scheduling-slot").value = ui.context.round1Availability.evidence.slots[0].startUtc;
+    let release;
+    ui.context.reply = (_, inputs, correlationId) => new Promise(resolve => {
+      release = () => resolve(envelope(selection, correlationId));
+    });
+    const pending = ui.context.createSchedule({ preventDefault() {} });
+    assert.equal(ui.context.busy, true);
+    assert.ok(ui.context.normalScheduleOwner);
+    await ui.context.createSchedule({ preventDefault() {} });
+    await ui.context.createScheduleThroughCore({ preventDefault() {} });
+    assert.equal(ui.requests.length, 0);
+    if (changeCandidate) {
+      ui.context.activityGeneration++;
+      ui.context.selectedCandidate = { ...ui.context.selectedCandidate,
+        os_sr_candid: "ffffffff-ffff-4fff-8fff-ffffffffffff" };
+    }
+    release();
+    await pending;
+    assert.equal(ui.requests.length, changeCandidate ? 0 : 1);
+    assert.equal(ui.context.busy, false);
+    assert.equal(ui.context.normalScheduleOwner, null);
+  }
+});
+
 test("HTTP failure or mismatched persisted schedule never shows success and blocks blind resubmission", async () => {
   for (const failedResponse of [true, false]) {
     const ui = harness();
@@ -1259,7 +1298,7 @@ test("actual required-field events recalculate manual Save without erasing expli
   ui.context.Date = class extends Date {
     static now() { return Date.parse("2026-11-18T05:36:36.815Z"); }
   };
-  const start = source.indexOf('    $("scheduling-form").addEventListener');
+  const start = source.indexOf('    schedulingControl("scheduling-form").addEventListener');
   const end = source.indexOf('    $("cancellation-form").addEventListener', start);
   assert.ok(start >= 0 && end > start);
   vm.runInContext(source.slice(start, end), ui.context);

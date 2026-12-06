@@ -199,6 +199,17 @@ test("Core write timeout and lost response are not automatically retried", { tim
           assert.deepEqual(payload, expected);
 
           const after = await readState(frame);
+          if (action === "RecordManualRound1Schedule") {
+            await frame.waitForFunction(() => !!document.querySelector("#detail-panel").dataset.stage);
+            await f.locator("#preview-composition").selectOption("synthetic");
+            assert.equal(await f.locator("#preview-composition").inputValue(), "native");
+            await frame.evaluate(() => document.getElementById("refresh-button").click());
+            await frame.waitForFunction(() => !!document.querySelector("#detail-panel").dataset.stage);
+            await f.locator("#preview-composition").selectOption("synthetic");
+            assert.equal(await f.locator("#preview-composition").inputValue(), "native");
+            assert.equal((await frame.evaluate(() => window.observedCoreWrites)).length, 1);
+            assert.deepEqual(await readState(frame), after);
+          }
           const committed = scenario === "lost-response";
           const created = await readCreated(frame);
           assert.equal(created.length, action === "CreateCandidate" && committed ? 1 : 0);

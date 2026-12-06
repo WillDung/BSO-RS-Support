@@ -342,8 +342,25 @@ namespace os_sr_avqg
                         {
                             if (!failure.OutcomeUnknown)
                                 return NonConfirmed(intent, CalendarBookingState.Failed, failure.Code);
-                            return NonConfirmed(intent, CalendarBookingState.Indeterminate,
-                                "CREATE_OUTCOME_UNKNOWN");
+                            try
+                            {
+                                calendarEvent = provider.FindByCorrelation(intent.OperationId);
+                                if (calendarEvent == null || !VerifyRecoveredEvent(calendarEvent, intent))
+                                    return NonConfirmed(intent, CalendarBookingState.Indeterminate,
+                                        "CREATE_OUTCOME_UNKNOWN");
+                                correlatedEventId = calendarEvent.Id;
+                                var readback = provider.GetEvent(correlatedEventId);
+                                if (readback.Id != correlatedEventId ||
+                                    !VerifyRecoveredEvent(readback, intent))
+                                    return NonConfirmed(intent, CalendarBookingState.Indeterminate,
+                                        "CREATE_OUTCOME_UNKNOWN");
+                                calendarEvent = readback;
+                            }
+                            catch (GraphCalendarProviderFailure)
+                            {
+                                return NonConfirmed(intent, CalendarBookingState.Indeterminate,
+                                    "CREATE_OUTCOME_UNKNOWN");
+                            }
                         }
                     }
                 }
@@ -375,7 +392,7 @@ namespace os_sr_avqg
                 return NonConfirmed(intent, FailureState(fallbackFailure),
                     fallbackFailure.Code, eventIdentifier);
             }
-            if (!VerifyEvent(calendarEvent, intent) ||
+            if (calendarEvent.Id != eventIdentifier || !VerifyEvent(calendarEvent, intent) ||
                 !provider.HasRequiredTa(calendarEvent, intent.Query.TaEmail!))
                 return NonConfirmed(intent, CalendarBookingState.ReconciliationRequired,
                     "EVENT_READBACK_MISMATCH", eventIdentifier);
@@ -418,7 +435,7 @@ namespace os_sr_avqg
                 {
                     provider.AddCandidateAttendee(calendarEvent, intent);
                     calendarEvent = provider.GetEvent(eventIdentifier);
-                    if (!VerifyEvent(calendarEvent, intent) ||
+                    if (calendarEvent.Id != eventIdentifier || !VerifyEvent(calendarEvent, intent) ||
                         !provider.HasRequiredTa(calendarEvent, intent.Query.TaEmail!) ||
                         intent.Mode == InterviewMode.Onsite &&
                             !provider.HasAcceptedRoom(calendarEvent, intent.Query.RoomEmail!) ||
@@ -446,7 +463,8 @@ namespace os_sr_avqg
                 try
                 {
                     calendarEvent = provider.GetEvent(eventIdentifier);
-                    candidatePresent = VerifyEvent(calendarEvent, intent) &&
+                    candidatePresent = calendarEvent.Id == eventIdentifier &&
+                        VerifyEvent(calendarEvent, intent) &&
                         provider.HasRequiredTa(calendarEvent, intent.Query.TaEmail!);
                     if (candidatePresent && intent.Mode == InterviewMode.Onsite)
                         candidatePresent = provider.HasAcceptedRoom(calendarEvent,
@@ -490,6 +508,18 @@ namespace os_sr_avqg
                     "OUTCOME_PERSISTENCE_UNCERTAIN", false, eventIdentifier);
             }
             return Result(CalendarBookingState.Confirmed, "CONFIRMED", true, eventIdentifier);
+        }
+
+        private bool VerifyRecoveredEvent(GraphCalendarEvent calendarEvent, CalendarBookingIntent intent)
+        {
+            if (!VerifyEvent(calendarEvent, intent) ||
+                !provider.HasRequiredTa(calendarEvent, intent.Query.TaEmail!))
+                return false;
+            var candidatePresent = provider.HasCandidateAttendee(calendarEvent, intent.CandidateEmail);
+            return provider.HasExpectedAttendees(calendarEvent, intent, candidatePresent) &&
+                (intent.Mode == InterviewMode.Onsite
+                    ? provider.HasAcceptedRoom(calendarEvent, intent.Query.RoomEmail!)
+                    : provider.VerifiedTeamsJoinUrl(calendarEvent) != null);
         }
 
         private CalendarBookingResult NonConfirmed(CalendarBookingIntent intent,

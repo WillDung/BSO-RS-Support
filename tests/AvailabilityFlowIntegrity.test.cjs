@@ -32,7 +32,7 @@ const changedProperties = [
   ['Set_ta_snapshot', 'runAfter', '2acfde89a1894e0ee2b403fd46c3a3f32a73b18c4cf74b1732144337e95fe1a7'],
   ['Set_location_snapshot', 'runAfter', '8c13fec8147d333a64de25b70bbbac2aea83094fcd75e799c848abcea008efca'],
   ['Compose_validation_error', 'inputs', '69df85246c379045bbe5bb209c61f320bf7bbbf2cc4474a73935209307b498b8'],
-  ['Find_meeting_times', 'inputs', '6a8e8e69a8b009722c0ab304111be2ce5f826dee77abf6b2e701c3977943f87c'],
+  ['Find_meeting_times', 'inputs', 'a655c3b93493efefcd8718f6563a23362c838b5254157ea7851787df970805c3'],
   ['Check_response_shape', 'expression', '8e02a7309112a0ed37fd0632a18090d24c47f11ff728f51aa6e3c41bd644f8c1'],
   ['Check_response_shape', 'runAfter', '14c5de4da0a6cd0e9560c34f7eb7bb25e55071d2c8c40cc9a7cc520f0b3df1a6'],
   ['For_each_suggestion', 'foreach', '33b904bfa79d7cb16ee050e22386c9d581c3f6a8734a558b8ae835cfd22be68b'],
@@ -165,7 +165,7 @@ const terminalParameters = {
 const graphParameters = {
   'request/method': 'POST',
   'request/url': '/v1.0/me/calendar/getSchedule',
-  'request/body': "@concat('{\"schedules\":[\"', variables('v_ta')['email'], '\"', if(equals(body('Read_query')?['os_sr_avq_mod'], 100000001), concat(',\"', variables('v_loc')['email'], '\"'), ''), '],\"startTime\":{\"dateTime\":\"', convertFromUtc(body('Read_query')?['os_sr_avq_strt'], 'SE Asia Standard Time', 'yyyy-MM-dd'), 'T09:00:00\",\"timeZone\":\"SE Asia Standard Time\"},\"endTime\":{\"dateTime\":\"', convertFromUtc(body('Read_query')?['os_sr_avq_strt'], 'SE Asia Standard Time', 'yyyy-MM-dd'), 'T17:00:00\",\"timeZone\":\"SE Asia Standard Time\"},\"availabilityViewInterval\":30}')"
+  'request/body': "@concat('{\"schedules\":[\"', variables('v_ta')['email'], '\"', if(equals(body('Read_query')?['os_sr_avq_mod'], 100000001), concat(',\"', variables('v_loc')['email'], '\"'), ''), '],\"startTime\":{\"dateTime\":\"', convertFromUtc(body('Read_query')?['os_sr_avq_strt'], 'SE Asia Standard Time', 'yyyy-MM-dd'), 'T09:00:00\",\"timeZone\":\"SE Asia Standard Time\"},\"endTime\":{\"dateTime\":\"', convertFromUtc(body('Read_query')?['os_sr_avq_strt'], 'SE Asia Standard Time', 'yyyy-MM-dd'), 'T17:00:00\",\"timeZone\":\"SE Asia Standard Time\"},\"availabilityViewInterval\":15}')"
 };
 
 function assertExecutionBoundary(candidate) {

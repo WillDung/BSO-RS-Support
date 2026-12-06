@@ -297,9 +297,11 @@ internal static partial class Program
             "Create timeout is reconciled through the operation correlation.");
         Equal(1, timeout.Transport.CreateCount,
             "A create timeout never blindly retries event creation.");
-        Equal(true, timeout.Transport.Requests.Any(request =>
-            request.Method == "GET" && request.Path.Contains("$filter=")),
-            "Timeout recovery performs a correlation lookup.");
+        Equal(1, timeout.Transport.PostCreateLookupCount,
+            "Timeout recovery performs exactly one post-create correlation lookup.");
+        Equal(1, timeout.Transport.PatchCount, "Recovered booking adds the candidate once.");
+        Equal(1, timeout.Lifecycle.EventReferenceWrites, "Recovered event reference is recorded once.");
+        Equal(1, timeout.Lifecycle.CommittedTransitions, "Recovered booking commits once.");
 
         var uncertain = BookingFixture(InterviewMode.Online);
         uncertain.Transport.CreateTimeoutWithoutEvent = true;
@@ -310,6 +312,43 @@ internal static partial class Program
             "Unresolved create timeout does not retry POST.");
         Equal(false, uncertain.Lifecycle.CandidateTransitionCommitted,
             "Unresolved create outcome leaves Candidate unchanged.");
+        AssertUnknownCreateHasNoFurtherMutations(uncertain, uncertainResult, "Missing event");
+
+        var duplicate = BookingFixture(InterviewMode.Online);
+        duplicate.Transport.CreateThenTimeout = true;
+        duplicate.Transport.DuplicateEvents = true;
+        AssertUnknownCreateHasNoFurtherMutations(duplicate, duplicate.Coordinator.Book(duplicate.Command),
+            "Ambiguous lookup");
+
+        var failedLookup = BookingFixture(InterviewMode.Online);
+        failedLookup.Transport.CreateThenTimeout = true;
+        failedLookup.Transport.FailPostCreateLookup = true;
+        AssertUnknownCreateHasNoFurtherMutations(failedLookup,
+            failedLookup.Coordinator.Book(failedLookup.Command), "Failed lookup");
+
+        var wrongTime = BookingFixture(InterviewMode.Online);
+        wrongTime.Transport.CreateThenTimeout = true;
+        wrongTime.Transport.WrongEventTime = true;
+        AssertUnknownCreateHasNoFurtherMutations(wrongTime, wrongTime.Coordinator.Book(wrongTime.Command),
+            "Wrong event time");
+
+        var wrongCorrelation = BookingFixture(InterviewMode.Online);
+        wrongCorrelation.Transport.CreateThenTimeout = true;
+        wrongCorrelation.Transport.WrongCorrelation = true;
+        AssertUnknownCreateHasNoFurtherMutations(wrongCorrelation,
+            wrongCorrelation.Coordinator.Book(wrongCorrelation.Command), "Wrong correlation");
+
+        var wrongAttendee = BookingFixture(InterviewMode.Online);
+        wrongAttendee.Transport.CreateThenTimeout = true;
+        wrongAttendee.Transport.UnexpectedAttendee = true;
+        AssertUnknownCreateHasNoFurtherMutations(wrongAttendee,
+            wrongAttendee.Coordinator.Book(wrongAttendee.Command), "Unexpected attendee");
+
+        var wrongReadback = BookingFixture(InterviewMode.Online);
+        wrongReadback.Transport.CreateThenTimeout = true;
+        wrongReadback.Transport.WrongReadbackId = true;
+        AssertUnknownCreateHasNoFurtherMutations(wrongReadback,
+            wrongReadback.Coordinator.Book(wrongReadback.Command), "Wrong readback identity");
 
         var duplicateReplay = BookingFixture(InterviewMode.Online);
         duplicateReplay.Transport.EventExists = true;
@@ -333,6 +372,18 @@ internal static partial class Program
             "Unconfirmed attendee state leaves Candidate unchanged.");
         Equal(1, inviteUnknown.Transport.PatchCount,
             "Ambiguous attendee update is not blindly retried.");
+    }
+
+    private static void AssertUnknownCreateHasNoFurtherMutations(BookingFixtureData fixture,
+        CalendarBookingResult result, string scenario)
+    {
+        Equal(CalendarBookingState.Indeterminate, result.State, scenario + " remains indeterminate.");
+        Equal("CREATE_OUTCOME_UNKNOWN", result.Code, scenario + " retains the unknown outcome.");
+        Equal(1, fixture.Transport.CreateCount, scenario + " has exactly one create.");
+        Equal(1, fixture.Transport.PostCreateLookupCount, scenario + " has one recovery lookup.");
+        Equal(0, fixture.Transport.PatchCount, scenario + " sends no attendee update.");
+        Equal(0, fixture.Lifecycle.EventReferenceWrites, scenario + " records no event reference.");
+        Equal(0, fixture.Lifecycle.CommittedTransitions, scenario + " commits no transition.");
     }
 
     private static void TestCalendarBookingPersistenceFailures()
@@ -569,6 +620,7 @@ internal static partial class Program
         public bool FailOutcomePersistence { get; set; }
         public bool CandidateTransitionCommitted { get; private set; }
         public int CommittedTransitions { get; private set; }
+        public int EventReferenceWrites { get; private set; }
         public CalendarBookingConfirmation? LastConfirmation { get; private set; }
 
         public CalendarBookingIntent BeginOrRead(CalendarBookingCommand command) => Intent;
@@ -577,6 +629,7 @@ internal static partial class Program
         public void RecordExternalEvent(CalendarBookingIntent bookingIntent, string eventId)
         {
             if (FailEventPersistence) throw new InvalidOperationException();
+            EventReferenceWrites++;
         }
 
         public void RecordNonConfirmedOutcome(CalendarBookingIntent bookingIntent, string state,
@@ -635,10 +688,14 @@ internal static partial class Program
         public bool DuplicateEvents { get; set; }
         public bool CreateThenTimeout { get; set; }
         public bool CreateTimeoutWithoutEvent { get; set; }
+        public bool FailPostCreateLookup { get; set; }
+        public bool WrongCorrelation { get; set; }
+        public bool WrongReadbackId { get; set; }
         public bool PatchTimeout { get; set; }
         public bool PatchApplies { get; set; } = true;
         public int CreateCount { get; private set; }
         public int PatchCount { get; private set; }
+        public int PostCreateLookupCount { get; private set; }
         public int ConditionalPatchCount { get; private set; }
         public string? LastIfMatch { get; private set; }
 
@@ -666,6 +723,11 @@ internal static partial class Program
             }
             if (request.Method == "GET" && Has(request.Path, "/events?"))
             {
+                if (CreateCount > 0)
+                {
+                    PostCreateLookupCount++;
+                    if (FailPostCreateLookup) return new GraphCalendarResponse(503, "{}");
+                }
                 var response = EventExists ? EventList() : "{\"value\":[]}";
                 if (DuplicateEvents && EventExists)
                     response = "{\"value\":[" + EventJson() + "," + EventJson() + "]}";
@@ -685,7 +747,9 @@ internal static partial class Program
             }
             if (request.Method == "GET" && Has(request.Path, "/events/event-synthetic-1?"))
                 return EventExists
-                    ? new GraphCalendarResponse(200, EventJson())
+                    ? new GraphCalendarResponse(200, WrongReadbackId
+                        ? EventJson().Replace("\"id\":\"event-synthetic-1\"",
+                            "\"id\":\"event-synthetic-other\"") : EventJson())
                     : new GraphCalendarResponse(404, "{}");
             if (request.Method == "PATCH" &&
                 request.Path.EndsWith("/events/event-synthetic-1", StringComparison.Ordinal))
@@ -762,7 +826,7 @@ internal static partial class Program
                 online.ToString().ToLowerInvariant() +
                 (online ? ",\"onlineMeetingProvider\":\"teamsForBusiness\"" : "") + meeting +
                 ",\"singleValueExtendedProperties\":[{\"id\":\"" + propertyId +
-                "\",\"value\":\"" + operationId.ToString("D") + "\"}]}";
+                "\",\"value\":\"" + (WrongCorrelation ? Guid.Empty : operationId).ToString("D") + "\"}]}";
         }
 
         private static string Attendee(string address, string type, string response) =>

@@ -27,6 +27,9 @@ internal static partial class Program
         ActiveOperationBlocksPreviouslyIssuedCapability();
         IntegratedCalendarBooking(InterviewMode.Onsite);
         IntegratedCalendarBooking(InterviewMode.Online);
+        foreach (var scenario in new[] { "recovered", "absent", "ambiguous", "mismatched",
+            "wrong-time", "wrong-attendee", "wrong-readback-id", "lookup-failure" })
+            IntegratedCalendarBooking(InterviewMode.Online, scenario);
     }
 
     private static void BookingCapabilityPersistsAcrossServiceInstances()
@@ -196,7 +199,7 @@ internal static partial class Program
         }
     }
 
-    private static void IntegratedCalendarBooking(InterviewMode mode)
+    private static void IntegratedCalendarBooking(InterviewMode mode, string scenario = "normal")
     {
         var fixture = new Fixture(integrationWriter: BookingWriter);
         fixture.Resolver.ScopeId = BookingScope;
@@ -217,7 +220,10 @@ internal static partial class Program
         var graphConfiguration = new GraphCalendarBookingConfiguration(
             "organizer@example.invalid",
             Guid.Parse("20000000-0000-0000-0000-000000000001"));
-        var invoker = new SyntheticBookingInvoker(fixture.Service, graphConfiguration);
+        var invoker = new SyntheticBookingInvoker(fixture.Service, graphConfiguration)
+        {
+            TimeoutScenario = scenario
+        };
         var graphTransport = new ServerGraphCalendarTransport(
             graphConfiguration,
             new BookingGraphConnectorBinding("os_sr_syntheticGraph", true, 30),
@@ -242,6 +248,25 @@ internal static partial class Program
             mode + " capability maps the Console v1 contract and is server-scoped");
         var result = api.Submit(caller, request);
         var readback = api.GetStatus(caller, Candidate, request.OperationId);
+        if (scenario != "normal" && scenario != "recovered")
+        {
+            var intent = fixture.Service.GetByValue("os_sr_intv", "os_sr_intv_idem",
+                request.OperationId.ToString("D"));
+            Check(result.State == "Indeterminate" && result.Code == "CREATE_OUTCOME_UNKNOWN" &&
+                readback.State == "Indeterminate" &&
+                fixture.CandidateState().Status == ActionRequest.Waiting &&
+                fixture.Service.Count("os_sr_csh") == 0 &&
+                invoker.CreateCount == 1 && invoker.PostCreateLookupCount == 1 &&
+                invoker.ConditionalPatchCount == 0 &&
+                !intent.Contains("os_sr_intv_evt"),
+                scenario + " timeout preserves the unknown lock without event, attendee, or Candidate mutation");
+            var callsBeforeRetry = invoker.ProviderCalls;
+            var retry = api.Submit(caller, request);
+            Check(retry.State == "Indeterminate" && invoker.ProviderCalls == callsBeforeRetry &&
+                invoker.CreateCount == 1 && invoker.ConditionalPatchCount == 0,
+                scenario + " replay does not redispatch or release the unknown operation");
+            return;
+        }
         Check(result.ContractVersion == 1 && result.State == "Confirmed" &&
             result.CandidateTransitionCommitted && readback.State == "Confirmed" &&
             readback.EventId == result.EventId &&
@@ -258,6 +283,9 @@ internal static partial class Program
         Check(invoker.CreateCount == 1 && invoker.ConditionalPatchCount == 1 &&
             invoker.ProviderCalls > 0,
             mode + " uses one intercepted event create and one conditional attendee update");
+        if (scenario == "recovered")
+            Check(invoker.PostCreateLookupCount == 1,
+                "recovered timeout performs exactly one post-create lookup");
 
         var callsBeforeReplay = invoker.ProviderCalls;
         var replay = api.Submit(caller, request);
@@ -600,6 +628,8 @@ internal static partial class Program
         public int ProviderCalls { get; private set; }
         public int CreateCount { get; private set; }
         public int ConditionalPatchCount { get; private set; }
+        public int PostCreateLookupCount { get; private set; }
+        public string TimeoutScenario { get; set; } = "normal";
 
         public GraphConnectorActionResponse Invoke(GraphConnectorActionRequest request)
         {
@@ -624,10 +654,18 @@ internal static partial class Program
             else if (request.Method == "GET" &&
                 request.RelativeUrl.Contains("/events?", StringComparison.Ordinal))
             {
+                if (CreateCount > 0)
+                {
+                    PostCreateLookupCount++;
+                    if (TimeoutScenario == "lookup-failure")
+                        return Response(request, 503, "{}");
+                }
                 body = JsonSerializer.Serialize(new
                 {
                     value = calendarEvent == null
                         ? Array.Empty<Dictionary<string, object?>>()
+                        : TimeoutScenario == "ambiguous" && CreateCount > 0
+                        ? new[] { calendarEvent, calendarEvent }
                         : new[] { calendarEvent }
                 });
             }
@@ -635,15 +673,27 @@ internal static partial class Program
                 request.RelativeUrl.EndsWith("/calendar/events", StringComparison.Ordinal))
             {
                 CreateCount++;
-                calendarEvent = CreateEvent(request.Body!);
+                if (TimeoutScenario != "absent")
+                    calendarEvent = CreateEvent(request.Body!);
+                if (TimeoutScenario == "mismatched")
+                    calendarEvent!["transactionId"] = Guid.Empty.ToString("D");
+                if (TimeoutScenario == "wrong-time")
+                    calendarEvent!["start"] = new { dateTime = "2026-12-10T09:15:00",
+                        timeZone = AvailabilitySettings.TimeZoneId };
+                if (TimeoutScenario == "wrong-attendee")
+                    calendarEvent!["attendees"] = Array.Empty<object>();
+                if (TimeoutScenario != "normal") throw new TimeoutException();
                 statusCode = 201;
                 body = JsonSerializer.Serialize(calendarEvent);
             }
             else if (request.Method == "GET" &&
                 request.RelativeUrl.Contains("/events/", StringComparison.Ordinal))
             {
-                body = JsonSerializer.Serialize(calendarEvent ??
-                    throw new InvalidOperationException("SYNTHETIC_EVENT_MISSING"));
+                var readback = calendarEvent ??
+                    throw new InvalidOperationException("SYNTHETIC_EVENT_MISSING");
+                if (TimeoutScenario == "wrong-readback-id")
+                    readback = new Dictionary<string, object?>(readback) { ["id"] = "other-event" };
+                body = JsonSerializer.Serialize(readback);
             }
             else if (request.Method == "PATCH" &&
                 request.RelativeUrl.Contains("/events/", StringComparison.Ordinal))

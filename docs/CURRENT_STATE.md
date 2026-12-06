@@ -1,5 +1,30 @@
 # Current State
 
+## Calendar create-timeout reconciliation (source only)
+
+After an unknown create outcome, the booking coordinator performs one
+correlation lookup and verifies the returned event and its ID-bound readback
+against the intent, time, required participants and meeting mode before
+continuing the existing confirmation path. Missing, ambiguous, failed or
+mismatched lookup remains Indeterminate without an attendee update or event
+reference. This is not a provider-origin assertion or proof that a delayed
+provider call has quiesced. Automatic booking and its Stage 2 gates remain
+disabled; the checks use synthetic transport and are not live evidence.
+
+The owner reported a Windows offline Release build of
+`os_sr_cact_pkg.1.0.13.nupkg` (71,773 bytes, SHA-256
+`062ff58014671ce25036a296cbf22436b5c123e4be77d21ba09a263eb4aba3c9`)
+containing `os_sr_cact.dll` 1.0.13.0 (176,640 bytes, SHA-256
+`487776c44949be5ff7579cf6dd28105e5805640378c86054b2a76a11ef7527f5`).
+These bytes were not independently inspected here; the binary includes V2 as
+well as V1. They differ from the historical installed 1.0.13 artifact pins
+below, and must not be substituted into that immutable manifest. A separate
+reviewed candidate needs a supported new artifact/assembly version and rebuilt
+hashes, verified plug-in types and API/security baseline, target identity,
+and protected rollback evidence. The registered package record version is
+distinct from the artifact and assembly versions. No new manifest or Plan is
+qualified by the reported hashes alone, and no target operation was performed.
+
 ## Read-only availability calculation (source only)
 
 The separately buildable [availability calculator](../solutions/AvailabilityReadOnly/README.md)

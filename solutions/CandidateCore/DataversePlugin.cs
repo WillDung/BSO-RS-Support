@@ -124,6 +124,7 @@ namespace os_sr_cact
     }
 #endif
 
+#if !CANDIDATE_V1_COMPAT
     // Independent source-only V2 entrypoints; no registration is implied.
     public sealed class ObservedRound1V2 : IPlugin
     {
@@ -278,6 +279,8 @@ namespace os_sr_cact
                 throw new OperationError(rejection);
         }
     }
+
+#endif
 
     public sealed class ApplyCandidateAction : IPlugin
     {

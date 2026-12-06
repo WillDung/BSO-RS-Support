@@ -1,5 +1,32 @@
 # Current State
 
+## Core 1.0.15 V1-compatibility candidate (offline only)
+
+An offline Windows Release build with `CandidateV1CompatPackage=true` produced
+`os_sr_cact_pkg.1.0.15.nupkg` (70,310 bytes, SHA-256
+`f772d4a3046ccb14a7b72d46f802dae2cfe44ec856a09d02de805d5e575a2997`).
+Its unsigned `os_sr_cact.dll` is 172,032 bytes, SHA-256
+`a317e1fe737a0fbebd05606c86bbe89f85d602495858f689638373aea84b3cd3`,
+with assembly and file versions 1.0.15.0. The embedded assembly has exactly
+the four concrete plug-ins `ApplyCandidateAction`, `ProtectCandidateCore`,
+`SyntheticIsolationGuard`, and `SyntheticIsolationReadGuard` in namespace
+`os_sr_cact`; it does not contain `ObservedRound1V2`. A normal Debug build
+still contains the V2 entrypoint. This is build evidence, not deployment,
+target compatibility, or approval. RuntimeDispatcher's cache-only restore
+reports missing `System.Private.ServiceModel` (required at 4.10.3 by
+`System.ServiceModel.Http`); the package was absent from both the local global
+package cache and NuGet HTTP cache. No RuntimeDispatcher assertions ran, and
+other issues cannot be excluded until it is restored and tested. The 1.0.14
+notes below are historical.
+After restoring the existing dependencies offline, the package and type-set
+check can be reproduced from the repository root with:
+
+```powershell
+dotnet build .\solutions\CandidateCorePackage\CandidateCore.Package.csproj -c Release -t:Rebuild --no-restore -p:CandidateV1CompatPackage=true
+# Build the SDK tests in Debug first to provide the ordinary Debug assembly.
+.\tests\CandidateV1CompatPackage.Tests.ps1
+```
+
 ## Calendar create-timeout reconciliation (source only)
 
 After an unknown create outcome, the booking coordinator performs one

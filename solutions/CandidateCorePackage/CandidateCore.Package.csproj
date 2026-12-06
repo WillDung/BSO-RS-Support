@@ -6,16 +6,19 @@
     <AssemblyName>os_sr_cact</AssemblyName>
     <RootNamespace>os_sr_cact</RootNamespace>
     <PackageId>os_sr_cact_pkg</PackageId>
-    <Version>1.0.14</Version>
+    <Version>1.0.15</Version>
     <Authors>BSO-RS-Support</Authors>
     <Company>BSO-RS-Support</Company>
     <Description>Candidate Core Dataverse plug-in package.</Description>
-    <AssemblyVersion>1.0.14.0</AssemblyVersion>
-    <FileVersion>1.0.14.0</FileVersion>
+    <AssemblyVersion>1.0.15.0</AssemblyVersion>
+    <FileVersion>1.0.15.0</FileVersion>
     <Deterministic>true</Deterministic>
     <ContinuousIntegrationBuild>true</ContinuousIntegrationBuild>
     <SignAssembly>false</SignAssembly>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(CandidateV1CompatPackage)' == 'true' and '$(Configuration)' == 'Release'">
+    <DefineConstants>$(DefineConstants);CANDIDATE_V1_COMPAT</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="..\CandidateCore\DataversePlugin.cs" Link="DataversePlugin.cs" />

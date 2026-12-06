@@ -2,6 +2,21 @@
 
 This log separates explicit product rules from choices requiring confirmation. Dated entries identify the applicable decision and acceptance evidence; a design proposal is not approval.
 
+## Lightweight Internal Application (OWNER REQUIREMENT, 2026-12-06)
+
+**Source:** Product Owner directive: ATSSug serves only two users; avoid excessive barriers. Apply **Lightweight Internal Application — BUSINESS FIRST** across development, release and operations.
+
+- Optimize for a small internal application, not enterprise-scale release governance. Prioritize working recruitment workflows, usability and acceptance by the actual users.
+- Prefer simple existing architecture, permissions, connections and tooling. Do not introduce new infrastructure, certificates, privileges or release frameworks by default.
+- Simplify project-added release gates: use target identity, affected package/assembly/handler/API/dependency checks and relevant security invariants. Whole-Solution version or membership drift alone should not block an assembly-only update when the relevant dependencies and security boundaries have been verified. Reconcile relevant drift; never blindly repin or disable validation.
+- Reuse verified previous artifacts or existing supported recovery mechanisms. Avoid mandatory custom rollback frameworks or repeated rehearsals for every routine release unless required by risk or organizational policy.
+- Keep release manifests, journals, documentation and approvals minimal; avoid repeated comprehensive security reviews where the security boundary has not changed. Retain necessary audit evidence and applicable organizational requirements. Project-specific CMS signing may be removed only when confirmed not mandatory.
+- Prefer focused regression tests plus real business UAT. Offline test results are not evidence of live functionality. Prioritize Create/Edit Candidate, Record Call, Manual Scheduling, Calendar availability, authorized Outlook/Teams booking, Reschedule/Cancel, results and history.
+- One Product Owner decision path for project-level approvals; this does not replace mandatory organizational approvals or authorize an unspecified live mutation.
+- Minimum release path: Build/Test → verified recovery option → exact-target scoped deployment → business UAT → GO LIVE.
+- Preserve data, least privilege, confidentiality, correct environment, recovery capability and existing authorized connector boundaries. Two application users does not imply two BSO requesters, changing the existing requester/result-writer separation, or expanding roles. Existing specific business and security decisions remain in force unless explicitly superseded.
+- Apply these principles to Core 1.0.15 and Calendar work. Review and implement narrow tooling changes where justified; this policy entry is not evidence that gates have already been changed, nor authorization to bypass existing checks, merge code, deploy, publish or activate.
+
 ## Combined Calendar participants (APPROVED, 2026-11-11)
 
 **Source:** the owner's latest "UPDATE CALENDAR PARTICIPANT REQUIREMENTS" directive. This supersedes any assumption that BSO, TA and room are all mandatory for availability.

@@ -1,31 +1,14 @@
 # Current State
 
-## Core 1.0.15 V1-compatibility candidate (offline only)
+## Core 1.0.15 V1-compatibility candidate (offline qualified; target Preflight blocked)
 
-An offline Windows Release build with `CandidateV1CompatPackage=true` produced
-`os_sr_cact_pkg.1.0.15.nupkg` (70,310 bytes, SHA-256
-`f772d4a3046ccb14a7b72d46f802dae2cfe44ec856a09d02de805d5e575a2997`).
-Its unsigned `os_sr_cact.dll` is 172,032 bytes, SHA-256
-`a317e1fe737a0fbebd05606c86bbe89f85d602495858f689638373aea84b3cd3`,
-with assembly and file versions 1.0.15.0. The embedded assembly has exactly
-the four concrete plug-ins `ApplyCandidateAction`, `ProtectCandidateCore`,
-`SyntheticIsolationGuard`, and `SyntheticIsolationReadGuard` in namespace
-`os_sr_cact`; it does not contain `ObservedRound1V2`. A normal Debug build
-still contains the V2 entrypoint. This is build evidence, not deployment,
-target compatibility, or approval. RuntimeDispatcher's cache-only restore
-reports missing `System.Private.ServiceModel` (required at 4.10.3 by
-`System.ServiceModel.Http`); the package was absent from both the local global
-package cache and NuGet HTTP cache. No RuntimeDispatcher assertions ran, and
-other issues cannot be excluded until it is restored and tested. The 1.0.14
-notes below are historical.
-After restoring the existing dependencies offline, the package and type-set
-check can be reproduced from the repository root with:
+**Status: offline candidate qualified; exact-target Preflight remains blocked. No Apply, target mutation, deployment, or release approval occurred.** The candidate-specific [manifest](CANDIDATE_CORE_1.0.15_RELEASE_MANIFEST.json) records the frozen source and verified package/rollback artifacts.
 
-```powershell
-dotnet build .\solutions\CandidateCorePackage\CandidateCore.Package.csproj -c Release -t:Rebuild --no-restore -p:CandidateV1CompatPackage=true
-# Build the SDK tests in Debug first to provide the ordinary Debug assembly.
-.\tests\CandidateV1CompatPackage.Tests.ps1
-```
+The final unsigned package was rebuilt once at frozen source `ef7ce72b2d257ba7a85a103c9cfb1c98c812c828`. Package SHA-256 is `7350c261b4852c02abd3329e59cdbd614a978db3569e793994cae48a86f09e65`; embedded DLL SHA-256 is `8e48b87c76346b2bd2172319f054cccb05f2201f9ffd8bbca04f0fc3a22fde32`. Assembly and file versions are `1.0.15.0`, ProductVersion is `1.0.15+ef7ce72b2d257ba7a85a103c9cfb1c98c812c828`, and the assembly contains exactly the four V1-compatible plug-in types. The existing offline updater Plan passed with the exact rollback package SHA-256 `8615d30b01f3f6355b4b6e9af9d7bd63d33aeb6782d001a4998125c0dd85f2a5`; it performed zero network operations.
+
+The initial read-only Preflight stopped at `PACKAGE_TARGET_IDENTITY_MISMATCH`. The exact stale predicate was the updater's comparison of live Solution version `1.0.0.4` with the candidate manifest's old `1.0.0.1` pin. The verified Solution ID and `srapp` identity/state matched the protected baseline. The retained encrypted capture also matches the baseline's package, assembly, handler, V1 API contract, and 50 disabled guard steps. The manifest's Solution version pin was updated to the independently verified `1.0.0.4`; no updater code or protected baseline was changed.
+
+The subsequent read-only Preflight returned `PACKAGE_TOPOLOGY_PREFLIGHT_FAILED` after 29 read-only Dataverse requests and one PAC identity check (`NetworkOperations=30`). Dispatch, prior dispatch, retry, and journal counts were zero; credentials and raw fault text were not logged. The blocking topology predicate is the Solution membership fingerprint: the target has 106 membership rows, while the candidate manifest and protected baseline pin 96. The membership fingerprint also differs. The component-level delta has not been reconciled, so the membership pins were not changed. This is a separate release gate; do not Apply or relax the baseline until the delta is independently explained and approved. No source-code assumption was implicated.
 
 ## Calendar create-timeout reconciliation (source only)
 

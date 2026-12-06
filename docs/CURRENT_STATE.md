@@ -1,5 +1,17 @@
 # Current State
 
+## Read-only availability calculation (source only)
+
+The separately buildable [availability calculator](../solutions/AvailabilityReadOnly/README.md)
+uses the existing Graph slot rules to produce untrusted previews from supplied
+responses. It makes no connector or Dataverse calls, and its verified-result
+entrypoint fails closed. Optional Graph context metadata and schedule items
+overlapping the query boundary are handled by the shared evaluator; neither
+establishes provider origin. The existing completion API still accepts
+writer-supplied response data, so authenticated connector-to-completion
+provenance, effective identity and registration privileges remain unverified.
+This is not an independently releasable availability service.
+
 ## Observed Reschedule V2 (source only)
 
 The Console and SDK host contain a proposed observed-Schedule V2 transport

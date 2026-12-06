@@ -5,6 +5,7 @@ using System.Linq;
 using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Web.Script.Serialization;
 using System.Xml;
 using System.Xml.Linq;
@@ -44,6 +45,12 @@ namespace os_sr_avqg
         private static readonly HashSet<string> ItemStatuses = new HashSet<string>(
             new[] { "free", "tentative", "busy", "oof", "workingElsewhere", "unknown" },
             StringComparer.Ordinal);
+        private static readonly HashSet<string> DaysOfWeek = new HashSet<string>(
+            new[] { "sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday" },
+            StringComparer.Ordinal);
+        private static readonly Regex TimeOfDayPattern = new Regex(
+            @"\A(?:[01][0-9]|2[0-3]):[0-5][0-9](?::(?:[0-5][0-9]|60)(?:\.[0-9]{1,12})?)?\z",
+            RegexOptions.CultureInvariant);
 
         public static GraphScheduleRequest CreateRequest(AvailabilityQuery query,
             AvailabilitySettings settings, DateTime nowUtc)
@@ -156,7 +163,7 @@ namespace os_sr_avqg
             catch (ArgumentException) { throw InvalidResponse(); }
             catch (InvalidOperationException) { throw InvalidResponse(); }
 
-            var rootFields = Object(root, new[] { "value" }, new[] { "value" });
+            var rootFields = ReadRoot(root);
             var values = Array(rootFields["value"]);
             var intervalCount = BusinessDayMinutes / request.AvailabilityViewInterval;
             if (values.Count != request.Schedules.Count) throw InvalidResponse();
@@ -174,6 +181,7 @@ namespace os_sr_avqg
                     throw InvalidResponse();
                 var hours = Object(fields["workingHours"], new[] { "daysOfWeek", "startTime", "endTime", "timeZone" },
                     new[] { "timeZone" });
+                ValidateWorkingHours(hours);
                 var timeZone = Object(hours["timeZone"], new[] { "name" }, new[] { "name" });
                 if (!string.Equals(String(timeZone["name"]), AvailabilitySettings.TimeZoneId,
                         StringComparison.Ordinal))
@@ -185,6 +193,22 @@ namespace os_sr_avqg
             }
             if (expected.Count != 0) throw InvalidResponse();
             return System.Array.AsReadOnly(results.ToArray());
+        }
+
+        private static void ValidateWorkingHours(Dictionary<string, XElement> hours)
+        {
+            if (hours.TryGetValue("daysOfWeek", out var days))
+            {
+                var seen = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var day in Array(days))
+                {
+                    var value = String(day);
+                    if (!DaysOfWeek.Contains(value) || !seen.Add(value)) throw InvalidResponse();
+                }
+            }
+            foreach (var name in new[] { "startTime", "endTime" })
+                if (hours.TryGetValue(name, out var value) && !TimeOfDayPattern.IsMatch(String(value)))
+                    throw InvalidResponse();
         }
 
         private static ScheduleItem ReadScheduleItem(XElement value, AvailabilityQuery query,
@@ -203,9 +227,34 @@ namespace os_sr_avqg
                 if (fields.TryGetValue(name, out var optional)) ReadBoolean(optional);
             var start = ReadDateTime(fields["start"], settings.TimeZone);
             var end = ReadDateTime(fields["end"], settings.TimeZone);
-            if (end <= start || start < query.StartUtc || end > query.EndUtc)
+            if (end <= start || start >= query.EndUtc || end <= query.StartUtc)
                 throw InvalidResponse();
             return new ScheduleItem(start, end, status);
+        }
+
+        private static Dictionary<string, XElement> ReadRoot(XElement root)
+        {
+            var copy = new XElement(root);
+            var metadata = copy.Elements(XName.Get("item", "item"))
+                .Where(element => (string?)element.Attribute("item") == "@odata.context")
+                .ToArray();
+            if (metadata.Length > 1) throw InvalidResponse();
+            if (metadata.Length == 1)
+            {
+                var element = metadata[0];
+                if ((string?)element.Attribute("type") != "string" || element.HasElements ||
+                    element.Attributes().Any(attribute =>
+                        attribute.IsNamespaceDeclaration ? attribute.Value != "item" :
+                        attribute.Name != "type" && attribute.Name != "item") ||
+                    string.IsNullOrWhiteSpace(element.Value) ||
+                    element.Value.Any(char.IsWhiteSpace) ||
+                    !Uri.TryCreate(element.Value, UriKind.Absolute, out var context) ||
+                    context.Scheme != Uri.UriSchemeHttps || string.IsNullOrEmpty(context.Host) ||
+                    !string.IsNullOrEmpty(context.UserInfo))
+                    throw InvalidResponse();
+                element.Remove();
+            }
+            return Object(copy, new[] { "value" }, new[] { "value" });
         }
 
         private static DateTime ReadDateTime(XElement value, TimeZoneInfo requestedZone)

@@ -164,6 +164,41 @@ internal static partial class Program
     private static void ObservedRescheduleTests()
     {
         {
+            var f = new ObservedFixture(seedSchedule: false);
+            var manual = f.CreateManualScheduleThroughHost();
+            var schedule = f.Schedule;
+            var receipt = f.OriginalReceipt();
+            var operationId = (Guid)manual.InputParameters["CorrelationId"];
+            var claims = f.Reservations();
+            Check((string)manual.OutputParameters["ResultCode"] == "Applied" &&
+                receipt.GetAttributeValue<string>("os_sr_oprc_cact") == ActionRequest.ManualScheduleAction &&
+                receipt.GetAttributeValue<string>("os_sr_oprc_corid") == operationId.ToString("D") &&
+                claims.Count == 3 && claims.All(row =>
+                    row.GetAttributeValue<string>("os_sr_bkrs_opid") == operationId.ToString("D") &&
+                    row.GetAttributeValue<EntityReference>("os_sr_bkrs_sch")?.Id == schedule &&
+                    row.GetAttributeValue<string>("os_sr_bkrs_hash") ==
+                        receipt.GetAttributeValue<string>("os_sr_oprc_hash")),
+                "SDK manual scheduling creates compatible receipt and schedule-bound claims");
+            f.InvokeManual(manual);
+            Check((string)manual.OutputParameters["ResultCode"] == "DuplicateReplay" &&
+                f.Reservations().Count == 3 && f.Service.Count("os_sr_csh") == 1,
+                "manual schedule exact replay verifies original claims");
+
+            var submit = f.Reschedule();
+            f.Invoke(submit);
+            Check((string)submit.OutputParameters["ResultCode"] == "Applied" &&
+                (Guid)submit.OutputParameters["ScheduleId"] == schedule &&
+                f.ReleasedCount() == 3 && f.Service.Count("os_sr_oprc") == 2 &&
+                f.Service.Count("os_sr_csh") == 2,
+                "V2 reschedule releases host-created manual claims atomically");
+            f.Invoke(submit);
+            Check((string)submit.OutputParameters["ResultCode"] == "DuplicateReplay" &&
+                (Guid)submit.OutputParameters["ScheduleId"] == schedule &&
+                f.Reservations().Count == 3 && f.ReleasedCount() == 3 &&
+                f.Service.Count("os_sr_oprc") == 2 && f.Service.Count("os_sr_csh") == 2,
+                "V2 exact replay verifies host-created released claims without new writes");
+        }
+        {
             var f = new ObservedFixture();
             var submit = f.Reschedule();
             try
@@ -179,9 +214,9 @@ internal static partial class Program
             }
             f.Boundary = new DataverseManualReservationBoundary(new ReservationStoreSettings(),
                 new ReadyReservationPolicy());
-            f.Reject(submit, "MANUAL_RESERVATION_RELEASE_PROOF_UNAVAILABLE");
+            f.Reject(submit, "RESERVATION_STORE_DISABLED");
             Check(f.Service.Count("os_sr_oprc") == 0 && f.Service.Count("os_sr_intv") == 1,
-                "existing shared boundary refuses reschedule without release proof");
+                "unready shared boundary rolls back reschedule");
             f.Boundary = null;
             f.EnableReschedule = true;
             f.Invoke(submit);
@@ -206,7 +241,8 @@ internal static partial class Program
             f.Invoke(submit);
             Check((string)submit.OutputParameters["ResultCode"] == "DuplicateReplay" &&
                 (Guid)submit.OutputParameters["ScheduleId"] == f.Schedule &&
-                f.Service.Count("os_sr_intv") == 2 && f.Service.Count("os_sr_csh") == 1,
+                f.Service.Count("os_sr_intv") == 2 && f.Service.Count("os_sr_csh") == 1 &&
+                f.ReleasedCount() == 3,
                 "reschedule replay returns same replacement after time and reference state change");
             submit.InputParameters["Reason"] = "different";
             f.Reject(submit, "CORRELATION_CONFLICT");
@@ -239,14 +275,14 @@ internal static partial class Program
             submit.InputParameters.Remove("ResultNotes");
             f.Now = ((DateTime)submit.InputParameters["StartAt"]).AddMinutes(1);
             f.Reject(submit, "INVALID_SCHEDULE_TIME");
-            Check(f.Service.Count("os_sr_oprc") == 0, "expired fresh reschedule does not mutate");
+            Check(f.Service.Count("os_sr_oprc") == 1, "expired fresh reschedule does not mutate");
         }
         {
             var f = new ObservedFixture { EnableReschedule = true };
             var submit = f.Reschedule();
             f.Access.DeniedReference = "os_sr_loc";
             f.Reject(submit, "REFERENCE_NOT_AVAILABLE:LocationId");
-            Check(f.Service.Count("os_sr_oprc") == 0 && f.Service.Count("os_sr_intv") == 1,
+            Check(f.Service.Count("os_sr_oprc") == 1 && f.Service.Count("os_sr_intv") == 1,
                 "inaccessible reference rolls back reschedule");
         }
         {
@@ -256,7 +292,7 @@ internal static partial class Program
             proposed["os_sr_intv_stat"] = new OptionSetValue(ActionRequest.ScheduleProposed);
             f.Service.Create(proposed);
             f.Reject(submit, "STALE_OBSERVED_SCHEDULE");
-            Check(f.Service.Count("os_sr_oprc") == 0 && f.Service.Count("os_sr_csh") == 0,
+            Check(f.Service.Count("os_sr_oprc") == 1 && f.Service.Count("os_sr_csh") == 0,
                 "existing proposed schedule fails closed");
         }
         {
@@ -266,7 +302,7 @@ internal static partial class Program
             current["os_sr_intv_nts"] = "changed";
             f.Service.Update(current);
             f.Reject(submit, "STALE_OBSERVED_SCHEDULE");
-            Check(f.Service.Count("os_sr_oprc") == 0, "reschedule rejects stale version");
+            Check(f.Service.Count("os_sr_oprc") == 1 && f.ReleasedCount() == 0, "reschedule rejects stale version");
         }
         {
             var f = new ObservedFixture { EnableReschedule = true };
@@ -281,7 +317,7 @@ internal static partial class Program
             var submit = f.Reschedule();
             f.Service.Create(f.ScheduleRow(Guid.NewGuid()));
             f.Reject(submit, "STALE_OBSERVED_SCHEDULE");
-            Check(f.Service.Count("os_sr_oprc") == 0, "ambiguous active schedules fail closed");
+            Check(f.Service.Count("os_sr_oprc") == 1, "ambiguous active schedules fail closed");
         }
         {
             var f = new ObservedFixture { EnableReschedule = true };
@@ -291,7 +327,7 @@ internal static partial class Program
             f.Service.Update(schedule);
             submit.InputParameters["ScheduleVersion"] = f.Service.Get("os_sr_intv", f.Schedule).RowVersion;
             f.Reject(submit, "SCHEDULE_RESULT_ALREADY_RECORDED");
-            Check(f.Service.Count("os_sr_oprc") == 0, "terminal result blocks reschedule");
+            Check(f.Service.Count("os_sr_oprc") == 1, "terminal result blocks reschedule");
         }
         {
             var f = new ObservedFixture { EnableReschedule = true };
@@ -300,7 +336,7 @@ internal static partial class Program
             ta["statecode"] = new OptionSetValue(1);
             f.Service.Update(ta);
             f.Reject(submit, "REFERENCE_NOT_AVAILABLE:InterviewerId");
-            Check(f.Service.Count("os_sr_intv") == 1 && f.Service.Count("os_sr_oprc") == 0 &&
+            Check(f.Service.Count("os_sr_intv") == 1 && f.Service.Count("os_sr_oprc") == 1 &&
                 f.Service.Get("os_sr_intv", f.Schedule).GetAttributeValue<OptionSetValue>("os_sr_intv_stat").Value ==
                     ActionRequest.ScheduleActive, "inactive reference rolls back supersession");
         }
@@ -311,7 +347,7 @@ internal static partial class Program
             try { f.Invoke(submit); throw new Exception("expected receipt failure"); }
             catch (InvalidPluginExecutionException e) when (e.Message.Contains("CC_CREATE_RECEIPT")) { }
             Check(f.Service.Count("os_sr_intv") == 1 && f.Service.Count("os_sr_csh") == 0 &&
-                f.Service.Count("os_sr_oprc") == 0 &&
+                f.Service.Count("os_sr_oprc") == 1 &&
                 f.Service.Get("os_sr_intv", f.Schedule).GetAttributeValue<OptionSetValue>("os_sr_intv_stat").Value ==
                     ActionRequest.ScheduleActive, "reschedule receipt failure rolls back all mutations");
         }
@@ -326,16 +362,91 @@ internal static partial class Program
             };
             try { f.Invoke(submit); throw new Exception("expected CAS failure"); }
             catch (InvalidPluginExecutionException) { }
-            Check(f.Service.Count("os_sr_intv") == 1 && f.Service.Count("os_sr_oprc") == 0,
+            Check(f.Service.Count("os_sr_intv") == 1 && f.Service.Count("os_sr_oprc") == 1,
                 "reschedule schedule CAS fails closed");
         }
-    }
-
-    private sealed class TestRescheduleBoundary : IManualReservationBoundary
-    {
-        public void BeforeExecution(IOrganizationService service, IPluginExecutionContext context, ActionRequest request) { }
-        public void AfterExecution(IOrganizationService service, IPluginExecutionContext context,
-            ActionRequest request, ActionResult result, DataverseStore store) { }
+        {
+            var f = new ObservedFixture { EnableReschedule = true };
+            var submit = f.Reschedule();
+            foreach (var row in f.Reservations()) f.Service.Delete(row.LogicalName, row.Id);
+            f.Reject(submit, "RESERVATION_NOT_FOUND");
+            f.CheckRolledBack("missing claims cannot establish backfill");
+        }
+        {
+            var f = new ObservedFixture { EnableReschedule = true };
+            var submit = f.Reschedule();
+            var row = f.Reservations().First();
+            f.Service.Delete(row.LogicalName, row.Id);
+            f.Reject(submit, "RESERVATION_INTEGRITY_FAILURE");
+            f.CheckRolledBack("partial claims roll back the reschedule");
+        }
+        {
+            var f = new ObservedFixture { EnableReschedule = true };
+            var submit = f.Reschedule();
+            var receipt = f.OriginalReceipt();
+            receipt["os_sr_oprc_hash"] = new string('a', 64);
+            f.Service.Update(receipt);
+            f.Reject(submit, "RESERVATION_RELEASE_PROOF_MISSING");
+            f.CheckRolledBack("tampered acquisition receipt rolls back");
+        }
+        foreach (var field in new[] { "os_sr_intv_evt", "os_sr_intv_bkst" })
+        {
+            var f = new ObservedFixture { EnableReschedule = true };
+            var schedule = f.Service.Get("os_sr_intv", f.Schedule);
+            schedule[field] = field == "os_sr_intv_evt" ? (object)"synthetic-event" : new OptionSetValue(24);
+            f.Service.Update(schedule);
+            var submit = f.Reschedule();
+            f.Reject(submit, "RESERVATION_RELEASE_NOT_PROVEN");
+            f.CheckRolledBack("external booking evidence prevents manual release");
+        }
+        foreach (var tamperedHash in new[] { new string('b', 64), "" })
+        {
+            var f = new ObservedFixture { EnableReschedule = true };
+            var submit = f.Reschedule();
+            f.Service.AfterCreate = row =>
+            {
+                if (row.LogicalName != "os_sr_oprc" ||
+                    row.GetAttributeValue<string>("os_sr_oprc_cact") != "RequestReschedule") return;
+                f.Service.AfterCreate = null;
+                row["os_sr_oprc_hash"] = tamperedHash;
+                f.Service.Update(row);
+            };
+            f.Reject(submit, "RESERVATION_RELEASE_PROOF_MISSING");
+            f.CheckRolledBack("reschedule receipt must bind exact observed request and actor");
+        }
+        {
+            var f = new ObservedFixture { EnableReschedule = true };
+            var submit = f.Reschedule();
+            f.Service.BeforeConditionalUpdate = target =>
+            {
+                if (target.LogicalName != "os_sr_bklk") return;
+                f.Service.BeforeConditionalUpdate = null;
+                f.Service.IndependentUpdate("os_sr_bklk", target.Id);
+            };
+            f.Reject(submit, "DATAVERSE_OPERATION_REJECTED");
+            f.CheckRolledBack("competing lock writer rolls back business and release writes");
+        }
+        {
+            var f = new ObservedFixture { EnableReschedule = true };
+            var submit = f.Reschedule();
+            var competitor = f.SeedCompetitor();
+            try { f.AcquireCompetitor(competitor); throw new Exception("expected competing conflict"); }
+            catch (ReservationStoreException e) when (e.Code == "RESERVATION_CONFLICT") { }
+            f.Invoke(submit);
+            f.AcquireCompetitor(competitor);
+            Check(f.ReleasedCount() == 3 && f.Reservations().Count == 6,
+                "competing schedule acquires only after transactional release");
+            f.Invoke(submit);
+            Check((string)submit.OutputParameters["ResultCode"] == "DuplicateReplay" &&
+                f.ReleasedCount() == 3 && f.Reservations().Count == 6,
+                "exact replay verifies released claims without touching competitor");
+            var released = f.Reservations().First(row => row.Contains("os_sr_bkrs_relat"));
+            released["os_sr_bkrs_relby"] = new EntityReference("systemuser", Guid.NewGuid());
+            f.Service.Update(released);
+            f.Reject(submit, "RESERVATION_RELEASE_CONFLICT");
+            Check(f.ReleasedCount() == 3 && f.Reservations().Count == 6,
+                "replay rejects tampered release actor without touching competitor");
+        }
     }
 
     private sealed class ReadyReservationPolicy : IManualReservationServerPolicy
@@ -347,23 +458,32 @@ internal static partial class Program
     {
         private readonly Fixture inner = new();
         private readonly Guid organization = Guid.NewGuid();
-        internal readonly Guid Schedule = Guid.NewGuid();
+        internal Guid Schedule = Guid.NewGuid();
         internal readonly ObservedAccess Access;
-        internal bool EnableReschedule;
+        private bool enableReschedule;
+        internal bool EnableReschedule
+        {
+            get => enableReschedule;
+            set
+            {
+                if (value && !enableReschedule) SeedReservations();
+                enableReschedule = value;
+            }
+        }
         internal IManualReservationBoundary? Boundary;
         internal DateTime Now = DateTime.UtcNow;
         internal string? ReadSavedVersion;
         internal FakeOrganizationService Service => inner.Service;
-        internal ObservedFixture()
+        internal ObservedFixture(bool seedSchedule = true)
         {
-            inner.SetCandidateStatus(ActionRequest.Scheduled);
+            inner.SetCandidateStatus(seedSchedule ? ActionRequest.Scheduled : ActionRequest.Waiting);
             var ta = Service.Get("os_sr_ta", Ta);
             ta["statecode"] = new OptionSetValue(0);
             Service.Update(ta);
             var room = Service.Get("os_sr_loc", Room);
             room["statecode"] = new OptionSetValue(0);
             Service.Update(room);
-            Service.Create(ScheduleRow(Schedule));
+            if (seedSchedule) Service.Create(ScheduleRow(Schedule));
             Access = new ObservedAccess(Service);
         }
         internal Entity ScheduleRow(Guid id) => new Entity("os_sr_intv", id)
@@ -375,8 +495,121 @@ internal static partial class Program
             ["os_sr_intv_ta"] = new EntityReference("os_sr_ta", Ta),
             ["os_sr_intv_loc"] = new EntityReference("os_sr_loc", Room),
             ["os_sr_intv_strt"] = new DateTime(2030, 1, 1, 1, 0, 0, DateTimeKind.Utc),
-            ["os_sr_intv_end"] = new DateTime(2030, 1, 1, 1, 30, 0, DateTimeKind.Utc)
+            ["os_sr_intv_end"] = new DateTime(2030, 1, 1, 1, 30, 0, DateTimeKind.Utc),
+            ["ownerid"] = new EntityReference("systemuser", Actor)
         };
+        private static ReservationStoreSettings ReservationSettings() => new()
+        {
+            Enabled = true, SchemaApproved = true, LockSchemaApproved = true, AuthorizedWriterId = Actor,
+            OnlineModeValue = 11, OfflineModeValue = 12, Round1OptionValue = ActionRequest.Round1,
+            ProposedScheduleStatusValue = ActionRequest.ScheduleProposed, ActiveScheduleStatusValue = ActionRequest.ScheduleActive,
+            CancelledScheduleStatusValue = ActionRequest.ScheduleCancelled, WithdrawnScheduleStatusValue = ActionRequest.ScheduleSuperseded,
+            RequestedStateValue = 21, ProviderAttemptStartedStateValue = 22, ExternalCreatedStateValue = 23,
+            ConfirmedStateValue = 24, FailedStateValue = 25, IndeterminateStateValue = 26,
+            ReconciliationRequiredStateValue = 27, MaximumIntervalMinutes = 120
+        };
+        private void SeedReservations()
+        {
+            SeedLocks();
+            var start = new DateTime(2030, 1, 1, 1, 0, 0, DateTimeKind.Utc);
+            var correlation = Guid.NewGuid();
+            var request = new ActionRequest(Actor, new Dictionary<string, object?>
+            {
+                ["ActionType"] = ActionRequest.ManualScheduleAction, ["CorrelationId"] = correlation,
+                ["CandidateId"] = Candidate, ["ExpectedStatus"] = ActionRequest.Waiting,
+                ["InterviewerId"] = Ta, ["LocationId"] = Room, ["StartAt"] = start,
+                ["EndAt"] = start.AddMinutes(30)
+            }, start.AddDays(-1));
+            Service.Create(new Entity("os_sr_oprc")
+            {
+                ["os_sr_oprc_corid"] = correlation.ToString("D"),
+                ["os_sr_oprc_cand"] = new EntityReference("os_sr_cand", Candidate),
+                ["os_sr_oprc_cact"] = request.Action, ["os_sr_oprc_hash"] = request.Fingerprint,
+                ["os_sr_oprc_ver"] = "1", ["os_sr_oprc_prevstat"] = ActionRequest.Waiting,
+                ["os_sr_oprc_newstat"] = ActionRequest.Scheduled,
+                ["os_sr_oprc_histref"] = Guid.NewGuid().ToString("D")
+            });
+            var context = ObservedContext.Create("os_sr_obsact2", organization);
+            Service.Transaction(() => new DataverseReservationStore(Access, context, ReservationSettings()).Acquire(
+                new ReservationRequest
+                {
+                    OperationId = correlation, ScheduleId = Schedule, CandidateId = Candidate, ActorId = Actor,
+                    OperationKind = ReservationOperationKind.ManualSchedule, Mode = ReservationMode.Offline,
+                    Round = 1, ExpectedScheduleStatusValue = ActionRequest.ScheduleActive,
+                    TeachingAssistantId = Ta, RoomId = Room, StartUtc = start, EndUtc = start.AddMinutes(30),
+                    RequestFingerprint = request.Fingerprint
+                }));
+        }
+        private void SeedLocks()
+        {
+            foreach (var key in new[] { $"CAND-{Candidate:D}-R01", $"TA-{Ta:D}", $"ROOM-{Room:D}" })
+                Service.Create(new Entity("os_sr_bklk") { ["os_sr_bklk_key"] = key });
+        }
+        internal IPluginExecutionContext CreateManualScheduleThroughHost()
+        {
+            SeedLocks();
+            var definition = new Entity("environmentvariabledefinition", Guid.NewGuid())
+            {
+                ["schemaname"] = "os_sr_ncrcfg", ["statecode"] = new OptionSetValue(0)
+            };
+            Service.Create(definition);
+            Service.Create(new Entity("environmentvariablevalue")
+            {
+                ["environmentvariabledefinitionid"] = definition.ToEntityReference(),
+                ["statecode"] = new OptionSetValue(0),
+                ["value"] = $"v1|enabled=true|organizationId={organization:D}"
+            });
+            Access.Candidate = AccessRights.ReadAccess | AccessRights.WriteAccess;
+            Boundary = new DataverseManualReservationBoundary(ReservationSettings(), new ReadyReservationPolicy());
+            var context = ObservedContext.Create("os_sr_cact", organization);
+            context.InputParameters["ActionType"] = ActionRequest.ManualScheduleAction;
+            context.InputParameters["CorrelationId"] = Guid.NewGuid();
+            context.InputParameters["CandidateId"] = Candidate;
+            context.InputParameters["ExpectedStatus"] = ActionRequest.Waiting;
+            context.InputParameters["InterviewerId"] = Ta;
+            context.InputParameters["LocationId"] = Room;
+            context.InputParameters["StartAt"] = Now.Date.AddDays(2).AddHours(3).AddMinutes(7);
+            context.InputParameters["EndAt"] = Now.Date.AddDays(2).AddHours(3).AddMinutes(30);
+            InvokeManual(context);
+            Schedule = Service.FindSchedule(Candidate, ActionRequest.ScheduleActive)!.Id;
+            return context;
+        }
+        internal void InvokeManual(IPluginExecutionContext context) => Service.Transaction(() =>
+            new ApplyCandidateAction(Boundary!).Execute(new ObservedProvider(context, Access)));
+        internal int ReleasedCount() => Service.RetrieveMultiple(new QueryExpression("os_sr_bkrs")
+            { ColumnSet = new ColumnSet(true) }).Entities.Count(row => row.Contains("os_sr_bkrs_relat"));
+        internal List<Entity> Reservations() => Service.RetrieveMultiple(new QueryExpression("os_sr_bkrs")
+            { ColumnSet = new ColumnSet(true) }).Entities.ToList();
+        internal Entity OriginalReceipt() => Service.RetrieveMultiple(new QueryExpression("os_sr_oprc")
+            { ColumnSet = new ColumnSet(true) }).Entities.Single();
+        internal void CheckRolledBack(string message) =>
+            Check(Service.Count("os_sr_intv") == 1 && Service.Count("os_sr_oprc") == 1 &&
+                Service.Count("os_sr_csh") == 0 && ReleasedCount() == 0 &&
+                Service.Get("os_sr_cand", Candidate).GetAttributeValue<OptionSetValue>("os_sr_cand_stat").Value ==
+                    ActionRequest.Scheduled &&
+                Service.Get("os_sr_intv", Schedule).GetAttributeValue<OptionSetValue>("os_sr_intv_stat").Value ==
+                    ActionRequest.ScheduleActive, message);
+        internal ReservationRequest SeedCompetitor()
+        {
+            var candidate = Guid.NewGuid();
+            var row = ScheduleRow(Guid.NewGuid());
+            row["os_sr_intv_cand"] = new EntityReference("os_sr_cand", candidate);
+            Service.Create(row);
+            Service.Create(new Entity("os_sr_bklk") { ["os_sr_bklk_key"] = $"CAND-{candidate:D}-R01" });
+            return new ReservationRequest
+            {
+                OperationId = Guid.NewGuid(), ScheduleId = row.Id, CandidateId = candidate, ActorId = Actor,
+                OperationKind = ReservationOperationKind.ManualSchedule, Mode = ReservationMode.Offline,
+                Round = 1, ExpectedScheduleStatusValue = ActionRequest.ScheduleActive,
+                TeachingAssistantId = Ta, RoomId = Room,
+                StartUtc = row.GetAttributeValue<DateTime>("os_sr_intv_strt"),
+                EndUtc = row.GetAttributeValue<DateTime>("os_sr_intv_end"),
+                RequestFingerprint = new string('c', 64)
+            };
+        }
+        internal void AcquireCompetitor(ReservationRequest request) =>
+            Service.Transaction(() => new DataverseReservationStore(Access,
+                ObservedContext.Create("os_sr_obsact2", organization), ReservationSettings()).Acquire(request));
         internal IPluginExecutionContext ReadContext()
         {
             var context = ObservedContext.Create("os_sr_obsread2", organization);
@@ -413,7 +646,8 @@ internal static partial class Program
             return context;
         }
         internal void Invoke(IPluginExecutionContext context) => Service.Transaction(() =>
-            new ObservedRound1V2(Boundary ?? (EnableReschedule ? new TestRescheduleBoundary() : null), () => Now)
+            new ObservedRound1V2(Boundary ?? (EnableReschedule
+                ? new DataverseManualReservationBoundary(ReservationSettings(), new ReadyReservationPolicy()) : null), () => Now)
                 .Execute(new ObservedProvider(context, Access)));
         internal void Reject(IPluginExecutionContext context, string code)
         {

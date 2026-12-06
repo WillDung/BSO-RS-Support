@@ -6,12 +6,15 @@ The Console and SDK host contain a proposed observed-Schedule V2 transport
 for manual Reschedule. The Console compares the displayed Schedule ID and
 ETag to the authorized read and blocks blind resubmission after an uncertain
 dispatch. The host checks caller access, binds the observation to the receipt,
-and uses existing transaction and conditional-write logic; synthetic tests use
-a test-only reservation boundary. The public host and Console reject or
-disable Reschedule because the shared reservation release boundary is not
-operational. This does not change deployed V1, register an API, check calendar
+and uses existing transaction and conditional-write logic. A source-only
+real reservation boundary verifies schedule-linked manual proof and releases
+claims transactionally; synthetic SDK tests exercise it, including manual
+scheduling followed by Reschedule and exact replay. The boundary remains
+unbound to the public host, and the Console disables Reschedule. This does
+not change deployed V1, register an API, check calendar
 availability, or create a booking. Target privilege, transaction, and
-concurrency behavior remain unverified.
+concurrency behavior remain unverified; modeled race tests do not establish
+live overlapping isolation.
 
 ## P0 combined runtime integration (2026-12-04; source only)
 
@@ -34,10 +37,11 @@ the caller Write-access requirement is not established for the BSO role.
 The combined source is a draft, not an installed or registered runtime.
 A gated manual reservation adapter, keyed reference provenance and independent
 readback verification are present as source, with synthetic checks. The
-public manual path remains unchanged:
-there is no approved host binding, and the gated adapter rejects cancellation
-and rescheduling without schedule-linked release proof. Backfill, every
-competing scheduling path and live isolation still require verification.
+public manual path remains unchanged: there is no approved host binding.
+The gated adapter rejects cancellation and releases manual Reschedule claims
+only with schedule-linked proof; missing claims do not establish backfill.
+Backfill, every competing scheduling path and live isolation still require
+verification.
 
 The owner approved an immutable snapshot with separate mutable concurrency
 state. Source now supports a bound v2 digest using the original intent
@@ -83,8 +87,10 @@ operations are disabled rather than claiming those races are resolved.
 There is no complete worker host or atomic
 Candidate/Schedule/history/receipt/work outcome transaction.
 The partial Console/SDK harness does not execute Graph or confirm a booking,
-and must not be reported as a full end-to-end success. Replay after a released
-reservation also fails closed pending schedule-linked release proof.
+and must not be reported as a full end-to-end success. Acquisition/manual
+scheduling replay after its reservation has been released fails closed.
+Exact manual Reschedule replay instead verifies the released claims and their
+schedule-linked proof.
 Provider calls must remain outside transactions; a lease or an empty provider
 lookup cannot prove that a delayed external call is quiescent. Uncertain
 provider outcomes require reconciliation and retain reservations. Production

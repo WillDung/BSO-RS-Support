@@ -50,15 +50,40 @@ namespace os_sr_cact
                 context.UserId != context.InitiatingUserId || context.InitiatingUserId != request.Actor)
                 throw new OperationError("MANUAL_RESERVATION_TRANSACTION_REQUIRED");
             policy.RequireReady(context);
-            if (request.Action == "RequestReschedule" || request.Action == "CancelRound1")
+            if (request.Action == "CancelRound1" ||
+                request.Action == "RequestReschedule" && request.ObservedSchedule == null)
                 throw new OperationError("MANUAL_RESERVATION_RELEASE_PROOF_UNAVAILABLE");
-            if (request.Action != ActionRequest.ManualScheduleAction)
+            if (request.Action != ActionRequest.ManualScheduleAction && request.Action != "RequestReschedule")
                 throw new OperationError("SHARED_SCHEDULING_BOUNDARY_UNAVAILABLE");
         }
 
         public void AfterExecution(IOrganizationService service, IPluginExecutionContext context,
             ActionRequest request, ActionResult result, DataverseStore store)
         {
+            if (request.Action == "RequestReschedule")
+            {
+                var observed = request.ObservedSchedule;
+                if (observed == null || observed.CandidateId != request.CandidateId ||
+                    result.CandidateId != request.CandidateId)
+                    throw new OperationError("MANUAL_RESERVATION_RELEASE_PROOF_UNAVAILABLE");
+                try
+                {
+                    new BookingRuntime.DataverseReservationStore(service, context, settings)
+                        .ReleaseManualReschedule(new BookingRuntime.ManualRescheduleReleaseProof
+                        {
+                            ScheduleId = observed.ScheduleId, CandidateId = observed.CandidateId,
+                            ActorId = request.Actor, CorrelationId = request.Correlation,
+                            Fingerprint = request.Fingerprint, ResultPending = ActionRequest.ResultPending,
+                            Waiting = ActionRequest.Waiting, Scheduled = ActionRequest.Scheduled,
+                            NeedCall = ActionRequest.NeedCall
+                        }, result.Replay);
+                }
+                catch (BookingRuntime.ReservationStoreException error)
+                {
+                    throw new OperationError(error.Code);
+                }
+                return;
+            }
             if (request.Action != ActionRequest.ManualScheduleAction) return;
             var schedule = store.GetCurrentRound1Schedule(result.CandidateId);
             if (schedule == null || schedule.Status != ActionRequest.ScheduleActive ||

@@ -1209,6 +1209,7 @@ internal static partial class Program
         public Action? AfterReceiptRead { get; set; }
         public Action<Entity>? BeforeConditionalUpdate { get; set; }
         public Action<Entity>? AfterConditionalUpdate { get; set; }
+        public Action<Entity>? AfterCreate { get; set; }
         public bool TransactionActive { get; private set; }
 
         public Guid Create(Entity entity)
@@ -1235,6 +1236,7 @@ internal static partial class Program
                 created.RowVersion = NextVersion();
                 table.Add(created.Id, created);
                 entity.RowVersion = created.RowVersion;
+                AfterCreate?.Invoke(Clone(created));
                 return created.Id;
             }
         }
@@ -1345,6 +1347,9 @@ internal static partial class Program
                 ConditionOperator.Null => !exists || value == null,
                 ConditionOperator.GreaterThan => exists &&
                     Convert.ToDateTime(value, CultureInfo.InvariantCulture) >
+                    Convert.ToDateTime(condition.Values[0], CultureInfo.InvariantCulture),
+                ConditionOperator.LessThan => exists &&
+                    Convert.ToDateTime(value, CultureInfo.InvariantCulture) <
                     Convert.ToDateTime(condition.Values[0], CultureInfo.InvariantCulture),
                 _ => false
             };

@@ -5,11 +5,16 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
-const { createSimulatedIsolatedPolicy } = require(".\\helpers\\AvailabilityConsoleHarness.cjs");
-const { createServer, matchesFilter } = require(".\\CandidateConsoleServerFixture.cjs");
+const { createSimulatedIsolatedPolicy } = require("./helpers/AvailabilityConsoleHarness.cjs");
+const { createServer, matchesFilter } = require("./CandidateConsoleServerFixture.cjs");
 
 const root = path.join(__dirname, "..", "solutions", "CandidateConsole", "WebResources", "os_", "bso");
 const policySource = fs.readFileSync(path.join(root, "candidate-console-policy.js"), "utf8");
+const html = fs.readFileSync(path.join(root, "candidate-console.html"), "utf8");
+const schedulingMarkup = html.match(/<section id="scheduling-panel"[\s\S]*?<\/section>/);
+assert.ok(schedulingMarkup, "scheduling panel markup must exist");
+const schedulingIds = new Set([...schedulingMarkup[0].matchAll(/\bid="([^"]+)"/g)]
+  .map((match) => match[1]));
 const consoleSource = fs.readFileSync(path.join(root, "candidate-console.js"), "utf8")
   .replace(/    referenceMode = "NORMAL";\r?\n    environmentPolicy = resolveEnvironmentPolicy\(referenceMode\);/,
     '    referenceMode = window.__testReferenceMode || "NORMAL";\n    environmentPolicy = resolveEnvironmentPolicy(referenceMode);')
@@ -51,6 +56,13 @@ class Element {
   addEventListener(name, handler) { this.listeners[name] = handler; }
   append(...children) { this.children.push(...children); }
   appendChild(child) { this.children.push(child); return child; }
+  get lastElementChild() { return this.children.at(-1) || null; }
+  get options() { return this.children; }
+  insertBefore(child, reference) {
+    const index = this.children.indexOf(reference);
+    this.children.splice(index < 0 ? this.children.length : index, 0, child);
+    return child;
+  }
   replaceChildren(...children) { this.children = children; }
   setAttribute(name, value) { this[name] = value; }
   removeAttribute(name) { delete this[name]; }
@@ -73,6 +85,11 @@ async function createConsole({ mode = "DEV", syntheticDataOnly = true, fixtures 
       elements.set(name, value);
     }
     return elements.get(name);
+  };
+  element("scheduling-panel").querySelector = (selector) => {
+    const match = /^\[id="([^"]+)"\]$/.exec(selector);
+    assert.ok(match, `Unsupported scheduling selector: ${selector}`);
+    return schedulingIds.has(match[1]) && match[1] !== "scheduling-panel" ? element(match[1]) : null;
   };
   const actionButton = new Element();
   const workflowLabel = new Element();
@@ -310,7 +327,9 @@ test("SingleUserDev reads route through fixed scoped API actions and never use d
         ok: true,
         text: async () => JSON.stringify({
           ResultCode: "ScopedRead",
-          ScopedData: scopedReadFixture(table, proof)
+          ScopedData: scopedReadFixture(table, proof),
+          ScopedHasNextPage: false,
+          ScopedTotalCount: table === "os_sr_cand" ? 1 : 0
         })
       };
     }
@@ -322,6 +341,8 @@ test("SingleUserDev reads route through fixed scoped API actions and never use d
   assert.equal(ui.server.requests.length, 0);
   assert.equal(verifierRequests.length, 1);
   assert.ok(readRequests.some((request) => request.ActionType === "ReadScopedCandidates"));
+  assert.ok(readRequests.some((request) =>
+    request.ActionType === "ReadScopedCandidates" && Object.hasOwn(request, "CandidatePageNumber")));
   assert.ok(["ReadScopedPositions", "ReadScopedSources", "ReadScopedTas", "ReadScopedLocations"]
     .every((action) => readRequests.some((request) => request.ActionType === action)));
 
@@ -333,7 +354,15 @@ test("SingleUserDev reads route through fixed scoped API actions and never use d
   assert.ok(["ReadScopedCalls", "ReadScopedHistory", "ReadScopedSchedules"]
     .every((action) => readRequests.some((request) => request.ActionType === action)));
   assert.ok(readRequests.every((request) => {
-    assert.deepEqual(Object.keys(request).sort(), ["ActionType", "CorrelationId", "SyntheticScopeId"]);
+    const expectedKeys = ["ActionType", "CorrelationId", "SyntheticScopeId"];
+    if (Object.hasOwn(request, "CandidatePageNumber")) {
+      expectedKeys.push("CandidatePageNumber", "CandidateSearchText", "CandidateStatusFilter");
+      assert.equal(request.ActionType, "ReadScopedCandidates");
+      assert.equal(request.CandidatePageNumber, 1);
+      assert.equal(request.CandidateSearchText, "");
+      assert.equal(request.CandidateStatusFilter, "");
+    }
+    assert.deepEqual(Object.keys(request).sort(), expectedKeys.sort());
     assert.equal(request.SyntheticScopeId, proof.scopeId);
     return true;
   }));

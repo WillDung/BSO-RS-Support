@@ -7,7 +7,7 @@ const path = require("node:path");
 const test = require("node:test");
 const { createSimulatedIsolatedPolicy, createUi } = require("./helpers/AvailabilityConsoleHarness.cjs");
 const { runFlow } = require("./helpers/AvailabilityFlowHarness.cjs");
-const { invokeGuard } = require("./helpers/AvailabilityGuardBridge.cjs");
+const { assertGuardAvailable, invokeGuard } = require("./helpers/AvailabilityGuardBridge.cjs");
 const { IDS, buildFixture, providerResult } = require("./helpers/CheckCalendarFixtures.cjs");
 
 const schema = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "solutions", "Entities",
@@ -38,6 +38,7 @@ test("Console template cache tokens match the current executable scripts", () =>
 
 async function exercise({ onsite = false, roomBusy = false, empty = false, fault,
   drift = false, timezone, duplicate = false, referenceChangedBeforeProvider } = {}) {
+  assertGuardAvailable();
   const fixture = buildFixture();
   const references = structuredClone(fixture.references);
   let persisted;

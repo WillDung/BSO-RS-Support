@@ -16,7 +16,7 @@ const IDS = Object.freeze({
 function buildFixture(now = new Date()) {
   const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1, 2));
   while ([0, 6].includes(start.getUTCDay())) start.setUTCDate(start.getUTCDate() + 1);
-  const end = new Date(start.getTime() + 3 * 3600000);
+  const end = new Date(start.getTime() + 8 * 3600000);
   const slotEnd = new Date(start.getTime() + 3600000);
   const hours = Object.fromEntries(["monday", "tuesday", "wednesday", "thursday", "friday"]
     .map((day) => [day, { opens: "09:00", closes: "17:00" }]));
@@ -45,28 +45,19 @@ function buildFixture(now = new Date()) {
   return {
     now: now.toISOString(), start, end, slotEnd, settings, parameters, references,
     localStart: start.toISOString().slice(0, 10) + "T09:00",
-    localEnd: end.toISOString().slice(0, 10) + "T12:00",
+    localEnd: end.toISOString().slice(0, 10) + "T17:00",
     canonicalSlots: JSON.stringify([{ startUtc: canonicalTime(start), endUtc: canonicalTime(slotEnd) }])
   };
 }
 
-function providerResult(fixture, { onsite = false, roomBusy = false, empty = false } = {}) {
-  const attendee = (address, type, availability) => ({
-    attendee: { emailAddress: { address }, type }, availability
-  });
-  const attendees = [attendee(fixture.references.ta.email, "required", "free")];
-  if (onsite) attendees.push(attendee(fixture.references.location.roomEmail, "resource",
-    roomBusy ? "busy" : "free"));
-  return {
-    emptySuggestionsReason: empty ? "SYNTHETIC_PROVIDER_REASON_NOT_FOR_PERSISTENCE" : "",
-    meetingTimeSuggestions: empty ? [] : [{
-      meetingTimeSlot: {
-        start: { dateTime: fixture.start.toISOString().slice(0, 19), timeZone: "UTC" },
-        end: { dateTime: fixture.slotEnd.toISOString().slice(0, 19), timeZone: "UTC" }
-      },
-      attendeeAvailability: attendees
-    }]
-  };
+function providerResult({ schedules, roomBusy = false, empty = false, timezone } = {}) {
+  return { value: schedules.map((address, index) => ({
+    scheduleId: address,
+    availabilityView: empty || (roomBusy && index === 1) ? "2".repeat(16) :
+      "00" + "2".repeat(14),
+    scheduleItems: [],
+    workingHours: { timeZone: { name: timezone || "SE Asia Standard Time" } }
+  })) };
 }
 
 module.exports = { IDS, buildFixture, providerResult };

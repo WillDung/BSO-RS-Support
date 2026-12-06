@@ -181,12 +181,16 @@ Assert-Test ($script.Contains('waitingManualScheduling: 100010002') -and
     $script.Contains('[c.status]: STATUS.waitingManualScheduling')) 'Gate the explicit Answered-to-Waiting transition'
 Assert-Test ($script.Contains('[history.previous]: STATUS.answered') -and
     $script.Contains('[history.current]: STATUS.waitingManualScheduling')) 'Record the Waiting transition in Status History'
+$clearCandidateDetail = [regex]::Match($script, '(?s)function clearCandidateDetail\(preserveCallDraft = false\) \{.*?\r?\n  \}').Value
+$openCandidate = [regex]::Match($script, '(?s)async function openCandidate\(candidateId\) \{.*?\r?\n  \}').Value
 Assert-Test ($html.Contains('id="schedule-round1-button"') -and
-    $script.Contains('candidate[TABLES.candidate.status] === STATUS.waitingManualScheduling') -and
-    $script.Contains('$("scheduling-panel").hidden = true;')) 'Expose Schedule Round 1 only from Waiting Manual Scheduling and close stale drafts on selection changes'
+    $script -match 'const canSchedule = selectedCandidate &&\r?\n\s+selectedCandidate\[TABLES\.candidate\.status\] === STATUS\.waitingManualScheduling' -and
+    $script.Contains('$("schedule-round1-button").hidden = !canSchedule;') -and
+    $clearCandidateDetail -match 'schedulingPanel\.hidden = true;\r?\n\s+schedulingControl\("save-schedule"\)\.disabled = true;' -and
+    $openCandidate.Contains('clearCandidateDetail(callDraftCandidateId === candidateId);')) 'Expose Schedule Round 1 only from Waiting Manual Scheduling and close stale drafts on selection changes'
 Assert-Test ($script.Contains('(scheduleMode === "reschedule"' ) -and
     $script.Contains('? !canManageSchedule()') -and
-    $script -match '\$\("cancellation-panel"\)\.hidden = true;\r?\n\s+setBusy\(false\);\r?\n\s+\$\("scheduling-panel"\)\.scrollIntoView') `
+    $script -match '\$\("cancellation-panel"\)\.hidden = true;\r?\n\s+setBusy\(false\);\r?\n\s+schedulingPanel\.scrollIntoView') `
     'Recompute Save Schedule availability when opening a draft and use pending active schedule eligibility for rescheduling'
 Assert-Test ($html.Contains('id="scheduling-candidate"') -and
     $html.Contains('id="scheduling-ta"') -and
@@ -224,10 +228,10 @@ Assert-Test ($script.Contains('waitingForInputs: "WaitingForInputs"') -and
     $script.Contains('return round1Availability.availabilityRequestEnabled || round1Availability.providerOperational;') -and
     $script.Contains('if (!canRequestRound1Availability())') -and
     $script.Contains('if (!current.complete || current.interviewType !== inputState.interviewType) return;') -and
-    $script.Contains('if (generation !== round1Availability.generation) return;') -and
+    $script -match 'if \(generation !== round1Availability\.generation \|\| busy \|\|\r?\n\s+!canRequestRound1Availability\(\) \|\| isManualRound1Scheduling\(\)\) return;' -and
     $script.Contains('canRequestRound1Availability() && evidence') -and
     $script.Contains('return round1Availability.providerOperational ? selectedDisplayedRound1Slot() : null;') -and
-    $script.Contains('function round1AvailabilityInputState()')) `
+    $script.Contains('function round1AvailabilityInputState(ownsPendingSchedule = false)')) `
     'Separate scoped read requests from schedule writes while requiring complete inputs and fresh evidence'
 Assert-Test ($html.Contains('id="schedule-history-rows"') -and
     $html.Contains('<th>Date/Time</th>') -and
@@ -290,7 +294,9 @@ Assert-Test ($script.Contains('async function retrieveInterviewRecord(recordId, 
     $script.Contains('return retrieveScopedSingle(interview.logicalName, select, filter);') -and
     $script.Contains('async function retrieveCandidateRecord(candidateId, select)')) `
     'Retain non-synthetic readback while routing synthetic schedule and Candidate readbacks through scoped queries'
-Assert-Test ($script.Contains('scheduleRetryBlockedCandidateId') -and
+Assert-Test ($script.Contains('const scheduleRetryBlockedCandidates = new Set();') -and
+    $script.Contains('scheduleRetryBlockedCandidates.has(candidateId.toLowerCase())') -and
+    $script.Contains('if (scheduleCreateAttempted) scheduleRetryBlockedCandidates.add(candidateId.toLowerCase());') -and
     $script.Contains('Round 1 schedule state changed or is ambiguous') -and
     $script.Contains('No compensation or retry was performed')) 'Block duplicate submissions and report nontransactional partial failures without compensation'
 Assert-Test (-not $script.Contains('WebApi.deleteRecord') -and
@@ -312,7 +318,7 @@ Assert-Test ($script.Contains('offerExtended: 100010004') -and
 Assert-Test ($script.Contains('activeSchedules.length === 1') -and
     $script.Contains('selectedCandidate[TABLES.candidate.status] === STATUS.round1Scheduled') -and
     $script.Contains('isPendingInterviewResult(selectedSchedule)') -and
-    $script.Contains('resultRetryBlockedCandidateId !== candidateId')) 'Show result action only for one persisted Round 1 schedule with Pending or unset result'
+    $script.Contains('!resultRetryBlockedCandidates.has(candidateId.toLowerCase())')) 'Show result action only for one persisted Round 1 schedule with Pending or unset result'
 $resultStart = $script.IndexOf('async function recordInterviewResult(event)')
 $resultEnd = $script.IndexOf('async function createSchedule(event)', $resultStart)
 $resultFlow = $script.Substring($resultStart, $resultEnd - $resultStart)
@@ -333,7 +339,7 @@ Assert-Test ($resultStart -ge 0 -and $resultEnd -gt $resultStart -and
 Assert-Test ($resultFlow.Contains('Math.floor(savedRecordedAt / 1000) === Math.floor(expectedRecordedAt / 1000)') -and
     $resultFlow.Contains('Number.isFinite(savedRecordedAt)') -and
     $resultFlow.Contains('failedReadbackChecks.join("_").toUpperCase()')) 'Compare User Local result timestamps at Dataverse second precision and log only failed check names'
-Assert-Test ($resultFlow.Contains('resultRetryBlockedCandidateId = candidateId') -and
+Assert-Test ($resultFlow.Contains('if (resultUpdateAttempted) resultRetryBlockedCandidates.add(candidateId.toLowerCase());') -and
     $resultFlow.Contains('Interview result was persisted, but the Candidate status update failed or is uncertain') -and
     $resultFlow.Contains('Status History creation failed or is uncertain') -and
     -not $resultFlow.Contains('WebApi.deleteRecord')) 'Preserve partial result writes, refresh, warn safely, and never retry or compensate'
@@ -802,8 +808,9 @@ Assert-Test ($phase22BResumeBlock -and
     'Constrain publish-only recovery to the exact three IDs, no PATCH, one scoped POST, and strict stable identity'
 $publishOnlyWork = $deployment.IndexOf('$publishResourceIds =', $phase22BResumeEnd)
 $publishOnlyStart = $deployment.LastIndexOf('        if ($PublishOnly) {', $publishOnlyWork)
+$newline = if ($deployment.Contains("`r`n")) { "`r`n" } else { "`n" }
 $publishOnlyNextRefresh = $deployment.IndexOf(
-    "        foreach (`$resource in `$resources) {`r`n            `$entry = @(`$script:Journal.Dispatches | Where-Object Name -CEQ `$resource.Name)[0]`r`n            `$matches = @(`$existing.value | Where-Object name -CEQ `$resource.Name)",
+    "        foreach (`$resource in `$resources) {$newline            `$entry = @(`$script:Journal.Dispatches | Where-Object Name -CEQ `$resource.Name)[0]$newline            `$matches = @(`$existing.value | Where-Object name -CEQ `$resource.Name)",
     $publishOnlyStart
 )
 $publishOnlyBlock = if ($publishOnlyStart -ge 0 -and $publishOnlyNextRefresh -gt $publishOnlyStart) {
@@ -1125,11 +1132,11 @@ Assert-Test ($phase22DManifest.status -ceq 'LOCAL_ONLY_NOT_DEPLOYED' -and
         $_.previousSha256 -cne $polishMap[[string]$_.name].sha256 -or
         $_.webResourceId -cne $polishMap[[string]$_.name].webResourceId
     }).Count -eq 0 -and
-    $phase22DMap['os_/bso/candidate-console.html'].sha256 -ceq $currentHtmlHash -and
-    $phase22DMap['os_/bso/candidate-console.css'].sha256 -ceq $currentStyleHash -and
-    $phase22DMap['os_/bso/candidate-console.js'].sha256 -ceq $currentScriptHash -and
-    $phase22DMap['os_/bso/candidate-console.html'].cacheReferences.javascript -ceq "candidate-console.js?v=$($currentScriptHash.Substring(0, 12))" -and
-    $phase22DMap['os_/bso/candidate-console.html'].cacheReferences.stylesheet -ceq "candidate-console.css?v=$($currentStyleHash.Substring(0, 12))") `
+    $phase22DMap['os_/bso/candidate-console.html'].sha256 -ceq 'a3f9ca6692ffe6d76602b42b9211cceb09b91bb585ba264e04b57c833fb40e14' -and
+    $phase22DMap['os_/bso/candidate-console.css'].sha256 -ceq '5a70ee6e3a218a351a6e546e446f303f8bf95a2b4662c2e5b457bda3f192eacd' -and
+    $phase22DMap['os_/bso/candidate-console.js'].sha256 -ceq '22c45807a15bc07abf68304a971233123c16211d5d48fbbd9d1cd0deb3dd10ee' -and
+    $phase22DMap['os_/bso/candidate-console.html'].cacheReferences.javascript -ceq "candidate-console.js?v=$($phase22DMap['os_/bso/candidate-console.js'].sha256.Substring(0, 12))" -and
+    $phase22DMap['os_/bso/candidate-console.html'].cacheReferences.stylesheet -ceq "candidate-console.css?v=$($phase22DMap['os_/bso/candidate-console.css'].sha256.Substring(0, 12))") `
     'Pin Phase 2.2D locally while preserving Phase 2.2C release evidence and deployment block'
 Assert-Test ($deployment.Contains('[string]$CandidateConsoleReleaseManifestPath') -and
     $deployment.Contains('[string]$CandidateConsolePhase22CReleaseManifestPath') -and

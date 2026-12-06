@@ -42,6 +42,23 @@ test("Console template cache tokens match the current executable resources", () 
   assert.doesNotMatch(html, /(?:src|href)="candidate-console-availability\.js(?:\?[^"]*)?"/);
 });
 
+test("Graph fixture supplies one hour of common availability or no common interval", () => {
+  const schedules = ["ta@example.invalid", "room@example.invalid"];
+  const open = providerResult({ schedules });
+  assert.deepEqual(open.value.map((calendar) => calendar.scheduleId), schedules);
+  assert.deepEqual(open.value.map((calendar) => calendar.availabilityView), [
+    "0022222222222222", "0022222222222222"
+  ]);
+  assert.deepEqual(open.value.map((calendar) => calendar.workingHours.timeZone.name),
+    ["SE Asia Standard Time", "SE Asia Standard Time"]);
+  const busyRoom = providerResult({ schedules, roomBusy: true });
+  assert.equal(busyRoom.value[1].availabilityView, "2".repeat(16));
+  assert.ok(providerResult({ schedules, empty: true }).value.every(
+    (calendar) => calendar.availabilityView === "2".repeat(16)));
+  assert.equal(providerResult({ schedules, timezone: "Pacific Standard Time" })
+    .value[0].workingHours.timeZone.name, "Pacific Standard Time");
+});
+
 async function exercise({ onsite = false, roomBusy = false, empty = false, fault,
   drift = false, timezone, duplicate = false, referenceChangedBeforeProvider } = {}) {
   assertGuardAvailable();
@@ -49,6 +66,7 @@ async function exercise({ onsite = false, roomBusy = false, empty = false, fault
   const references = structuredClone(fixture.references);
   let persisted;
   let original;
+  let graphResponse;
   let providerAttempts = 0;
   const providerInputs = [];
   const terminalWrites = [];
@@ -122,23 +140,24 @@ async function exercise({ onsite = false, roomBusy = false, empty = false, fault
         os_sr_loc_rmeml: references.location.roomEmail
       };
     },
-    async outlook(parameters) {
+    async graph(parameters, actionName) {
       providerAttempts++;
-      assert.equal(parameters["body/RequiredAttendees"], references.ta.email);
-      assert.equal(parameters["body/ResourceAttendees"],
-        onsite ? references.location.roomEmail : "");
-      assert.equal(parameters["body/MeetingDuration"], 60);
-      assert.equal(parameters["body/MinimumAttendeePercentage"], "100");
-      assert.equal(parameters["body/IsOrganizerOptional"], true);
-      assert.equal(parameters["body/ActivityDomain"], "Work");
+      assert.equal(actionName, "Find_meeting_times");
       assert.deepEqual(Object.keys(parameters).sort(), [
-        "body/RequiredAttendees", "body/ResourceAttendees", "body/MeetingDuration",
-        "body/Start", "body/End", "body/MaxCandidates", "body/MinimumAttendeePercentage",
-        "body/IsOrganizerOptional", "body/ActivityDomain"
+        "request/body", "request/method", "request/url"
       ].sort());
+      assert.equal(parameters["request/method"], "POST");
+      assert.equal(parameters["request/url"], "/v1.0/me/calendar/getSchedule");
+      const request = JSON.parse(parameters["request/body"]);
+      assert.deepEqual(request, {
+        schedules: [references.ta.email, ...(onsite ? [references.location.roomEmail] : [])],
+        startTime: { dateTime: `${fixture.localStart}:00`, timeZone: "SE Asia Standard Time" },
+        endTime: { dateTime: `${fixture.localEnd}:00`, timeZone: "SE Asia Standard Time" },
+        availabilityViewInterval: 30
+      });
       providerInputs.push({
-        ta: parameters["body/RequiredAttendees"],
-        room: parameters["body/ResourceAttendees"]
+        ta: request.schedules[0],
+        room: request.schedules[1] || ""
       });
       if (drift) references.ta.email = "changed@example.invalid";
       if (fault) {
@@ -146,9 +165,8 @@ async function exercise({ onsite = false, roomBusy = false, empty = false, fault
         error.statusCode = fault;
         throw error;
       }
-      const response = providerResult(fixture, { onsite, roomBusy, empty });
-      if (timezone) response.meetingTimeSuggestions[0].meetingTimeSlot.start.timeZone = timezone;
-      return response;
+      graphResponse = providerResult({ schedules: request.schedules, roomBusy, empty, timezone });
+      return graphResponse;
     },
     async completeQuery(parameters, actionName) {
       connectorCalls.push({ operation: "PerformUnboundAction", actionName, entity: "os_sr_avqs" });
@@ -158,9 +176,11 @@ async function exercise({ onsite = false, roomBusy = false, empty = false, fault
         .filter(([key]) => key.startsWith("item/")).map(([key, value]) => [key.slice(5), value]));
       assert.deepEqual(Object.keys(inputs).sort(), [
         "QueryId", "ExpectedRowVersion", "CorrelationId", "TerminalStatus",
-        "SlotsJson", "ReasonCode", "ErrorCode", "QueriedAt", "ExpiresAt"
+        "SlotsJson", "ReasonCode", "ErrorCode", "QueriedAt", "ExpiresAt", "ProviderResponse"
       ].sort());
       assert.equal(inputs.ExpectedRowVersion, persisted["@odata.etag"]);
+      if (graphResponse) assert.deepEqual(JSON.parse(inputs.ProviderResponse), graphResponse);
+      else assert.equal(inputs.ProviderResponse, null);
       const admitted = guard("Complete", inputs);
       assert.equal(admitted.accepted, true, admitted.error);
       assert.equal(admitted.resultCode, "Applied");
@@ -173,6 +193,7 @@ async function exercise({ onsite = false, roomBusy = false, empty = false, fault
   });
 
   assert.equal(providerAttempts, 1);
+  assert.equal(connectorCalls.filter((call) => call.operation === "PerformUnboundAction").length, 1);
   assert.equal(terminalWrites.length, 1, "The Flow must persist exactly one acknowledged terminal result.");
   const terminal = terminalWrites[0];
   const validStates = schema.choices.os_sr_avq_stat.map((choice) => choice.value);
@@ -185,6 +206,7 @@ async function exercise({ onsite = false, roomBusy = false, empty = false, fault
   await ui.calls.timers.shift()();
   assert.equal(ui.calls.timers.length, 0);
   assert.equal(ui.calls.creates.length, 1);
+  assert.equal(ui.calls.reads.length, 1);
   assert.equal(connectorCalls.every((call) =>
     ["os_sr_avqs", "os_sr_tas", "os_sr_locs"].includes(call.entity)), true);
   return { ui, terminal, fixture, connectorCalls, providerInputs };
@@ -229,7 +251,7 @@ for (const onsite of [false, true]) {
 
 for (const scenario of [{ onsite: true, roomBusy: true }, { empty: true }]) {
   test(scenario.roomBusy ? "With simulated isolation: a busy room is excluded from the complete path" :
-    "With simulated isolation: empty Outlook suggestions produce safe NoSlots in Console", async () => {
+    "With simulated isolation: no free Graph intervals produce safe NoSlots in Console", async () => {
     const { terminal, ui } = await exercise(scenario);
     assert.equal(terminal.os_sr_avq_stat, 100000002);
     assert.equal(terminal.os_sr_avq_rsn, "NO_COMMON_SLOT");
@@ -241,7 +263,7 @@ for (const scenario of [{ onsite: true, roomBusy: true }, { empty: true }]) {
 
 for (const scenario of [
   { options: { fault: 429 }, error: "PROVIDER_THROTTLED", display: /Calendar service is busy/ },
-  { options: { drift: true }, error: "REFERENCE_CHANGED", display: /changed during this query/ },
+  { options: { drift: true }, error: "PROVIDER_RESPONSE_INVALID", display: /Availability data could not be verified/ },
   { options: { timezone: "Pacific Standard Time" }, error: "PROVIDER_TIMEZONE_UNSUPPORTED",
     display: /timezone could not be verified/ }
 ]) {
@@ -260,7 +282,7 @@ for (const [reference, target, changedAddress] of [
   ["ta", "ta", "other-ta@example.invalid"],
   ["location", "room", "other-room@example.invalid"]
 ]) {
-  test(`Characterization: same-ID ${reference} mailbox changed after Create reaches the local Outlook callback`,
+  test(`Characterization: same-ID ${reference} mailbox changed after Create reaches the local Graph callback`,
     async () => {
       const { providerInputs } = await exercise({ onsite: true, referenceChangedBeforeProvider: reference });
       assert.equal(providerInputs.length, 1);
@@ -268,7 +290,7 @@ for (const [reference, target, changedAddress] of [
     });
 }
 
-test("With simulated isolation: an invalid Console window never reaches Dataverse or Outlook", async () => {
+test("With simulated isolation: an invalid Console window never reaches Dataverse or Graph", async () => {
   const ui = await createUi({
     policy: createSimulatedIsolatedPolicy(),
     values: { "availability-start": "2099-01-05T09:00+07:00" }

@@ -1,5 +1,6 @@
 const assert = require("node:assert/strict");
 const crypto = require("node:crypto");
+const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
@@ -25,8 +26,6 @@ const phase22DLocalManifest = JSON.parse(fs.readFileSync(path.join(__dirname, ".
   "CANDIDATE_CONSOLE_PHASE_2_2D_LOCAL_MANIFEST.json"), "utf8"));
 const baselineManifest = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "docs",
   "CANDIDATE_CONSOLE_PHASE_2_2A_RELEASE_MANIFEST.json"), "utf8"));
-const resourceDirectory = path.join(__dirname, "..", "solutions", "CandidateConsole",
-  "WebResources", "os_", "bso");
 const unavailableMessage = "Chưa thể kiểm tra lịch trống. Kết nối Outlook Free/Busy chưa được kích hoạt. Các khung giờ chưa được xác minh nên chưa thể chọn lịch tự động.";
 
 function extract(startText, endText = "\n  }") {
@@ -378,7 +377,9 @@ test("Phase 2.2C polish manifest remains pinned to the published release", () =>
   }
 });
 
-test("Phase 2.2D local manifest pins source bytes and stays deployment-ineligible", () => {
+test("Phase 2.2D local manifest pins historical CRLF source bytes and stays deployment-ineligible", () => {
+  const revision = "fd526ef6f9c22c9ef6c2ca776f03168c86e21b67";
+  const historical = new Map();
   assert.equal(phase22DLocalManifest.status, "LOCAL_ONLY_NOT_DEPLOYED");
   assert.equal(phase22DLocalManifest.deployment.eligible, false);
   assert.equal(phase22DLocalManifest.ancestorManifest, "CANDIDATE_CONSOLE_PHASE_2_2C_POLISH_RELEASE_MANIFEST.json");
@@ -388,14 +389,20 @@ test("Phase 2.2D local manifest pins source bytes and stays deployment-ineligibl
     const ancestor = polishManifest.resources[index];
     assert.equal(resource.webResourceId, ancestor.webResourceId);
     assert.equal(resource.previousSha256, ancestor.sha256);
-    assert.equal(resource.sha256, crypto.createHash("sha256")
-      .update(fs.readFileSync(path.join(resourceDirectory, path.basename(resource.name)))).digest("hex"));
+    const file = `solutions/CandidateConsole/WebResources/os_/bso/${path.basename(resource.name)}`;
+    const bytes = execFileSync("git", ["show", `${revision}:${file}`], {
+      cwd: path.join(__dirname, ".."), maxBuffer: 1024 * 1024
+    });
+    assert.equal(bytes.includes(Buffer.from("\r\n")), false, "Historical Git blob must use LF");
+    const publishedBytes = Buffer.from(bytes.toString("utf8").replace(/\n/g, "\r\n"), "utf8");
+    assert.equal(resource.sha256, crypto.createHash("sha256").update(publishedBytes).digest("hex"));
+    historical.set(resource.name, publishedBytes.toString("utf8"));
   }
   for (const [index, key] of [[1, "stylesheet"], [2, "javascript"]]) {
     const resource = phase22DLocalManifest.resources[index];
     const reference = `${path.basename(resource.name)}?v=${resource.sha256.slice(0, 12)}`;
     assert.equal(phase22DLocalManifest.resources[0].cacheReferences[key], reference);
-    assert.ok(html.includes(reference));
+    assert.ok(historical.get(phase22DLocalManifest.resources[0].name).includes(reference));
   }
 });
 

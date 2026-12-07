@@ -12,7 +12,19 @@ The first guarded `-Mode Reconcile` attempt returned `DEPLOYMENT_NOT_DISPATCHED`
 
 The reconciliation established the package installation from the original PAC-success record and reconciled package topology; observed assembly version is `1.0.16.0`. Server package bytes were unavailable, so exact installed-package bytes and the artifact hash on the server are **not verified**. The protected v1 configuration remains active with value hash `537685e64a07503ac522bea82537637944bdbaaffe4f91d7ab3f22d5c2223565`; v2 activation and recovery were not dispatched. The corrected updater's focused offline suite passed 121 assertions before this read-only run.
 
-Submissions remain paused. No controlled UAT or business-operation Custom API calls were made; no business records, roles, or configuration were changed by reconciliation. Calendar remains disabled. Do not rerun Apply, continue v2 activation, recover, or resume business testing without the separately required action authorization and consistent verified package/configuration state.
+At this reconciliation checkpoint, submissions remained paused. No controlled UAT or business-operation Custom API calls had been made; reconciliation changed no business records, roles, or configuration. Calendar remained disabled. The later owner-authorized configuration-only continuation and its result are recorded below.
+
+## Owner-approved configuration-only continuation (2026-12-07; completed, UAT blocked)
+
+Using the owner-approved continuation, the updater conditionally activated the previously verified v2 policy with ETag protection and verified its readback. The policy SHA-256 was `14a2ab718fe64300fc9e4415fcc678aa852b5579fe40c3d55788b92e12a55c2c`. The durable continuation journal records `activationState=VERIFIED`, zero package dispatches, and zero retries; its SHA-256 is `097dc2e8a9d2fbaaa0606b2b557346a6cfc397aa8f858404f55594414d94a672`. The configuration-only route performed one conditional configuration dispatch. It did not rerun Apply or dispatch the package.
+
+An independent read-only Reconcile returned `CORE_1_0_16_AND_V2_CONFIGURATION_READBACK_CONFIRMED` after 49 network operations, with zero package dispatches, configuration dispatches, or retries. Its evidence SHA-256 is `53013357f91b117c3cfc4cfc18d8c311394aa7fa592644bf9720e26b2faa9eab`. It established Core assembly version `1.0.16.0` from the original PAC-success record and reconciled topology; `exactInstalledPackageBytesVerified=false`, so no claim is made that server bytes match the local artifact hash. The original Apply journal remains unchanged at SHA-256 `6b55f7a2eb57c24ae62b047ba3c4f2e123d7ffa6abd3ef844dc32d461501c88f`.
+
+The focused updater regression suite passed 124 assertions, including durable continuation journaling, ambiguous-outcome handling, zero package redispatch, and refusal to replay an existing continuation journal. `git diff --check` passed.
+
+**Controlled Admin UAT has not started.** The active PAC identity matches the approved BSO User 2, and the same account is selected in Az.Accounts. However, Dataverse `WhoAmI` from the selected token resolves to a different user and organization than the PAC identity and approved Production target. All four existing Az contexts for that PAC account were checked read-only; none matched, and the original local context was restored. The managed Dataverse catalog also does not expose the private `os_sr_cact` API. No business-operation API call or Candidate, Call Log, Interview Schedule, History, or Receipt write was made.
+
+Submissions remain paused and Calendar remains disabled. The minimum next step is to restore or select an existing authorized Az.Accounts context whose Dataverse `WhoAmI` matches both the active PAC BSO User 2 and the approved Production organization, then repeat the identity-only check. Do not invoke UAT or use another identity/write path until that exact caller binding is verified. Do not rerun Apply, redispatch the package, or repeat configuration activation.
 
 ## Production-to-Production Core qualification (2026-12-07)
 

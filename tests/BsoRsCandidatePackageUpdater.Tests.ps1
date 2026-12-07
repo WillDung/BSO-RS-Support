@@ -1071,6 +1071,37 @@ $script:Manifest.candidateCore | Add-Member -NotePropertyName rollbackArtifact -
         $script:probe.dispatch -eq 0 -and $script:ConfigurationDispatchCount -eq 1 -and
         (Get-FileHash -LiteralPath $incidentJournalPath -Algorithm SHA256).Hash -ceq $incidentSourceHash) `
         'Separately approved configuration-only continuation verifies v2 without package redispatch or source-journal mutation'
+    $continuationJournal = Get-Content -LiteralPath $JournalPath -Raw | ConvertFrom-Json
+    Assert-Test ($continuation.JournalWritten -and
+        $continuationJournal.packageDispatchCount -eq 0 -and
+        $continuationJournal.normalBusinessConfiguration.activationState -ceq 'VERIFIED') `
+        'Continuation journal durably records verified v2 state and zero package dispatches'
+
+    $Mode = 'ContinueConfiguration'
+    $JournalPath = Join-Path $temporaryRoot 'ambiguous-configuration-only-continuation-journal.json'
+    $script:continuationReadIndex = 0
+    $script:ConfigurationDispatchCount = 0
+    function Invoke-DataverseConditionalPatch {
+        $script:ConfigurationDispatchCount++
+        throw 'simulated transport interruption after dispatch'
+    }
+    $ambiguousContinuation = Invoke-PackageUpdaterMain
+    $ambiguousContinuationJournal = Get-Content -LiteralPath $JournalPath -Raw | ConvertFrom-Json
+    Assert-Test ($ambiguousContinuation.Result -ceq 'PACKAGE_CONFIGURATION_OUTCOME_AMBIGUOUS_REQUIRES_RECONCILIATION' -and
+        $ambiguousContinuation.PackageDispatchCount -eq 0 -and
+        $ambiguousContinuation.ConfigurationDispatchCount -eq 1 -and
+        $ambiguousContinuation.JournalWritten -and
+        $ambiguousContinuationJournal.packageDispatchCount -eq 0 -and
+        $ambiguousContinuationJournal.normalBusinessConfiguration.activationState -ceq 'OUTCOME_AMBIGUOUS' -and
+        $script:probe.dispatch -eq 0 -and $script:ConfigurationDispatchCount -eq 1 -and
+        (Get-FileHash -LiteralPath $incidentJournalPath -Algorithm SHA256).Hash -ceq $incidentSourceHash) `
+        'Ambiguous continuation preserves a durable journal, dispatches no package, and leaves the source journal unchanged'
+    $continuationReplayFailure = $null
+    try { Invoke-PackageUpdaterMain | Out-Null }
+    catch { $continuationReplayFailure = $_.Exception.Message }
+    Assert-Test ($continuationReplayFailure -ceq 'PACKAGE_DISPATCH_JOURNAL_ALREADY_EXISTS' -and
+        $script:probe.dispatch -eq 0 -and $script:ConfigurationDispatchCount -eq 1) `
+        'An ambiguous configuration continuation cannot be replayed or redispatched automatically'
 }
 $script:Manifest = Get-Content -LiteralPath (Join-Path $root 'docs\CANDIDATE_CORE_1.0.16_RELEASE_MANIFEST.json') -Raw |
     ConvertFrom-Json

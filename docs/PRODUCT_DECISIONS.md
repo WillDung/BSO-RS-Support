@@ -2,6 +2,16 @@
 
 This log separates explicit product rules from choices requiring confirmation. Dated entries identify the applicable decision and acceptance evidence; a design proposal is not approval.
 
+## Visible product delivery priority (OWNER FEEDBACK, 2026-12-07)
+
+Owner reports that the first five administrator UI UAT steps (launch, create, edit, record call, proceed to scheduling) pass but are existing functionality, not the requested new product experience. Owner explicitly asks where the new UI is and why scheduling Busy/Available is not visible. Prioritize integration and delivery of these visible features rather than additional deployment-tooling work or repeated legacy-function UAT.
+
+- P0: integrate the reviewed Candidate Console modernization (PR #60) with the current Core-compatible Console source; resolve runtime/cache/config conflicts, preserve working operations, and prepare an exact publishable WebResource update with focused regression tests and recovery.
+- P0: deliver NORMAL-mode read-only Outlook availability (TA, room as applicable, 15-minute grid, common free intervals, explicit unavailable/unknown states), using existing authorized provider connections. Reconcile the calendar integration branch and actual installed API/flow contracts; do not use synthetic identities/scopes or fake availability to enable NORMAL. Separate read-only availability from external booking mutations.
+- P1: Outlook/Teams booking, invitations, reschedule/cancel with real provider verification and appropriate authorization; no automatic booking activation merely to show availability.
+- Existing Core 1.0.16 and active v2 are the current deployed baseline. Owner-reported first five UI steps are not independent persistence verification or complete two-user acceptance. Remaining UAT is separate from integrating the new UI. Preserve the paused-submission and current Production controls until the appropriate acceptance/authorization.
+- No additional infrastructure, privileges, unnecessary rebuilds or redundant governance. Reuse existing code and connections; only rebuild Core if the required NORMAL availability change actually needs it. Publish/flow activation/production mutations require their applicable authorization; this priority entry is not authorization for those actions.
+
 ## Core 1.0.16 configuration-only continuation (OWNER AUTHORIZED, 2026-12-07)
 
 The owner explicitly authorizes one guarded ETag-conditional configuration-only activation on VN LMV IT Production following reconciliation at commit `751cfccf8c4c49d7d6ea89a25150cb8de2d6c4af`. The owner accepts the installation evidence from PAC success and reconciled topology (assembly 1.0.16.0), explicitly acknowledging that exact server package bytes/hash could not be verified. The owner confirms ATSSug remains paused.

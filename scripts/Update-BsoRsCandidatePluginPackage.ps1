@@ -1,7 +1,7 @@
 #requires -Version 7.4
 [CmdletBinding()]
 param(
-    [ValidateSet('Plan', 'Preflight', 'Apply', 'Reconcile', 'Recover')][string]$Mode = 'Plan',
+    [ValidateSet('Plan', 'Preflight', 'Apply', 'Reconcile', 'ContinueConfiguration', 'Recover')][string]$Mode = 'Plan',
     [ValidateSet('DEV', 'TEST', 'PROD')][string]$TargetProfile,
     [string]$OrganizationUrl,
     [string]$ExpectedEnvironmentDisplayName,
@@ -20,6 +20,10 @@ param(
     [string]$ExpectedDevelopmentApiPlanSha256,
     [string]$JournalPath,
     [string]$ApprovalEvidencePath,
+    [string]$ReconciliationOutputPath,
+    [string]$ReconciliationEvidencePath,
+    [string]$ExpectedReconciliationEvidenceSha256,
+    [string]$SourceJournalPath,
     [string]$ManagedSolutionArtifactPath,
     [string]$NormalBusinessPolicyPath,
     [string]$RecoverySourceJournalPath,
@@ -169,7 +173,7 @@ function Assert-UpdaterInputs {
     if ($RequestedMode -ceq 'Recover' -and $TargetProfile -cne 'PROD') {
         Stop-PackageUpdater 'PACKAGE_ASSEMBLY_ONLY_AUTHORIZATION_REQUIRED'
     }
-    if ($RequestedMode -in @('Apply', 'Reconcile', 'Recover') -and
+    if ($RequestedMode -in @('Apply', 'Reconcile', 'ContinueConfiguration', 'Recover') -and
         $TargetProfile -ceq 'PROD' -and [string]::IsNullOrWhiteSpace($ApprovalEvidencePath)) {
         Stop-PackageUpdater 'PRODUCTION_APPROVAL_REQUIRED'
     }
@@ -187,7 +191,7 @@ function Assert-UpdaterInputs {
                 $ExpectedAssemblySha256 -cnotmatch '^[0-9a-f]{64}$' -or
                 $ExpectedPackageSha256 -cnotmatch '^[0-9a-f]{64}$')) -or
         (($TargetProfile -ceq 'DEV' -or ($TargetProfile -ceq 'PROD' -and $AssemblyOnlyPatch)) -and
-            $RequestedMode -in @('Preflight', 'Apply', 'Reconcile', 'Recover') -and
+           $RequestedMode -in @('Preflight', 'Apply', 'Reconcile', 'ContinueConfiguration', 'Recover') -and
             [string]::IsNullOrWhiteSpace($ExpectedDevelopmentBaselinePath)) -or
         ($TargetProfile -ceq 'DEV' -and $RequestedMode -in @('Preflight', 'Apply') -and
             -not (Test-ManifestApiNoChange) -and
@@ -230,11 +234,12 @@ function Assert-UpdaterInputs {
             Stop-PackageUpdater 'PACKAGE_ASSEMBLY_ONLY_AUTHORIZATION_REQUIRED'
         }
     }
-    if ($TargetProfile -ceq 'PROD' -and $RequestedMode -in @('Preflight', 'Apply', 'Reconcile', 'Recover') -and
+    if ($TargetProfile -ceq 'PROD' -and $RequestedMode -in @('Preflight', 'Apply', 'Reconcile', 'ContinueConfiguration', 'Recover') -and
         -not $AssemblyOnlyPatch) {
         Stop-PackageUpdater 'PACKAGE_ASSEMBLY_ONLY_AUTHORIZATION_REQUIRED'
     }
-    if ($TargetProfile -ceq 'PROD' -and $RequestedMode -ceq 'Apply' -and
+    if ($TargetProfile -ceq 'PROD' -and
+        $RequestedMode -in @('Apply', 'Reconcile', 'ContinueConfiguration') -and
         ([string]::IsNullOrWhiteSpace($NormalBusinessPolicyPath) -or
             [string]::IsNullOrWhiteSpace($RollbackArtifactPath))) {
         Stop-PackageUpdater 'PACKAGE_CONFIGURATION_INPUT_REQUIRED'
@@ -244,6 +249,40 @@ function Assert-UpdaterInputs {
             [string]::IsNullOrWhiteSpace($RollbackArtifactPath) -or
             [IO.Path]::GetFullPath($ArtifactPath) -cne [IO.Path]::GetFullPath($RollbackArtifactPath))) {
         Stop-PackageUpdater 'PACKAGE_ROLLBACK_ARTIFACT_REQUIRED'
+    }
+    if ($TargetProfile -ceq 'PROD' -and $RequestedMode -ceq 'Reconcile' -and
+        [string]::IsNullOrWhiteSpace($ReconciliationOutputPath)) {
+        Stop-PackageUpdater 'PACKAGE_RECONCILIATION_OUTPUT_REQUIRED'
+    }
+    if ($TargetProfile -ceq 'PROD' -and $RequestedMode -ceq 'ContinueConfiguration' -and
+        ([string]::IsNullOrWhiteSpace($NormalBusinessPolicyPath) -or
+            [string]::IsNullOrWhiteSpace($ReconciliationEvidencePath) -or
+            $ExpectedReconciliationEvidenceSha256 -cnotmatch '^[0-9a-f]{64}$' -or
+            [string]::IsNullOrWhiteSpace($SourceJournalPath) -or
+            [string]::IsNullOrWhiteSpace($ApprovalEvidencePath) -or
+            [string]::IsNullOrWhiteSpace($RollbackArtifactPath))) {
+        Stop-PackageUpdater 'PACKAGE_CONFIGURATION_CONTINUATION_EVIDENCE_REQUIRED'
+    }
+    if ($RequestedMode -ceq 'Reconcile' -and
+        [IO.Path]::GetFullPath($JournalPath) -ceq [IO.Path]::GetFullPath($ReconciliationOutputPath)) {
+        Stop-PackageUpdater 'PACKAGE_RECONCILIATION_OUTPUT_MUST_BE_SEPARATE'
+    }
+    if ($TargetProfile -ceq 'PROD' -and $RequestedMode -ceq 'ContinueConfiguration' -and
+        ([IO.Path]::GetFullPath($JournalPath) -cin @(
+            [IO.Path]::GetFullPath($SourceJournalPath),
+            [IO.Path]::GetFullPath($ReconciliationEvidencePath)
+        ))) {
+        Stop-PackageUpdater 'PACKAGE_RECONCILIATION_OUTPUT_MUST_BE_SEPARATE'
+    }
+    foreach ($path in @(
+        $JournalPath,
+        $(if ($RequestedMode -ceq 'Reconcile') { $ReconciliationOutputPath } else { $null }),
+        $(if ($RequestedMode -ceq 'ContinueConfiguration') { $SourceJournalPath } else { $null }),
+        $(if ($RequestedMode -ceq 'ContinueConfiguration') { $ReconciliationEvidencePath } else { $null }),
+        $(if ($RequestedMode -in @('Apply', 'Reconcile', 'ContinueConfiguration')) { $NormalBusinessPolicyPath } else { $null }),
+        $(if ($RequestedMode -ceq 'ContinueConfiguration') { $ApprovalEvidencePath } else { $null })
+    ) | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) }) {
+        Assert-ExternalInputPath -Path ([string]$path) | Out-Null
     }
     if ($TargetProfile -ceq 'PROD' -and $AssemblyOnlyPatch) {
         if (-not $script:Manifest.PSObject.Properties['releaseCandidate'] -or
@@ -613,9 +652,19 @@ function Assert-ReconcileJournal {
     $configurationReconciliation = $Journal.dispatchState -ceq 'RECONCILED' -and
         ($activationState -in @('OUTCOME_AMBIGUOUS', 'ETAG_CONFLICT') -or
             $recoveryState -in @('OUTCOME_AMBIGUOUS', 'ETAG_CONFLICT'))
+    $packageConfirmedWithoutConfigurationEvidence =
+        $TargetProfile -ceq 'PROD' -and
+        [bool]$AssemblyOnlyPatch -and
+        $Journal.dispatchState -ceq 'RECONCILED' -and
+        $Journal.PSObject.Properties['finalClassification'] -and
+        [string]$Journal.finalClassification -ceq 'DEPLOYMENT_CONFIRMED' -and
+        $Journal.PSObject.Properties['pacExitClassification'] -and
+        [string]$Journal.pacExitClassification -ceq 'PAC_SUCCESS_REPORTED' -and
+        ($null -eq $configurationSection -or $null -eq $configurationSection.Value)
     if ($Journal.schemaVersion -ne 1 -or
         ($Journal.dispatchState -cnotin @('OUTCOME_AMBIGUOUS', 'DISPATCH_RESERVED') -and
-            -not $configurationReconciliation) -or
+            -not $configurationReconciliation -and
+            -not $packageConfirmedWithoutConfigurationEvidence) -or
         [int]$Journal.dispatchCount -ne 1 -or
         [int]$Journal.retryCount -ne 0 -or
         $Journal.targetProfile -cne $TargetProfile -or
@@ -658,6 +707,8 @@ function New-PackageUpdaterJournal {
         packageUniqueName = $UniqueName
         packageRecordIdentitySha256 = $null
         artifactSha256 = $ArtifactSha256
+        rollbackArtifactSha256 = $null
+        rollbackAssemblySha256 = $null
         dispatchState = 'PREFLIGHT_COMPLETE'
         dispatchCount = 0
         retryCount = 0
@@ -1261,8 +1312,9 @@ function Invoke-DataverseConditionalPatch {
 
 function Assert-ProductionApprovalEvidence {
     param(
-        [Parameter(Mandatory)][ValidateSet('DEPLOY', 'RECOVER', 'RECONCILE')][string]$Operation,
-        [string]$NormalBusinessPolicySha256
+        [Parameter(Mandatory)][ValidateSet('DEPLOY', 'RECOVER', 'RECONCILE', 'CONTINUE_CONFIGURATION')][string]$Operation,
+        [string]$NormalBusinessPolicySha256,
+        [string]$ReconciliationEvidenceSha256
     )
     if ([string]::IsNullOrWhiteSpace($ApprovalEvidencePath)) {
         Stop-PackageUpdater 'PRODUCTION_APPROVAL_REQUIRED'
@@ -1283,7 +1335,11 @@ function Assert-ProductionApprovalEvidence {
         'DEPLOY' { 'CORE_1_0_16_ASSEMBLY_AND_V2_CONFIGURATION' }
         'RECOVER' { 'CORE_1_0_13_AND_V1_CONFIGURATION_RECOVERY' }
         'RECONCILE' { 'CORE_PACKAGE_CONFIGURATION_READ_ONLY_RECONCILIATION' }
+        'CONTINUE_CONFIGURATION' { 'CORE_1_0_16_CONFIGURATION_ONLY_CONTINUATION' }
     }
+    $reconciliationEvidenceMatches = $Operation -cne 'CONTINUE_CONFIGURATION' -or
+        ($approval.PSObject.Properties['reconciliationEvidenceSha256'] -and
+            [string]$approval.reconciliationEvidenceSha256 -ceq $ReconciliationEvidenceSha256)
     if (@($requiredProperties | Where-Object { -not $approval.PSObject.Properties[$_] }).Count -gt 0 -or
         [int]$approval.schemaVersion -ne 1 -or
         [string]$approval.operation -cne $expectedOperation -or
@@ -1303,7 +1359,8 @@ function Assert-ProductionApprovalEvidence {
             [string]$script:Manifest.candidateCore.rollbackArtifact.packageSha256 -or
         [string]$approval.normalBusinessPolicySha256 -cnotmatch '^[0-9a-f]{64}$' -or
         (-not [string]::IsNullOrWhiteSpace($NormalBusinessPolicySha256) -and
-            [string]$approval.normalBusinessPolicySha256 -cne $NormalBusinessPolicySha256)) {
+            [string]$approval.normalBusinessPolicySha256 -cne $NormalBusinessPolicySha256) -or
+        -not $reconciliationEvidenceMatches) {
         Stop-PackageUpdater 'PRODUCTION_APPROVAL_REQUIRED'
     }
     $approval
@@ -2715,14 +2772,15 @@ function Set-NormalBusinessConfiguration {
     param(
         [Parameter(Mandatory)][string]$TargetValue,
         [Parameter(Mandatory)][string]$ExpectedCurrentSha256,
-        [Parameter(Mandatory)][ValidateSet('activation', 'recovery')][string]$Phase,
+        [Parameter(Mandatory)][ValidateSet('activation', 'continuation', 'recovery')][string]$Phase,
         [Parameter(Mandatory)][object]$Journal,
         [Parameter(Mandatory)][string]$JournalPath,
         [switch]$AllowAlreadyTarget
     )
     $section = $Journal.normalBusinessConfiguration
     $targetSha256 = Get-Sha256FromBytes -Bytes ([Text.Encoding]::UTF8.GetBytes($TargetValue))
-    $stateProperty = if ($Phase -ceq 'activation') { 'activationState' } else { 'recoveryState' }
+    $isActivation = $Phase -cin @('activation', 'continuation')
+    $stateProperty = if ($isActivation) { 'activationState' } else { 'recoveryState' }
     $current = Get-NormalBusinessConfiguration
     if ((Get-Sha256FromBytes -Bytes ([Text.Encoding]::UTF8.GetBytes($current.ValueRecordId))) -cne
         [string]$section.valueRecordIdentitySha256 -or
@@ -2740,13 +2798,13 @@ function Set-NormalBusinessConfiguration {
         $section[$stateProperty] = 'VERIFIED_ALREADY_TARGET'
         Save-ExistingJournal -Path $JournalPath -Journal $Journal
         return [pscustomobject]@{
-            Result = if ($Phase -ceq 'activation') { 'V2_CONFIGURATION_VERIFIED' } else { 'V1_CONFIGURATION_RESTORED' }
+            Result = if ($isActivation) { 'V2_CONFIGURATION_VERIFIED' } else { 'V1_CONFIGURATION_RESTORED' }
             DispatchCount = 0
             ValueSha256 = $current.ValueSha256
         }
     }
     if ($current.ValueSha256 -cne $ExpectedCurrentSha256 -or
-        -not (Test-NormalBusinessConfiguration -Value $current.Value -Version $(if ($Phase -ceq 'activation') { 'v1' } else { 'v2' })) -or
+        -not (Test-NormalBusinessConfiguration -Value $current.Value -Version $(if ($isActivation) { 'v1' } else { 'v2' })) -or
         [string]::IsNullOrWhiteSpace($current.ETag) -or $current.ETag -ceq '*') {
         $section[$stateProperty] = 'CURRENT_CONFIGURATION_CONFLICT'
         $Journal.finalClassification = 'PACKAGE_CONFIGURATION_CONCURRENCY_CONFLICT'
@@ -2794,12 +2852,12 @@ function Set-NormalBusinessConfiguration {
     $section[$stateProperty] = 'VERIFIED'
     $section.readbackValueSha256 = $readback.ValueSha256
     $section.readbackEtagSha256 = Get-Sha256FromBytes -Bytes ([Text.Encoding]::UTF8.GetBytes($readback.ETag))
-    $Journal.finalClassification = if ($Phase -ceq 'activation') {
+    $Journal.finalClassification = if ($isActivation) {
         'CORE_1_0_16_AND_V2_CONFIGURATION_CONFIRMED'
     } else { 'CORE_1_0_13_AND_V1_CONFIGURATION_CONFIRMED' }
     Save-ExistingJournal -Path $JournalPath -Journal $Journal
     [pscustomobject]@{
-        Result = if ($Phase -ceq 'activation') { 'V2_CONFIGURATION_VERIFIED' } else { 'V1_CONFIGURATION_RESTORED' }
+        Result = if ($isActivation) { 'V2_CONFIGURATION_VERIFIED' } else { 'V1_CONFIGURATION_RESTORED' }
         DispatchCount = 1
         ValueSha256 = $readback.ValueSha256
     }
@@ -2848,6 +2906,243 @@ function Get-ProductionConfigurationReconciliation {
         ValueSha256 = $current.ValueSha256
         ValueRecordIdentityMatches = $true
         DefinitionIdentityMatches = $true
+        RecoveryConfiguration = $JournalConfiguration
+    }
+}
+
+function Get-ProductionConfigurationReconciliationWithoutJournal {
+    param(
+        [Parameter(Mandatory)][object]$Policy,
+        [Parameter(Mandatory)][object]$Baseline
+    )
+    $previousValue = [string]$Baseline.NormalCreateGate
+    if (-not (Test-NormalBusinessConfiguration -Value $previousValue -Version 'v1')) {
+        Stop-PackageUpdater 'PACKAGE_DISPATCH_JOURNAL_NOT_RECONCILABLE'
+    }
+    $current = Get-NormalBusinessConfiguration
+    $previousHash = Get-Sha256FromBytes -Bytes ([Text.Encoding]::UTF8.GetBytes($previousValue))
+    $classification = if ($current.Value -ceq $previousValue -and
+        $current.ValueSha256 -ceq $previousHash) {
+        'V1_CONFIGURATION_REMAINS_ACTIVE'
+    } elseif ($current.Value -ceq [string]$Policy.Value -and
+        $current.ValueSha256 -ceq [string]$Policy.Sha256 -and
+        (Test-NormalBusinessConfiguration -Value $current.Value -Version 'v2')) {
+        'V2_CONFIGURATION_VERIFIED'
+    } else {
+        'CONFIGURATION_VALUE_MISMATCH'
+    }
+    $recoveryConfiguration = [ordered]@{
+        previousValueProtected = Protect-LocalConfigurationValue -Value $previousValue
+        previousValueSha256 = $previousHash
+        valueRecordIdentitySha256 = Get-Sha256FromBytes -Bytes (
+            [Text.Encoding]::UTF8.GetBytes($current.ValueRecordId)
+        )
+        definitionIdentitySha256 = Get-Sha256FromBytes -Bytes (
+            [Text.Encoding]::UTF8.GetBytes($current.DefinitionId)
+        )
+        policySha256 = [string]$Policy.Sha256
+        activationState = if ($classification -ceq 'V2_CONFIGURATION_VERIFIED') {
+            'VERIFIED'
+        } elseif ($classification -ceq 'V1_CONFIGURATION_REMAINS_ACTIVE') {
+            'NOT_DISPATCHED'
+        } else { 'OUTCOME_AMBIGUOUS' }
+        recoveryState = 'NOT_DISPATCHED'
+        evidenceSource = 'PROTECTED_BASELINE_AND_LIVE_CONFIGURATION_READ'
+        sourceJournalConfigurationEvidence = 'MISSING'
+        observedValueSha256 = $current.ValueSha256
+        observedValueEtagSha256 = if ([string]::IsNullOrWhiteSpace($current.ETag)) {
+            ''
+        } else {
+            Get-Sha256FromBytes -Bytes ([Text.Encoding]::UTF8.GetBytes($current.ETag))
+        }
+    }
+    [pscustomobject]@{
+        Classification = $classification
+        ValueSha256 = $current.ValueSha256
+        ValueRecordIdentityMatches = $true
+        DefinitionIdentityMatches = $true
+        RecoveryConfiguration = $recoveryConfiguration
+    }
+}
+
+function Get-VerifiedProductionBaseline {
+    if (-not (Test-Path -LiteralPath $ExpectedDevelopmentBaselinePath -PathType Leaf)) {
+        Stop-PackageUpdater 'PACKAGE_TARGET_IDENTITY_MISMATCH'
+    }
+    try {
+        $baseline = Get-Content -LiteralPath $ExpectedDevelopmentBaselinePath -Raw | ConvertFrom-Json
+    } catch {
+        Stop-PackageUpdater 'PACKAGE_TARGET_IDENTITY_MISMATCH'
+    }
+    if ($null -eq $baseline -or $baseline.Classification -cne 'PRODUCTION' -or
+        (ConvertTo-NormalizedOrganizationUrl -Value ([string]$baseline.OrganizationUrl)) -cne
+            (ConvertTo-NormalizedOrganizationUrl -Value $OrganizationUrl) -or
+        (ConvertTo-CanonicalGuid -Value ([string]$baseline.EnvironmentId)) -cne
+            (ConvertTo-CanonicalGuid -Value $ExpectedEnvironmentId) -or
+        (ConvertTo-CanonicalGuid -Value ([string]$baseline.OrganizationId)) -cne
+            (ConvertTo-CanonicalGuid -Value $ExpectedOrganizationId) -or
+        -not $baseline.PSObject.Properties['NormalCreateGate'] -or
+        -not (Test-NormalBusinessConfiguration -Value ([string]$baseline.NormalCreateGate) -Version 'v1')) {
+        Stop-PackageUpdater 'PACKAGE_TARGET_IDENTITY_MISMATCH'
+    }
+    $baseline
+}
+
+function Read-ProductionReconciliationEvidence {
+    param([Parameter(Mandatory)][string]$SourcePath)
+    $sourceFullPath = Assert-ExternalInputPath -Path $SourcePath
+    $evidenceFullPath = Assert-ExternalInputPath -Path $ReconciliationEvidencePath
+    if (-not (Test-Path -LiteralPath $sourceFullPath -PathType Leaf) -or
+        -not (Test-Path -LiteralPath $evidenceFullPath -PathType Leaf)) {
+        Stop-PackageUpdater 'PACKAGE_CONFIGURATION_CONTINUATION_EVIDENCE_REQUIRED'
+    }
+    $sourceBytes = [IO.File]::ReadAllBytes($sourceFullPath)
+    $sourceHash = Get-Sha256FromBytes -Bytes $sourceBytes
+    $evidenceBytes = [IO.File]::ReadAllBytes($evidenceFullPath)
+    $evidenceHash = Get-Sha256FromBytes -Bytes $evidenceBytes
+    if ($evidenceHash -cne $ExpectedReconciliationEvidenceSha256) {
+        Stop-PackageUpdater 'PACKAGE_CONFIGURATION_CONTINUATION_EVIDENCE_INVALID'
+    }
+    try {
+        $source = [Text.UTF8Encoding]::new($false, $true).GetString($sourceBytes) | ConvertFrom-Json
+        $evidence = [Text.UTF8Encoding]::new($false, $true).GetString($evidenceBytes) | ConvertFrom-Json
+    } catch {
+        Stop-PackageUpdater 'PACKAGE_CONFIGURATION_CONTINUATION_EVIDENCE_INVALID'
+    }
+    Assert-ReconcileJournal -Journal $source
+    $required = @(
+        'schemaVersion', 'evidenceKind', 'sourceJournalSha256', 'targetEnvironmentIdentitySha256',
+        'targetOrganizationIdentitySha256', 'artifactSha256', 'packageRecordIdentitySha256',
+        'packageInstallationEstablished', 'assemblyVersion', 'packageVersion',
+        'serverPackageBytesAvailable', 'preflightTopology', 'packageTopologyPredicates',
+        'securityBaselineSha256', 'protectedBaselineSha256', 'rollbackArtifactSha256', 'rollbackAssemblySha256',
+        'configurationClassification', 'normalBusinessConfiguration'
+    )
+    if ($null -eq $evidence -or
+        @($required | Where-Object { -not $evidence.PSObject.Properties[$_] }).Count -gt 0 -or
+        [int]$evidence.schemaVersion -ne 1 -or
+        [string]$evidence.evidenceKind -cne 'PROD_CORE_1_0_16_READ_ONLY_RECONCILIATION' -or
+        [string]$evidence.sourceJournalSha256 -cne $sourceHash -or
+        [string]$evidence.targetEnvironmentIdentitySha256 -cne
+            (Get-TargetIdentityFingerprint -Identifier $ExpectedEnvironmentId) -or
+        [string]$evidence.targetOrganizationIdentitySha256 -cne
+            (Get-TargetIdentityFingerprint -Identifier $ExpectedOrganizationId) -or
+        [string]$evidence.artifactSha256 -cne [string]$script:Manifest.candidateCore.packageSha256 -or
+        [string]$evidence.packageRecordIdentitySha256 -cne [string]$source.packageRecordIdentitySha256 -or
+        $evidence.packageInstallationEstablished -isnot [bool] -or
+        -not $evidence.packageInstallationEstablished -or
+        [string]$evidence.assemblyVersion -cne (Get-ManifestAssemblyVersion) -or
+        [string]$evidence.packageVersion -cne (Get-ManifestRegisteredPackageVersion) -or
+        $evidence.serverPackageBytesAvailable -isnot [bool] -or
+        [string]$evidence.securityBaselineSha256 -cne
+            [string]$script:Manifest.patchDeployment.securityBaselineSha256 -or
+        [string]$evidence.protectedBaselineSha256 -cnotmatch '^[0-9a-f]{64}$' -or
+        [string]$evidence.rollbackArtifactSha256 -cne
+            [string]$script:Manifest.candidateCore.rollbackArtifact.packageSha256 -or
+        [string]$evidence.rollbackAssemblySha256 -cne
+            [string]$script:Manifest.candidateCore.rollbackArtifact.embeddedAssemblySha256 -or
+        [string]$evidence.configurationClassification -cne 'V1_CONFIGURATION_REMAINS_ACTIVE' -or
+        $null -eq $evidence.preflightTopology -or
+        $null -eq $evidence.normalBusinessConfiguration -or
+        [string]$evidence.normalBusinessConfiguration.previousValueSha256 -cnotmatch '^[0-9a-f]{64}$' -or
+        [string]$evidence.normalBusinessConfiguration.policySha256 -cnotmatch '^[0-9a-f]{64}$' -or
+        [string]$evidence.normalBusinessConfiguration.activationState -cne 'NOT_DISPATCHED' -or
+        [string]$evidence.normalBusinessConfiguration.sourceJournalConfigurationEvidence -cne 'MISSING') {
+        Stop-PackageUpdater 'PACKAGE_CONFIGURATION_CONTINUATION_EVIDENCE_INVALID'
+    }
+    [pscustomobject]@{
+        Evidence = $evidence
+        EvidenceSha256 = $evidenceHash
+        Source = $source
+        SourceJournalSha256 = $sourceHash
+    }
+}
+
+function Invoke-ProductionConfigurationContinuation {
+    param(
+        [Parameter(Mandatory)][object]$Policy,
+        [Parameter(Mandatory)][object]$Evidence
+    )
+    if (Test-Path -LiteralPath $JournalPath) {
+        Stop-PackageUpdater 'PACKAGE_DISPATCH_JOURNAL_ALREADY_EXISTS'
+    }
+    $reconciliationEvidence = $Evidence.Evidence
+    $previousValue = Unprotect-LocalConfigurationValue -ProtectedValue `
+        ([string]$reconciliationEvidence.normalBusinessConfiguration.previousValueProtected)
+    $previousValueHash = Get-Sha256FromBytes -Bytes (
+        [Text.Encoding]::UTF8.GetBytes($previousValue)
+    )
+    if ([string]$reconciliationEvidence.normalBusinessConfiguration.policySha256 -cne [string]$Policy.Sha256 -or
+        [string]$reconciliationEvidence.normalBusinessConfiguration.previousValueSha256 -cne $previousValueHash) {
+        Stop-PackageUpdater 'PACKAGE_CONFIGURATION_CONTINUATION_EVIDENCE_INVALID'
+    }
+    $baseline = Get-VerifiedProductionBaseline
+    if ([string]$reconciliationEvidence.protectedBaselineSha256 -cne
+        (Get-FileHash -LiteralPath $ExpectedDevelopmentBaselinePath -Algorithm SHA256).Hash.ToLowerInvariant()) {
+        Stop-PackageUpdater 'PACKAGE_CONFIGURATION_CONTINUATION_EVIDENCE_INVALID'
+    }
+    $packageRows = @(Get-PagedRows -Path "pluginpackages?`$select=pluginpackageid,name,uniquename,version,modifiedon&`$filter=uniquename eq '$ExpectedPackageUniqueName'")
+    $package = Resolve-PackageMatch -Rows $packageRows -UniqueName $ExpectedPackageUniqueName
+    if ((Get-PackageIdFingerprint -PackageId ([string]$package.pluginpackageid)) -cne
+        [string]$reconciliationEvidence.packageRecordIdentitySha256) {
+        Stop-PackageUpdater 'PACKAGE_IDENTITY_AMBIGUOUS'
+    }
+    $snapshot = Get-TopologySnapshot -PackageRow $package `
+        -PackageCountBefore ([int]$reconciliationEvidence.preflightTopology.packageCount) `
+        -Before $reconciliationEvidence.preflightTopology
+    Assert-PreflightTopology -Snapshot $snapshot
+    Assert-ProductionPostPatchBaseline -Snapshot $snapshot
+    $security = Get-UnchangedSecuritySnapshot
+    Assert-UnchangedPatchSecurity -Snapshot $security
+    $snapshot | Add-Member -NotePropertyName SecurityBaselineSha256 -NotePropertyValue $security.Sha256 -Force
+    $snapshot | Add-Member -NotePropertyName SecurityBaselineUnchanged -NotePropertyValue $true -Force
+    if (-not (Test-SnapshotEquivalent -Before $reconciliationEvidence.preflightTopology -After $snapshot `
+            -ExpectedAssemblyVersion (Get-ManifestAssemblyVersion) `
+            -ExpectedPackageVersion (Get-ManifestRegisteredPackageVersion))) {
+        Stop-PackageUpdater 'PACKAGE_CONFIGURATION_CONTINUATION_EVIDENCE_INVALID'
+    }
+    $currentConfiguration = Get-NormalBusinessConfiguration
+    if ($currentConfiguration.ValueSha256 -cne
+            [string]$reconciliationEvidence.normalBusinessConfiguration.previousValueSha256 -or
+        $currentConfiguration.Value -cne $baseline.NormalCreateGate -or
+        -not (Test-NormalBusinessConfiguration -Value $currentConfiguration.Value -Version 'v1')) {
+        Stop-PackageUpdater 'PACKAGE_CONFIGURATION_PREFLIGHT_FAILED'
+    }
+    $journal = New-PackageUpdaterJournal -Profile 'PROD' `
+        -UniqueName $ExpectedPackageUniqueName -ArtifactSha256 $artifact.Sha256 `
+        -EnvironmentId $ExpectedEnvironmentId -OrganizationId $ExpectedOrganizationId
+    $journal.packageRecordIdentitySha256 = $snapshot.PackageIdFingerprint
+    $journal.assemblyOnlyPatch = $true
+    $journal.packageDispatchCount = 0
+    $journal.sourceApplyJournalSha256 = $Evidence.SourceJournalSha256
+    $journal.reconciliationEvidenceSha256 = $Evidence.EvidenceSha256
+    $journal.rollbackArtifactSha256 = [string]$reconciliationEvidence.rollbackArtifactSha256
+    $journal.rollbackAssemblySha256 = [string]$reconciliationEvidence.rollbackAssemblySha256
+    $journal.preflightTopology = $reconciliationEvidence.preflightTopology
+    $journal.preflightTopology.securityBaselineSha256 = $security.Sha256
+    $section = [ordered]@{}
+    foreach ($property in $reconciliationEvidence.normalBusinessConfiguration.PSObject.Properties) {
+        $section[$property.Name] = $property.Value
+    }
+    $section.activationState = 'NOT_DISPATCHED'
+    $journal.normalBusinessConfiguration = $section
+    $journal.finalClassification = 'CONFIGURATION_ONLY_CONTINUATION_READY'
+    Write-NewJournal -Path $JournalPath -Journal $journal
+    $state = Set-NormalBusinessConfiguration -TargetValue $Policy.Value `
+        -ExpectedCurrentSha256 ([string]$section.previousValueSha256) `
+        -Phase continuation -Journal $journal -JournalPath $JournalPath
+    [pscustomobject]@{
+        Result = if ($state.Result -ceq 'V2_CONFIGURATION_VERIFIED') {
+            'CORE_1_0_16_AND_V2_CONFIGURATION_CONFIRMED'
+        } else { $state.Result }
+        PackageVersion = [string]$snapshot.PackageVersion
+        AssemblyVersion = [string]$snapshot.AssemblyVersion
+        PackageDispatchCount = 0
+        ConfigurationDispatchCount = [int]$state.DispatchCount
+        RetryCount = 0
+        JournalWritten = $true
+        ServerPackageBytesAvailable = [bool]$snapshot.ServerPackageBytesAvailable
+        RawConfigurationLogged = $false
     }
 }
 
@@ -2925,37 +3220,6 @@ function Invoke-ProductionRecovery {
         securityBaselineSha256 = $security.Sha256
         predicates = Get-SanitizedTopologyPredicates -Snapshot $before
     }
-    if ($TargetProfile -ceq 'PROD' -and $Mode -ceq 'Apply') {
-        $previousConfiguration = Get-NormalBusinessConfiguration
-        $expectedBaselineConfiguration = [string](
-            Get-Content -LiteralPath $ExpectedDevelopmentBaselinePath -Raw | ConvertFrom-Json
-        ).NormalCreateGate
-        if ($previousConfiguration.Value -cne $expectedBaselineConfiguration -or
-            -not (Test-NormalBusinessConfiguration -Value $previousConfiguration.Value -Version 'v1') -or
-            [string]::IsNullOrWhiteSpace($previousConfiguration.ETag) -or
-            $previousConfiguration.ETag -ceq '*' -or
-            $previousConfiguration.ValueSha256 -cne
-                [string]$before.NormalBusinessConfiguration.ValueSha256) {
-            Stop-PackageUpdater 'PACKAGE_CONFIGURATION_PREFLIGHT_FAILED'
-        }
-        $journal.normalBusinessConfiguration = [ordered]@{
-            previousValueProtected = Protect-LocalConfigurationValue -Value $previousConfiguration.Value
-            previousValueSha256 = $previousConfiguration.ValueSha256
-            previousValueEtagSha256 = Get-Sha256FromBytes -Bytes (
-                [Text.Encoding]::UTF8.GetBytes($previousConfiguration.ETag)
-            )
-            valueRecordIdentitySha256 = Get-Sha256FromBytes -Bytes (
-                [Text.Encoding]::UTF8.GetBytes($previousConfiguration.ValueRecordId)
-            )
-            definitionIdentitySha256 = Get-Sha256FromBytes -Bytes (
-                [Text.Encoding]::UTF8.GetBytes($previousConfiguration.DefinitionId)
-            )
-            policySha256 = $normalPolicy.Sha256
-            activationState = 'NOT_DISPATCHED'
-            recoveryState = 'NOT_DISPATCHED'
-        }
-    }
-
     if ([string]$before.AssemblyVersion -ceq (Get-ManifestAssemblyVersion)) {
         $fresh = Invoke-DataverseGet -Path "pluginpackages($($before.PackageId))?`$select=pluginpackageid,modifiedon"
         if (-not (Test-PackageModifiedOnMatchesBaseline -CurrentModifiedOn $fresh.modifiedon `
@@ -3115,6 +3379,7 @@ function Invoke-PackageUpdaterMain {
     $normalPolicy = $null
     $recoverySource = $null
     $approval = $null
+    $continuationEvidence = $null
     if ($TargetProfile -ceq 'TEST') {
         $approval = Assert-ApprovedTargetEvidence -Profile $TargetProfile
     } elseif ($TargetProfile -ceq 'PROD') {
@@ -3127,12 +3392,20 @@ function Invoke-PackageUpdaterMain {
             $approval = Assert-ProductionApprovalEvidence -Operation RECOVER `
                 -NormalBusinessPolicySha256 ([string]$recoverySource.Configuration.policySha256)
         } elseif ($Mode -ceq 'Reconcile') {
+            $normalPolicy = Get-NormalBusinessPolicyEvidence -Path $NormalBusinessPolicyPath
             $configurationSection = $journal.PSObject.Properties['normalBusinessConfiguration']
-            $policyHash = if ($null -ne $configurationSection -and $null -ne $configurationSection.Value) {
-                [string]$configurationSection.Value.policySha256
-            } else { '' }
+            if ($null -ne $configurationSection -and $null -ne $configurationSection.Value -and
+                [string]$configurationSection.Value.policySha256 -cne [string]$normalPolicy.Sha256) {
+                Stop-PackageUpdater 'PACKAGE_DISPATCH_JOURNAL_NOT_RECONCILABLE'
+            }
             $approval = Assert-ProductionApprovalEvidence -Operation RECONCILE `
-                -NormalBusinessPolicySha256 $policyHash
+                -NormalBusinessPolicySha256 $normalPolicy.Sha256
+        } elseif ($Mode -ceq 'ContinueConfiguration') {
+            $normalPolicy = Get-NormalBusinessPolicyEvidence -Path $NormalBusinessPolicyPath
+            $continuationEvidence = Read-ProductionReconciliationEvidence -SourcePath $SourceJournalPath
+            $approval = Assert-ProductionApprovalEvidence -Operation CONTINUE_CONFIGURATION `
+                -NormalBusinessPolicySha256 $normalPolicy.Sha256 `
+                -ReconciliationEvidenceSha256 $continuationEvidence.EvidenceSha256
         }
     }
     $pacIdentity = Get-PacTargetIdentity -Executable $PacPath
@@ -3181,7 +3454,15 @@ function Invoke-PackageUpdaterMain {
         return Invoke-ProductionRecovery -Source $recoverySource -RollbackArtifact $artifact
     }
 
+    if ($Mode -ceq 'ContinueConfiguration') {
+        return Invoke-ProductionConfigurationContinuation -Policy $normalPolicy `
+            -Evidence $continuationEvidence
+    }
+
     if ($Mode -ceq 'Reconcile') {
+        $sourceJournalHash = Get-Sha256FromBytes -Bytes (
+            [IO.File]::ReadAllBytes([IO.Path]::GetFullPath($JournalPath))
+        )
         $packages = @(Get-PagedRows -Path "pluginpackages?`$select=pluginpackageid,name,uniquename,version,modifiedon&`$filter=uniquename eq '$ExpectedPackageUniqueName'")
         $package = Resolve-PackageMatch -Rows $packages -UniqueName $ExpectedPackageUniqueName
         if ((Get-PackageIdFingerprint -PackageId ([string]$package.pluginpackageid)) -cne
@@ -3201,36 +3482,111 @@ function Invoke-PackageUpdaterMain {
         if ($TargetProfile -ceq 'PROD' -and $AssemblyOnlyPatch) {
             Assert-ProductionPostPatchBaseline -Snapshot $snapshot
         }
-        $predicates = Get-SanitizedTopologyPredicates -Snapshot $snapshot
         if ($TargetProfile -ceq 'PROD' -and
-            $journal.PSObject.Properties['normalBusinessConfiguration'] -and
-            $null -ne $journal.normalBusinessConfiguration) {
-            $configurationReconciliation = Get-ProductionConfigurationReconciliation `
-                -JournalConfiguration $journal.normalBusinessConfiguration
+            -not (Test-SnapshotEquivalent -Before $journal.preflightTopology -After $snapshot `
+                -ExpectedAssemblyVersion (Get-ManifestAssemblyVersion) `
+                -ExpectedPackageVersion (Get-ManifestRegisteredPackageVersion))) {
+            Stop-PackageUpdater 'PACKAGE_TOPOLOGY_PREFLIGHT_FAILED'
+        }
+        $predicates = Get-SanitizedTopologyPredicates -Snapshot $snapshot
+        if ($TargetProfile -ceq 'PROD') {
+            $baseline = Get-VerifiedProductionBaseline
+            $protectedBaselineHash = (Get-FileHash -LiteralPath $ExpectedDevelopmentBaselinePath `
+                -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($journal.PSObject.Properties['protectedBaselineSha256'] -and
+                [string]$journal.protectedBaselineSha256 -cne $protectedBaselineHash) {
+                Stop-PackageUpdater 'PACKAGE_TARGET_IDENTITY_MISMATCH'
+            }
+            $configurationSection = $journal.PSObject.Properties['normalBusinessConfiguration']
+            if ($null -ne $configurationSection -and $null -ne $configurationSection.Value) {
+                $configurationReconciliation = Get-ProductionConfigurationReconciliation `
+                    -JournalConfiguration $configurationSection.Value
+            } else {
+                $configurationReconciliation = Get-ProductionConfigurationReconciliationWithoutJournal `
+                    -Policy $normalPolicy -Baseline $baseline
+            }
+            if (-not $configurationReconciliation.ValueRecordIdentityMatches -or
+                -not $configurationReconciliation.DefinitionIdentityMatches) {
+                Stop-PackageUpdater 'PACKAGE_CONFIGURATION_IDENTITY_CHANGED'
+            }
             $predicates.normalBusinessConfiguration = $configurationReconciliation.Classification
             $predicates.normalBusinessConfigurationSha256 = $configurationReconciliation.ValueSha256
-            $predicates.normalBusinessConfigurationValueRecordIdentityMatches =
-                $configurationReconciliation.ValueRecordIdentityMatches
-            $predicates.normalBusinessConfigurationDefinitionIdentityMatches =
-                $configurationReconciliation.DefinitionIdentityMatches
-            $expectedPairClassification = if (
-                $configurationReconciliation.Classification -ceq 'V2_CONFIGURATION_VERIFIED' -and
-                [string]$snapshot.AssemblyVersion -ceq (Get-ManifestAssemblyVersion)
-            ) {
+            $predicates.normalBusinessConfigurationValueRecordIdentityMatches = $true
+            $predicates.normalBusinessConfigurationDefinitionIdentityMatches = $true
+            $packageInstallationEstablished = [string]$snapshot.AssemblyVersion -ceq
+                (Get-ManifestAssemblyVersion) -and
+                [string]$snapshot.PackageVersion -ceq (Get-ManifestRegisteredPackageVersion) -and
+                [bool]$snapshot.AssemblyVersionUpdated -and
+                [bool]$snapshot.ModifiedOnAdvanced -and
+                [bool]$snapshot.SecurityBaselineUnchanged
+            $classification = if (-not $packageInstallationEstablished) {
+                'CORE_1_0_16_INSTALLATION_NOT_ESTABLISHED'
+            } elseif ($configurationReconciliation.Classification -ceq 'V2_CONFIGURATION_VERIFIED') {
                 'CORE_1_0_16_AND_V2_CONFIGURATION_READBACK_CONFIRMED'
-            } elseif (
-                $configurationReconciliation.Classification -ceq 'V1_CONFIGURATION_RESTORED' -and
-                [string]$snapshot.AssemblyVersion -ceq [string]$script:Manifest.candidateCore.rollbackArtifact.assemblyVersion
-            ) {
-                'CORE_1_0_13_AND_V1_CONFIGURATION_READBACK_CONFIRMED'
-            } elseif ($configurationReconciliation.Classification -in @(
-                'V1_CONFIGURATION_RESTORED', 'V2_CONFIGURATION_VERIFIED'
-            )) {
-                'PACKAGE_CONFIGURATION_INTERMEDIATE_STATE_BLOCKED'
+            } elseif ($configurationReconciliation.Classification -ceq 'V1_CONFIGURATION_REMAINS_ACTIVE') {
+                'CORE_1_0_16_INSTALLED_V1_CONFIGURATION_REMAINS_ACTIVE'
             } else {
-                'PACKAGE_CONFIGURATION_REQUIRES_OWNER_REVIEW'
+                'CORE_CONFIGURATION_STATE_REQUIRES_OWNER_REVIEW'
             }
-            $journal.finalClassification = $expectedPairClassification
+            $reconciliation = [ordered]@{
+                schemaVersion = 1
+                evidenceKind = 'PROD_CORE_1_0_16_READ_ONLY_RECONCILIATION'
+                createdAtUtc = [DateTime]::UtcNow.ToString('o')
+                targetProfile = 'PROD'
+                targetEnvironmentIdentitySha256 = Get-TargetIdentityFingerprint -Identifier $ExpectedEnvironmentId
+                targetOrganizationIdentitySha256 = Get-TargetIdentityFingerprint -Identifier $ExpectedOrganizationId
+                sourceJournalSha256 = $sourceJournalHash
+                sourceJournalDispatchCount = [int]$journal.dispatchCount
+                sourceJournalRetryCount = [int]$journal.retryCount
+                artifactSha256 = [string]$journal.artifactSha256
+                packageRecordIdentitySha256 = [string]$snapshot.PackageIdFingerprint
+                packageInstallationEstablished = [bool]$packageInstallationEstablished
+                packageVersion = [string]$snapshot.PackageVersion
+                assemblyVersion = [string]$snapshot.AssemblyVersion
+                serverPackageBytesAvailable = [bool]$snapshot.ServerPackageBytesAvailable
+                exactInstalledPackageBytesVerified = $false
+                preflightTopology = $journal.preflightTopology
+                packageTopologyPredicates = $predicates
+                securityBaselineSha256 = [string]$snapshot.SecurityBaselineSha256
+                protectedBaselineSha256 = $protectedBaselineHash
+                rollbackArtifactSha256 = [string]$rollbackArtifact.Sha256
+                rollbackAssemblySha256 = [string]$rollbackArtifact.DllSha256
+                configurationClassification = [string]$configurationReconciliation.Classification
+                normalBusinessConfiguration = $configurationReconciliation.RecoveryConfiguration
+                finalClassification = $classification
+                packageDispatchCountThisRun = 0
+                configurationDispatchCountThisRun = 0
+                networkOperations = [int]($script:ReadRequestCount + $script:PacIdentityCheckCount)
+            }
+            Write-NewJournal -Path $ReconciliationOutputPath -Journal $reconciliation
+            if ((Get-Sha256FromBytes -Bytes (
+                    [IO.File]::ReadAllBytes([IO.Path]::GetFullPath($JournalPath))
+                )) -cne $sourceJournalHash) {
+                Stop-PackageUpdater 'PACKAGE_SOURCE_JOURNAL_CHANGED'
+            }
+            $reconciliationOutputHash = (Get-FileHash -LiteralPath $ReconciliationOutputPath `
+                -Algorithm SHA256).Hash.ToLowerInvariant()
+            return [pscustomobject]@{
+                Result = $classification
+                Classification = $classification
+                DispatchCount = [int]$journal.dispatchCount
+                CurrentRunDispatchCount = 0
+                ConfigurationDispatchCount = 0
+                RetryCount = 0
+                ReadOnlyRequestCount = $script:ReadRequestCount
+                PacVersionCheckCount = $script:PacVersionCheckCount
+                PacIdentityCheckCount = $script:PacIdentityCheckCount
+                NetworkOperations = $script:ReadRequestCount + $script:PacIdentityCheckCount
+                ReconciliationOutputPath = [IO.Path]::GetFullPath($ReconciliationOutputPath)
+                ReconciliationOutputSha256 = $reconciliationOutputHash
+                SourceJournalSha256Before = $sourceJournalHash
+                SourceJournalSha256After = $sourceJournalHash
+                ServerPackageBytesAvailable = [bool]$snapshot.ServerPackageBytesAvailable
+                ExactInstalledPackageBytesVerified = $false
+                Topology = $predicates
+                JournalWritten = $false
+                ReconciliationOutputWritten = $true
+            }
         } else {
             $journal.finalClassification = 'READ_ONLY_RECONCILIATION_COMPLETE_OUTCOME_STILL_AMBIGUOUS'
         }
@@ -3294,6 +3650,43 @@ function Invoke-PackageUpdaterMain {
         }
         Assert-UnchangedPatchSecurity -Snapshot (Get-UnchangedSecuritySnapshot) `
             -ExpectedSha256 ([string]$script:Manifest.securityPreservingUpdate.securityBaselineSha256)
+    }
+
+    if ($TargetProfile -ceq 'PROD' -and $Mode -ceq 'Apply') {
+        if ($null -eq $rollbackArtifact) {
+            Stop-PackageUpdater 'PACKAGE_ROLLBACK_ARTIFACT_VALIDATION_FAILED'
+        }
+        $baseline = Get-Content -LiteralPath $ExpectedDevelopmentBaselinePath -Raw | ConvertFrom-Json
+        $previousConfiguration = Get-NormalBusinessConfiguration
+        $configuration = $before.NormalBusinessConfiguration
+        if ($baseline.Classification -cne 'PRODUCTION' -or
+            [string]$baseline.NormalCreateGate -cne $previousConfiguration.Value -or
+            -not (Test-NormalBusinessConfiguration -Value $previousConfiguration.Value -Version 'v1') -or
+            [string]::IsNullOrWhiteSpace($previousConfiguration.ETag) -or
+            $previousConfiguration.ETag -ceq '*' -or
+            $previousConfiguration.ValueSha256 -cne [string]$configuration.ValueSha256 -or
+            (Get-Sha256FromBytes -Bytes ([Text.Encoding]::UTF8.GetBytes($previousConfiguration.ValueRecordId))) -cne
+                [string]$configuration.ValueRecordIdentitySha256 -or
+            (Get-Sha256FromBytes -Bytes ([Text.Encoding]::UTF8.GetBytes($previousConfiguration.DefinitionId))) -cne
+                [string]$configuration.DefinitionIdentitySha256) {
+            Stop-PackageUpdater 'PACKAGE_CONFIGURATION_PREFLIGHT_FAILED'
+        }
+        $journal.rollbackArtifactSha256 = $rollbackArtifact.Sha256
+        $journal.rollbackAssemblySha256 = $rollbackArtifact.DllSha256
+        $journal.protectedBaselineSha256 = (Get-FileHash -LiteralPath $ExpectedDevelopmentBaselinePath `
+            -Algorithm SHA256).Hash.ToLowerInvariant()
+        $journal.normalBusinessConfiguration = [ordered]@{
+            previousValueProtected = Protect-LocalConfigurationValue -Value $previousConfiguration.Value
+            previousValueSha256 = $previousConfiguration.ValueSha256
+            previousValueEtagSha256 = Get-Sha256FromBytes -Bytes (
+                [Text.Encoding]::UTF8.GetBytes($previousConfiguration.ETag)
+            )
+            valueRecordIdentitySha256 = $configuration.ValueRecordIdentitySha256
+            definitionIdentitySha256 = $configuration.DefinitionIdentitySha256
+            policySha256 = $normalPolicy.Sha256
+            activationState = 'NOT_DISPATCHED'
+            recoveryState = 'NOT_DISPATCHED'
+        }
     }
 
     $arguments = New-PacPluginPushArguments `

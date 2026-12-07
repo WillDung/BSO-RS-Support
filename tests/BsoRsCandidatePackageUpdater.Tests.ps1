@@ -415,6 +415,46 @@ try {
 Assert-Test ($reusedJournalFailure -ceq 'PACKAGE_DISPATCH_JOURNAL_ALREADY_EXISTS') `
     'Existing one-shot journal prevents dispatch reuse'
 
+$interruptedJournalPath = Join-Path $temporaryRoot 'interrupted-configuration-apply.json'
+$interruptedJournal = New-PackageUpdaterJournal -Profile PROD -UniqueName 'os_sr_cact_pkg' `
+    -ArtifactSha256 $manifest.candidateCore.packageSha256 -EnvironmentId $ExpectedEnvironmentId `
+    -OrganizationId $ExpectedOrganizationId
+$interruptedJournal.packageRecordIdentitySha256 = $before.PackageIdFingerprint
+$interruptedJournal.preflightTopology = $beforeJournal
+$interruptedJournal.normalBusinessConfiguration = [ordered]@{
+    previousValueProtected = Protect-LocalConfigurationValue -Value `
+        "v1|enabled=true|organizationId=$ExpectedOrganizationId"
+    previousValueSha256 = Get-Sha256FromBytes -Bytes (
+        [Text.Encoding]::UTF8.GetBytes("v1|enabled=true|organizationId=$ExpectedOrganizationId")
+    )
+    previousValueEtagSha256 = Get-Sha256FromBytes -Bytes ([Text.Encoding]::UTF8.GetBytes('W/"before-v1"'))
+    valueRecordIdentitySha256 = 'a' * 64
+    definitionIdentitySha256 = 'b' * 64
+    policySha256 = 'c' * 64
+    activationState = 'NOT_DISPATCHED'
+    recoveryState = 'NOT_DISPATCHED'
+}
+$interruptedDispatchCalls = 0
+$interrupted = Invoke-OneShotDispatchStateMachine -Path $interruptedJournalPath `
+    -Journal $interruptedJournal -Dispatch {
+        $script:interruptedDispatchCalls++
+        throw 'simulated process interruption'
+    } -Reconcile { throw 'must not run inline' }
+$persistedInterrupted = Get-Content -LiteralPath $interruptedJournalPath -Raw | ConvertFrom-Json
+$interruptedRetryFailure = $null
+try {
+    Invoke-OneShotDispatchStateMachine -Path $interruptedJournalPath `
+        -Journal $interruptedJournal -Dispatch { $script:interruptedDispatchCalls++ } `
+        -Reconcile { throw 'must not run' } | Out-Null
+} catch { $interruptedRetryFailure = $_.Exception.Message }
+Assert-Test ($interrupted.Result -ceq 'DEPLOYMENT_OUTCOME_AMBIGUOUS_REQUIRES_RECONCILIATION' -and
+    $persistedInterrupted.normalBusinessConfiguration.activationState -ceq 'NOT_DISPATCHED' -and
+    $persistedInterrupted.normalBusinessConfiguration.previousValueProtected -and
+    $persistedInterrupted.dispatchCount -eq 1 -and $persistedInterrupted.retryCount -eq 0 -and
+    $interruptedDispatchCalls -eq 1 -and
+    $interruptedRetryFailure -ceq 'PACKAGE_DISPATCH_JOURNAL_ALREADY_EXISTS') `
+    'Interrupted package apply preserves configuration evidence and permanently prevents dispatch retry'
+
 $utcModifiedOn = [DateTimeOffset]::new(2026, 11, 4, 5, 44, 7, [TimeSpan]::Zero)
 $offsetModifiedOn = [DateTimeOffset]::new(2026, 11, 4, 12, 44, 7, [TimeSpan]::FromHours(7))
 $laterModifiedOn = $utcModifiedOn.AddSeconds(1)
@@ -683,7 +723,12 @@ $script:Manifest.candidateCore | Add-Member -NotePropertyName rollbackArtifact -
     $script:probe = @{ approval = 0; target = 0; topology = 0; baseline = 0; failBaseline = $false
         security = 0; post = 0; dispatch = 0 }
     function Get-PackageArtifactEvidence {
-        [pscustomobject]@{ Sha256 = (Get-FileHash -LiteralPath $ArtifactPath -Algorithm SHA256).Hash.ToLowerInvariant(); FullPath = $ArtifactPath }
+        param($ExpectedSha256, $ExpectedAssemblySha256)
+        [pscustomobject]@{
+            Sha256 = [string]$ExpectedSha256
+            DllSha256 = [string]$ExpectedAssemblySha256
+            FullPath = $ArtifactPath
+        }
     }
     function Assert-ApprovedTargetEvidence { $script:probe.approval++ }
     function Get-PacTargetIdentity { [pscustomobject]@{ EnvironmentName = 'Synthetic' } }
@@ -699,7 +744,7 @@ $script:Manifest.candidateCore | Add-Member -NotePropertyName rollbackArtifact -
     function Resolve-PackageMatch { [pscustomobject]@{ pluginpackageid = '11111111-1111-4111-8111-111111111111' } }
     function Get-TopologySnapshot {
         [pscustomobject]@{
-            PackageName = 'synthetic'; PackageVersion = '1.0.0'; PackageId = '11111111-1111-4111-8111-111111111111'
+            PackageName = 'synthetic'; PackageVersion = Get-ManifestRegisteredPackageVersion; PackageId = '11111111-1111-4111-8111-111111111111'
             PackageIdFingerprint = Get-PackageIdFingerprint '11111111-1111-4111-8111-111111111111'
             AssemblyId = '22222222-2222-4222-8222-222222222222'
             HandlerTypeId = '33333333-3333-4333-8333-333333333333'
@@ -708,6 +753,7 @@ $script:Manifest.candidateCore | Add-Member -NotePropertyName rollbackArtifact -
             PackageCount = 1; ModifiedOn = '2026-01-01T00:00:00Z'
             AssemblyVersion = Get-ManifestAssemblyVersion
             OneExistingPackage = $true; ExpectedPluginTypeSetExact = $true
+            SamePackageRecord = $true; SamePackageAssembly = $true; SameHandlerType = $true
             PackageAssemblyLinked = $true; ExpectedHandlerPackageBacked = $true
             CustomApiMetadataUnchanged = $true; LegacyAssemblyUntouched = $true
             AllProtectCandidateCoreStepsInactive = $true; NoActiveLegacyHandlers = $true
@@ -718,6 +764,12 @@ $script:Manifest.candidateCore | Add-Member -NotePropertyName rollbackArtifact -
             NormalBusinessConfiguration = [ordered]@{
                 ValueSha256 = Get-Sha256FromBytes -Bytes (
                     [Text.Encoding]::UTF8.GetBytes($script:reconcileConfigurationValue)
+                )
+                ValueRecordIdentitySha256 = Get-Sha256FromBytes -Bytes (
+                    [Text.Encoding]::UTF8.GetBytes('55555555-5555-4555-8555-555555555555')
+                )
+                DefinitionIdentitySha256 = Get-Sha256FromBytes -Bytes (
+                    [Text.Encoding]::UTF8.GetBytes('66666666-6666-4666-8666-666666666666')
                 )
             }
         }
@@ -761,21 +813,45 @@ $script:Manifest.candidateCore | Add-Member -NotePropertyName rollbackArtifact -
     function New-PackageUpdaterJournal { [ordered]@{} }
     function Get-SanitizedTopologyPredicates { @{} }
     function Invoke-DataverseGet { [pscustomobject]@{ modifiedon = '2026-01-01T00:00:00Z' } }
-    function Get-UnchangedSecuritySnapshot { [pscustomobject]@{ Sha256 = 'd' * 64 } }
+    function Get-UnchangedSecuritySnapshot {
+        [pscustomobject]@{ Sha256 = [string]$script:Manifest.patchDeployment.securityBaselineSha256 }
+    }
     function Assert-UnchangedPatchSecurity { $script:probe.security++ }
     function New-PacPluginPushArguments { @('synthetic') }
     function Invoke-PacPluginPush { $script:probe.dispatch++ }
     function Assert-ProductionPostPatchBaseline { $script:probe.post++ }
     function Invoke-OneShotDispatchStateMachine {
         param($Path, $Journal, $Dispatch, $Reconcile)
+        $Journal.dispatchState = 'DISPATCH_RESERVED'
+        $Journal.dispatchCount = 0
+        $Journal.retryCount = 0
+        Write-NewJournal -Path $Path -Journal $Journal
+        $script:applyJournalAtDispatch = Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json
         & $Dispatch
         $null = & $Reconcile
         [pscustomobject]@{ Result = 'SYNTHETIC_DISPATCH_RECONCILED' }
     }
     $result = Invoke-PackageUpdaterMain
     Assert-Test ($result.Result -ceq 'SYNTHETIC_DISPATCH_RECONCILED' -and
-        $script:probe.dispatch -eq 1 -and $script:probe.security -eq 2 -and $script:probe.post -eq 1) `
-        'PROD Apply rechecks security before and after the single synthetic dispatch and validates post-patch baseline'
+        $script:probe.dispatch -eq 1 -and $script:probe.security -eq 2 -and $script:probe.post -eq 1 -and
+        $script:applyJournalAtDispatch.rollbackArtifactSha256 -ceq
+            [string]$script:Manifest.candidateCore.rollbackArtifact.packageSha256 -and
+        $script:applyJournalAtDispatch.rollbackAssemblySha256 -ceq
+            [string]$script:Manifest.candidateCore.rollbackArtifact.embeddedAssemblySha256 -and
+        $script:applyJournalAtDispatch.protectedBaselineSha256 -ceq
+            (Get-FileHash -LiteralPath $ExpectedDevelopmentBaselinePath -Algorithm SHA256).Hash.ToLowerInvariant() -and
+        $script:applyJournalAtDispatch.normalBusinessConfiguration.policySha256 -ceq $policyHash -and
+        $script:applyJournalAtDispatch.normalBusinessConfiguration.previousValueSha256 -ceq
+            (Get-Sha256FromBytes -Bytes ([Text.Encoding]::UTF8.GetBytes($syntheticV1))) -and
+        $script:applyJournalAtDispatch.normalBusinessConfiguration.previousValueEtagSha256 -ceq
+            (Get-Sha256FromBytes -Bytes ([Text.Encoding]::UTF8.GetBytes('W/"synthetic-v1"'))) -and
+        $script:applyJournalAtDispatch.normalBusinessConfiguration.valueRecordIdentitySha256 -ceq
+            (Get-Sha256FromBytes -Bytes ([Text.Encoding]::UTF8.GetBytes(
+                '55555555-5555-4555-8555-555555555555'
+            ))) -and
+        $script:applyJournalAtDispatch.normalBusinessConfiguration.previousValueProtected -and
+        $script:ConfigurationDispatchCount -eq 0) `
+        'PROD Apply durably captures protected configuration and verified rollback hashes before one package dispatch'
 
     $Mode = 'Reconcile'
     $approvalDocument.operation = 'CORE_PACKAGE_CONFIGURATION_READ_ONLY_RECONCILIATION'
@@ -795,6 +871,7 @@ $script:Manifest.candidateCore | Add-Member -NotePropertyName rollbackArtifact -
         recoveryState = 'NOT_DISPATCHED'
     }
     $reconcileJournalPath = Join-Path $temporaryRoot 'prod-config-reconcile-journal.json'
+    $reconciliationOutputPath = Join-Path $temporaryRoot 'prod-config-reconciliation-output.json'
     [ordered]@{
         schemaVersion = 1
         dispatchState = 'RECONCILED'
@@ -814,23 +891,132 @@ $script:Manifest.candidateCore | Add-Member -NotePropertyName rollbackArtifact -
         artifactSha256 = [string]$script:Manifest.candidateCore.packageSha256
         preflightTopology = [ordered]@{
             packageRecordIdentitySha256 = Get-PackageIdFingerprint '11111111-1111-4111-8111-111111111111'
-            packageAssemblyIdentitySha256 = 'b' * 64
-            handlerTypeIdentitySha256 = 'c' * 64
-            apiMetadataSha256 = 'd' * 64
-            legacyAssemblyIdentitySha256 = 'e' * 64
-            legacyAssemblySha256 = 'f' * 64
+            packageAssemblyIdentitySha256 = Get-TestSha256 '22222222-2222-4222-8222-222222222222'
+            handlerTypeIdentitySha256 = Get-TestSha256 '33333333-3333-4333-8333-333333333333'
+            apiMetadataSha256 = 'b' * 64
+            legacyAssemblyIdentitySha256 = Get-TestSha256 '44444444-4444-4444-8444-444444444444'
+            legacyAssemblySha256 = 'c' * 64
             packageCount = 1
             securityBaselineSha256 = [string]$script:Manifest.patchDeployment.securityBaselineSha256
         }
+        pacExitClassification = 'PAC_SUCCESS_REPORTED'
         normalBusinessConfiguration = $reconcileConfiguration
     } | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $reconcileJournalPath
     $JournalPath = $reconcileJournalPath
+    $ReconciliationOutputPath = $reconciliationOutputPath
+    $script:Manifest.releaseCandidate.target.environmentName = 'Synthetic'
+    $ExpectedDevelopmentBaselinePath = Join-Path $temporaryRoot 'patch-baseline.json'
     $script:ConfigurationDispatchCount = 0
+    $sourceJournalHashBefore = (Get-FileHash -LiteralPath $JournalPath -Algorithm SHA256).Hash
     $result = Invoke-PackageUpdaterMain
     Assert-Test ($result.Result -ceq 'CORE_1_0_16_AND_V2_CONFIGURATION_READBACK_CONFIRMED' -and
         $result.Topology.normalBusinessConfiguration -ceq 'V2_CONFIGURATION_VERIFIED' -and
-        $script:ConfigurationDispatchCount -eq 0 -and $script:probe.dispatch -eq 1) `
-        'PROD Reconcile reads back the config/package pair without a second package or configuration dispatch'
+        $script:ConfigurationDispatchCount -eq 0 -and $script:probe.dispatch -eq 1 -and
+        $result.ReconciliationOutputWritten -and
+        (Test-Path -LiteralPath $ReconciliationOutputPath) -and
+        (Get-FileHash -LiteralPath $JournalPath -Algorithm SHA256).Hash -ceq $sourceJournalHashBefore) `
+        'PROD Reconcile writes separate read-only evidence and preserves the source journal without dispatch'
+
+    $Mode = 'Reconcile'
+    $approvalDocument.operation = 'CORE_PACKAGE_CONFIGURATION_READ_ONLY_RECONCILIATION'
+    $approvalDocument | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $ApprovalEvidencePath
+    $script:reconcileConfigurationValue = $syntheticV1
+    $incidentJournalPath = Join-Path $temporaryRoot 'prod-incomplete-apply-journal.json'
+    $incidentEvidencePath = Join-Path $temporaryRoot 'prod-incomplete-apply-reconciliation.json'
+    $identityFingerprint = {
+        param($value)
+        Get-Sha256FromBytes -Bytes ([Text.Encoding]::UTF8.GetBytes($value.ToLowerInvariant()))
+    }
+    $incidentJournal = [ordered]@{
+        schemaVersion = 1
+        dispatchState = 'RECONCILED'
+        dispatchCount = 1
+        retryCount = 0
+        finalClassification = 'DEPLOYMENT_CONFIRMED'
+        pacExitClassification = 'PAC_SUCCESS_REPORTED'
+        targetProfile = 'PROD'
+        developmentSourceAheadOfFrozenRelease = $false
+        assemblyOnlyPatch = $true
+        securityPreservingUpdate = $false
+        targetEnvironmentIdentitySha256 = Get-TargetIdentityFingerprint $ExpectedEnvironmentId
+        targetOrganizationIdentitySha256 = Get-TargetIdentityFingerprint $ExpectedOrganizationId
+        packageIdentity = 'EXISTING_PLUGINPACKAGE_UNIQUE_MATCH'
+        packageUniqueName = $ExpectedPackageUniqueName
+        packageRecordIdentitySha256 = Get-PackageIdFingerprint '11111111-1111-4111-8111-111111111111'
+        artifactSha256 = [string]$script:Manifest.candidateCore.packageSha256
+        preflightTopology = [ordered]@{
+            packageRecordIdentitySha256 = Get-PackageIdFingerprint '11111111-1111-4111-8111-111111111111'
+            packageAssemblyIdentitySha256 = & $identityFingerprint '22222222-2222-4222-8222-222222222222'
+            handlerTypeIdentitySha256 = & $identityFingerprint '33333333-3333-4333-8333-333333333333'
+            apiMetadataSha256 = 'b' * 64
+            legacyAssemblyIdentitySha256 = & $identityFingerprint '44444444-4444-4444-8444-444444444444'
+            legacyAssemblySha256 = 'c' * 64
+            packageCount = 1
+            securityBaselineSha256 = [string]$script:Manifest.patchDeployment.securityBaselineSha256
+        }
+    }
+    $incidentJournal | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $incidentJournalPath
+    $JournalPath = $incidentJournalPath
+    $ReconciliationOutputPath = $incidentEvidencePath
+    $script:probe.dispatch = 0
+    $script:ConfigurationDispatchCount = 0
+    $incidentSourceHash = (Get-FileHash -LiteralPath $incidentJournalPath -Algorithm SHA256).Hash
+    $incidentResult = Invoke-PackageUpdaterMain
+    Assert-Test ($incidentResult.Result -ceq 'CORE_1_0_16_INSTALLED_V1_CONFIGURATION_REMAINS_ACTIVE' -and
+        $incidentResult.DispatchCount -eq 1 -and $incidentResult.CurrentRunDispatchCount -eq 0 -and
+        $incidentResult.ConfigurationDispatchCount -eq 0 -and
+        $incidentResult.ServerPackageBytesAvailable -eq $false -and
+        $incidentResult.ExactInstalledPackageBytesVerified -eq $false -and
+        $incidentResult.SourceJournalSha256Before -ceq $incidentResult.SourceJournalSha256After -and
+        $incidentResult.SourceJournalSha256Before -ceq
+            (Get-Sha256FromBytes -Bytes ([IO.File]::ReadAllBytes($incidentJournalPath))) -and
+        $script:probe.dispatch -eq 0 -and $script:ConfigurationDispatchCount -eq 0) `
+        'Incident reconciliation accepts the successful one-shot package journal with missing configuration evidence, performs zero writes, and preserves its hash'
+    $incidentEvidence = Get-Content -LiteralPath $incidentEvidencePath -Raw | ConvertFrom-Json
+    Assert-Test ($incidentEvidence.packageInstallationEstablished -and
+        $incidentEvidence.configurationClassification -ceq 'V1_CONFIGURATION_REMAINS_ACTIVE' -and
+        $incidentEvidence.normalBusinessConfiguration.sourceJournalConfigurationEvidence -ceq 'MISSING' -and
+        $incidentEvidence.exactInstalledPackageBytesVerified -eq $false) `
+        'Incident evidence distinguishes topology-confirmed installation from unavailable server package bytes'
+
+    $duplicateApplyFailure = $null
+    $Mode = 'Apply'
+    try { Invoke-PackageUpdaterMain | Out-Null }
+    catch { $duplicateApplyFailure = $_.Exception.Message }
+    Assert-Test ($duplicateApplyFailure -ceq 'PACKAGE_DISPATCH_JOURNAL_ALREADY_EXISTS' -and
+        $script:probe.dispatch -eq 0 -and $script:ConfigurationDispatchCount -eq 0) `
+        'The consumed incident journal cannot be reused for a second package dispatch'
+
+    $Mode = 'ContinueConfiguration'
+    $approvalDocument.operation = 'CORE_1_0_16_CONFIGURATION_ONLY_CONTINUATION'
+    $approvalDocument | Add-Member -NotePropertyName reconciliationEvidenceSha256 `
+        -NotePropertyValue $incidentResult.ReconciliationOutputSha256 -Force
+    $approvalDocument | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $ApprovalEvidencePath
+    $ReconciliationEvidencePath = $incidentEvidencePath
+    $ExpectedReconciliationEvidenceSha256 = $incidentResult.ReconciliationOutputSha256
+    $SourceJournalPath = $incidentJournalPath
+    $JournalPath = Join-Path $temporaryRoot 'configuration-only-continuation-journal.json'
+    $script:continuationReadIndex = 0
+    function Get-NormalBusinessConfiguration {
+        $value = if ($script:continuationReadIndex++ -lt 2) { $syntheticV1 } else { $syntheticV2 }
+        [pscustomobject]@{
+            ValueRecordId = '55555555-5555-4555-8555-555555555555'
+            DefinitionId = '66666666-6666-4666-8666-666666666666'
+            Value = $value
+            ValueSha256 = Get-Sha256FromBytes -Bytes ([Text.Encoding]::UTF8.GetBytes($value))
+            ETag = if ($value -ceq $syntheticV1) { 'W/"continue-v1"' } else { 'W/"continue-v2"' }
+            Version = ($value -split '\|', 2)[0]
+        }
+    }
+    $script:ConfigurationDispatchCount = 0
+    function Invoke-DataverseConditionalPatch { $script:ConfigurationDispatchCount++; 'PATCH_ACCEPTED' }
+    $continuation = Invoke-PackageUpdaterMain
+    Assert-Test ($continuation.Result -ceq 'CORE_1_0_16_AND_V2_CONFIGURATION_CONFIRMED' -and
+        $continuation.PackageDispatchCount -eq 0 -and
+        $continuation.ConfigurationDispatchCount -eq 1 -and
+        $script:probe.dispatch -eq 0 -and $script:ConfigurationDispatchCount -eq 1 -and
+        (Get-FileHash -LiteralPath $incidentJournalPath -Algorithm SHA256).Hash -ceq $incidentSourceHash) `
+        'Separately approved configuration-only continuation verifies v2 without package redispatch or source-journal mutation'
 }
 $script:Manifest = Get-Content -LiteralPath (Join-Path $root 'docs\CANDIDATE_CORE_1.0.16_RELEASE_MANIFEST.json') -Raw |
     ConvertFrom-Json

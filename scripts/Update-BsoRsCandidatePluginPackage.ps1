@@ -652,6 +652,25 @@ function Assert-ReconcileJournal {
     $configurationReconciliation = $Journal.dispatchState -ceq 'RECONCILED' -and
         ($activationState -in @('OUTCOME_AMBIGUOUS', 'ETAG_CONFLICT') -or
             $recoveryState -in @('OUTCOME_AMBIGUOUS', 'ETAG_CONFLICT'))
+    $dispatchReconciliation = $Journal.PSObject.Properties['reconciliation']
+    $dispatchPredicates = if ($null -eq $dispatchReconciliation) { $null } else { $dispatchReconciliation.Value }
+    $requiredDispatchPredicates = @(
+        'oneExistingPackage', 'expectedPluginTypeSetExact', 'packageAssemblyLinked',
+        'expectedHandlerPackageBacked', 'customApiMetadataUnchanged', 'legacyAssemblyUntouched',
+        'allProtectCandidateCoreStepsInactive', 'noActiveLegacyHandlers',
+        'noActiveCandidateCoreProfilerWrappers', 'pluginTraceLogOff', 'noNewPluginPackage',
+        'registeredPackageVersionUnchanged', 'assemblyVersionUpdated', 'modifiedOnAdvanced',
+        'securityBaselineUnchanged', 'securityBaselineSha256'
+    )
+    $dispatchReconciliationComplete = $null -ne $dispatchPredicates -and
+        @($requiredDispatchPredicates | Where-Object {
+            -not $dispatchPredicates.PSObject.Properties[$_] -or
+            ([string]$_ -ne 'securityBaselineSha256' -and
+                $dispatchPredicates.PSObject.Properties[$_].Value -isnot [bool]) -or
+            ([string]$_ -ne 'securityBaselineSha256' -and
+                -not [bool]$dispatchPredicates.PSObject.Properties[$_].Value)
+        }).Count -eq 0 -and
+        [string]$dispatchPredicates.securityBaselineSha256 -ceq $expectedSecurityHash
     $packageConfirmedWithoutConfigurationEvidence =
         $TargetProfile -ceq 'PROD' -and
         [bool]$AssemblyOnlyPatch -and
@@ -660,6 +679,7 @@ function Assert-ReconcileJournal {
         [string]$Journal.finalClassification -ceq 'DEPLOYMENT_CONFIRMED' -and
         $Journal.PSObject.Properties['pacExitClassification'] -and
         [string]$Journal.pacExitClassification -ceq 'PAC_SUCCESS_REPORTED' -and
+        $dispatchReconciliationComplete -and
         ($null -eq $configurationSection -or $null -eq $configurationSection.Value)
     if ($Journal.schemaVersion -ne 1 -or
         ($Journal.dispatchState -cnotin @('OUTCOME_AMBIGUOUS', 'DISPATCH_RESERVED') -and
@@ -1314,7 +1334,8 @@ function Assert-ProductionApprovalEvidence {
     param(
         [Parameter(Mandatory)][ValidateSet('DEPLOY', 'RECOVER', 'RECONCILE', 'CONTINUE_CONFIGURATION')][string]$Operation,
         [string]$NormalBusinessPolicySha256,
-        [string]$ReconciliationEvidenceSha256
+        [string]$ReconciliationEvidenceSha256,
+        [string]$SourceJournalSha256
     )
     if ([string]::IsNullOrWhiteSpace($ApprovalEvidencePath)) {
         Stop-PackageUpdater 'PRODUCTION_APPROVAL_REQUIRED'
@@ -1331,6 +1352,9 @@ function Assert-ProductionApprovalEvidence {
         'backupRecoveryConfirmed', 'rollbackPlanConfirmed', 'packageSha256',
         'rollbackPackageSha256', 'normalBusinessPolicySha256'
     )
+    if ($Operation -ceq 'RECONCILE') {
+        $requiredProperties += 'sourceJournalSha256'
+    }
     $expectedOperation = switch ($Operation) {
         'DEPLOY' { 'CORE_1_0_16_ASSEMBLY_AND_V2_CONFIGURATION' }
         'RECOVER' { 'CORE_1_0_13_AND_V1_CONFIGURATION_RECOVERY' }
@@ -1340,6 +1364,9 @@ function Assert-ProductionApprovalEvidence {
     $reconciliationEvidenceMatches = $Operation -cne 'CONTINUE_CONFIGURATION' -or
         ($approval.PSObject.Properties['reconciliationEvidenceSha256'] -and
             [string]$approval.reconciliationEvidenceSha256 -ceq $ReconciliationEvidenceSha256)
+    $sourceJournalMatches = $Operation -cne 'RECONCILE' -or
+        ($approval.PSObject.Properties['sourceJournalSha256'] -and
+            [string]$approval.sourceJournalSha256 -ceq $SourceJournalSha256)
     if (@($requiredProperties | Where-Object { -not $approval.PSObject.Properties[$_] }).Count -gt 0 -or
         [int]$approval.schemaVersion -ne 1 -or
         [string]$approval.operation -cne $expectedOperation -or
@@ -1360,7 +1387,7 @@ function Assert-ProductionApprovalEvidence {
         [string]$approval.normalBusinessPolicySha256 -cnotmatch '^[0-9a-f]{64}$' -or
         (-not [string]::IsNullOrWhiteSpace($NormalBusinessPolicySha256) -and
             [string]$approval.normalBusinessPolicySha256 -cne $NormalBusinessPolicySha256) -or
-        -not $reconciliationEvidenceMatches) {
+        -not $reconciliationEvidenceMatches -or -not $sourceJournalMatches) {
         Stop-PackageUpdater 'PRODUCTION_APPROVAL_REQUIRED'
     }
     $approval
@@ -3211,6 +3238,9 @@ function Invoke-ProductionRecovery {
     }
     $journal.preflightTopology = [ordered]@{
         packageRecordIdentitySha256 = $before.PackageIdFingerprint
+        packageVersion = [string]$before.PackageVersion
+        assemblyVersion = [string]$before.AssemblyVersion
+        modifiedOn = ([DateTimeOffset]$before.ModifiedOn).ToUniversalTime().ToString('o')
         packageAssemblyIdentitySha256 = Get-Sha256FromBytes -Bytes ([Text.Encoding]::UTF8.GetBytes($before.AssemblyId.ToLowerInvariant()))
         handlerTypeIdentitySha256 = Get-Sha256FromBytes -Bytes ([Text.Encoding]::UTF8.GetBytes($before.HandlerTypeId.ToLowerInvariant()))
         apiMetadataSha256 = $before.ApiMetadataSha256
@@ -3368,7 +3398,11 @@ function Invoke-PackageUpdaterMain {
             Stop-PackageUpdater 'PACKAGE_DISPATCH_JOURNAL_NOT_FOUND'
         }
         try {
-            $journal = Get-Content -LiteralPath $JournalPath -Raw | ConvertFrom-Json
+            $sourceJournalBytes = [IO.File]::ReadAllBytes([IO.Path]::GetFullPath($JournalPath))
+            $sourceJournalSha256 = Get-Sha256FromBytes -Bytes $sourceJournalBytes
+            $journal = [Text.UTF8Encoding]::new($false, $true).GetString(
+                $sourceJournalBytes
+            ) | ConvertFrom-Json
         } catch {
             Stop-PackageUpdater 'PACKAGE_DISPATCH_JOURNAL_NOT_RECONCILABLE'
         }
@@ -3399,7 +3433,8 @@ function Invoke-PackageUpdaterMain {
                 Stop-PackageUpdater 'PACKAGE_DISPATCH_JOURNAL_NOT_RECONCILABLE'
             }
             $approval = Assert-ProductionApprovalEvidence -Operation RECONCILE `
-                -NormalBusinessPolicySha256 $normalPolicy.Sha256
+                -NormalBusinessPolicySha256 $normalPolicy.Sha256 `
+                -SourceJournalSha256 $sourceJournalSha256
         } elseif ($Mode -ceq 'ContinueConfiguration') {
             $normalPolicy = Get-NormalBusinessPolicyEvidence -Path $NormalBusinessPolicyPath
             $continuationEvidence = Read-ProductionReconciliationEvidence -SourcePath $SourceJournalPath
@@ -3460,9 +3495,6 @@ function Invoke-PackageUpdaterMain {
     }
 
     if ($Mode -ceq 'Reconcile') {
-        $sourceJournalHash = Get-Sha256FromBytes -Bytes (
-            [IO.File]::ReadAllBytes([IO.Path]::GetFullPath($JournalPath))
-        )
         $packages = @(Get-PagedRows -Path "pluginpackages?`$select=pluginpackageid,name,uniquename,version,modifiedon&`$filter=uniquename eq '$ExpectedPackageUniqueName'")
         $package = Resolve-PackageMatch -Rows $packages -UniqueName $ExpectedPackageUniqueName
         if ((Get-PackageIdFingerprint -PackageId ([string]$package.pluginpackageid)) -cne
@@ -3513,11 +3545,24 @@ function Invoke-PackageUpdaterMain {
             $predicates.normalBusinessConfigurationSha256 = $configurationReconciliation.ValueSha256
             $predicates.normalBusinessConfigurationValueRecordIdentityMatches = $true
             $predicates.normalBusinessConfigurationDefinitionIdentityMatches = $true
-            $packageInstallationEstablished = [string]$snapshot.AssemblyVersion -ceq
+            $sourceDispatchReconciliation = $journal.PSObject.Properties['reconciliation']
+            $sourceDispatchPredicates = if ($null -eq $sourceDispatchReconciliation) {
+                $null
+            } else { $sourceDispatchReconciliation.Value }
+            $sourceDispatchConfirmed = $journal.dispatchState -ceq 'RECONCILED' -and
+                $journal.pacExitClassification -ceq 'PAC_SUCCESS_REPORTED' -and
+                [int]$journal.dispatchCount -eq 1 -and [int]$journal.retryCount -eq 0 -and
+                $null -ne $sourceDispatchPredicates -and
+                [bool]$sourceDispatchPredicates.assemblyVersionUpdated -and
+                [bool]$sourceDispatchPredicates.modifiedOnAdvanced -and
+                [bool]$sourceDispatchPredicates.securityBaselineUnchanged -and
+                [string]$sourceDispatchPredicates.securityBaselineSha256 -ceq
+                    [string]$script:Manifest.patchDeployment.securityBaselineSha256
+            $packageInstallationEstablished = $sourceDispatchConfirmed -and
+                [string]$snapshot.AssemblyVersion -ceq
                 (Get-ManifestAssemblyVersion) -and
                 [string]$snapshot.PackageVersion -ceq (Get-ManifestRegisteredPackageVersion) -and
                 [bool]$snapshot.AssemblyVersionUpdated -and
-                [bool]$snapshot.ModifiedOnAdvanced -and
                 [bool]$snapshot.SecurityBaselineUnchanged
             $classification = if (-not $packageInstallationEstablished) {
                 'CORE_1_0_16_INSTALLATION_NOT_ESTABLISHED'
@@ -3535,12 +3580,20 @@ function Invoke-PackageUpdaterMain {
                 targetProfile = 'PROD'
                 targetEnvironmentIdentitySha256 = Get-TargetIdentityFingerprint -Identifier $ExpectedEnvironmentId
                 targetOrganizationIdentitySha256 = Get-TargetIdentityFingerprint -Identifier $ExpectedOrganizationId
-                sourceJournalSha256 = $sourceJournalHash
+                sourceJournalSha256 = $sourceJournalSha256
                 sourceJournalDispatchCount = [int]$journal.dispatchCount
                 sourceJournalRetryCount = [int]$journal.retryCount
                 artifactSha256 = [string]$journal.artifactSha256
                 packageRecordIdentitySha256 = [string]$snapshot.PackageIdFingerprint
                 packageInstallationEstablished = [bool]$packageInstallationEstablished
+                packageInstallationEvidenceSource = if ($packageInstallationEstablished) {
+                    'PAC_SUCCESS_REPORTED_AND_RECONCILED_TOPOLOGY'
+                } else { 'INSUFFICIENT_SOURCE_DISPATCH_EVIDENCE' }
+                sourceDispatchModifiedOnAdvanced = if ($null -eq $sourceDispatchPredicates) {
+                    $false
+                } else { [bool]$sourceDispatchPredicates.modifiedOnAdvanced }
+                currentPreDispatchModifiedOnAvailable =
+                    [bool]$journal.preflightTopology.PSObject.Properties['ModifiedOn']
                 packageVersion = [string]$snapshot.PackageVersion
                 assemblyVersion = [string]$snapshot.AssemblyVersion
                 serverPackageBytesAvailable = [bool]$snapshot.ServerPackageBytesAvailable
@@ -3561,7 +3614,7 @@ function Invoke-PackageUpdaterMain {
             Write-NewJournal -Path $ReconciliationOutputPath -Journal $reconciliation
             if ((Get-Sha256FromBytes -Bytes (
                     [IO.File]::ReadAllBytes([IO.Path]::GetFullPath($JournalPath))
-                )) -cne $sourceJournalHash) {
+                )) -cne $sourceJournalSha256) {
                 Stop-PackageUpdater 'PACKAGE_SOURCE_JOURNAL_CHANGED'
             }
             $reconciliationOutputHash = (Get-FileHash -LiteralPath $ReconciliationOutputPath `
@@ -3579,8 +3632,8 @@ function Invoke-PackageUpdaterMain {
                 NetworkOperations = $script:ReadRequestCount + $script:PacIdentityCheckCount
                 ReconciliationOutputPath = [IO.Path]::GetFullPath($ReconciliationOutputPath)
                 ReconciliationOutputSha256 = $reconciliationOutputHash
-                SourceJournalSha256Before = $sourceJournalHash
-                SourceJournalSha256After = $sourceJournalHash
+                SourceJournalSha256Before = $sourceJournalSha256
+                SourceJournalSha256After = $sourceJournalSha256
                 ServerPackageBytesAvailable = [bool]$snapshot.ServerPackageBytesAvailable
                 ExactInstalledPackageBytesVerified = $false
                 Topology = $predicates
@@ -3621,6 +3674,9 @@ function Invoke-PackageUpdaterMain {
     $journal.packageRecordIdentitySha256 = $before.PackageIdFingerprint
     $journal.preflightTopology = [ordered]@{
         packageRecordIdentitySha256 = $before.PackageIdFingerprint
+        packageVersion = [string]$before.PackageVersion
+        assemblyVersion = [string]$before.AssemblyVersion
+        modifiedOn = ([DateTimeOffset]$before.ModifiedOn).ToUniversalTime().ToString('o')
         packageAssemblyIdentitySha256 = Get-Sha256FromBytes -Bytes ([Text.Encoding]::UTF8.GetBytes($before.AssemblyId.ToLowerInvariant()))
         handlerTypeIdentitySha256 = Get-Sha256FromBytes -Bytes ([Text.Encoding]::UTF8.GetBytes($before.HandlerTypeId.ToLowerInvariant()))
         apiMetadataSha256 = $before.ApiMetadataSha256

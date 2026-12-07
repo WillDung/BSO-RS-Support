@@ -878,7 +878,24 @@ $script:Manifest.candidateCore | Add-Member -NotePropertyName rollbackArtifact -
         dispatchCount = 1
         retryCount = 0
         finalClassification = 'PACKAGE_CONFIGURATION_OUTCOME_AMBIGUOUS_REQUIRES_RECONCILIATION'
-        reconciliation = $null
+        reconciliation = [ordered]@{
+            oneExistingPackage = $true
+            expectedPluginTypeSetExact = $true
+            packageAssemblyLinked = $true
+            expectedHandlerPackageBacked = $true
+            customApiMetadataUnchanged = $true
+            legacyAssemblyUntouched = $true
+            allProtectCandidateCoreStepsInactive = $true
+            noActiveLegacyHandlers = $true
+            noActiveCandidateCoreProfilerWrappers = $true
+            pluginTraceLogOff = $true
+            noNewPluginPackage = $true
+            registeredPackageVersionUnchanged = $true
+            assemblyVersionUpdated = $true
+            modifiedOnAdvanced = $true
+            securityBaselineUnchanged = $true
+            securityBaselineSha256 = [string]$script:Manifest.patchDeployment.securityBaselineSha256
+        }
         targetProfile = 'PROD'
         developmentSourceAheadOfFrozenRelease = $false
         assemblyOnlyPatch = $true
@@ -902,6 +919,17 @@ $script:Manifest.candidateCore | Add-Member -NotePropertyName rollbackArtifact -
         pacExitClassification = 'PAC_SUCCESS_REPORTED'
         normalBusinessConfiguration = $reconcileConfiguration
     } | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $reconcileJournalPath
+    $approvalDocument | Add-Member -NotePropertyName sourceJournalSha256 `
+        -NotePropertyValue ((Get-FileHash -LiteralPath $reconcileJournalPath -Algorithm SHA256).Hash.ToLowerInvariant()) `
+        -Force
+    $approvalDocument | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $ApprovalEvidencePath
+    $wrongSourceApprovalFailure = $null
+    try {
+        Assert-ProductionApprovalEvidence -Operation RECONCILE `
+            -NormalBusinessPolicySha256 $policyHash -SourceJournalSha256 ('0' * 64) | Out-Null
+    } catch { $wrongSourceApprovalFailure = $_.Exception.Message }
+    Assert-Test ($wrongSourceApprovalFailure -ceq 'PRODUCTION_APPROVAL_REQUIRED') `
+        'Read-only Reconcile approval is bound to the exact preserved source-journal hash'
     $JournalPath = $reconcileJournalPath
     $ReconciliationOutputPath = $reconciliationOutputPath
     $script:Manifest.releaseCandidate.target.environmentName = 'Synthetic'
@@ -954,8 +982,30 @@ $script:Manifest.candidateCore | Add-Member -NotePropertyName rollbackArtifact -
             packageCount = 1
             securityBaselineSha256 = [string]$script:Manifest.patchDeployment.securityBaselineSha256
         }
+        reconciliation = [ordered]@{
+            oneExistingPackage = $true
+            expectedPluginTypeSetExact = $true
+            packageAssemblyLinked = $true
+            expectedHandlerPackageBacked = $true
+            customApiMetadataUnchanged = $true
+            legacyAssemblyUntouched = $true
+            allProtectCandidateCoreStepsInactive = $true
+            noActiveLegacyHandlers = $true
+            noActiveCandidateCoreProfilerWrappers = $true
+            pluginTraceLogOff = $true
+            noNewPluginPackage = $true
+            registeredPackageVersionUnchanged = $true
+            assemblyVersionUpdated = $true
+            modifiedOnAdvanced = $true
+            securityBaselineUnchanged = $true
+            securityBaselineSha256 = [string]$script:Manifest.patchDeployment.securityBaselineSha256
+        }
     }
     $incidentJournal | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $incidentJournalPath
+    $approvalDocument | Add-Member -NotePropertyName sourceJournalSha256 `
+        -NotePropertyValue ((Get-FileHash -LiteralPath $incidentJournalPath -Algorithm SHA256).Hash.ToLowerInvariant()) `
+        -Force
+    $approvalDocument | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $ApprovalEvidencePath
     $JournalPath = $incidentJournalPath
     $ReconciliationOutputPath = $incidentEvidencePath
     $script:probe.dispatch = 0
@@ -974,6 +1024,10 @@ $script:Manifest.candidateCore | Add-Member -NotePropertyName rollbackArtifact -
         'Incident reconciliation accepts the successful one-shot package journal with missing configuration evidence, performs zero writes, and preserves its hash'
     $incidentEvidence = Get-Content -LiteralPath $incidentEvidencePath -Raw | ConvertFrom-Json
     Assert-Test ($incidentEvidence.packageInstallationEstablished -and
+        $incidentEvidence.packageInstallationEvidenceSource -ceq
+            'PAC_SUCCESS_REPORTED_AND_RECONCILED_TOPOLOGY' -and
+        $incidentEvidence.sourceDispatchModifiedOnAdvanced -and
+        -not $incidentEvidence.currentPreDispatchModifiedOnAvailable -and
         $incidentEvidence.configurationClassification -ceq 'V1_CONFIGURATION_REMAINS_ACTIVE' -and
         $incidentEvidence.normalBusinessConfiguration.sourceJournalConfigurationEvidence -ceq 'MISSING' -and
         $incidentEvidence.exactInstalledPackageBytesVerified -eq $false) `
@@ -1287,6 +1341,7 @@ $script:Manifest = Get-Content -LiteralPath (Join-Path $root 'docs\CANDIDATE_COR
             AssemblyVersion = if ($script:recoveryTopologyIndex -eq 1) {
                 [string]$script:Manifest.candidateCore.assemblyVersion
             } else { [string]$script:Manifest.candidateCore.rollbackArtifact.assemblyVersion }
+            PackageVersion = Get-ManifestRegisteredPackageVersion
             HandlerTypeId = '99999999-9999-4999-8999-999999999999'
             LegacyAssemblyId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
             ApiMetadataSha256 = 'a' * 64

@@ -2,6 +2,17 @@
 
 This log separates explicit product rules from choices requiring confirmation. Dated entries identify the applicable decision and acceptance evidence; a design proposal is not approval.
 
+## Scheduling UX: selectable merged windows and exact-minute detail (OWNER CORRECTION, 2026-12-07)
+
+Owner rejects the proposed fixed 15-minute calendar grid. Focus delivery on the scheduling experience and real Outlook Busy/Free availability.
+
+- Primary selection: show only merged continuous common-free windows that can accommodate the selected interview duration, selectable directly. Selecting a window populates an editable valid start/end time; do not require a fixed grid.
+- Manual time entry: allow arbitrary minute-precision start/end (HH:mm), with immediate validation against known availability. Do not round to 15-minute increments.
+- Detailed availability: simultaneously show both Busy and Free intervals, retaining actual minute-level provider event boundaries without coalescing detail into the primary merged windows. Expose TA and room availability and common availability as applicable. Preserve unknown/tentative/out-of-office distinctions or conservatively classify unavailable; never treat missing provider evidence as free.
+- Use actual provider scheduleItems start/end timestamps and validated coverage for minute-level availability; availabilityView alone at 15-minute resolution cannot prove exact-minute availability. Confirm the existing Graph response/connection supports required evidence; otherwise report unknown precision rather than inventing it. Use Vietnam-local presentation and UTC storage; revalidate the selected exact interval before booking.
+- Retain 30/45/60-minute duration options as existing defaults; user can manually enter exact times subject to business validation. Manual scheduling without checked availability must remain clearly distinguished from verified calendar booking.
+- This supersedes the earlier 15-minute visual-grid requirement in Visible product delivery priority. No live publishing, role change or flow activation authorization is implied by this UX correction.
+
 ## Visible product delivery priority (OWNER FEEDBACK, 2026-12-07)
 
 Owner reports that the first five administrator UI UAT steps (launch, create, edit, record call, proceed to scheduling) pass but are existing functionality, not the requested new product experience. Owner explicitly asks where the new UI is and why scheduling Busy/Available is not visible. Prioritize integration and delivery of these visible features rather than additional deployment-tooling work or repeated legacy-function UAT.

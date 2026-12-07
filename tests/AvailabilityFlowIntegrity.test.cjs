@@ -31,7 +31,9 @@ const changedProperties = [
   ['Set_phase_reference', 'runAfter', '3133e36a1d50bf6f7eff1e1b103e0886649af33f37190f6090c2ed5149f6c757'],
   ['Set_ta_snapshot', 'runAfter', '2acfde89a1894e0ee2b403fd46c3a3f32a73b18c4cf74b1732144337e95fe1a7'],
   ['Set_location_snapshot', 'runAfter', '8c13fec8147d333a64de25b70bbbac2aea83094fcd75e799c848abcea008efca'],
-  ['Compose_validation_error', 'inputs', '69df85246c379045bbe5bb209c61f320bf7bbbf2cc4474a73935209307b498b8'],
+  ['Compose_validation_error', 'inputs', '49238630b5917a257542775e49009a17ef30e04d13c4a69ffb0932fc7bd7609f'],
+  ['Find_invalid_durations', 'inputs', 'c954d9df9b72b318d9baa3bc3f2352afe63a181f57a9329e3e9c3be96e414780'],
+  ['Check_slot_eligible', 'expression', 'f361cd42d1eaf11b16de99ee2814f27f09397a402f2288f9127aa470926bb04d'],
   ['Find_meeting_times', 'inputs', 'a655c3b93493efefcd8718f6563a23362c838b5254157ea7851787df970805c3'],
   ['Check_response_shape', 'expression', '8e02a7309112a0ed37fd0632a18090d24c47f11ff728f51aa6e3c41bd644f8c1'],
   ['Check_response_shape', 'runAfter', '14c5de4da0a6cd0e9560c34f7eb7bb25e55071d2c8c40cc9a7cc520f0b3df1a6'],
@@ -44,8 +46,8 @@ const changedProperties = [
 ];
 const validators = [
   ['Validate_business_hours', 'Evaluate', 'ed6fd79a8435857c879861f739950b1b175b8bac510691294e3d522d891761c4'],
-  ['Validate_config_lists', 'Evaluate', '18290a43b33b6020680ef836fd3e9ec87fa3433ce01599946f065f9286491cb4'],
-  ['Validate_request_shape', 'Check_mode', '0cd431412a0a8a98b6d35990b624da10e96ccf7987947877a549dd1d262794bf'],
+  ['Validate_config_lists', 'Evaluate', '61954440b36d3d375380a87f0be497d3c6729691f61422a462ee527025ea3a6d'],
+  ['Validate_request_shape', 'Check_mode', '60c49fb1437684f19af322eddd5ec0adc786a2ed34603480664c08dd17e3d923'],
   ['Validate_ta_response', 'Check_mode', '7efa1a2c68bbbeb7b765f174a318b8ba1db1ecc340b1de603333f0348eb00bae'],
   ['Validate_location_response', 'If_onsite_location_present', '4f2393c2b4adb2dff2abe7a835df2d508c2ff0496bbf801465d56e04a49fb0fb'],
   ['Validate_provider_response', 'Check_validation', 'ed297681ff71c2021fd474b5f676072463f485da817ac8c4076434206fcac2f7'],
@@ -120,6 +122,27 @@ function assertReviewedDelta(candidate) {
     assert.equal(digest(actual.get(name)), expectedHash, `${name} is pinned completely.`);
     assert.ok(original.get(parent)?.actions, `${name} has its reviewed parent.`);
     original.get(parent).actions[name] = structuredClone(actual.get(name));
+  }
+  const durationSchema = actual.get('Validate_config_lists').inputs.schema
+    .properties.durations.items;
+  assert.equal(durationSchema.minimum, 1, 'Every positive whole-minute duration is allowed.');
+  assert.equal(durationSchema.maximum, 480, 'Durations remain bounded to eight hours.');
+  assert.equal(Object.hasOwn(durationSchema, 'multipleOf'), false,
+    'Duration validation does not impose a fifteen-minute grid.');
+  const requestDurationSchema = actual.get('Validate_request_shape').inputs.schema
+    .properties.os_sr_avq_dur;
+  assert.equal(requestDurationSchema.minimum, 1, 'Requests accept positive whole-minute durations.');
+  assert.equal(requestDurationSchema.maximum, 480, 'Request durations remain bounded to eight hours.');
+  assert.equal(Object.hasOwn(requestDurationSchema, 'multipleOf'), false,
+    'Request validation does not impose a fifteen-minute grid.');
+  assert.doesNotMatch(actual.get('Find_invalid_durations').inputs.where, /mod\(item\(\),\s*15\)/,
+    'Configured durations are not restricted to quarter-hour multiples.');
+  for (const expression of [
+    actual.get('Compose_validation_error').inputs,
+    actual.get('Check_slot_eligible').expression
+  ]) {
+    assert.doesNotMatch(expression, /9000000000|mod\([^)]*,\s*15\)/,
+      'Request and slot validation do not impose a fifteen-minute appointment grid.');
   }
   for (const action of index(expected.properties.definition.actions).values()) {
     if (!['If', 'Scope', 'Foreach'].includes(action.type) || !action.runtimeConfiguration) continue;

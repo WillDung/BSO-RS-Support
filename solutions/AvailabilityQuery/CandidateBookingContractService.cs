@@ -353,12 +353,8 @@ namespace os_sr_avqg
                 request.SelectedStartUtc.Kind != DateTimeKind.Utc ||
                 request.SelectedEndUtc.Kind != DateTimeKind.Utc ||
                 request.SelectedEndUtc <= request.SelectedStartUtc ||
-                request.SelectedStartUtc.Minute % AvailabilitySettings.IntervalMinutes != 0 ||
-                request.SelectedStartUtc.Second != 0 ||
-                request.SelectedStartUtc.Ticks % TimeSpan.TicksPerSecond != 0 ||
-                request.SelectedEndUtc.Minute % AvailabilitySettings.IntervalMinutes != 0 ||
-                request.SelectedEndUtc.Second != 0 ||
-                request.SelectedEndUtc.Ticks % TimeSpan.TicksPerSecond != 0)
+                request.SelectedStartUtc.Ticks % TimeSpan.TicksPerMinute != 0 ||
+                request.SelectedEndUtc.Ticks % TimeSpan.TicksPerMinute != 0)
                 throw new CandidateBookingContractException("BOOKING_SELECTION_STALE_OR_INVALID");
             if (request.SelectedStartUtc <= now)
                 throw new CandidateBookingContractException("BOOKING_SELECTION_STALE_OR_INVALID");

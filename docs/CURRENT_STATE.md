@@ -1,5 +1,45 @@
 # Current State
 
+## Scheduling experience implementation (2026-12-07; offline source only)
+
+The owner-approved scheduling UX now has source changes in the Candidate Console and
+Availability Query path: merged common-free windows, minute-precision start/end inputs,
+configured whole-minute durations, separate per-calendar Busy/Free/Unknown details, and
+exact-interval revalidation immediately before the existing automatic scheduling action.
+The Graph adapter uses `scheduleItems` timestamps for exact conflicts and treats the
+15-minute `availabilityView` only as coverage evidence; unexplained non-free coverage
+remains Unknown. Historical release pins remain unchanged; current local Console hashes
+are recorded in the [local-only source manifest](CANDIDATE_CONSOLE_SYNTHETIC_LIST_LOCAL_MANIFEST.json).
+
+**This is not live NORMAL-mode availability or booking.** The server provider and trusted
+handoff remain fail-closed, the deployed Flow/connection state was not changed, no live
+Graph calls or Dataverse writes were made, and the Console booking confirmation remains
+disabled. The exact-minute implementation is source/test evidence only; it does not
+establish that a current Production Flow can return or persist this schema.
+
+**Offline qualification:** with .NET SDK 10.0.404, Candidate Core package 1.0.17 and
+Availability Query package 1.0.4 both rebuilt with zero warnings or errors. Those
+pre-commit package bytes are not release evidence; the final packages must be rebuilt
+from the committed source before recording provenance and hashes.
+
+The focused Node suites passed (97 tests), Candidate Console static checks passed
+(109), Flow preservation checks passed (385), Availability Query SDK checks passed
+(1,183), and Candidate Core SDK checks passed (1,138 plus 469 synthetic-isolation
+assertions). The Flow integration test validates schema-v2 merged windows and separate
+TA/Room interval evidence, including exact 09:07–09:43 Busy boundaries and a custom
+50-minute duration. Its separate legacy availability-panel harness fails closed on
+the v2 result shape; that script is not loaded by the current Candidate Console HTML.
+
+**Remaining provider gate:** `AsyncRound1AvailabilityProvider.IsOperational` remains
+hard-coded false, and both read and revalidation paths require the server-verified
+`TrustedResultHandoffVerified` predicate. No authorized runtime binding, Graph
+`scheduleItems` response, or normal-mode result handoff was verified here. Do not enable
+the provider or represent these synthetic fixtures as real availability; the minimum
+next step is authorized read-only verification of the existing Flow's effective
+Dataverse and Microsoft 365 connection identities and schema-v2 result handoff, followed
+by the existing guarded provider-activation qualification. Flow activation, WebResource
+publication, booking, and Production changes remain separate authorized actions.
+
 ## Production deployment attempt (2026-12-07; incomplete)
 
 The owner approval and submission-quiescence confirmation were present. The guarded Production Apply was invoked exactly once with the qualified Core 1.0.16 package and locally prepared v2 policy. It returned `DEPLOYMENT_OUTCOME_AMBIGUOUS_REQUIRES_RECONCILIATION` / `PACKAGE_UPDATER_INTERNAL_FAILURE` after one package dispatch, zero configuration dispatches, and zero retries. Do not rerun Apply.

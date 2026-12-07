@@ -6,6 +6,7 @@ using System.Linq;
 using System.Net.Mail;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Web.Script.Serialization;
 
 namespace os_sr_avqg
 {
@@ -74,8 +75,7 @@ namespace os_sr_avqg
                 .Distinct()
                 .ToArray();
             if (domains.Length == 0 || domains.Any(domain => domain.Length == 0) ||
-                durations.Length == 0 || durations.Any(duration => duration <= 0 || duration > 480 ||
-                    duration % IntervalMinutes != 0) ||
+                durations.Length == 0 || durations.Any(duration => duration <= 0 || duration > 480) ||
                 businessHours == null || businessHours.Count == 0 ||
                 businessHours.Keys.Any(day => !Enum.IsDefined(typeof(DayOfWeek), day)) ||
                 minimumLeadTimeMinutes < 0 ||
@@ -178,31 +178,70 @@ namespace os_sr_avqg
         public DateTime EndUtc { get; }
     }
 
+    public sealed class AvailabilityInterval
+    {
+        public AvailabilityInterval(DateTime startUtc, DateTime endUtc, string state)
+        {
+            StartUtc = startUtc;
+            EndUtc = endUtc;
+            State = state;
+        }
+
+        public DateTime StartUtc { get; }
+        public DateTime EndUtc { get; }
+        public string State { get; }
+    }
+
+    public sealed class CalendarAvailability
+    {
+        public CalendarAvailability(string role, IEnumerable<AvailabilityInterval> intervals)
+        {
+            Role = role;
+            Intervals = Array.AsReadOnly((intervals ?? throw new AvailabilityFailure("RESULT_INVALID"))
+                .ToArray());
+        }
+
+        public string Role { get; }
+        public IReadOnlyList<AvailabilityInterval> Intervals { get; }
+    }
+
     public sealed class AvailabilityResult
     {
         private AvailabilityResult(QueryState state, string? reason, string? error,
-            IReadOnlyList<AvailableSlot> slots)
+            IReadOnlyList<AvailableSlot> slots, IReadOnlyList<CalendarAvailability> calendars)
         {
             State = state;
             Reason = reason;
             Error = error;
             Slots = slots;
+            Calendars = calendars;
         }
 
         public QueryState State { get; }
         public string? Reason { get; }
         public string? Error { get; }
         public IReadOnlyList<AvailableSlot> Slots { get; }
+        public IReadOnlyList<CalendarAvailability> Calendars { get; }
+
+        public static AvailabilityResult Available(IReadOnlyList<AvailableSlot> slots,
+            IReadOnlyList<CalendarAvailability> calendars) =>
+            new AvailabilityResult(QueryState.Available, null, null,
+                Array.AsReadOnly(slots.ToArray()), Array.AsReadOnly(calendars.ToArray()));
 
         public static AvailabilityResult Available(IReadOnlyList<AvailableSlot> slots) =>
-            new AvailabilityResult(QueryState.Available, null, null,
-                Array.AsReadOnly(slots.ToArray()));
+            Available(slots, Array.Empty<CalendarAvailability>());
+
+        public static AvailabilityResult NoSlots(string reason,
+            IReadOnlyList<CalendarAvailability> calendars) =>
+            new AvailabilityResult(QueryState.NoSlots, reason, null, new AvailableSlot[0],
+                Array.AsReadOnly(calendars.ToArray()));
 
         public static AvailabilityResult NoSlots(string reason) =>
-            new AvailabilityResult(QueryState.NoSlots, reason, null, new AvailableSlot[0]);
+            NoSlots(reason, Array.Empty<CalendarAvailability>());
 
         public static AvailabilityResult Failed(string category) =>
-            new AvailabilityResult(QueryState.Failed, null, category, new AvailableSlot[0]);
+            new AvailabilityResult(QueryState.Failed, null, category, new AvailableSlot[0],
+                new CalendarAvailability[0]);
     }
 
     public static class AvailabilityRules
@@ -242,14 +281,11 @@ namespace os_sr_avqg
             if (referenceFailure != null) return referenceFailure;
             if (query.StartUtc.Kind != DateTimeKind.Utc || query.EndUtc.Kind != DateTimeKind.Utc ||
                 query.StartUtc <= nowUtc || query.EndUtc <= query.StartUtc ||
-                query.StartUtc.Minute % AvailabilitySettings.IntervalMinutes != 0 ||
                 query.StartUtc.Ticks % TimeSpan.TicksPerMinute != 0 ||
-                query.EndUtc.Minute % AvailabilitySettings.IntervalMinutes != 0 ||
                 query.EndUtc.Ticks % TimeSpan.TicksPerMinute != 0 ||
                 query.EndUtc > AddMinutesSaturating(nowUtc, Math.Min(settings.MaximumHorizonDays,
                     AvailabilitySettings.HardMaximumHorizonDays) * 1440) ||
                 !settings.AllowedDurationsMinutes.Contains(query.DurationMinutes) ||
-                query.DurationMinutes % AvailabilitySettings.IntervalMinutes != 0 ||
                 query.EndUtc - query.StartUtc < TimeSpan.FromMinutes(query.DurationMinutes))
                 return "INVALID_REQUEST";
             return null;
@@ -308,8 +344,8 @@ namespace os_sr_avqg
                 nowUtc.Kind != DateTimeKind.Utc || slot.StartUtc < query.StartUtc ||
                 slot.EndUtc > query.EndUtc || slot.EndUtc <= slot.StartUtc ||
                 slot.EndUtc - slot.StartUtc != TimeSpan.FromMinutes(query.DurationMinutes) ||
-                slot.StartUtc.Ticks % TimeSpan.FromMinutes(AvailabilitySettings.IntervalMinutes).Ticks != 0 ||
-                slot.EndUtc.Ticks % TimeSpan.FromMinutes(AvailabilitySettings.IntervalMinutes).Ticks != 0 ||
+                slot.StartUtc.Ticks % TimeSpan.TicksPerMinute != 0 ||
+                slot.EndUtc.Ticks % TimeSpan.TicksPerMinute != 0 ||
                 slot.StartUtc < AddMinutesSaturating(nowUtc, settings.MinimumLeadTimeMinutes))
                 return false;
             return WithinBusinessHours(slot.StartUtc, slot.EndUtc, settings);
@@ -412,6 +448,244 @@ namespace os_sr_avqg
 
         public static bool IsSafeReason(string? reason) =>
             reason == "NO_COMMON_SLOT";
+    }
+
+    public static class AvailabilityEvidenceJson
+    {
+        private const string TimestampFormat = "yyyy-MM-dd'T'HH:mm:ss.fffffff'Z'";
+        private static readonly HashSet<string> States = new HashSet<string>(
+            new[] { "Free", "Busy", "Tentative", "OutOfOffice", "WorkingElsewhere", "Unknown" },
+            StringComparer.Ordinal);
+
+        public static string Serialize(AvailabilityResult result, int maximumIntervalCount,
+            int maximumPayloadLength)
+        {
+            if (result == null || maximumIntervalCount < 1 || maximumPayloadLength < 256)
+                throw new AvailabilityFailure("RESULT_INVALID");
+            var calendars = result.Calendars.ToArray();
+            if (calendars.Length < 1 || calendars.Length > 2 ||
+                result.Slots.Count > maximumIntervalCount ||
+                calendars.Any(calendar => calendar.Intervals.Count > maximumIntervalCount))
+                throw new AvailabilityFailure("RESULT_TOO_LARGE");
+
+            var builder = new StringBuilder("{\"schemaVersion\":2,\"windows\":[");
+            for (var index = 0; index < result.Slots.Count; index++)
+            {
+                var window = result.Slots[index];
+                ValidateInterval(window.StartUtc, window.EndUtc);
+                if (index > 0) builder.Append(',');
+                builder.Append("{\"startUtc\":\"").Append(Stamp(window.StartUtc))
+                    .Append("\",\"endUtc\":\"").Append(Stamp(window.EndUtc)).Append("\"}");
+            }
+            builder.Append("],\"calendars\":[");
+            for (var calendarIndex = 0; calendarIndex < calendars.Length; calendarIndex++)
+            {
+                var calendar = calendars[calendarIndex];
+                if (calendar.Role != (calendarIndex == 0 ? "TA" : "Room"))
+                    throw new AvailabilityFailure("RESULT_INVALID");
+                if (calendarIndex > 0) builder.Append(',');
+                builder.Append("{\"role\":\"").Append(calendar.Role).Append("\",\"intervals\":[");
+                for (var intervalIndex = 0; intervalIndex < calendar.Intervals.Count; intervalIndex++)
+                {
+                    var interval = calendar.Intervals[intervalIndex];
+                    ValidateInterval(interval.StartUtc, interval.EndUtc);
+                    if (!States.Contains(interval.State)) throw new AvailabilityFailure("RESULT_INVALID");
+                    if (intervalIndex > 0) builder.Append(',');
+                    builder.Append("{\"startUtc\":\"").Append(Stamp(interval.StartUtc))
+                        .Append("\",\"endUtc\":\"").Append(Stamp(interval.EndUtc))
+                        .Append("\",\"state\":\"").Append(interval.State).Append("\"}");
+                }
+                builder.Append("]}");
+            }
+            builder.Append("]}");
+            if (builder.Length > maximumPayloadLength)
+                throw new AvailabilityFailure("RESULT_TOO_LARGE");
+            return builder.ToString();
+        }
+
+        public static AvailabilityResult ValidateCanonical(string json, AvailabilityQuery query,
+            AvailabilitySettings settings)
+        {
+            if (string.IsNullOrEmpty(json) || json.Length > settings.MaximumPayloadLength)
+                throw new AvailabilityFailure("RESULT_INVALID");
+            try
+            {
+                var serializer = new JavaScriptSerializer
+                {
+                    MaxJsonLength = settings.MaximumPayloadLength,
+                    RecursionLimit = 16
+                };
+                var root = Object(serializer.DeserializeObject(json));
+                ExactKeys(root, "schemaVersion", "windows", "calendars");
+                if (Number(root["schemaVersion"]) != 2) throw new AvailabilityFailure("RESULT_INVALID");
+                var windows = Array(root["windows"]).Select(item =>
+                {
+                    var fields = Object(item);
+                    ExactKeys(fields, "startUtc", "endUtc");
+                    return new AvailableSlot(ReadTimestamp(fields["startUtc"]), ReadTimestamp(fields["endUtc"]));
+                }).ToArray();
+                var calendarValues = Array(root["calendars"]);
+                var expectedRoles = query.Mode == InterviewMode.Online
+                    ? new[] { "TA" } : new[] { "TA", "Room" };
+                if (calendarValues.Count != expectedRoles.Length)
+                    throw new AvailabilityFailure("RESULT_INVALID");
+                var calendars = calendarValues.Select((value, index) =>
+                {
+                    var fields = Object(value);
+                    ExactKeys(fields, "role", "intervals");
+                    if (!string.Equals(Text(fields["role"]), expectedRoles[index], StringComparison.Ordinal))
+                        throw new AvailabilityFailure("RESULT_INVALID");
+                    var intervals = Array(fields["intervals"]).Select(intervalValue =>
+                    {
+                        var interval = Object(intervalValue);
+                        ExactKeys(interval, "startUtc", "endUtc", "state");
+                        return new AvailabilityInterval(ReadTimestamp(interval["startUtc"]),
+                            ReadTimestamp(interval["endUtc"]), Text(interval["state"]));
+                    }).ToArray();
+                    return new CalendarAvailability(expectedRoles[index], intervals);
+                }).ToArray();
+
+                if (windows.Length > settings.MaximumSlotCount ||
+                    calendars.Any(calendar => calendar.Intervals.Count > settings.MaximumSlotCount))
+                    throw new AvailabilityFailure("RESULT_TOO_LARGE");
+                var result = windows.Length == 0
+                    ? AvailabilityResult.NoSlots("NO_COMMON_SLOT", calendars)
+                    : AvailabilityResult.Available(windows, calendars);
+                var canonical = Serialize(result, settings.MaximumSlotCount, settings.MaximumPayloadLength);
+                if (!string.Equals(canonical, json, StringComparison.Ordinal))
+                    throw new AvailabilityFailure("RESULT_INVALID");
+                ValidateWindows(windows, calendars, query);
+                return result;
+            }
+            catch (AvailabilityFailure) { throw; }
+            catch (Exception error) when (error is ArgumentException || error is InvalidOperationException ||
+                error is FormatException || error is NullReferenceException || error is InvalidCastException)
+            {
+                throw new AvailabilityFailure("RESULT_INVALID");
+            }
+        }
+
+        private static void ValidateWindows(IReadOnlyList<AvailableSlot> windows,
+            IReadOnlyList<CalendarAvailability> calendars, AvailabilityQuery query)
+        {
+            var expected = calendars[0].Intervals.Where(interval => interval.State == "Free")
+                .Select(interval => new AvailableSlot(interval.StartUtc, interval.EndUtc)).ToList();
+            foreach (var calendar in calendars.Skip(1))
+            {
+                var intersections = new List<AvailableSlot>();
+                foreach (var left in expected)
+                foreach (var right in calendar.Intervals.Where(interval => interval.State == "Free"))
+                {
+                    var start = left.StartUtc > right.StartUtc ? left.StartUtc : right.StartUtc;
+                    var end = left.EndUtc < right.EndUtc ? left.EndUtc : right.EndUtc;
+                    if (start < end) intersections.Add(new AvailableSlot(start, end));
+                }
+                expected = Merge(intersections);
+            }
+            expected = Merge(expected);
+            if (windows.Count != expected.Count ||
+                windows.Where((window, index) => window.StartUtc != expected[index].StartUtc ||
+                    window.EndUtc != expected[index].EndUtc).Any())
+                throw new AvailabilityFailure("RESULT_INVALID");
+            foreach (var calendar in calendars)
+            {
+                AvailabilityInterval? previous = null;
+                foreach (var interval in calendar.Intervals)
+                {
+                    if (interval.StartUtc < query.StartUtc || interval.EndUtc > query.EndUtc ||
+                        previous != null && Compare(previous, interval) > 0)
+                        throw new AvailabilityFailure("RESULT_INVALID");
+                    previous = interval;
+                }
+                var coverage = calendar.Intervals.OrderBy(interval => interval.StartUtc)
+                    .ThenBy(interval => interval.EndUtc).ToArray();
+                var cursor = query.StartUtc;
+                foreach (var interval in coverage)
+                {
+                    if (interval.StartUtc > cursor) throw new AvailabilityFailure("RESULT_INVALID");
+                    if (interval.EndUtc > cursor) cursor = interval.EndUtc;
+                }
+                if (cursor < query.EndUtc) throw new AvailabilityFailure("RESULT_INVALID");
+                var free = calendar.Intervals.Where(interval => interval.State == "Free").ToArray();
+                if (free.Zip(free.Skip(1), (left, right) => left.EndUtc > right.StartUtc)
+                        .Any(overlap => overlap) ||
+                    free.Any(interval => calendar.Intervals.Any(other => other.State != "Free" &&
+                        interval.StartUtc < other.EndUtc && interval.EndUtc > other.StartUtc)))
+                    throw new AvailabilityFailure("RESULT_INVALID");
+            }
+        }
+
+        private static int Compare(AvailabilityInterval left, AvailabilityInterval right)
+        {
+            var start = left.StartUtc.CompareTo(right.StartUtc);
+            if (start != 0) return start;
+            var end = left.EndUtc.CompareTo(right.EndUtc);
+            return end != 0 ? end : StringComparer.Ordinal.Compare(left.State, right.State);
+        }
+
+        private static List<AvailableSlot> Merge(IEnumerable<AvailableSlot> source)
+        {
+            var merged = new List<AvailableSlot>();
+            foreach (var interval in source.OrderBy(slot => slot.StartUtc).ThenBy(slot => slot.EndUtc))
+            {
+                var previous = merged.LastOrDefault();
+                if (previous == null || interval.StartUtc > previous.EndUtc)
+                    merged.Add(interval);
+                else if (interval.EndUtc > previous.EndUtc)
+                    merged[merged.Count - 1] = new AvailableSlot(previous.StartUtc, interval.EndUtc);
+            }
+            return merged;
+        }
+
+        private static void ValidateInterval(DateTime start, DateTime end)
+        {
+            if (start.Kind != DateTimeKind.Utc || end.Kind != DateTimeKind.Utc || end <= start)
+                throw new AvailabilityFailure("RESULT_INVALID");
+        }
+
+        private static string Stamp(DateTime value) => value.ToString(TimestampFormat, CultureInfo.InvariantCulture);
+
+        private static DateTime ReadTimestamp(object? value)
+        {
+            var text = Text(value);
+            if (!DateTime.TryParseExact(text, TimestampFormat, CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var parsed))
+                throw new AvailabilityFailure("RESULT_INVALID");
+            return DateTime.SpecifyKind(parsed, DateTimeKind.Utc);
+        }
+
+        private static Dictionary<string, object?> Object(object? value)
+        {
+            if (!(value is System.Collections.IDictionary dictionary))
+                throw new AvailabilityFailure("RESULT_INVALID");
+            var result = new Dictionary<string, object?>(StringComparer.Ordinal);
+            foreach (System.Collections.DictionaryEntry entry in dictionary)
+            {
+                if (!(entry.Key is string key) || result.ContainsKey(key))
+                    throw new AvailabilityFailure("RESULT_INVALID");
+                result.Add(key, entry.Value);
+            }
+            return result;
+        }
+
+        private static IReadOnlyList<object?> Array(object? value)
+        {
+            if (!(value is System.Collections.IList list))
+                throw new AvailabilityFailure("RESULT_INVALID");
+            return list.Cast<object?>().ToArray();
+        }
+
+        private static void ExactKeys(Dictionary<string, object?> fields, params string[] keys)
+        {
+            if (fields.Count != keys.Length || keys.Any(key => !fields.ContainsKey(key)))
+                throw new AvailabilityFailure("RESULT_INVALID");
+        }
+
+        private static int Number(object? value) =>
+            value is int integer ? integer : throw new AvailabilityFailure("RESULT_INVALID");
+
+        private static string Text(object? value) =>
+            value as string ?? throw new AvailabilityFailure("RESULT_INVALID");
     }
 
     public static class AvailabilityMutationPolicy

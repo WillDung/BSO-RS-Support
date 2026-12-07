@@ -16,7 +16,7 @@
     { "sequence": 3, "operation": "Read the referenced TA and, for Onsite only, Location" },
     { "sequence": 4, "operation": "Validate active references, permitted normalized addresses, mode, window and duration; fail closed before the provider call if invalid" },
     { "sequence": 5, "operation": "Retain only the validated reference snapshots in Flow memory" },
-    { "sequence": 6, "operation": "Call Microsoft Graph POST /v1.0/me/calendar/getSchedule using the existing shared_webcontents connection reference, dynamically supplying only the validated TA for Online and TA plus Location Room for Offline; request 09:00-17:00 SE Asia Standard Time in 15-minute intervals" },
+    { "sequence": 6, "operation": "Call Microsoft Graph POST /v1.0/me/calendar/getSchedule using the existing shared_webcontents connection reference, dynamically supplying only the validated TA for Online and TA plus Location Room for Offline; request 09:00-17:00 SE Asia Standard Time with 15-minute availabilityView coverage and preserve exact scheduleItems timestamps" },
     { "sequence": 7, "operation": "Pass the raw provider response only to the secure os_sr_avq_complete ProviderResponse input; GraphScheduleAdapter validates exact identities, mode, timezone, complete coverage, availabilityView, scheduleItems, and strict-Free intervals before persistence" },
     { "sequence": 8, "operation": "Capture current UTC after the provider call. The API evaluates the response against the original request and current authorized references; the Flow's legacy suggestion parser is bypassed and cannot establish availability" },
     { "sequence": 9, "operation": "Before every terminal write, re-read TA and, for Onsite only, Location" },
@@ -43,15 +43,15 @@
       "endTime": "17:00 local date in SE Asia Standard Time",
       "availabilityViewInterval": 15
     },
-    "durationPolicy": "Configured positive durations must be multiples of 15 minutes. Evaluate every interval across the full duration, including 45-minute slots.",
+    "durationPolicy": "Configured positive whole-minute durations from 1 through 480 are supported. Validate the selected exact start/end interval against exact scheduleItems and verified calendar coverage; do not round times to availabilityView boundaries.",
     "noInputs": ["Candidate", "Interview Schedule", "Timezone"],
     "evaluationClock": "Capture current UTC after the provider call. Use that same instant as queried-at and for lead-time filtering; never backdate it to the request or call start.",
     "response": {
       "requiredTopLevel": ["value"],
       "requiredCalendar": ["scheduleId", "availabilityView", "scheduleItems", "workingHours.timeZone.name"],
-      "coverage": "Exact requested-calendar identities and 32 complete 15-minute intervals per calendar. Partial, duplicate, mismatched, unknown, or malformed coverage fails closed.",
+      "coverage": "Exact requested-calendar identities and 32 complete 15-minute availabilityView coverage intervals per calendar. Match non-free scheduleItems by exact timestamps; any unexplained non-free view cell remains Unknown, and availabilityView alone never proves exact-minute Free.",
       "acceptedAvailability": "availabilityView code 0 only, and no overlapping non-Free scheduleItems. Working Elsewhere, Unknown, Busy, Tentative, OOF, missing or partial evidence is never Free.",
-      "persistence": "Only sorted, distinct UTC startUtc/endUtc slots on the verified 15-minute grid, spanning the requested duration, subject to count and JSON-length limits. Never persist or expose provider response, mailbox addresses, connector diagnostics, schedule-item details, or raw provider errors."
+      "persistence": "Persist schema-v2 sorted merged common-free UTC windows and separate per-calendar interval details with exact scheduleItems boundaries, subject to count and JSON-length limits. Never persist or expose provider response, mailbox addresses, connector diagnostics, or raw provider errors."
     },
     "implementation": "GraphScheduleAdapter is the local strict evaluator called by CompleteAvailabilityQuery. The existing Flow's legacy suggestion parser is bypassed; only the API may derive result slots from the raw Graph response. Local Flow/API source is not deployed or live-accepted. See availability-result-api.contract.json."
   },
@@ -90,7 +90,7 @@
   },
   "runHistoryPrivacy": {
     "status": "SUPPORTED_ACTION_PROTECTION_SOURCE_PRESENT_RUNTIME_VERIFICATION_REQUIRED",
-    "rule": "Secure each action that receives, generates, copies, evaluates, loops over or persists reference snapshots, provider responses, attendee observations or availability slots. Parent protection is not treated as protection for children.",
+    "rule": "Apply action-level secure inputs/outputs to sensitive actions where supported. Do not configure secureData on If, Scope, or Foreach controls; protect supported child actions individually and verify actual run-history masking before activation.",
     "sensitiveActions": [
       "Read_query",
       "Read_ta",

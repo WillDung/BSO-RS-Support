@@ -34,7 +34,7 @@ internal static partial class Program
         GuardRejects(host, "INVALID_RESULT", "Available cannot use an inactive current TA.");
         host = new GuardHost("Update", IntegrationUser, IntegrationUser, ResultTarget(QueryState.Available));
         host.QueryRow["os_sr_avq_mod"] = new OptionSetValue(-1);
-        GuardRejects(host, "INVALID_RESULT", "Available rejects an unsupported persisted mode.");
+        GuardRejects(host, "RESULT_INVALID", "Available rejects an unsupported persisted mode.");
         host = new GuardHost("Update", IntegrationUser, IntegrationUser, ResultTarget(QueryState.Available));
         host.TaRow["os_sr_ta_eml"] = 123;
         GuardRejects(host, "REFERENCE_READ_FAILED", "Malformed reference data cannot leak a cast exception.");
@@ -66,7 +66,8 @@ internal static partial class Program
         GuardRejects(new GuardHost("Update", IntegrationUser, IntegrationUser, ownerOnly),
             "UNEXPECTED_ATTRIBUTE", "Ownership-only Update must reach and fail the guard.");
 
-        host = new GuardHost("Update", IntegrationUser, IntegrationUser, ResultTarget(QueryState.Available));
+        host = new GuardHost("Update", IntegrationUser, IntegrationUser,
+            ResultTarget(QueryState.Available, InterviewMode.Onsite));
         host.QueryRow["os_sr_avq_mod"] = new OptionSetValue((int)InterviewMode.Onsite);
         host.QueryRow["os_sr_avq_loc"] = host.LocationRow.ToEntityReference();
         host.Execute();
@@ -79,7 +80,8 @@ internal static partial class Program
         {
             host = new GuardHost("Update", IntegrationUser, IntegrationUser, ResultTarget(state));
             host.Execute();
-            Equal(1, host.Reads.Count, "Terminal " + state + " reads only the Pending query.");
+            Equal(state == QueryState.NoSlots ? 2 : 1, host.Reads.Count,
+                "Terminal " + state + " validates the references required by its evidence.");
         }
         foreach (var state in new[] { QueryState.Available, QueryState.NoSlots, QueryState.Failed })
         {
@@ -88,7 +90,7 @@ internal static partial class Program
             if (state != QueryState.Failed) omittedNulls.Attributes.Remove("os_sr_avq_err");
             host = new GuardHost("Update", IntegrationUser, IntegrationUser, omittedNulls);
             host.Execute();
-            Equal(state == QueryState.Available ? 2 : 1, host.Reads.Count,
+            Equal(state == QueryState.Failed ? 1 : 2, host.Reads.Count,
                 "Terminal " + state + " still accepts omitted null result fields.");
         }
         foreach (var error in new[] { "PROVIDER_THROTTLED", "PROVIDER_TIMEOUT", "PROVIDER_UNAVAILABLE",
@@ -110,8 +112,7 @@ internal static partial class Program
         GuardRejects(new GuardHost("Update", IntegrationUser, IntegrationUser, failedWithReason),
             "INVALID_RESULT", "Failed cannot carry a NoSlots reason.");
         var failedWithSlots = ResultTarget(QueryState.Failed);
-        failedWithSlots["os_sr_avq_slts"] = SlotResultJson.Serialize(
-            new[] { new AvailableSlot(Start, Start.AddHours(1)) }, 200, 32768);
+        failedWithSlots["os_sr_avq_slts"] = TestAvailabilityEvidence(QueryState.Available);
         GuardRejects(new GuardHost("Update", IntegrationUser, IntegrationUser, failedWithSlots),
             "INVALID_RESULT", "Failed cannot carry an available slot.");
         var failedWithRawError = ResultTarget(QueryState.Failed);
@@ -123,7 +124,8 @@ internal static partial class Program
         expiryAtLimit["os_sr_avq_exp"] = Now.AddMinutes(12).AddSeconds(1);
         host = new GuardHost("Update", IntegrationUser, IntegrationUser, expiryAtLimit);
         host.Execute();
-        Equal(1, host.Reads.Count, "Configured expiry plus one second is accepted.");
+        Equal(2, host.Reads.Count,
+            "Configured expiry plus one second is accepted after reference validation.");
         var maximumExpiry = ResultTarget(QueryState.Failed);
         maximumExpiry["os_sr_avq_qat"] = DateTime.SpecifyKind(DateTime.MaxValue.AddMinutes(-1), DateTimeKind.Utc);
         maximumExpiry["os_sr_avq_exp"] = DateTime.SpecifyKind(DateTime.MaxValue, DateTimeKind.Utc);
@@ -142,12 +144,9 @@ internal static partial class Program
         host.QueryRow["os_sr_avq_stat"] = new OptionSetValue((int)QueryState.Available);
         GuardRejects(host, "TERMINAL_STATE", "A result cannot overwrite a terminal query.");
         var badResult = ResultTarget(QueryState.Available);
-        badResult["os_sr_avq_slts"] = SlotResultJson.Serialize(new[]
-        {
-            new AvailableSlot(Start.AddMinutes(5), Start.AddMinutes(65))
-        }, 200, 32768);
+        badResult["os_sr_avq_slts"] = "{}";
         GuardRejects(new GuardHost("Update", IntegrationUser, IntegrationUser, badResult),
-            "INVALID_RESULT", "The guard independently rejects a misaligned result.");
+            "RESULT_INVALID", "The guard independently rejects malformed availability evidence.");
         var alteredInput = ResultTarget(QueryState.NoSlots);
         alteredInput["os_sr_avq_ta"] = new EntityReference("os_sr_ta", BsoUser);
         GuardRejects(new GuardHost("Update", IntegrationUser, IntegrationUser, alteredInput),
@@ -201,16 +200,15 @@ internal static partial class Program
         }
     }
 
-    private static Entity ResultTarget(QueryState state)
+    private static Entity ResultTarget(QueryState state, InterviewMode mode = InterviewMode.Online)
     {
         var target = new Entity("os_sr_avq", Guid.Parse("22222222-3333-4444-5555-666666666666"))
         {
             ["os_sr_avq_stat"] = new OptionSetValue((int)state),
             ["os_sr_avq_rsn"] = null,
             ["os_sr_avq_err"] = null,
-            ["os_sr_avq_slts"] = state == QueryState.Available
-                ? SlotResultJson.Serialize(new[] { new AvailableSlot(Start, Start.AddHours(1)) }, 200, 32768)
-                : "[]",
+            ["os_sr_avq_slts"] = state == QueryState.Available || state == QueryState.NoSlots
+                ? TestAvailabilityEvidence(state, mode) : "[]",
             ["os_sr_avq_qat"] = Now,
             ["os_sr_avq_exp"] = Now.AddMinutes(10)
         };
@@ -219,6 +217,29 @@ internal static partial class Program
         if (state == QueryState.NoSlots) target["os_sr_avq_rsn"] = "NO_COMMON_SLOT";
         if (state == QueryState.Failed) target["os_sr_avq_err"] = "REFERENCE_CHANGED";
         return target;
+    }
+
+    private static string TestAvailabilityEvidence(QueryState state,
+        InterviewMode mode = InterviewMode.Online)
+    {
+        var end = Start.AddHours(8);
+        var intervalState = state == QueryState.Available ? "Free" : "Busy";
+        var calendars = new List<CalendarAvailability>
+        {
+            new CalendarAvailability("TA", new[]
+            {
+                new AvailabilityInterval(Start, end, intervalState)
+            })
+        };
+        if (mode == InterviewMode.Onsite)
+            calendars.Add(new CalendarAvailability("Room", new[]
+            {
+                new AvailabilityInterval(Start, end, intervalState)
+            }));
+        var result = state == QueryState.Available
+            ? AvailabilityResult.Available(new[] { new AvailableSlot(Start, end) }, calendars)
+            : AvailabilityResult.NoSlots("NO_COMMON_SLOT", calendars);
+        return AvailabilityEvidenceJson.Serialize(result, 200, 32768);
     }
 
     private static void GuardRejects(GuardHost host, string category, string description)

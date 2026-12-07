@@ -422,7 +422,15 @@ internal static partial class Program
         {
             ["os_sr_avq_corr"] = BridgeQueryId.ToString("D"),
             ["os_sr_avq_stat"] = (int)QueryState.NoSlots,
-            ["os_sr_avq_slts"] = "[]", ["os_sr_avq_rsn"] = "NO_COMMON_SLOT",
+            ["os_sr_avq_slts"] = AvailabilityEvidenceJson.Serialize(
+                AvailabilityResult.NoSlots("NO_COMMON_SLOT", new[]
+                {
+                    new CalendarAvailability("TA", new[]
+                    {
+                        new AvailabilityInterval(start, start.AddHours(8), "Busy")
+                    })
+                }), 200, 32768),
+            ["os_sr_avq_rsn"] = "NO_COMMON_SLOT",
             ["os_sr_avq_qat"] = clock.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'"),
             ["os_sr_avq_exp"] = clock.AddMinutes(10).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'")
         };

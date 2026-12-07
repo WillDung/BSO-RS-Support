@@ -827,6 +827,37 @@ test("explicit NORMAL mode loads non-synthetic Candidate Core and excludes inact
   assert.equal(JSON.parse(ui.fetchCalls[1][1].body).ActionType, "RecordCall");
 });
 
+test("candidate workspace shows lifecycle progress and ordered activity without changing business operations", async () => {
+  const fixture = scopedFixtures();
+  const candidate = fixture.candidate;
+  candidate.os_sr_cand_stat = 100010003;
+  fixture.fixtures.os_sr_call[0].os_sr_call_ctat = "2025-03-02T10:00:00Z";
+  fixture.fixtures.os_sr_call[0].os_sr_call_out = 100010001;
+  fixture.fixtures.os_sr_call[0].os_sr_call_nts = "Follow-up completed";
+  fixture.fixtures.os_sr_csh[0].os_sr_csh_prevstat = 100010002;
+  fixture.fixtures.os_sr_csh[0].os_sr_csh_newstat = 100010003;
+  fixture.fixtures.os_sr_csh[0].os_sr_csh_chg = "2025-03-01T10:00:00Z";
+  fixture.fixtures.os_sr_csh[0].os_sr_csh_rsn = "Interview confirmed";
+  fixture.fixtures.os_sr_intv = [];
+  const ui = await createConsole({
+    simulatedIsolation: true,
+    fixtures: fixture.fixtures,
+    serverOptions: { authorized: fixture.authorized }
+  });
+
+  assert.equal(await ui.methods.openCandidate(id), true);
+  assert.equal(ui.element("candidate-list-panel").hidden, true);
+  assert.equal(ui.element("detail-panel").dataset.stage, "interview");
+  assert.match(ui.element("detail-context").textContent, /SYN-001/);
+  assert.equal(ui.element("recruitment-progress").children.length, 5);
+  assert.equal(ui.element("call-unavailable").hidden, false);
+  assert.match(ui.element("call-summary").textContent, /Latest recorded call: No Answer/);
+  const activityItems = ui.element("activity-mount").children[0].children[0].children;
+  assert.equal(activityItems.length, 2);
+  assert.equal(activityItems[0].children[0].textContent, "Call · No Answer");
+  assert.equal(activityItems[1].children[0].textContent, "Status · Waiting Manual Scheduling → Round 1 Scheduled");
+});
+
 test("NORMAL Create Candidate sends selected references once and reports the server-generated number", async () => {
   const positionId = guid("5");
   const sourceId = guid("6");

@@ -20,6 +20,11 @@ internal static partial class Program
         Equal("2026-12-02T17:00:00", onlineRequest.End, "Graph request uses Vietnam-local end.");
         Equal(AvailabilitySettings.TimeZoneId, onlineRequest.TimeZone, "Graph request timezone is explicit.");
         Equal(15, onlineRequest.AvailabilityViewInterval, "Graph request asks for 15-minute coverage.");
+        var customDurationQuery = Query(InterviewMode.Online, start, end, 50,
+            locationActive: null, roomEmail: null);
+        Equal(15, GraphScheduleAdapter.CreateRequest(customDurationQuery,
+            Settings(durations: new[] { 50 }), now).AvailabilityViewInterval,
+            "A configured whole-minute custom duration does not alter the coverage interval.");
         var offlineRequest = GraphScheduleAdapter.CreateRequest(offline, Settings(), now);
         Equal(2, offlineRequest.Schedules.Count, "Offline queries both required calendars.");
         Equal("room@example.invalid", offlineRequest.Schedules[1], "Offline includes the authorized Room reference.");
@@ -30,16 +35,17 @@ internal static partial class Program
         var onlineResult = GraphScheduleAdapter.Evaluate(online, ownerReportedOnlineFixture, Settings(), now);
         Equal(QueryState.Available, onlineResult.State,
             "The sanitized owner-reported Graph shape accepts complete TA-only coverage.");
-        Equal(31, onlineResult.Slots.Count, "30-minute interviews start at every fully covered quarter-hour.");
+        Equal(1, onlineResult.Slots.Count, "A fully free calendar is represented as one merged window.");
         Equal(Utc("2026-12-02T02:00:00Z"), onlineResult.Slots[0].StartUtc,
             "Vietnam-local 09:00 is serialized as UTC 02:00.");
+        Equal(end, onlineResult.Slots[0].EndUtc, "The merged window preserves exact coverage boundaries.");
 
         const string lowerDays = "\"monday\",\"tuesday\",\"wednesday\",\"thursday\",\"friday\"";
         const string pascalDays = "\"Monday\",\"Tuesday\",\"Wednesday\",\"Thursday\",\"Friday\"";
         var pascalDaysResult = GraphScheduleAdapter.Evaluate(online,
             ownerReportedOnlineFixture.Replace(lowerDays, pascalDays), Settings(), now);
         Equal(QueryState.Available, pascalDaysResult.State, "PascalCase weekday names are accepted.");
-        Equal(31, pascalDaysResult.Slots.Count, "Weekday casing does not change availability.");
+        Equal(1, pascalDaysResult.Slots.Count, "Weekday casing does not change merged availability.");
         foreach (var invalidDays in new[]
         {
             "\"Monday\",\"monday\"", "\"Monday\",\"Monday\"", "\"Monday\",\"Funday\"",
@@ -54,14 +60,18 @@ internal static partial class Program
             Response(Calendar("ta@example.invalid", new string('0', 32))), Settings(), now);
         Equal(QueryState.Available, hourResult.State,
             "A 60-minute interview can use complete 15-minute Graph coverage.");
-        Equal(29, hourResult.Slots.Count,
-            "A 60-minute interview is offered on each verified 15-minute start.");
-        Equal(start.AddHours(1), hourResult.Slots[0].EndUtc,
-            "Returned interview slots preserve the requested duration.");
+        Equal(1, hourResult.Slots.Count,
+            "Availability windows are independent of interview duration.");
+        Equal(end, hourResult.Slots[0].EndUtc,
+            "The merged window retains the full free interval.");
         var hourWithBusyInterval = GraphScheduleAdapter.Evaluate(hourQuery,
             Response(Calendar("ta@example.invalid", ViewWith(5, '2'))), Settings(), now);
-        Equal(25, hourWithBusyInterval.Slots.Count,
-            "A busy quarter-hour excludes every longer slot that overlaps it.");
+        Equal(2, hourWithBusyInterval.Slots.Count,
+            "An uncorroborated coarse busy interval splits the free windows.");
+        Equal(false, hourWithBusyInterval.Slots.Any(slot =>
+                slot.StartUtc < Utc("2026-12-02T03:30:00Z") &&
+                slot.EndUtc > Utc("2026-12-02T03:15:00Z")),
+            "Unknown coarse coverage is never exposed as free.");
 
         var fortyFiveMinuteQuery = Query(InterviewMode.Online, start, end, 45,
             locationActive: null, roomEmail: null);
@@ -69,25 +79,35 @@ internal static partial class Program
             Response(Calendar("ta@example.invalid", new string('0', 32))), Settings(), now);
         Equal(QueryState.Available, fortyFiveMinuteResult.State,
             "A 45-minute interview is supported by three complete quarter-hour intervals.");
-        Equal(30, fortyFiveMinuteResult.Slots.Count,
-            "A 45-minute interview has every fully covered quarter-hour start.");
-        Equal(true, fortyFiveMinuteResult.Slots.Any(slot =>
-                slot.StartUtc == Utc("2026-12-02T02:15:00Z") &&
-                slot.EndUtc == Utc("2026-12-02T03:00:00Z")),
-            "A 45-minute slot can start at 09:15 local time.");
-        Equal(true, fortyFiveMinuteResult.Slots.Any(slot =>
-                slot.StartUtc == Utc("2026-12-02T02:45:00Z") &&
-                slot.EndUtc == Utc("2026-12-02T03:30:00Z")),
-            "A 45-minute slot can start at 09:45 local time.");
-        Equal(Utc("2026-12-02T10:00:00Z"), fortyFiveMinuteResult.Slots.Last().EndUtc,
-            "The last 45-minute slot ends exactly at the 17:00 local boundary.");
+        Equal(1, fortyFiveMinuteResult.Slots.Count,
+            "A 45-minute duration does not fragment the reported free window.");
+        Equal(end, fortyFiveMinuteResult.Slots[0].EndUtc,
+            "The available window ends exactly at the 17:00 local boundary.");
+        var exactMinuteQuery = Query(InterviewMode.Online, start, end, 50,
+            locationActive: null, roomEmail: null);
+        var exactMinuteResult = GraphScheduleAdapter.Evaluate(exactMinuteQuery,
+            Response(Calendar("ta@example.invalid", new string('2', 3) + new string('0', 29),
+                Item("2026-12-02T09:07:00", "2026-12-02T09:43:00", "busy"))),
+            Settings(durations: new[] { 50 }), now);
+        Equal(QueryState.Available, exactMinuteResult.State,
+            "A configured 50-minute duration accepts minute-precise scheduleItems.");
+        var exactBusy = exactMinuteResult.Calendars.Single().Intervals
+            .Single(interval => interval.State == "Busy");
+        Equal(Utc("2026-12-02T02:07:00Z"), exactBusy.StartUtc,
+            "Detailed Busy starts at the exact Graph minute, not a coverage boundary.");
+        Equal(Utc("2026-12-02T02:43:00Z"), exactBusy.EndUtc,
+            "Detailed Busy ends at the exact Graph minute, not a coverage boundary.");
+        Equal(Utc("2026-12-02T02:43:00Z"), exactMinuteResult.Calendars.Single().Intervals
+            .Single(interval => interval.State == "Free" &&
+                interval.StartUtc == Utc("2026-12-02T02:43:00Z")).StartUtc,
+            "A detailed Free interval resumes at the exact busy end minute.");
         var partialBusyItem = GraphScheduleAdapter.Evaluate(fortyFiveMinuteQuery,
             Response(Calendar("ta@example.invalid", new string('0', 32),
                 Item("2026-12-02T09:45:00", "2026-12-02T10:00:00", "busy"))), Settings(), now);
         Equal(false, partialBusyItem.Slots.Any(slot =>
-                slot.StartUtc == Utc("2026-12-02T02:15:00Z") ||
-                slot.StartUtc == Utc("2026-12-02T02:45:00Z")),
-            "A busy schedule item within any part of the full duration excludes the slot.");
+                slot.StartUtc < Utc("2026-12-02T03:00:00Z") &&
+                slot.EndUtc > Utc("2026-12-02T02:45:00Z")),
+            "The exact busy schedule-item interval is excluded from free windows.");
 
         var intersection = GraphScheduleAdapter.Evaluate(offline,
             Response(Calendar("room@example.invalid", ViewWith(4, '2'),
@@ -97,11 +117,29 @@ internal static partial class Program
             Settings(), now);
         Equal(QueryState.Available, intersection.State,
             "Offline returns slots only when both requested calendars are strictly free.");
-        Equal(26, intersection.Slots.Count, "Busy and Working Elsewhere intervals are excluded.");
-        Equal(false, intersection.Slots.Any(slot => slot.StartUtc == Utc("2026-12-02T02:30:00Z")),
+        Equal(2, intersection.Slots.Count, "Busy, Unknown and Working Elsewhere intervals split windows.");
+        Equal(false, intersection.Slots.Any(slot => slot.StartUtc <= Utc("2026-12-02T02:30:00Z") &&
+                slot.EndUtc > Utc("2026-12-02T02:30:00Z")),
             "Working Elsewhere is not classified as Free.");
-        Equal(false, intersection.Slots.Any(slot => slot.StartUtc == Utc("2026-12-02T03:00:00Z")),
+        Equal(false, intersection.Slots.Any(slot => slot.StartUtc <= Utc("2026-12-02T03:00:00Z") &&
+                slot.EndUtc > Utc("2026-12-02T03:00:00Z")),
             "A busy Room interval is not classified as Free.");
+        var reversedCalendars = GraphScheduleAdapter.Evaluate(offline,
+            Response(Calendar("room@example.invalid", new string('0', 32),
+                    Item("2026-12-02T10:00:00", "2026-12-02T10:15:00", "busy")),
+                Calendar("ta@example.invalid", new string('0', 32),
+                    Item("2026-12-02T09:00:00", "2026-12-02T09:15:00", "busy"))),
+            Settings(), now);
+        Equal("TA", reversedCalendars.Calendars[0].Role,
+            "Graph response order does not change the TA calendar mapping.");
+        Equal(start, reversedCalendars.Calendars[0].Intervals
+            .Single(interval => interval.State == "Busy").StartUtc,
+            "TA detail remains associated with the requested TA identity.");
+        Equal("Room", reversedCalendars.Calendars[1].Role,
+            "Graph response order does not change the Room calendar mapping.");
+        Equal(Utc("2026-12-02T03:00:00Z"), reversedCalendars.Calendars[1].Intervals
+            .Single(interval => interval.State == "Busy").StartUtc,
+            "Room detail remains associated with the requested Room identity.");
 
         foreach (var status in new[] { "tentative", "busy", "oof", "workingElsewhere", "unknown" })
         {
@@ -109,7 +147,8 @@ internal static partial class Program
                 Response(Calendar("ta@example.invalid", new string('0', 32),
                     Item("2026-12-02T09:00:00", "2026-12-02T09:15:00", status))),
                 Settings(), now);
-            Equal(false, result.Slots.Any(slot => slot.StartUtc == start),
+            Equal(false, result.Slots.Any(slot => slot.StartUtc <= Utc("2026-12-02T02:00:00Z") &&
+                    slot.EndUtc > Utc("2026-12-02T02:00:00Z")),
                 status + " schedule item never establishes strict Free.");
         }
 
@@ -181,7 +220,7 @@ internal static partial class Program
         var invalidDuration = Query(InterviewMode.Online, start, end, 44,
             locationActive: null, roomEmail: null);
         ThrowsCategory(() => GraphScheduleAdapter.CreateRequest(invalidDuration, Settings(), now),
-            "INVALID_REQUEST", "Durations outside configured quarter-hour multiples fail closed.");
+            "INVALID_REQUEST", "Durations absent from the verified configuration fail closed.");
         Equal("INVALID_REQUEST", GraphScheduleAdapter.Evaluate(online, ownerReportedOnlineFixture, Settings(),
             Utc("2026-12-03T00:00:00Z")).Error,
             "Expired request windows fail validation instead of producing stale results.");
@@ -192,6 +231,8 @@ internal static partial class Program
     private static void TestGraphResultHandoff()
     {
         var serializer = new BridgeJsonSerializer();
+        var onlineQuery = Query(InterviewMode.Online, Start, End, 30,
+            locationActive: null, roomEmail: null);
         var response = Response(Calendar("ta@example.invalid", new string('0', 32)));
         var envelope = new
         {
@@ -242,8 +283,10 @@ internal static partial class Program
         var row = BridgeObject(output["row"]);
         Equal((int)QueryState.Available, row["os_sr_avq_stat"],
             "The result API derives availability from the raw Graph response, not Flow-supplied slots.");
-        Equal(31, SlotResultJson.ValidateCanonical((string)row["os_sr_avq_slts"], 200, 32768).Count,
-            "The result API persists all fully verified Online quarter-hour starts.");
+        var onlineEvidence = AvailabilityEvidenceJson.ValidateCanonical(
+            (string)row["os_sr_avq_slts"], onlineQuery, Settings());
+        Equal(1, onlineEvidence.Slots.Count,
+            "The result API persists the full merged free window.");
         Equal(false, row.ContainsKey("ProviderResponse"),
             "The raw provider response is never persisted to the request row.");
         envelope.payload["ProviderResponse"] = Response(Calendar("ta@example.invalid", new string('0', 32),
@@ -254,8 +297,8 @@ internal static partial class Program
         row = BridgeObject(output["row"]);
         Equal((int)QueryState.Failed, row["os_sr_avq_stat"],
             "Conflicting UTC and local time zone fails closed in the completion handler.");
-        Equal(0, SlotResultJson.ValidateCanonical((string)row["os_sr_avq_slts"], 200, 32768).Count,
-            "Conflicting timestamps never persist available slots.");
+        Equal(false, ((string)row["os_sr_avq_slts"]).Contains("\"windows\":["),
+            "Conflicting timestamps never persist available windows.");
     }
 
     private static string Response(params string[] calendars) =>

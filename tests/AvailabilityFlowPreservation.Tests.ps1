@@ -382,7 +382,7 @@ $baselineDocument = Read-StrictJson $baselineText
 $baselineDocument.Dispose()
 $currentDocument = Read-StrictJson $currentText
 $currentDocument.Dispose()
-$sourceDigest = 'D3C708F5BAAEC88134741E55C73B436B82D3B2521AD11BB02141232039447FF4'
+$sourceDigest = '320B12993569C543F13B7CA31594CA5578EF3A8AE4E08DC9220E24061BE5C366'
 Assert-Test ((Get-CanonicalJsonHash $currentText) -ceq $sourceDigest) `
     'The complete functional source matches its independently pinned strict canonical digest.'
 Assert-Test ((Get-CanonicalJsonHash '{"b":[1,true],"a":"x"}') -ceq
@@ -390,7 +390,7 @@ Assert-Test ((Get-CanonicalJsonHash '{"b":[1,true],"a":"x"}') -ceq
     'Canonical hashing ignores object order and equivalent string escaping.'
 Assert-Test ((Get-CanonicalJsonHash '{"n":1}') -cne (Get-CanonicalJsonHash '{"n":1.0}')) `
     'Canonical hashing preserves numeric lexemes.'
-$numericMutation = $currentText.Replace('"minimum": 15,', '"minimum": 15.0,')
+$numericMutation = $currentText.Replace('"minimum": 1,', '"minimum": 1.0,')
 Assert-Test ($numericMutation -cne $currentText -and (Get-CanonicalJsonHash $numericMutation) -cne $sourceDigest) `
     'A numeric normalization in a functional validator changes the pinned digest.'
 
@@ -511,18 +511,32 @@ try {
         Assert-Test ($buildActions.ContainsKey($name) -and
             $buildActions[$name]['type'].GetValue[string]() -ceq $currentActions[$name]['type'].GetValue[string]()) `
             "The functional build retains original protected action $name and its type."
-        Assert-SecureData $buildActions[$name] '{"properties":["inputs","outputs"]}' $name
+        if ($buildActions[$name]['type'].GetValue[string]() -in @('If', 'Scope', 'Foreach')) {
+            Assert-Test (-not (Test-HasSecureData $buildActions[$name])) `
+                "The functional build does not use unsupported secureData on control action $name."
+        } else {
+            Assert-SecureData $buildActions[$name] '{"properties":["inputs","outputs"]}' $name
+        }
     }
     Assert-SecureData $buildNode['properties']['definition']['triggers'][$triggerName] `
         '{"properties":["outputs"]}' $triggerName
-    foreach ($name in @('Check_pending', 'Validate_request_shape', 'Validate_ta_response',
+    Assert-Test ($buildActions['Check_pending']['type'].GetValue[string]() -ceq 'If' -and
+        -not (Test-HasSecureData $buildActions['Check_pending'])) `
+        'The Pending control remains free of unsupported secureData metadata.'
+    foreach ($name in @('Validate_request_shape', 'Validate_ta_response',
         'Validate_location_response', 'Validate_provider_response', 'Validate_UTC_timestamps')) {
         Assert-SecureData $buildActions[$name] '{"properties":["inputs","outputs"]}' $name
     }
-    Assert-Test (@($buildActions.Keys | Where-Object { Test-HasSecureData $buildActions[$_] }).Count -eq 39) `
-        'All 33 original and six additional sensitive actions remain protected.'
-    Assert-JsonTextsEqual $currentNode['properties']['connectionReferences'].ToJsonString() `
-        $buildNode['properties']['connectionReferences'].ToJsonString()
+    Assert-Test (@($buildActions.Keys | Where-Object { Test-HasSecureData $buildActions[$_] }).Count -eq 29) `
+        'All supported sensitive actions remain protected without control-action secureData.'
+    $buildReferences = $buildNode['properties']['connectionReferences'].AsObject()
+    $graphReference = $buildReferences['shared_webcontents']
+    Assert-Test ($buildReferences.Count -eq 2 -and
+        $buildReferences.ContainsKey('shared_commondataserviceforapps') -and
+        $graphReference['runtimeSource'].GetValue[string]() -ceq 'embedded' -and
+        $graphReference['connection']['connectionReferenceLogicalName'].GetValue[string]() -ceq 'new_sharedwebcontents_8b646' -and
+        $graphReference['api']['name'].GetValue[string]() -ceq 'shared_webcontents') `
+        'The functional build uses the supported Web Contents Graph handoff and Dataverse connection.'
     Assert-JsonTextsEqual $currentNode['properties']['definition']['triggers'].ToJsonString() `
         $buildNode['properties']['definition']['triggers'].ToJsonString()
     Assert-JsonTextsEqual $currentNode['properties']['definition']['parameters'].ToJsonString() `
@@ -568,8 +582,17 @@ try {
     foreach ($name in @($changedNames) + @($retainedNames)) {
         $mutant = [System.Text.Json.Nodes.JsonNode]::Parse($currentText)
         $mutantActions = Get-FlowActionIndex $mutant
-        $null = $mutantActions[$name]['runtimeConfiguration'].AsObject().Remove('secureData')
-        Assert-Rejected { Assert-ExpectedFlow $expectedDocument $mutant.ToJsonString() } "Removing protection from $name rejects" 'JSON_MISMATCH'
+        if ($mutantActions[$name]['type'].GetValue[string]() -in @('If', 'Scope', 'Foreach')) {
+            if (-not $mutantActions[$name].ContainsKey('runtimeConfiguration')) {
+                $mutantActions[$name]['runtimeConfiguration'] = [System.Text.Json.Nodes.JsonObject]::new()
+            }
+            $mutantActions[$name]['runtimeConfiguration']['secureData'] =
+                [System.Text.Json.Nodes.JsonNode]::Parse('{"properties":["inputs","outputs"]}')
+        } else {
+            $null = $mutantActions[$name]['runtimeConfiguration'].AsObject().Remove('secureData')
+        }
+        Assert-Rejected { Assert-ExpectedFlow $expectedDocument $mutant.ToJsonString() } `
+            "Changing privacy metadata on $name rejects" 'JSON_MISMATCH'
     }
     $mutant = [System.Text.Json.Nodes.JsonNode]::Parse($currentText)
     $null = $mutant['properties']['definition']['triggers'][$triggerName]['runtimeConfiguration'].AsObject().Remove('secureData')
@@ -596,7 +619,7 @@ try {
         [System.Text.Json.Nodes.JsonValue]::Create('synthetic-changed-expression')
     Assert-Rejected { Assert-ExpectedFlow $expectedDocument $mutant.ToJsonString() } 'Terminal-write mutation rejects' 'JSON_MISMATCH'
     $mutant = [System.Text.Json.Nodes.JsonNode]::Parse($currentText)
-    $mutant['properties']['connectionReferences']['shared_office365']['connection']['connectionReferenceLogicalName'] =
+    $mutant['properties']['connectionReferences']['shared_webcontents']['connection']['connectionReferenceLogicalName'] =
         [System.Text.Json.Nodes.JsonValue]::Create('synthetic-other-reference')
     Assert-Rejected { Assert-ExpectedFlow $expectedDocument $mutant.ToJsonString() } 'Connection-reference mutation rejects' 'JSON_MISMATCH'
     foreach ($replacement in @(

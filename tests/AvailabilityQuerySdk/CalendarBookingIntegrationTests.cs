@@ -27,6 +27,7 @@ internal static partial class Program
     {
         TestBookingTransport();
         TestOnlineCalendarBooking();
+        TestMinutePrecisionBooking();
         TestOfflineCalendarBooking();
         TestCalendarBookingFailureGates();
         TestCalendarBookingReconciliation();
@@ -39,7 +40,8 @@ internal static partial class Program
     {
         var fixture = BookingFixture(InterviewMode.Online);
         var result = fixture.Coordinator.Book(fixture.Command);
-        Equal(CalendarBookingState.Confirmed, result.State, "Online event booking is confirmed after readback.");
+        Equal(CalendarBookingState.Confirmed, result.State,
+            "Online event booking is confirmed after readback (" + result.Code + ").");
         Equal(true, result.CandidateTransitionCommitted,
             "Candidate Core outcome is invoked only after verified Teams and attendee state.");
         Equal(1, fixture.Transport.CreateCount, "Online replay-safe booking creates one event.");
@@ -79,6 +81,21 @@ internal static partial class Program
             "Candidate attendee update uses exactly one conditional PATCH.");
         Equal("W/\"event-synthetic-1\"", fixture.Transport.LastIfMatch,
             "Candidate attendee PATCH carries the event's exact entity tag.");
+    }
+
+    private static void TestMinutePrecisionBooking()
+    {
+        var fixture = BookingFixture(InterviewMode.Online,
+            selectedStartUtc: Start.AddMinutes(7), selectedEndUtc: Start.AddMinutes(67));
+        var result = fixture.Coordinator.Book(fixture.Command);
+        Equal(CalendarBookingState.Confirmed, result.State,
+            "A minute-precision interval is revalidated and booked without grid rounding.");
+        var create = fixture.Transport.Requests.Single(request =>
+            request.Method == "POST" && request.Path.EndsWith("/calendar/events", StringComparison.Ordinal));
+        Equal(true, create.Body!.Contains("\"dateTime\":\"2026-01-05T09:07:00\""),
+            "The exact selected start is sent to Graph.");
+        Equal(true, create.Body.Contains("\"dateTime\":\"2026-01-05T10:07:00\""),
+            "The exact selected end is sent to Graph.");
     }
 
     private static void TestOfflineCalendarBooking()
@@ -544,24 +561,27 @@ internal static partial class Program
     }
 
     private static BookingFixtureData BookingFixture(InterviewMode mode,
-        AvailabilityQuery? queryOverride = null)
+        AvailabilityQuery? queryOverride = null, DateTime? selectedStartUtc = null,
+        DateTime? selectedEndUtc = null)
     {
         var query = queryOverride ?? (mode == InterviewMode.Online
             ? Query(mode, locationActive: null, roomEmail: null)
             : Query(mode));
+        var startUtc = selectedStartUtc ?? Start;
+        var endUtc = selectedEndUtc ?? Start.AddHours(1);
         var intent = new CalendarBookingIntent(BookingOperationId, BookingCandidateId,
             "candidate-version-1",
             true, "candidate@example.invalid", BookingCareerId,
             "https://careers.example.invalid/cv/synthetic", BookingTaId,
             mode == InterviewMode.Onsite ? BookingRoomId : (Guid?)null, mode,
-            Start, Start.AddHours(1), query, BookingActorId, BookingScopeId,
+            startUtc, endUtc, query, BookingActorId, BookingScopeId,
             "intent-version-1", new string('A', 64), "candidate-version-1",
             BookingOperationId, null, null, null);
         var command = new CalendarBookingCommand(BookingOperationId, BookingCandidateId,
             "candidate-version-1",
-            mode, Start, Start.AddHours(1));
+            mode, startUtc, endUtc);
         var transport = new FakeGraphCalendarTransport(BookingOperationId,
-            BookingPropertySetId);
+            BookingPropertySetId, startUtc, endUtc);
         transport.OnlineEvent = mode == InterviewMode.Online;
         transport.OfflineEvent = mode == InterviewMode.Onsite;
         var lifecycle = new FakeCalendarBookingLifecycle(intent);
@@ -657,12 +677,17 @@ internal static partial class Program
         private const string Candidate = "candidate@example.invalid";
         private readonly Guid operationId;
         private readonly string propertyId;
+        private readonly DateTime eventStartUtc;
+        private readonly DateTime eventEndUtc;
 
-        public FakeGraphCalendarTransport(Guid operationId, Guid propertySetId)
+        public FakeGraphCalendarTransport(Guid operationId, Guid propertySetId,
+            DateTime? eventStartUtc = null, DateTime? eventEndUtc = null)
         {
             this.operationId = operationId;
             propertyId = "String {" + propertySetId.ToString("D").ToUpperInvariant() +
                 "} Name os_sr_bookingCorrelationId";
+            this.eventStartUtc = eventStartUtc ?? Start;
+            this.eventEndUtc = eventEndUtc ?? Start.AddHours(1);
         }
 
         public List<GraphCalendarRequest> Requests { get; } = new List<GraphCalendarRequest>();
@@ -813,14 +838,20 @@ internal static partial class Program
             var meeting = online && TeamsJoinUrl != null
                 ? ",\"onlineMeeting\":{\"joinUrl\":\"" + TeamsJoinUrl + "\"}"
                 : "";
-            var start = WrongEventTime ? "2026-01-05T09:15:00" : "2026-01-05T09:00:00";
+            var zone = TimeZoneInfo.FindSystemTimeZoneById(AvailabilitySettings.TimeZoneId);
+            var localStart = TimeZoneInfo.ConvertTimeFromUtc(eventStartUtc, zone);
+            var localEnd = TimeZoneInfo.ConvertTimeFromUtc(eventEndUtc, zone);
+            var start = (WrongEventTime ? localStart.AddMinutes(15) : localStart)
+                .ToString("yyyy-MM-dd'T'HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture);
+            var end = localEnd.ToString("yyyy-MM-dd'T'HH:mm:ss",
+                System.Globalization.CultureInfo.InvariantCulture);
             return "{\"id\":\"event-synthetic-1\",\"@odata.etag\":" +
                 (MissingEntityTag ? "null" : InvalidEntityTag
                     ? "\"W/\\\"event\\r\\nsynthetic\\\"\""
                     : "\"W/\\\"event-synthetic-1\\\"\"") +
                 ",\"transactionId\":\"" + operationId.ToString("D") +
                 "\",\"start\":{\"dateTime\":\"" + start +
-                "\",\"timeZone\":\"SE Asia Standard Time\"},\"end\":{\"dateTime\":\"2026-01-05T10:00:00\"," +
+                "\",\"timeZone\":\"SE Asia Standard Time\"},\"end\":{\"dateTime\":\"" + end + "\"," +
                 "\"timeZone\":\"SE Asia Standard Time\"}" +
                 ",\"attendees\":[" + string.Join(",", attendeeValues) + "],\"isOnlineMeeting\":" +
                 online.ToString().ToLowerInvariant() +

@@ -4,11 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Candidate Management</title>
-  <link rel="stylesheet" href="candidate-console.css?v=c6a22d22af42">
+  <link rel="stylesheet" href="candidate-console.css?v=27cc97714eaf">
   <script src="../../ClientGlobalContext.js.aspx"></script>
   <script defer src="candidate-console-environment.js?v=21ddcd925916"></script>
   <script defer src="candidate-console-policy.js?v=7969ce5c27f4"></script>
-  <script defer src="candidate-console.js?v=4fc4dac2d70c"></script>
+  <script defer src="candidate-console.js?v=6947e6679d52"></script>
 </head>
 <body>
   <main class="shell">
@@ -23,7 +23,7 @@
         </div>
       </div>
       <button id="open-create-candidate" class="button button-primary" type="button" data-action
-        aria-controls="candidate-create-panel" style="align-self: flex-start; white-space: nowrap" disabled>Create Candidate</button>
+        aria-controls="candidate-create-panel" disabled>Create Candidate</button>
     </header>
     <p id="notice" class="notice" role="status" aria-live="polite" hidden></p>
 
@@ -34,14 +34,18 @@
           <h2 id="create-heading">New Candidate</h2>
         </div>
       </div>
+      <p class="form-intro">Name and email are required. The candidate number is generated when the candidate is saved.</p>
       <form id="candidate-form" class="form-grid">
+        <h3 class="form-section-title field-wide">Contact information</h3>
         <label class="field field-wide">
           <span>Candidate Name <b aria-hidden="true">*</b></span>
-          <input id="candidate-name" name="candidateName" maxlength="200" required autocomplete="off" placeholder="[SYNTHETIC-E2E] Demo Candidate">
+          <input id="candidate-name" name="candidateName" maxlength="200" required autocomplete="off" aria-describedby="candidate-name-error" placeholder="[SYNTHETIC-E2E] Demo Candidate">
+          <span id="candidate-name-error" class="field-error" aria-live="polite"></span>
         </label>
         <label class="field">
           <span>Email <b aria-hidden="true">*</b></span>
-          <input id="candidate-email" name="candidateEmail" type="email" maxlength="254" required autocomplete="off" placeholder="demo@example.invalid">
+          <input id="candidate-email" name="candidateEmail" type="email" maxlength="254" required autocomplete="off" aria-describedby="candidate-email-error" placeholder="demo@example.invalid">
+          <span id="candidate-email-error" class="field-error" aria-live="polite"></span>
         </label>
         <label class="field">
           <span>Phone</span>
@@ -49,8 +53,10 @@
         </label>
         <label class="field field-wide">
           <span>Candidate CV URL</span>
-          <input id="candidate-cv-url" name="candidateCvUrl" type="url" maxlength="2000" autocomplete="off">
+          <input id="candidate-cv-url" name="candidateCvUrl" type="url" maxlength="2000" autocomplete="off" aria-describedby="candidate-cv-url-error">
+          <span id="candidate-cv-url-error" class="field-error" aria-live="polite"></span>
         </label>
+        <h3 class="form-section-title field-wide">Recruitment information</h3>
         <label class="field">
           <span>Position</span>
           <select id="candidate-position" name="positionId">
@@ -78,7 +84,7 @@
     </section>
 
     <div id="candidate-browse-view">
-    <section class="panel" aria-labelledby="list-heading">
+    <section id="candidate-list-panel" class="panel" aria-labelledby="list-heading">
       <div class="section-heading">
         <div>
           <p class="eyebrow">Recently created first</p>
@@ -120,7 +126,7 @@
             </tr>
           </thead>
           <tbody id="candidate-rows">
-            <tr><td class="empty" colspan="11">Loading candidates…</td></tr>
+            <tr><td class="empty" colspan="11"><span class="loading-skeleton" aria-hidden="true"></span>Loading candidates…</td></tr>
           </tbody>
         </table>
       </div>
@@ -140,14 +146,22 @@
         <div>
           <p class="eyebrow">Candidate details</p>
           <h2 id="detail-heading">Candidate</h2>
+          <p id="detail-context" class="muted"></p>
         </div>
         <div class="form-actions">
           <button id="open-booking-context" class="button button-secondary" type="button" data-action
             aria-haspopup="dialog" aria-controls="booking-context" hidden disabled>Round 1 Booking</button>
           <button id="edit-candidate-button" class="button button-primary" type="button" data-action hidden>Edit Candidate</button>
-          <button id="close-detail" class="button button-secondary" type="button" data-action>Close</button>
+          <button id="close-detail" class="button button-secondary" type="button" data-action>Back to Candidate List</button>
         </div>
       </div>
+      <section class="recruitment-progress" aria-labelledby="recruitment-progress-heading">
+        <h3 id="recruitment-progress-heading">Recruitment stage</h3>
+        <ol id="recruitment-progress" aria-live="polite"></ol>
+      </section>
+      <div class="workspace-grid">
+      <section class="workspace-profile" aria-labelledby="workspace-profile-heading">
+      <h3 id="workspace-profile-heading">Candidate Information</h3>
       <dl id="candidate-details" class="detail-grid"></dl>
       <section id="edit-candidate-panel" class="call-entry-panel" aria-labelledby="edit-candidate-heading" hidden>
         <div class="section-heading">
@@ -196,6 +210,9 @@
           </div>
         </form>
       </section>
+      </section>
+      <details class="workspace-history">
+      <summary>History and activity</summary>
       <section aria-labelledby="schedule-history-heading">
         <h3 id="schedule-history-heading">Scheduling</h3>
         <div class="table-wrap">
@@ -225,25 +242,27 @@
           </div>
         </section>
       </div>
+      <div id="activity-mount"></div>
+      </details>
+      <section class="workspace-call" aria-labelledby="call-entry-heading">
+      <h3 id="call-entry-heading">Record Call</h3>
+      <p id="call-unavailable" class="muted" hidden>Record Call is available only for Need Call Candidate.</p>
+      <p id="call-summary" class="muted" role="status"></p>
       <section id="call-entry-panel" class="call-entry-panel" aria-labelledby="call-entry-heading" hidden>
-        <div class="section-heading">
-          <div>
-            <p class="eyebrow" data-workflow-label>Candidate Core / os_sr_cact</p>
-            <h3 id="call-entry-heading">Record Call</h3>
-          </div>
-        </div>
         <p id="call-candidate-label" class="muted"></p>
+        <p class="form-intro">Choose the outcome and add any relevant notes. A successful save is confirmed by the server.</p>
         <form id="call-form" class="form-grid">
           <label class="field">
             <span>Call Outcome <b aria-hidden="true">*</b></span>
-            <select id="call-outcome" required>
+            <select id="call-outcome" required aria-describedby="call-outcome-error">
               <option value="100010001">No Answer</option>
               <option value="100010000">Answered</option>
               <option value="100010002">Call Back Requested</option>
             </select>
+            <span id="call-outcome-error" class="field-error" aria-live="polite"></span>
           </label>
           <label class="field">
-            <span>Notes</span>
+            <span>Notes <span class="muted">(optional, up to 4,000 characters)</span></span>
             <textarea id="call-notes" maxlength="4000" rows="3"></textarea>
           </label>
           <div class="form-actions field-wide">
@@ -251,6 +270,11 @@
           </div>
         </form>
       </section>
+      </section>
+      <section class="workspace-schedule" aria-labelledby="workspace-schedule-heading">
+      <h3 id="workspace-schedule-heading">Interview Scheduling — Round 1</h3>
+      <p class="muted">Available actions depend on confirmed Candidate and schedule state.</p>
+      <div id="preview-scheduling-mount"></div>
       <div class="form-actions transition-actions">
         <button id="waiting-status-button" class="button button-primary" type="button" data-action hidden>
           Move to Waiting Manual Scheduling
@@ -271,22 +295,19 @@
       <section id="scheduling-panel" class="call-entry-panel" aria-labelledby="scheduling-heading" hidden>
         <div class="section-heading">
           <div>
-            <p class="eyebrow" data-workflow-label>Candidate Core / os_sr_cact</p>
             <h3 id="scheduling-heading">Schedule Round 1</h3>
           </div>
         </div>
+        <p class="form-intro">Round 1 · SE Asia Standard Time (UTC+07:00). Manual scheduling does not check availability or create a calendar booking.</p>
         <form id="scheduling-form" class="form-grid">
           <label id="scheduling-method-field" class="field field-wide" hidden>
             <span>Scheduling method <b aria-hidden="true">*</b></span>
             <select id="scheduling-method">
-              <option value="automatic">Automatic Scheduling - verified availability required</option>
-              <option id="scheduling-manual-option" value="manual" disabled>Manual Scheduling &#8212; availability not checked</option>
+              <option value="automatic">Automatic</option>
+              <option id="scheduling-manual-option" value="manual" disabled>Manual</option>
             </select>
           </label>
-          <label class="field scheduling-candidate-context">
-            <span>Candidate</span>
-            <input id="scheduling-candidate" readonly>
-          </label>
+          <input id="scheduling-candidate" readonly type="hidden">
           <fieldset id="scheduling-interview-type" class="field scheduling-interview-type-group">
             <legend>Interview Type <b aria-hidden="true">*</b></legend>
             <div class="segmented-control">
@@ -306,6 +327,19 @@
             <span>Interview Date <b aria-hidden="true">*</b></span>
             <input id="scheduling-date" type="date" required>
           </label>
+          <label class="field">
+            <span>Interview Duration <b aria-hidden="true">*</b></span>
+            <select id="scheduling-duration" required>
+              <option value="30">30 minutes</option>
+              <option value="45">45 minutes</option>
+              <option value="60">60 minutes</option>
+              <option value="custom">Custom</option>
+            </select>
+          </label>
+          <label id="scheduling-custom-duration-field" class="field" hidden>
+            <span>Custom Duration (minutes) <b aria-hidden="true">*</b></span>
+            <input id="scheduling-custom-duration" type="number" min="1" max="480" step="1" value="30">
+          </label>
           <label id="scheduling-location-field" class="field" hidden>
             <span><span id="scheduling-location-label">Meeting Room</span> <b aria-hidden="true">*</b></span>
             <select id="scheduling-location">
@@ -319,20 +353,29 @@
             </select>
           </label>
           <div id="scheduling-availability" class="field field-wide" hidden>
-            <p>30-minute slots, Monday-Friday 09:00-17:00, SE Asia Standard Time (UTC+07:00).</p>
+            <p>Outlook availability, Monday-Friday 09:00-17:00, Vietnam time (UTC+07:00).</p>
             <p id="scheduling-availability-status" class="storage-warning" role="status" aria-live="polite"
               data-state="idle">Select an interview type, date and authorized interviewer. Availability has not been checked.
             </p>
             <p class="muted" id="scheduling-availability-help">
-              Only complete, verified 30-minute intervals can be selected. Intervals without evidence remain Unknown;
-              the current backend cannot distinguish Busy from Unknown.
+              Only complete server-verified Outlook evidence is shown. Busy, tentative, out-of-office and unknown time
+              cannot be selected. Calendar availability is read-only; booking remains separately gated.
             </p>
           </div>
-          <div id="scheduling-slot-field" class="field field-wide" hidden>
-            <span>30-minute time blocks</span>
-            <div id="scheduling-slot-grid" class="round1-slot-grid" role="group"
-              aria-label="Round 1 time blocks in Asia/Ho_Chi_Minh"></div>
-            <input id="scheduling-slot" type="hidden" value="" disabled>
+          <div id="scheduling-common-window-field" class="field field-wide" hidden>
+            <span>Common free windows</span>
+            <div id="scheduling-common-windows" class="round1-window-list" role="group"
+              aria-label="Common free windows in Vietnam time"></div>
+          </div>
+          <div id="scheduling-calendar-details" class="field field-wide" hidden
+            aria-label="Detailed Outlook calendar availability"></div>
+          <div id="scheduling-time-field" class="field">
+            <span>Start Time <b aria-hidden="true">*</b></span>
+            <input id="scheduling-time" type="time" step="60" required>
+          </div>
+          <div id="scheduling-end-time-field" class="field">
+            <span>End Time <b aria-hidden="true">*</b></span>
+            <input id="scheduling-end-time" type="time" step="60" required>
           </div>
           <div class="form-actions field-wide">
             <button id="scheduling-booking-confirm" class="button button-primary" type="button"
@@ -345,18 +388,11 @@
             Manual Scheduling &#8212; availability not checked. Enter times in SE Asia Standard Time (UTC+07:00).
             This records your schedule decision in ATSugg only; it creates no Outlook meeting or invitation.
           </p>
-          <label id="scheduling-time-field" class="field">
-            <span>Start Time <b aria-hidden="true">*</b></span>
-            <input id="scheduling-time" type="time" required>
-          </label>
-          <label id="scheduling-end-time-field" class="field">
-            <span>End Time <b aria-hidden="true">*</b></span>
-            <input id="scheduling-end-time" type="time" required>
-          </label>
           <label class="field">
             <span>Notes</span>
             <textarea id="scheduling-notes" maxlength="1000" rows="3"></textarea>
           </label>
+          <p id="scheduling-selection-summary" class="selection-summary field-wide" role="status" aria-live="polite">Selection incomplete. Times are shown in UTC+07:00.</p>
           <label id="scheduling-reason-field" class="field field-wide" hidden>
             <span>Reschedule Reason <b aria-hidden="true">*</b></span>
             <textarea id="scheduling-reason" maxlength="1000" rows="3"></textarea>
@@ -419,6 +455,8 @@
           </div>
         </form>
       </section>
+      </section>
+      </div>
     </section>
     </div>
     <dialog id="booking-context" class="panel" aria-labelledby="booking-context-heading" style="max-width: min(760px, 94vw)">

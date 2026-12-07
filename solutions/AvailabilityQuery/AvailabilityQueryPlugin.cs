@@ -175,31 +175,38 @@ namespace os_sr_avqg
                     (long)settings.ResultExpiryMinutes * TimeSpan.TicksPerMinute + TimeSpan.TicksPerSecond)
                 throw Reject(trace, "INVALID_EXPIRY");
 
-            IReadOnlyList<AvailableSlot> parsedSlots;
-            try
-            {
-                parsedSlots = SlotResultJson.ValidateCanonical(slots ?? "", settings.MaximumSlotCount,
-                    settings.MaximumPayloadLength);
-            }
-            catch (AvailabilityFailure failure)
-            {
-                throw Reject(trace, failure.Category);
-            }
-
             if (state == (int)QueryState.Available)
             {
                 var query = ReadCurrentQuery(current, service, trace);
-                if (parsedSlots.Count == 0 || reason != null || error != null ||
-                    AvailabilityRules.ValidateReferences(query, settings) != null ||
-                    !AreSlotsWithinQuery(parsedSlots, query, settings, queriedAt))
+                if (reason != null || error != null ||
+                    AvailabilityRules.ValidateReferences(query, settings) != null)
                     throw Reject(trace, "INVALID_RESULT");
+                try
+                {
+                    if (AvailabilityEvidenceJson.ValidateCanonical(slots ?? "", query, settings).Slots.Count == 0)
+                        throw Reject(trace, "INVALID_RESULT");
+                }
+                catch (AvailabilityFailure failure)
+                {
+                    throw Reject(trace, failure.Category);
+                }
             }
             else if (state == (int)QueryState.NoSlots)
             {
-                if (parsedSlots.Count != 0 || !SlotResultJson.IsSafeReason(reason) || error != null)
+                var query = ReadCurrentQuery(current, service, trace);
+                if (!SlotResultJson.IsSafeReason(reason) || error != null)
                     throw Reject(trace, "INVALID_RESULT");
+                try
+                {
+                    if (AvailabilityEvidenceJson.ValidateCanonical(slots ?? "", query, settings).Slots.Count != 0)
+                        throw Reject(trace, "INVALID_RESULT");
+                }
+                catch (AvailabilityFailure failure)
+                {
+                    throw Reject(trace, failure.Category);
+                }
             }
-            else if (parsedSlots.Count != 0 || reason != null || !SlotResultJson.IsSafeError(error))
+            else if (slots != "[]" || reason != null || !SlotResultJson.IsSafeError(error))
             {
                 throw Reject(trace, "INVALID_RESULT");
             }
@@ -228,29 +235,6 @@ namespace os_sr_avqg
                 location == null ? (bool?)null :
                     location.GetAttributeValue<OptionSetValue>("statecode")?.Value == 0,
                 location?.GetAttributeValue<string>("os_sr_loc_rmeml"));
-        }
-
-        private static bool AreSlotsWithinQuery(IReadOnlyList<AvailableSlot> slots,
-            AvailabilityQuery query, AvailabilitySettings settings, DateTime queriedAtUtc)
-        {
-            if ((query.Mode != InterviewMode.Online && query.Mode != InterviewMode.Onsite) ||
-                query.StartUtc.Kind != DateTimeKind.Utc || query.EndUtc.Kind != DateTimeKind.Utc ||
-                query.EndUtc <= query.StartUtc ||
-                query.EndUtc - query.StartUtc > TimeSpan.FromDays(settings.MaximumHorizonDays) ||
-                query.StartUtc.Ticks % TimeSpan.TicksPerMinute != 0 ||
-                query.EndUtc.Ticks % TimeSpan.TicksPerMinute != 0 ||
-                query.StartUtc.Minute % AvailabilitySettings.IntervalMinutes != 0 ||
-                query.EndUtc.Minute % AvailabilitySettings.IntervalMinutes != 0 ||
-                !settings.AllowedDurationsMinutes.Contains(query.DurationMinutes) ||
-                query.DurationMinutes % AvailabilitySettings.IntervalMinutes != 0 ||
-                queriedAtUtc.Kind != DateTimeKind.Utc)
-                return false;
-            foreach (var slot in slots)
-            {
-                if (!AvailabilityRules.IsEligibleSlot(slot, query, settings, queriedAtUtc))
-                    return false;
-            }
-            return true;
         }
 
         private static Entity RetrieveReference(IOrganizationService service,

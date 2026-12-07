@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Text;
-using System.Text.RegularExpressions;
+using System.Web.Script.Serialization;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 
@@ -56,7 +56,7 @@ namespace os_sr_cact
         {
             if (Result != null)
                 return Result.ToJson();
-            var builder = new StringBuilder("{\"schemaVersion\":1,\"state\":\"")
+            var builder = new StringBuilder("{\"schemaVersion\":2,\"state\":\"")
                 .Append(State.ToString()).Append("\",\"candidateId\":\"")
                 .Append(Selection.Candidate.ToString("D")).Append("\",\"actorId\":\"")
                 .Append(Selection.Actor.ToString("D")).Append("\",\"roomId\":\"")
@@ -75,7 +75,7 @@ namespace os_sr_cact
                 .Append(State.ToString())
                 .Append("\",\"correlationId\":\"").Append(QueryId.ToString("D"))
                 .Append("\",\"queryId\":\"").Append(QueryId.ToString("D"))
-                .Append("\",\"slots\":[],\"intervals\":[]");
+                .Append("\",\"windows\":[],\"calendars\":[]");
             if (ErrorCode != null)
                 builder.Append(",\"errorCode\":\"").Append(ErrorCode).Append('"');
             return builder.Append('}').ToString();
@@ -84,18 +84,6 @@ namespace os_sr_cact
 
     internal sealed class AsyncRound1AvailabilityProvider : IRound1AvailabilityProvider
     {
-        private sealed class AvailableSlot
-        {
-            public AvailableSlot(DateTime startUtc, DateTime endUtc)
-            {
-                StartUtc = startUtc;
-                EndUtc = endUtc;
-            }
-
-            public DateTime StartUtc { get; }
-            public DateTime EndUtc { get; }
-        }
-
         private const string QueryTable = "os_sr_avq";
         private const int Pending = 100000000;
         private const int Available = 100000001;
@@ -104,9 +92,6 @@ namespace os_sr_cact
         private const int Online = 100000000;
         private const int Onsite = 100000001;
         private const int MeetingMinutes = 30;
-        private static readonly Regex SlotPattern = new Regex(
-            "\\{\"startUtc\":\"(?<start>[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z)\",\"endUtc\":\"(?<end>[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z)\"\\}",
-            RegexOptions.CultureInvariant);
         private static readonly ColumnSet QueryColumns = new ColumnSet(
             "ownerid", "createdby", "createdonbehalfby", "createdon", "modifiedby",
             "modifiedon", "modifiedonbehalfby", "versionnumber",
@@ -167,13 +152,13 @@ namespace os_sr_cact
 
             if (!TrustedResultHandoffVerified(row, actor, nowUtc))
                 return AsyncAvailabilityResponse.Failed(selection, "AVAILABILITY_RESULT_UNTRUSTED");
-            var slots = ParseSlots(row.GetAttributeValue<string>("os_sr_avq_slts"), selection);
-            if ((status == Available) != (slots.Count > 0))
+            var evidence = ParseEvidence(row.GetAttributeValue<string>("os_sr_avq_slts"),
+                selection, row.Id, queriedAt, expiresAt);
+            var result = Round1Availability.Calculate(selection, evidence, nowUtc);
+            if ((status == Available) != (result.Slots.Count > 0))
                 throw new OperationError("AVAILABILITY_RESULT_INVALID");
-
-            var evidence = CreateEvidence(selection, row.Id, queriedAt, expiresAt, slots);
             return AsyncAvailabilityResponse.Ready(selection,
-                Round1Availability.Calculate(selection, evidence, nowUtc));
+                result);
         }
 
         public Round1ProviderEvidence Query(Round1Selection selection, DateTime nowUtc)
@@ -196,8 +181,8 @@ namespace os_sr_cact
                 throw new OperationError("AVAILABILITY_SLOT_UNAVAILABLE");
             if (!TrustedResultHandoffVerified(row, actor, nowUtc))
                 throw new OperationError("AVAILABILITY_RESULT_UNTRUSTED");
-            return CreateEvidence(selection, row.Id, queriedAt, expiresAt,
-                ParseSlots(row.GetAttributeValue<string>("os_sr_avq_slts"), selection));
+            return ParseEvidence(row.GetAttributeValue<string>("os_sr_avq_slts"),
+                selection, row.Id, queriedAt, expiresAt);
         }
 
         private Entity? Find(Guid queryId)
@@ -249,67 +234,120 @@ namespace os_sr_cact
                 throw new OperationError("AVAILABILITY_EVIDENCE_MISMATCH");
         }
 
-        private static Round1ProviderEvidence CreateEvidence(Round1Selection selection, Guid evidenceId,
-            DateTime observedAt, DateTime expiresAt, IReadOnlyList<AvailableSlot> availableSlots)
+        private static Round1ProviderEvidence ParseEvidence(string? json, Round1Selection selection,
+            Guid evidenceId, DateTime observedAt, DateTime expiresAt)
         {
-            var workStart = ToUtc(selection.Date.Add(selection.Opens));
-            var workEnd = ToUtc(selection.Date.Add(selection.Closes));
-            var slots = new HashSet<DateTime>(availableSlots.Select(slot => slot.StartUtc));
-            var intervals = new List<Round1ProviderInterval>();
-            for (var start = workStart; start < workEnd; start = start.AddMinutes(15))
+            if (string.IsNullOrEmpty(json) || json!.Length > 32768)
+                throw new OperationError("AVAILABILITY_RESULT_INVALID");
+            try
             {
-                var end = start.AddMinutes(15);
-                var state = availableSlots.Any(slot => slot.StartUtc <= start && slot.EndUtc >= end)
-                    ? Round1BusyState.Free : Round1BusyState.Unknown;
-                intervals.Add(new Round1ProviderInterval(new DateTimeOffset(start),
-                    new DateTimeOffset(end), state));
+                var serializer = new JavaScriptSerializer { MaxJsonLength = 32768, RecursionLimit = 16 };
+                var root = Object(serializer.DeserializeObject(json));
+                ExactKeys(root, "schemaVersion", "windows", "calendars");
+                if (Integer(root["schemaVersion"]) != 2)
+                    throw new OperationError("AVAILABILITY_RESULT_INVALID");
+                var windows = Array(root["windows"]).Select(item =>
+                {
+                    var fields = Object(item);
+                    ExactKeys(fields, "startUtc", "endUtc");
+                    return new Round1Slot(Timestamp(fields["startUtc"]), Timestamp(fields["endUtc"]),
+                        selection.Correlation);
+                }).ToArray();
+                var calendarValues = Array(root["calendars"]);
+                var expectedRoles = selection.Mode == Round1InterviewMode.Online
+                    ? new[] { "TA" } : new[] { "TA", "Room" };
+                if (calendarValues.Count != expectedRoles.Length)
+                    throw new OperationError("AVAILABILITY_RESULT_INVALID");
+                var resources = calendarValues.Select((value, index) =>
+                {
+                    var calendar = Object(value);
+                    ExactKeys(calendar, "role", "intervals");
+                    if (Text(calendar["role"]) != expectedRoles[index])
+                        throw new OperationError("AVAILABILITY_RESULT_INVALID");
+                    var intervals = Array(calendar["intervals"]).Select(intervalValue =>
+                    {
+                        var interval = Object(intervalValue);
+                        ExactKeys(interval, "startUtc", "endUtc", "state");
+                        return new Round1ProviderInterval(
+                            new DateTimeOffset(Timestamp(interval["startUtc"])),
+                            new DateTimeOffset(Timestamp(interval["endUtc"])),
+                            State(Text(interval["state"])));
+                    }).ToArray();
+                    var id = index == 0 ? selection.Ta : selection.Room;
+                    return new Round1ResourceEvidence(id, selection.Correlation,
+                        new DateTimeOffset(observedAt), new DateTimeOffset(expiresAt),
+                        new DateTimeOffset(ToUtc(selection.Date.Add(selection.Opens))),
+                        new DateTimeOffset(ToUtc(selection.Date.Add(selection.Closes))),
+                        true, intervals);
+                }).ToArray();
+                if (windows.Any(window => window.EndUtc <= window.StartUtc ||
+                    window.StartUtc < ToUtc(selection.Date.Add(selection.Opens)) ||
+                    window.EndUtc > ToUtc(selection.Date.Add(selection.Closes))) ||
+                    windows.Zip(windows.Skip(1), (left, right) => left.EndUtc >= right.StartUtc)
+                        .Any(overlap => overlap))
+                    throw new OperationError("AVAILABILITY_RESULT_INVALID");
+                return new Round1ProviderEvidence(selection, evidenceId,
+                    selection.Mode == Round1InterviewMode.Offline ? resources[1] : null,
+                    resources[0], Round1CoverageStatus.Complete, Round1ProviderStatus.VerifiedFreeBusy,
+                    windows.Select(window => window.StartUtc), windows);
             }
-            Round1ResourceEvidence Resource(Guid id) =>
-                new Round1ResourceEvidence(id, selection.Correlation,
-                    new DateTimeOffset(observedAt), new DateTimeOffset(expiresAt),
-                    workStart, workEnd, true, intervals);
-            return new Round1ProviderEvidence(selection, evidenceId,
-                selection.Mode == Round1InterviewMode.Offline ? Resource(selection.Room) : null,
-                Resource(selection.Ta), Round1CoverageStatus.Complete, Round1ProviderStatus.VerifiedFreeBusy,
-                slots);
+            catch (OperationError) { throw; }
+            catch (Exception error) when (error is ArgumentException || error is InvalidOperationException ||
+                error is FormatException || error is NullReferenceException || error is InvalidCastException)
+            {
+                throw new OperationError("AVAILABILITY_RESULT_INVALID");
+            }
         }
 
-        private static IReadOnlyList<AvailableSlot> ParseSlots(string? json, Round1Selection selection)
+        private static Dictionary<string, object?> Object(object? value)
         {
-            if (json == null || json.Length == 0 || json.Length > 32768)
+            if (!(value is System.Collections.IDictionary dictionary))
                 throw new OperationError("AVAILABILITY_RESULT_INVALID");
-            if (json == "[]") return Array.Empty<AvailableSlot>();
-            var matches = SlotPattern.Matches(json);
-            if (matches.Count == 0) throw new OperationError("AVAILABILITY_RESULT_INVALID");
-            var slots = new List<AvailableSlot>(matches.Count);
-            var builder = new StringBuilder("[");
-            foreach (Match match in matches)
+            var result = new Dictionary<string, object?>(StringComparer.Ordinal);
+            foreach (System.Collections.DictionaryEntry entry in dictionary)
             {
-                if (builder.Length > 1) builder.Append(',');
-                if (!DateTime.TryParseExact(match.Groups["start"].Value,
-                        "yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture,
-                        DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var start) ||
-                    !DateTime.TryParseExact(match.Groups["end"].Value,
-                        "yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture,
-                        DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var end))
+                if (!(entry.Key is string key) || result.ContainsKey(key))
                     throw new OperationError("AVAILABILITY_RESULT_INVALID");
-                start = DateTime.SpecifyKind(start, DateTimeKind.Utc);
-                end = DateTime.SpecifyKind(end, DateTimeKind.Utc);
-                if (end - start != TimeSpan.FromMinutes(MeetingMinutes) ||
-                    start < ToUtc(selection.Date.Add(selection.Opens)) ||
-                    end > ToUtc(selection.Date.Add(selection.Closes)) ||
-                    start.Ticks % TimeSpan.FromMinutes(15).Ticks != 0 ||
-                    slots.Count > 0 && start <= slots[slots.Count - 1].StartUtc)
-                    throw new OperationError("AVAILABILITY_RESULT_INVALID");
-                slots.Add(new AvailableSlot(start, end));
-                builder.Append("{\"startUtc\":\"").Append(match.Groups["start"].Value)
-                    .Append("\",\"endUtc\":\"").Append(match.Groups["end"].Value).Append("\"}");
+                result.Add(key, entry.Value);
             }
-            builder.Append(']');
-            if (!string.Equals(builder.ToString(), json, StringComparison.Ordinal))
-                throw new OperationError("AVAILABILITY_RESULT_INVALID");
-            return slots;
+            return result;
         }
+
+        private static IReadOnlyList<object?> Array(object? value) =>
+            value is System.Collections.IList list ? list.Cast<object?>().ToArray() :
+                throw new OperationError("AVAILABILITY_RESULT_INVALID");
+
+        private static void ExactKeys(Dictionary<string, object?> fields, params string[] keys)
+        {
+            if (fields.Count != keys.Length || keys.Any(key => !fields.ContainsKey(key)))
+                throw new OperationError("AVAILABILITY_RESULT_INVALID");
+        }
+
+        private static int Integer(object? value) =>
+            value is int integer ? integer : throw new OperationError("AVAILABILITY_RESULT_INVALID");
+
+        private static string Text(object? value) =>
+            value as string ?? throw new OperationError("AVAILABILITY_RESULT_INVALID");
+
+        private static DateTime Timestamp(object? value)
+        {
+            if (!DateTime.TryParseExact(Text(value), "yyyy-MM-dd'T'HH:mm:ss.fffffff'Z'",
+                CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal |
+                DateTimeStyles.AdjustToUniversal, out var parsed))
+                throw new OperationError("AVAILABILITY_RESULT_INVALID");
+            return DateTime.SpecifyKind(parsed, DateTimeKind.Utc);
+        }
+
+        private static Round1BusyState State(string value) => value switch
+        {
+            "Free" => Round1BusyState.Free,
+            "Busy" => Round1BusyState.Busy,
+            "Tentative" => Round1BusyState.Tentative,
+            "OutOfOffice" => Round1BusyState.OutOfOffice,
+            "WorkingElsewhere" => Round1BusyState.WorkingElsewhere,
+            "Unknown" => Round1BusyState.Unknown,
+            _ => throw new OperationError("AVAILABILITY_RESULT_INVALID")
+        };
 
         private static DateTime ReadUtc(Entity row, string name)
         {

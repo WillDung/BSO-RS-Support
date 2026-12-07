@@ -5,11 +5,15 @@
   "files": [
     {
       "path": "solutions/CandidateConsole/WebResources/os_/bso/candidate-console.html",
-      "sha256": "9828d7c6ff2cadc44d4fbbceb0a20b2ad380bf69c715d9dc600a8cfec4ec23b4"
+      "sha256": "989a6e075424c686d24d84f6776ec4251f3114664cfe27833f97c5498cb1b2cc"
+    },
+    {
+      "path": "solutions/CandidateConsole/WebResources/os_/bso/candidate-console.css",
+      "sha256": "27cc97714eaf0e254891ecda227e132443d99f4839c6a5b873680d29d380ce93"
     },
     {
       "path": "solutions/CandidateConsole/WebResources/os_/bso/candidate-console.js",
-      "sha256": "4fc4dac2d70cf4ad1dde5a9e66b9412178ebb4985137e140a11e63bc42b03d45"
+      "sha256": "6947e6679d52d0b35c912f7b7d3c40b29659cfaba82c3e184cf912f540390f26"
     }
   ]
 }

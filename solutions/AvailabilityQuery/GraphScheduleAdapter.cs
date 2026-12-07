@@ -69,9 +69,7 @@ namespace os_sr_avqg
             var zone = settings.TimeZone;
             var localStart = TimeZoneInfo.ConvertTimeFromUtc(query.StartUtc, zone);
             var localEnd = TimeZoneInfo.ConvertTimeFromUtc(query.EndUtc, zone);
-            if (query.DurationMinutes < intervalMinutes ||
-                query.DurationMinutes > BusinessDayMinutes ||
-                query.DurationMinutes % intervalMinutes != 0 ||
+            if (query.DurationMinutes > BusinessDayMinutes ||
                 localStart.TimeOfDay != TimeSpan.FromHours(9) ||
                 localEnd.TimeOfDay != TimeSpan.FromHours(17) ||
                 localStart.Date != localEnd.Date ||
@@ -102,26 +100,24 @@ namespace os_sr_avqg
             {
                 var request = CreateRequest(query, settings, nowUtc, intervalMinutes);
                 var schedules = ReadSchedules(providerResponse, request, query, settings);
-                var slots = new List<AvailableSlot>();
-                var intervalsPerDay = BusinessDayMinutes / intervalMinutes;
-                var intervalCount = query.DurationMinutes / intervalMinutes;
-                for (var index = 0; index <= intervalsPerDay - intervalCount; index++)
+                var taAddress = query.TaEmail!.Trim().ToLowerInvariant();
+                var roomAddress = query.Mode == InterviewMode.Onsite
+                    ? query.RoomEmail!.Trim().ToLowerInvariant() : null;
+                var calendars = schedules.Select(schedule =>
                 {
-                    var start = query.StartUtc.AddMinutes(index * intervalMinutes);
-                    var end = start.AddMinutes(query.DurationMinutes);
-                    if (schedules.All(schedule => Enumerable.Range(index, intervalCount)
-                        .All(interval => IsStrictlyFree(schedule, interval,
-                            query.StartUtc.AddMinutes(interval * intervalMinutes),
-                            query.StartUtc.AddMinutes((interval + 1) * intervalMinutes)))))
-                    {
-                        var slot = new AvailableSlot(start, end);
-                        if (AvailabilityRules.IsEligibleSlot(slot, query, settings, nowUtc))
-                            slots.Add(slot);
-                    }
-                }
-                if (slots.Count == 0) return AvailabilityResult.NoSlots("NO_COMMON_SLOT");
-                SlotResultJson.Serialize(slots, settings.MaximumSlotCount, settings.MaximumPayloadLength);
-                return AvailabilityResult.Available(System.Array.AsReadOnly(slots.ToArray()));
+                    var role = string.Equals(schedule.ScheduleId, taAddress, StringComparison.Ordinal)
+                        ? "TA"
+                        : string.Equals(schedule.ScheduleId, roomAddress, StringComparison.Ordinal)
+                            ? "Room" : throw InvalidResponse();
+                    return BuildCalendarAvailability(schedule, role, query, intervalMinutes);
+                }).OrderBy(calendar => calendar.Role == "TA" ? 0 : 1).ToArray();
+                var commonWindows = IntersectFreeWindows(calendars);
+                var result = commonWindows.Count == 0
+                    ? AvailabilityResult.NoSlots("NO_COMMON_SLOT", calendars)
+                    : AvailabilityResult.Available(commonWindows, calendars);
+                AvailabilityEvidenceJson.Serialize(result, settings.MaximumSlotCount,
+                    settings.MaximumPayloadLength);
+                return result;
             }
             catch (AvailabilityFailure error)
             {
@@ -189,7 +185,7 @@ namespace os_sr_avqg
                 var items = Array(fields["scheduleItems"])
                     .Select(item => ReadScheduleItem(item, query, settings))
                     .ToArray();
-                results.Add(new ScheduleCalendar(view, System.Array.AsReadOnly(items)));
+                results.Add(new ScheduleCalendar(address, view, System.Array.AsReadOnly(items)));
             }
             if (expected.Count != 0) throw InvalidResponse();
             return System.Array.AsReadOnly(results.ToArray());
@@ -277,12 +273,113 @@ namespace os_sr_avqg
             return TimeZoneInfo.ConvertTimeToUtc(timestamp, requestedZone);
         }
 
-        private static bool IsStrictlyFree(ScheduleCalendar schedule, int index, DateTime start, DateTime end)
+        private static CalendarAvailability BuildCalendarAvailability(ScheduleCalendar schedule,
+            string role, AvailabilityQuery query, int intervalMinutes)
         {
-            if (schedule.AvailabilityView[index] != '0') return false;
-            return !schedule.Items.Any(item =>
-                item.Start < end && item.End > start && item.Status != "free");
+            var start = query.StartUtc;
+            var end = query.EndUtc;
+            var blockers = schedule.Items.Where(item => item.Status != "free")
+                .Select(item => new AvailabilityInterval(
+                    item.Start < start ? start : item.Start,
+                    item.End > end ? end : item.End,
+                    DisplayState(item.Status)))
+                .ToList();
+            var unknown = new List<AvailabilityInterval>();
+            for (var index = 0; index < schedule.AvailabilityView.Length; index++)
+            {
+                var cellStart = start.AddMinutes(index * intervalMinutes);
+                var cellEnd = cellStart.AddMinutes(intervalMinutes);
+                var code = schedule.AvailabilityView[index];
+                if (code == '0') continue;
+                var hasItem = schedule.Items.Any(item =>
+                    item.Start < cellEnd && item.End > cellStart && item.Status != "free");
+                if (!hasItem)
+                    unknown.Add(new AvailabilityInterval(cellStart, cellEnd, "Unknown"));
+            }
+
+            var unavailable = blockers.Concat(unknown)
+                .Select(interval => new AvailableSlot(interval.StartUtc, interval.EndUtc))
+                .OrderBy(interval => interval.StartUtc)
+                .ToArray();
+            var mergedUnavailable = new List<AvailableSlot>();
+            foreach (var interval in unavailable)
+            {
+                var previous = mergedUnavailable.LastOrDefault();
+                if (previous == null || interval.StartUtc > previous.EndUtc)
+                {
+                    mergedUnavailable.Add(interval);
+                    continue;
+                }
+                if (interval.EndUtc > previous.EndUtc)
+                    mergedUnavailable[mergedUnavailable.Count - 1] =
+                        new AvailableSlot(previous.StartUtc, interval.EndUtc);
+            }
+
+            var details = new List<AvailabilityInterval>(blockers.Count + unknown.Count + mergedUnavailable.Count + 1);
+            details.AddRange(blockers);
+            details.AddRange(unknown);
+            var cursor = start;
+            foreach (var interval in mergedUnavailable)
+            {
+                if (interval.StartUtc > cursor)
+                    details.Add(new AvailabilityInterval(cursor, interval.StartUtc, "Free"));
+                if (interval.EndUtc > cursor) cursor = interval.EndUtc;
+            }
+            if (cursor < end) details.Add(new AvailabilityInterval(cursor, end, "Free"));
+
+            return new CalendarAvailability(role, details
+                .OrderBy(interval => interval.StartUtc)
+                .ThenBy(interval => interval.EndUtc)
+                .ThenBy(interval => interval.State, StringComparer.Ordinal));
         }
+
+        private static IReadOnlyList<AvailableSlot> IntersectFreeWindows(
+            IReadOnlyList<CalendarAvailability> calendars)
+        {
+            if (calendars.Count == 0) throw InvalidResponse();
+            var windows = calendars[0].Intervals.Where(interval => interval.State == "Free")
+                .Select(interval => new AvailableSlot(interval.StartUtc, interval.EndUtc))
+                .ToList();
+            foreach (var calendar in calendars.Skip(1))
+            {
+                var next = new List<AvailableSlot>();
+                foreach (var left in windows)
+                foreach (var right in calendar.Intervals.Where(interval => interval.State == "Free"))
+                {
+                    var start = left.StartUtc > right.StartUtc ? left.StartUtc : right.StartUtc;
+                    var end = left.EndUtc < right.EndUtc ? left.EndUtc : right.EndUtc;
+                    if (start < end) next.Add(new AvailableSlot(start, end));
+                }
+                windows = MergeWindows(next);
+            }
+            return System.Array.AsReadOnly(MergeWindows(windows).ToArray());
+        }
+
+        private static List<AvailableSlot> MergeWindows(IEnumerable<AvailableSlot> source)
+        {
+            var result = new List<AvailableSlot>();
+            foreach (var interval in source.OrderBy(slot => slot.StartUtc).ThenBy(slot => slot.EndUtc))
+            {
+                var previous = result.LastOrDefault();
+                if (previous == null || interval.StartUtc > previous.EndUtc)
+                {
+                    result.Add(interval);
+                    continue;
+                }
+                if (interval.EndUtc > previous.EndUtc)
+                    result[result.Count - 1] = new AvailableSlot(previous.StartUtc, interval.EndUtc);
+            }
+            return result;
+        }
+
+        private static string DisplayState(string status) => status switch
+        {
+            "busy" => "Busy",
+            "tentative" => "Tentative",
+            "oof" => "OutOfOffice",
+            "workingElsewhere" => "WorkingElsewhere",
+            _ => "Unknown"
+        };
 
         private static Dictionary<string, XElement> Object(XElement value,
             IEnumerable<string> allowed, IEnumerable<string> required)
@@ -340,8 +437,9 @@ namespace os_sr_avqg
 
         private sealed class ScheduleCalendar
         {
-            public ScheduleCalendar(string availabilityView, IReadOnlyList<ScheduleItem> items)
-            { AvailabilityView = availabilityView; Items = items; }
+            public ScheduleCalendar(string scheduleId, string availabilityView, IReadOnlyList<ScheduleItem> items)
+            { ScheduleId = scheduleId; AvailabilityView = availabilityView; Items = items; }
+            public string ScheduleId { get; }
             public string AvailabilityView { get; }
             public IReadOnlyList<ScheduleItem> Items { get; }
         }

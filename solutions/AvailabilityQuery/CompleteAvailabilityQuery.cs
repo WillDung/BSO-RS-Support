@@ -174,8 +174,9 @@ namespace os_sr_avqg
                     location.GetAttributeValue<OptionSetValue>("statecode")?.Value == 0,
                 location?.GetAttributeValue<string>("os_sr_loc_rmeml"));
             var result = GraphScheduleAdapter.Evaluate(availabilityQuery, providerResponse, settings, queriedAt);
-            var slots = result.State == QueryState.Available
-                ? SlotResultJson.Serialize(result.Slots, settings.MaximumSlotCount, settings.MaximumPayloadLength)
+            var slots = result.State == QueryState.Available || result.State == QueryState.NoSlots
+                ? AvailabilityEvidenceJson.Serialize(result, settings.MaximumSlotCount,
+                    settings.MaximumPayloadLength)
                 : "[]";
             target["os_sr_avq_stat"] = new OptionSetValue((int)result.State);
             target["os_sr_avq_slts"] = slots;

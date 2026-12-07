@@ -270,8 +270,8 @@ namespace os_sr_avqg
                     return NonConfirmed(intent, FailureState(failure), failure.Code);
                 }
                 if (availability.State != QueryState.Available ||
-                    !availability.Slots.Any(slot => slot.StartUtc == intent.SelectedStartUtc &&
-                        slot.EndUtc == intent.SelectedEndUtc))
+                    !availability.Slots.Any(slot => slot.StartUtc <= intent.SelectedStartUtc &&
+                        slot.EndUtc >= intent.SelectedEndUtc))
                     return NonConfirmed(intent, CalendarBookingState.Failed,
                         availability.Error ?? "SLOT_NOT_FREE");
 

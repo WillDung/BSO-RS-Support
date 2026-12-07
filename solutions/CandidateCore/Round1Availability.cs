@@ -6,7 +6,7 @@ using System.Text;
 
 namespace os_sr_cact
 {
-    public enum Round1BusyState { Unknown, Free, Busy, Tentative, OutOfOffice }
+    public enum Round1BusyState { Unknown, Free, Busy, Tentative, OutOfOffice, WorkingElsewhere }
     public enum Round1InterviewMode { Online, Offline }
     public enum Round1CoverageStatus { Unknown, Partial, Complete }
     public enum Round1ProviderStatus { Unknown, SuggestionsOnly, VerifiedFreeBusy }
@@ -83,18 +83,19 @@ namespace os_sr_cact
             Round1ResourceEvidence? room, Round1ResourceEvidence? ta,
             Round1CoverageStatus coverageStatus = Round1CoverageStatus.Unknown,
             Round1ProviderStatus providerStatus = Round1ProviderStatus.Unknown)
-            : this(selection, evidenceId, room, ta, coverageStatus, providerStatus, null)
+            : this(selection, evidenceId, room, ta, coverageStatus, providerStatus, null, null)
         {
         }
 
         internal Round1ProviderEvidence(Round1Selection selection, Guid evidenceId,
             Round1ResourceEvidence? room, Round1ResourceEvidence? ta,
             Round1CoverageStatus coverageStatus, Round1ProviderStatus providerStatus,
-            IEnumerable<DateTime>? exactFreeStarts)
+            IEnumerable<DateTime>? exactFreeStarts, IEnumerable<Round1Slot>? reportedWindows = null)
         {
             Selection = selection; EvidenceId = evidenceId; Room = room; Ta = ta;
             CoverageStatus = coverageStatus; ProviderStatus = providerStatus;
             ExactFreeStarts = exactFreeStarts == null ? null : Array.AsReadOnly(exactFreeStarts.ToArray());
+            ReportedWindows = reportedWindows == null ? null : Array.AsReadOnly(reportedWindows.ToArray());
         }
         public Round1Selection Selection { get; }
         public Guid EvidenceId { get; }
@@ -103,6 +104,7 @@ namespace os_sr_cact
         public Round1CoverageStatus CoverageStatus { get; }
         public Round1ProviderStatus ProviderStatus { get; }
         internal IReadOnlyCollection<DateTime>? ExactFreeStarts { get; }
+        internal IReadOnlyList<Round1Slot>? ReportedWindows { get; }
     }
 
     public sealed class Round1Slot
@@ -123,15 +125,29 @@ namespace os_sr_cact
         public Round1BusyState State { get; }
     }
 
+    public sealed class Round1AvailabilityCalendar
+    {
+        internal Round1AvailabilityCalendar(string role, Guid referenceId,
+            IEnumerable<Round1AvailabilityInterval> intervals)
+        {
+            Role = role;
+            ReferenceId = referenceId;
+            Intervals = Array.AsReadOnly(intervals.ToArray());
+        }
+        public string Role { get; }
+        public Guid ReferenceId { get; }
+        public IReadOnlyList<Round1AvailabilityInterval> Intervals { get; }
+    }
+
     public sealed class Round1AvailabilityResult
     {
         internal Round1AvailabilityResult(Round1Selection selection, Guid evidenceId, DateTime observed,
-            DateTime expires, IEnumerable<Round1Slot> slots, IEnumerable<Round1AvailabilityInterval> intervals,
+            DateTime expires, IEnumerable<Round1Slot> slots, IEnumerable<Round1AvailabilityCalendar> calendars,
             Round1CoverageStatus coverageStatus, Round1ProviderStatus providerStatus)
         {
             Selection = selection; EvidenceId = evidenceId; ObservedAtUtc = observed; ExpiresAtUtc = expires;
             Slots = Array.AsReadOnly(slots.ToArray());
-            Intervals = Array.AsReadOnly(intervals.ToArray());
+            Calendars = Array.AsReadOnly(calendars.ToArray());
             CoverageStatus = coverageStatus; ProviderStatus = providerStatus;
         }
         public Round1Selection Selection { get; }
@@ -139,13 +155,13 @@ namespace os_sr_cact
         public DateTime ObservedAtUtc { get; }
         public DateTime ExpiresAtUtc { get; }
         public IReadOnlyList<Round1Slot> Slots { get; }
-        public IReadOnlyList<Round1AvailabilityInterval> Intervals { get; }
+        public IReadOnlyList<Round1AvailabilityCalendar> Calendars { get; }
         public Round1CoverageStatus CoverageStatus { get; }
         public Round1ProviderStatus ProviderStatus { get; }
 
         public string ToJson()
         {
-            var result = new StringBuilder("{\"schemaVersion\":1,\"state\":\"Ready\",\"queryId\":\"")
+            var result = new StringBuilder("{\"schemaVersion\":2,\"state\":\"Ready\",\"queryId\":\"")
                 .Append(Selection.Correlation.ToString("D")).Append("\",\"candidateId\":\"")
                 .Append(Selection.Candidate.ToString("D")).Append("\",\"actorId\":\"")
                 .Append(Selection.Actor.ToString("D")).Append("\",\"roomId\":\"")
@@ -165,7 +181,7 @@ namespace os_sr_cact
                 .Append("\",\"correlationId\":\"").Append(Selection.Correlation.ToString("D"))
                 .Append("\",\"evidenceId\":\"").Append(EvidenceId.ToString("D"))
                 .Append("\",\"observedAtUtc\":\"").Append(Stamp(ObservedAtUtc))
-                .Append("\",\"expiresAtUtc\":\"").Append(Stamp(ExpiresAtUtc)).Append("\",\"slots\":[");
+                .Append("\",\"expiresAtUtc\":\"").Append(Stamp(ExpiresAtUtc)).Append("\",\"windows\":[");
             foreach (var slot in Slots)
             {
                 if (result[result.Length - 1] != '[') result.Append(',');
@@ -174,22 +190,34 @@ namespace os_sr_cact
                     .Append("\",\"evidenceCorrelationId\":\"").Append(slot.EvidenceCorrelation.ToString("D"))
                     .Append("\"}");
             }
-            result.Append("],\"intervals\":[");
-            foreach (var interval in Intervals)
+            result.Append("],\"calendars\":[");
+            foreach (var calendar in Calendars)
             {
                 if (result[result.Length - 1] != '[') result.Append(',');
-                var state = interval.State == Round1BusyState.Free ? "Free" :
-                    interval.State == Round1BusyState.Busy ||
-                    interval.State == Round1BusyState.Tentative ||
-                    interval.State == Round1BusyState.OutOfOffice ? "Busy" : "Unknown";
-                result.Append("{\"startUtc\":\"").Append(Stamp(interval.StartUtc))
-                    .Append("\",\"endUtc\":\"").Append(Stamp(interval.EndUtc))
-                    .Append("\",\"state\":\"").Append(state).Append("\"}");
+                result.Append("{\"role\":\"").Append(calendar.Role).Append("\",\"referenceId\":\"")
+                    .Append(calendar.ReferenceId.ToString("D")).Append("\",\"intervals\":[");
+                foreach (var interval in calendar.Intervals)
+                {
+                    if (result[result.Length - 1] != '[') result.Append(',');
+                    result.Append("{\"startUtc\":\"").Append(Stamp(interval.StartUtc))
+                        .Append("\",\"endUtc\":\"").Append(Stamp(interval.EndUtc))
+                        .Append("\",\"state\":\"").Append(StateName(interval.State)).Append("\"}");
+                }
+                result.Append("]}");
             }
             return result.Append("]}").ToString();
         }
+        private static string StateName(Round1BusyState state) => state switch
+        {
+            Round1BusyState.Free => "Free",
+            Round1BusyState.Busy => "Busy",
+            Round1BusyState.Tentative => "Tentative",
+            Round1BusyState.OutOfOffice => "OutOfOffice",
+            Round1BusyState.WorkingElsewhere => "WorkingElsewhere",
+            _ => "Unknown"
+        };
         private static string Stamp(DateTime value) =>
-            value.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture);
+            value.ToString("yyyy-MM-dd'T'HH:mm:ss.fffffff'Z'", CultureInfo.InvariantCulture);
     }
 
     public interface IRound1AvailabilityProvider
@@ -261,38 +289,40 @@ namespace os_sr_cact
                 ? ValidateResource(evidence.Room, selection.Room, selection.Correlation, start, end, nowUtc)
                 : null;
             var ta = ValidateResource(evidence.Ta, selection.Ta, selection.Correlation, start, end, nowUtc);
-            var slots = new List<Round1Slot>();
-            var intervals = new List<Round1AvailabilityInterval>();
             var verified = evidence.CoverageStatus == Round1CoverageStatus.Complete &&
                 evidence.ProviderStatus == Round1ProviderStatus.VerifiedFreeBusy;
-            if (selection.Date.DayOfWeek != DayOfWeek.Saturday && selection.Date.DayOfWeek != DayOfWeek.Sunday)
-            {
-                var step = TimeSpan.FromMinutes(15).Ticks;
-                var duration = TimeSpan.FromMinutes(30).Ticks;
-                var first = ((selection.Opens.Ticks + step - 1) / step) * step;
-                for (var ticks = first; ticks + duration <= selection.Closes.Ticks; ticks += step)
-                {
-                    var slotStart = Utc(selection.Date.AddTicks(ticks));
-                    var slotEnd = Utc(selection.Date.AddTicks(ticks + duration));
-                    var providerState = slotStart <= nowUtc ? Round1BusyState.Unknown
-                        : CombinedState(room, ta, slotStart, slotEnd);
-                    if (providerState == Round1BusyState.Free && evidence.ExactFreeStarts != null &&
-                        !evidence.ExactFreeStarts.Contains(slotStart))
-                        providerState = Round1BusyState.Unknown;
-                    var state = !verified && providerState == Round1BusyState.Free
-                        ? Round1BusyState.Unknown : providerState;
-                    intervals.Add(new Round1AvailabilityInterval(slotStart, slotEnd, state));
-                    if (state == Round1BusyState.Free)
-                        slots.Add(new Round1Slot(slotStart, slotEnd, selection.Correlation));
-                }
-            }
+            var common = verified
+                ? MergeFreeIntervals(FreeIntervals(ta))
+                : new List<Round1ProviderInterval>();
+            if (room != null)
+                common = MergeFreeIntervals(IntersectFreeIntervals(common, FreeIntervals(room)));
+            if (selection.Date.DayOfWeek == DayOfWeek.Saturday ||
+                selection.Date.DayOfWeek == DayOfWeek.Sunday)
+                common.Clear();
+            var slots = common.Select(interval => new Round1Slot(interval.Start.UtcDateTime,
+                interval.End.UtcDateTime, selection.Correlation)).ToArray();
+            if (evidence.ReportedWindows != null &&
+                (evidence.ReportedWindows.Count != slots.Length ||
+                 evidence.ReportedWindows.Where((window, index) =>
+                     window.StartUtc != slots[index].StartUtc || window.EndUtc != slots[index].EndUtc).Any()))
+                throw new OperationError("AVAILABILITY_EVIDENCE_MISMATCH");
             var taEvidence = evidence.Ta!;
             var observedAt = evidence.Room != null && evidence.Room.ObservedAt > taEvidence.ObservedAt
                 ? evidence.Room.ObservedAt : taEvidence.ObservedAt;
             var expiresAt = evidence.Room != null && evidence.Room.ExpiresAt < taEvidence.ExpiresAt
                 ? evidence.Room.ExpiresAt : taEvidence.ExpiresAt;
+            var calendars = new List<Round1AvailabilityCalendar>
+            {
+                new Round1AvailabilityCalendar("TA", selection.Ta,
+                    ta.Select(interval => new Round1AvailabilityInterval(interval.Start.UtcDateTime,
+                        interval.End.UtcDateTime, interval.State)))
+            };
+            if (room != null)
+                calendars.Add(new Round1AvailabilityCalendar("Room", selection.Room,
+                    room.Select(interval => new Round1AvailabilityInterval(interval.Start.UtcDateTime,
+                        interval.End.UtcDateTime, interval.State))));
             return new Round1AvailabilityResult(selection, evidence.EvidenceId,
-                observedAt.UtcDateTime, expiresAt.UtcDateTime, slots, intervals,
+                observedAt.UtcDateTime, expiresAt.UtcDateTime, slots, calendars,
                 evidence.CoverageStatus, evidence.ProviderStatus);
         }
 
@@ -303,13 +333,14 @@ namespace os_sr_cact
                 throw new OperationError("AVAILABILITY_REQUEST_INVALID");
             var nowUtc = utcNow();
             if (startUtc.Kind != DateTimeKind.Utc || endUtc.Kind != DateTimeKind.Utc ||
-                endUtc - startUtc != TimeSpan.FromMinutes(30) || startUtc <= nowUtc)
+                endUtc <= startUtc || (endUtc - startUtc).Ticks % TimeSpan.TicksPerMinute != 0 ||
+                endUtc - startUtc > TimeSpan.FromHours(8) || startUtc <= nowUtc)
                 throw new OperationError("AVAILABILITY_SLOT_INVALID");
             if (!provider.IsOperational) throw new OperationError("AVAILABILITY_PROVIDER_UNAVAILABLE");
             // Evidence is fetched server-side for this save, never supplied by a browser flag or JSON body.
             var evidence = provider.Query(selection, nowUtc);
             var result = Calculate(selection, evidence, utcNow());
-            return result.Slots.SingleOrDefault(slot => slot.StartUtc == startUtc && slot.EndUtc == endUtc)
+            return result.Slots.SingleOrDefault(slot => slot.StartUtc <= startUtc && slot.EndUtc >= endUtc)
                 ?? throw new OperationError("AVAILABILITY_SLOT_UNAVAILABLE");
         }
 
@@ -328,44 +359,62 @@ namespace os_sr_cact
                 evidence.ExpiresAt <= evidence.ObservedAt || now - evidence.ObservedAt.UtcDateTime > MaximumEvidenceAge ||
                 evidence.ExpiresAt - evidence.ObservedAt > MaximumEvidenceAge)
                 throw new OperationError("AVAILABILITY_EVIDENCE_STALE");
-            if (evidence.Intervals.Any(interval => interval == null))
+            if (evidence.Intervals.Any(interval => interval == null ||
+                interval.Start.UtcDateTime < start || interval.End.UtcDateTime > end ||
+                interval.End <= interval.Start || !Enum.IsDefined(typeof(Round1BusyState), interval.State)))
                 throw new OperationError("AVAILABILITY_EVIDENCE_INCOMPLETE");
-            var ordered = evidence.Intervals.OrderBy(interval => interval.Start).ToArray();
-            var cursor = new DateTimeOffset(start);
-            foreach (var interval in ordered)
+            var free = evidence.Intervals.Where(interval => interval.State == Round1BusyState.Free)
+                .OrderBy(interval => interval.Start).ToArray();
+            if (free.Zip(free.Skip(1), (left, right) => left.End > right.Start).Any(overlap => overlap))
+                throw new OperationError("AVAILABILITY_EVIDENCE_INCOMPLETE");
+            return evidence.Intervals.OrderBy(interval => interval.Start).ThenBy(interval => interval.End).ToArray();
+        }
+
+        private static List<Round1ProviderInterval> FreeIntervals(IEnumerable<Round1ProviderInterval> source)
+        {
+            return source.Where(interval => interval.State == Round1BusyState.Free).ToList();
+        }
+
+        private static List<Round1ProviderInterval> MergeFreeIntervals(
+            IEnumerable<Round1ProviderInterval> source)
+        {
+            var result = new List<Round1ProviderInterval>();
+            foreach (var interval in source.OrderBy(item => item.Start).ThenBy(item => item.End))
             {
-                if (interval.Start != cursor || interval.End <= interval.Start || interval.End.UtcDateTime > end)
-                    throw new OperationError("AVAILABILITY_EVIDENCE_INCOMPLETE");
-                cursor = interval.End;
+                var previous = result.LastOrDefault();
+                if (previous == null || interval.Start > previous.End)
+                {
+                    result.Add(interval);
+                    continue;
+                }
+                if (interval.End > previous.End)
+                    result[result.Count - 1] = new Round1ProviderInterval(previous.Start,
+                        interval.End, Round1BusyState.Free);
             }
-            if (cursor.UtcDateTime != end) throw new OperationError("AVAILABILITY_EVIDENCE_INCOMPLETE");
-            return ordered;
+            return result;
         }
 
-        private static Round1BusyState CombinedState(IEnumerable<Round1ProviderInterval>? room,
-            IEnumerable<Round1ProviderInterval> ta, DateTime start, DateTime end)
+        private static List<Round1ProviderInterval> IntersectFreeIntervals(
+            IEnumerable<Round1ProviderInterval> first, IEnumerable<Round1ProviderInterval> second)
         {
-            var states = new List<Round1BusyState> { StateForSlot(ta, start, end) };
-            if (room != null) states.Add(StateForSlot(room, start, end));
-            if (states.Any(state => state == Round1BusyState.Busy ||
-                state == Round1BusyState.Tentative || state == Round1BusyState.OutOfOffice))
-                return Round1BusyState.Busy;
-            return states.All(state => state == Round1BusyState.Free)
-                ? Round1BusyState.Free : Round1BusyState.Unknown;
-        }
-
-        private static Round1BusyState StateForSlot(IEnumerable<Round1ProviderInterval> intervals,
-            DateTime start, DateTime end)
-        {
-            var overlaps = intervals.Where(interval =>
-                interval.Start.UtcDateTime < end && interval.End.UtcDateTime > start).ToArray();
-            if (overlaps.Length == 0) return Round1BusyState.Unknown;
-            if (overlaps.Any(interval => interval.State == Round1BusyState.Busy ||
-                interval.State == Round1BusyState.Tentative ||
-                interval.State == Round1BusyState.OutOfOffice))
-                return Round1BusyState.Busy;
-            return overlaps.All(interval => interval.State == Round1BusyState.Free)
-                ? Round1BusyState.Free : Round1BusyState.Unknown;
+            var result = new List<Round1ProviderInterval>();
+            foreach (var left in first)
+            foreach (var right in second)
+            {
+                var start = left.Start > right.Start ? left.Start : right.Start;
+                var end = left.End < right.End ? left.End : right.End;
+                if (start < end)
+                {
+                    var previous = result.LastOrDefault();
+                    if (previous != null && previous.End == start)
+                    {
+                        result[result.Count - 1] = new Round1ProviderInterval(previous.Start, end,
+                            Round1BusyState.Free);
+                    }
+                    else result.Add(new Round1ProviderInterval(start, end, Round1BusyState.Free));
+                }
+            }
+            return result;
         }
     }
 }

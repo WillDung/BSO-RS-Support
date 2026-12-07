@@ -139,6 +139,7 @@
   const callRetryBlockedCandidates = new Set();
   const callSchedulingCorrelations = new Map();
   let currentRows = [];
+  let activityGeneration = 0;
   let candidatePageRequests = [null];
   let candidatePageNumber = 1;
   let candidateTotalCount = null;
@@ -1175,7 +1176,7 @@
     return record[primaryName] || "";
   }
 
-  async function renderCandidateDetails(candidate) {
+  async function renderCandidateDetails(candidate, generation = activityGeneration) {
     const details = $("candidate-details");
     details.replaceChildren();
     const lookups = await Promise.all([
@@ -1183,6 +1184,7 @@
       getLookupName("os_sr_csrc", candidate[TABLES.candidate.source]),
       getLookupName("os_sr_ta", candidate[TABLES.candidate.assignedTa])
     ]);
+    if (generation !== activityGeneration) return;
     addDetailItem(details, "Candidate Number", candidate[TABLES.candidate.number]);
     addDetailItem(details, "Candidate Name", candidate[TABLES.candidate.name]);
     addDetailItem(details, "Email", candidate[TABLES.candidate.email]);
@@ -1196,12 +1198,13 @@
     addDetailItem(details, "Created On", formatDate(candidate.createdon));
   }
 
-  async function renderCallHistory(candidateId) {
+  async function renderCallHistory(candidateId, generation = activityGeneration) {
     const c = TABLES.call;
     const rows = await retrieveAll(c.logicalName,
       `?$select=${[c.id, c.outcome, c.contactedAt, c.notes, c.reference].join(",")}` +
       `&$filter=${encodeURIComponent(relatedCandidateFilter(c, candidateId))}` +
       `&$orderby=${c.contactedAt} desc`);
+    if (generation !== activityGeneration) return null;
     const body = $("call-history-rows");
     body.replaceChildren();
     if (!rows.length) {
@@ -1210,7 +1213,7 @@
       cell.colSpan = 3;
       cell.className = "empty";
       body.appendChild(row);
-      return;
+      return rows;
     }
     for (const call of rows) {
       const row = document.createElement("tr");
@@ -1219,14 +1222,16 @@
       appendCell(row, call[c.notes]).style.whiteSpace = "pre-wrap";
       body.appendChild(row);
     }
+    return rows;
   }
 
-  async function renderStatusHistory(candidateId) {
+  async function renderStatusHistory(candidateId, generation = activityGeneration) {
     const h = TABLES.history;
     const rows = await retrieveAll(h.logicalName,
       `?$select=${[h.id, h.previous, h.current, h.changedAt, h.reason, "createdon"].join(",")}` +
       `&$filter=${encodeURIComponent(relatedCandidateFilter(h, candidateId))}` +
       `&$orderby=${h.changedAt} desc`);
+    if (generation !== activityGeneration) return null;
     const body = $("status-history-rows");
     body.replaceChildren();
     if (!rows.length) {
@@ -1235,7 +1240,7 @@
       cell.colSpan = 4;
       cell.className = "empty";
       body.appendChild(row);
-      return;
+      return rows;
     }
     for (const history of rows) {
       const row = document.createElement("tr");
@@ -1245,15 +1250,17 @@
       appendCell(row, history[h.reason]);
       body.appendChild(row);
     }
+    return rows;
   }
 
-  async function renderSchedulingDetails(candidateId) {
+  async function renderSchedulingDetails(candidateId, generation = activityGeneration) {
     const interview = TABLES.interview;
     const rows = await retrieveAll(interview.logicalName,
       `?$select=${[interview.id, interview.round, interview.start, interview.end, interview.notes, interview.ta, interview.location, interview.result, interview.resultRecordedAt, interview.resultNotes, interview.status, interview.reason, interview.changedAt, "createdon"].join(",")}` +
       `&$filter=${encodeURIComponent(relatedCandidateFilter(interview, candidateId,
         `${interview.round} eq ${interview.round1}`))}` +
       `&$orderby=createdon desc`);
+    if (generation !== activityGeneration) return null;
     const body = $("schedule-history-rows");
     body.replaceChildren();
     scheduleRows = rows;
@@ -1273,6 +1280,7 @@
         getLookupName("os_sr_ta", schedule[interview.ta]),
         getLookupName("os_sr_loc", schedule[interview.location])
       ])));
+      if (generation !== activityGeneration) return null;
       rows.forEach((schedule, index) => {
         const row = document.createElement("tr");
         appendCell(row, choiceLabel(schedule, interview.round, { [interview.round1]: "Round 1" }));
@@ -1349,6 +1357,102 @@
         $(id).removeAttribute("title");
       }
     }
+    return rows;
+  }
+
+  function renderRecruitmentProgress(status) {
+    const stages = ["Candidate", "Contact", "Scheduling", "Interview", "Result"];
+    const currentByStatus = {
+      [STATUS.needCall]: 1,
+      [STATUS.answered]: 1,
+      [STATUS.waitingManualScheduling]: 2,
+      [STATUS.round1Scheduled]: 3,
+      [STATUS.offerExtended]: 4,
+      [STATUS.candidateFailed]: 4
+    };
+    const current = currentByStatus[status];
+    const progress = $("recruitment-progress");
+    progress.replaceChildren();
+    for (const [index, label] of stages.entries()) {
+      const step = document.createElement("li");
+      const state = current === undefined ? "Unknown" :
+        index < current ? "Completed" : index === current ? "Current" : "Pending";
+      step.className = `recruitment-step recruitment-step--${state.toLowerCase()}`;
+      if (state === "Current") step.setAttribute("aria-current", "step");
+      step.textContent = `${state === "Completed" ? "✓ " : ""}${label} — ${state}`;
+      if (index === current) step.textContent += `: ${STATUS_LABELS[status]}`;
+      progress.appendChild(step);
+    }
+  }
+
+  function renderActivityTimeline(calls, histories, schedules) {
+    const mount = $("activity-mount");
+    mount.replaceChildren();
+    const entries = [];
+    const call = TABLES.call;
+    const history = TABLES.history;
+    const interview = TABLES.interview;
+    for (const record of calls || []) {
+      entries.push({
+        date: record[call.contactedAt],
+        label: `Call · ${choiceLabel(record, call.outcome, OUTCOME_LABELS) || "Recorded"}`,
+        detail: record[call.notes]
+      });
+    }
+    for (const record of histories || []) {
+      const previous = STATUS_LABELS[record[history.previous]] || String(record[history.previous] ?? "");
+      const current = STATUS_LABELS[record[history.current]] || String(record[history.current] ?? "");
+      entries.push({
+        date: record[history.changedAt] || record.createdon,
+        label: `Status · ${previous} → ${current}`,
+        detail: record[history.reason]
+      });
+    }
+    for (const record of schedules || []) {
+      const result = choiceLabel(record, interview.result, INTERVIEW_RESULT_LABELS);
+      const interval = record[interview.start] && record[interview.end]
+        ? `${formatDate(record[interview.start])} – ${formatDate(record[interview.end])}`
+        : "";
+      entries.push({
+        date: record[interview.changedAt] || record[interview.resultRecordedAt] || record.createdon,
+        label: `Round 1 · ${scheduleStatusLabel(record)}${result ? ` · ${result}` : ""}`,
+        detail: [interval, record[interview.notes], record[interview.reason], record[interview.resultNotes]]
+          .filter(Boolean).join(" · ")
+      });
+    }
+    entries.sort((left, right) => Date.parse(right.date || "") - Date.parse(left.date || ""));
+    if (!entries.length) {
+      mount.textContent = "No activity recorded.";
+      return;
+    }
+    const section = document.createElement("section");
+    section.className = "activity-timeline";
+    section.setAttribute("aria-label", "Recent activity");
+    const list = document.createElement("ol");
+    list.className = "activity-timeline__list";
+    for (const entry of entries) {
+      const item = document.createElement("li");
+      item.className = "activity-timeline__item";
+      const label = document.createElement("span");
+      label.className = "activity-timeline__label";
+      label.textContent = entry.label;
+      item.appendChild(label);
+      if (entry.date) {
+        const time = document.createElement("time");
+        time.className = "activity-timeline__time";
+        time.dateTime = entry.date;
+        time.textContent = formatDate(entry.date);
+        item.appendChild(time);
+      }
+      if (entry.detail) {
+        const detail = document.createElement("p");
+        detail.textContent = entry.detail;
+        item.appendChild(detail);
+      }
+      list.appendChild(item);
+    }
+    section.appendChild(list);
+    mount.appendChild(section);
   }
 
   function isActiveSchedule(schedule) {
@@ -1392,12 +1496,18 @@
   }
 
   async function openCandidate(candidateId) {
+    const generation = ++activityGeneration;
     hideNotice();
     invalidateRound1Availability(true);
     $("open-booking-context").hidden = true;
+    $("candidate-list-panel").hidden = true;
+    $("open-create-candidate").hidden = true;
+    $("detail-panel").hidden = false;
+    $("detail-heading").textContent = "Loading candidate…";
     try {
       const candidate = currentRows.find((row) => row[TABLES.candidate.id] === candidateId) ||
         await retrieveCandidateRecord(candidateId);
+      if (generation !== activityGeneration) return false;
       if (!isCandidateAllowedByDataMode(candidate)) throw new Error("CONSOLE_CANDIDATE_NOT_AVAILABLE");
       selectedCandidate = candidate;
       observedResultSchedule = null;
@@ -1415,6 +1525,8 @@
       $("reschedule-round1-button").hidden = true;
       $("cancel-round1-button").hidden = true;
       $("detail-heading").textContent = candidate[TABLES.candidate.name] || "Candidate";
+      $("detail-context").textContent =
+        `${candidate[TABLES.candidate.number] || ""} · ${choiceLabel(candidate, TABLES.candidate.status, STATUS_LABELS)}`.trim();
       $("detail-panel").hidden = false;
       const callAllowed = canRecordCall(candidate[TABLES.candidate.status]);
       $("call-entry-panel").hidden = !callAllowed;
@@ -1431,17 +1543,41 @@
       $("record-interview-result-button").hidden = true;
       $("interview-result-panel").hidden = true;
       renderCandidateRows(currentRows);
-      await Promise.all([
-        renderCandidateDetails(candidate),
-        renderCallHistory(candidateId),
-        renderStatusHistory(candidateId),
-        renderSchedulingDetails(candidateId)
+      const [, calls, histories, schedules] = await Promise.all([
+        renderCandidateDetails(candidate, generation),
+        renderCallHistory(candidateId, generation),
+        renderStatusHistory(candidateId, generation),
+        renderSchedulingDetails(candidateId, generation)
       ]);
+      if (generation !== activityGeneration) return false;
+      renderRecruitmentProgress(candidate[TABLES.candidate.status]);
+      $("detail-panel").dataset.stage = candidate[TABLES.candidate.status] === STATUS.waitingManualScheduling
+        ? "scheduling"
+        : candidate[TABLES.candidate.status] === STATUS.round1Scheduled
+          ? "interview"
+          : candidate[TABLES.candidate.status] === STATUS.offerExtended ||
+              candidate[TABLES.candidate.status] === STATUS.candidateFailed
+            ? "result" : "contact";
+      $("call-unavailable").hidden = callAllowed;
+      if (!callAllowed) {
+        const latestCall = calls && calls[0];
+        $("call-summary").textContent = latestCall
+          ? `Latest recorded call: ${choiceLabel(latestCall, TABLES.call.outcome, OUTCOME_LABELS)} · ${formatDate(latestCall[TABLES.call.contactedAt])}`
+          : "No recorded call history available.";
+      } else {
+        $("call-summary").textContent = "";
+      }
+      renderActivityTimeline(calls, histories, schedules);
       $("open-booking-context").hidden = referenceMode !== "NORMAL" || environmentPolicy.syntheticDataOnly;
       $("interview-result-panel").hidden = true;
       $("detail-panel").scrollIntoView({ behavior: "smooth", block: "start" });
       return true;
     } catch {
+      if (generation !== activityGeneration) return false;
+      activityGeneration++;
+      $("candidate-list-panel").hidden = false;
+      $("open-create-candidate").hidden = false;
+      $("detail-panel").hidden = true;
       logSafeFailure("DEV_DIRECT_WRITE_CANDIDATE_DETAIL_READ_FAILED");
       showNotice("Candidate details could not be loaded. Refresh and try again.", true);
       return false;
@@ -1641,67 +1777,158 @@
     return round1Availability.availabilityRequestEnabled || round1Availability.providerOperational;
   }
 
-  function round1GridIntervals(date) {
+  function round1CoverageInterval(date) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return [];
     const localNoon = new Date(`${date}T12:00:00+07:00`);
     if (!Number.isFinite(localNoon.getTime()) || localNoon.toISOString().slice(0, 10) !== date ||
         [0, 6].includes(localNoon.getUTCDay())) return [];
-    const intervals = [];
-    for (let minutes = 9 * 60; minutes + 30 <= 17 * 60; minutes += 15) {
-      const startHour = String(Math.floor(minutes / 60)).padStart(2, "0");
-      const startMinute = String(minutes % 60).padStart(2, "0");
-      const endMinutes = minutes + 30;
-      const endHour = String(Math.floor(endMinutes / 60)).padStart(2, "0");
-      const endMinute = String(endMinutes % 60).padStart(2, "0");
-      const start = new Date(`${date}T${startHour}:${startMinute}:00+07:00`);
-      const end = new Date(`${date}T${endHour}:${endMinute}:00+07:00`);
-      intervals.push({
-        startUtc: start.toISOString(),
-        endUtc: end.toISOString(),
-        startLabel: `${startHour}:${startMinute}`,
-        endLabel: `${endHour}:${endMinute}`
-      });
-    }
-    return intervals;
+    return [{
+      startUtc: new Date(`${date}T09:00:00+07:00`).toISOString(),
+      endUtc: new Date(`${date}T17:00:00+07:00`).toISOString()
+    }];
   }
 
-  function renderRound1SlotGrid() {
-    const grid = $("scheduling-slot-grid");
-    const selectedStart = $("scheduling-slot").value;
-    const intervals = round1GridIntervals($("scheduling-date").value);
-    const state = round1Availability.state;
+  function round1DurationMinutes() {
+    const selected = $("scheduling-duration").value;
+    if (selected === "custom") {
+      const value = Number($("scheduling-custom-duration").value);
+      return Number.isInteger(value) && value >= 1 && value <= 480 ? value : null;
+    }
+    const value = Number(selected);
+    return [30, 45, 60].includes(value) ? value : null;
+  }
+
+  function round1LocalTime(value) {
+    return new Date(Date.parse(value) + 7 * 3600000).toISOString().slice(11, 16);
+  }
+
+  function round1EvidenceIsCurrent() {
     const evidence = round1Availability.evidence;
-    const hasCurrentEvidence = state === ROUND1_AVAILABILITY_STATE.available &&
+    return round1Availability.state === ROUND1_AVAILABILITY_STATE.available &&
       canRequestRound1Availability() && evidence &&
       evidence.coverageStatus === "Complete" && evidence.providerStatus === "VerifiedFreeBusy" &&
       Date.parse(evidence.expiresAtUtc) > Date.now();
-    const buttons = intervals.map((interval) => {
-      const slot = hasCurrentEvidence && Array.isArray(evidence.slots)
-        ? evidence.slots.find((item) => item.startUtc === interval.startUtc && item.endUtc === interval.endUtc)
-        : null;
-      const slotState = [
-        ROUND1_AVAILABILITY_STATE.waitingForInputs, ROUND1_AVAILABILITY_STATE.pending,
-        ROUND1_AVAILABILITY_STATE.failed, ROUND1_AVAILABILITY_STATE.busy,
-        ROUND1_AVAILABILITY_STATE.providerUnavailable
-      ].includes(state)
-        ? state
-        : slot ? ROUND1_AVAILABILITY_STATE.available : ROUND1_AVAILABILITY_STATE.unknown;
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = "round1-slot";
-      button.dataset.state = slotState.toLowerCase();
-      button.textContent = `${interval.startLabel} - ${interval.endLabel} (${slotState})`;
-      button.disabled = slotState !== ROUND1_AVAILABILITY_STATE.available || busy;
-      button.setAttribute("aria-pressed", String(selectedStart === interval.startUtc));
-      button.addEventListener("click", () => {
-        if (button.disabled || !slot) return;
-        $("scheduling-slot").value = slot.startUtc;
-        selectRound1Slot(slot.startUtc);
-        renderRound1SlotGrid();
-      });
-      return button;
+  }
+
+  function renderRound1CalendarDetails() {
+    const container = $("scheduling-calendar-details");
+    const evidence = round1EvidenceIsCurrent() ? round1Availability.evidence : null;
+    if (!evidence || !Array.isArray(evidence.calendars)) {
+      container.hidden = true;
+      container.replaceChildren();
+      return;
+    }
+    const panels = evidence.calendars.map((calendar) => {
+      const section = document.createElement("section");
+      section.className = "round1-calendar";
+      const heading = document.createElement("h4");
+      heading.textContent = calendar.role === "TA" ? "Interviewer / TA" : "Meeting Room";
+      section.appendChild(heading);
+      const list = document.createElement("ul");
+      for (const interval of calendar.intervals) {
+        const item = document.createElement("li");
+        item.className = "round1-interval";
+        item.dataset.state = interval.state;
+        item.textContent = `${round1LocalTime(interval.startUtc)}-${round1LocalTime(interval.endUtc)} ${interval.state}`;
+        list.appendChild(item);
+      }
+      section.appendChild(list);
+      return section;
     });
-    grid.replaceChildren(...buttons);
+    container.className = "field field-wide round1-calendar-details";
+    container.hidden = false;
+    container.replaceChildren(...panels);
+  }
+
+  function round1SelectedInterval() {
+    const evidence = round1EvidenceIsCurrent() ? round1Availability.evidence : null;
+    const date = $("scheduling-date").value;
+    const coverage = round1CoverageInterval(date)[0];
+    const startText = $("scheduling-time").value;
+    const endText = $("scheduling-end-time").value;
+    if (!evidence || !coverage || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(startText) ||
+        !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(endText)) return null;
+    const start = new Date(`${date}T${startText}:00+07:00`);
+    const end = new Date(`${date}T${endText}:00+07:00`);
+    if (!Number.isFinite(start.getTime()) || !Number.isFinite(end.getTime()) ||
+        start.getTime() <= Date.now() || end <= start ||
+        start.toISOString() < coverage.startUtc || end.toISOString() > coverage.endUtc ||
+        (end.getTime() - start.getTime()) % 60000 !== 0 ||
+        (end.getTime() - start.getTime()) > 8 * 3600000) return null;
+    const commonWindow = evidence.windows && evidence.windows.find((window) =>
+      Date.parse(window.startUtc) <= start.getTime() && Date.parse(window.endUtc) >= end.getTime());
+    if (!commonWindow || !Array.isArray(evidence.calendars)) return null;
+    for (const calendar of evidence.calendars) {
+      if (!Array.isArray(calendar.intervals)) return null;
+      const relevant = calendar.intervals.filter((interval) =>
+        Date.parse(interval.startUtc) < end.getTime() && Date.parse(interval.endUtc) > start.getTime());
+      if (relevant.some((interval) => interval.state !== "Free")) return null;
+      let coveredUntil = start.getTime();
+      for (const interval of relevant.filter((item) => item.state === "Free")
+        .sort((left, right) => Date.parse(left.startUtc) - Date.parse(right.startUtc))) {
+        if (Date.parse(interval.startUtc) > coveredUntil) break;
+        coveredUntil = Math.max(coveredUntil, Date.parse(interval.endUtc));
+        if (coveredUntil >= end.getTime()) break;
+      }
+      if (coveredUntil < end.getTime()) return null;
+    }
+    return {
+      startUtc: start.toISOString(),
+      endUtc: end.toISOString(),
+      durationMinutes: (end.getTime() - start.getTime()) / 60000
+    };
+  }
+
+  function renderRound1CommonWindows() {
+    const list = $("scheduling-common-windows");
+    const evidence = round1EvidenceIsCurrent() ? round1Availability.evidence : null;
+    const duration = round1DurationMinutes();
+    const interval = round1SelectedInterval();
+    const buttons = evidence && Array.isArray(evidence.windows) && duration
+      ? evidence.windows.filter((window) =>
+        Date.parse(window.endUtc) - Date.parse(window.startUtc) >= duration * 60000)
+        .map((window) => {
+          const button = document.createElement("button");
+          button.type = "button";
+          button.className = "round1-window";
+          const start = Math.max(Date.parse(window.startUtc), Math.ceil(Date.now() / 60000) * 60000);
+          const end = start + duration * 60000;
+          const selectable = start < Date.parse(window.endUtc) && end <= Date.parse(window.endUtc);
+          const windowMinutes = (Date.parse(window.endUtc) - Date.parse(window.startUtc)) / 60000;
+          button.textContent = `${round1LocalTime(window.startUtc)}-${round1LocalTime(window.endUtc)} (${windowMinutes} min free; ${duration} min interview)`;
+          button.disabled = !selectable || busy;
+          button.setAttribute("aria-pressed", String(Boolean(interval &&
+            interval.startUtc === new Date(start).toISOString() &&
+            interval.endUtc === new Date(end).toISOString())));
+          button.addEventListener("click", () => {
+            if (button.disabled) return;
+            $("scheduling-time").value = round1LocalTime(new Date(start).toISOString());
+            $("scheduling-end-time").value = round1LocalTime(new Date(end).toISOString());
+            round1TimeInputChanged();
+          });
+          return button;
+        })
+      : [];
+    list.replaceChildren(...buttons);
+    renderRound1CalendarDetails();
+  }
+
+  function round1TimeInputChanged() {
+    const interval = round1SelectedInterval();
+    if (round1EvidenceIsCurrent()) {
+      const status = $("scheduling-validation-status");
+      status.hidden = false;
+      status.dataset.state = interval ? "available" : "unknown";
+      status.textContent = interval
+        ? `Verified free for ${interval.durationMinutes} minutes on the selected TA and meeting room calendars.`
+        : "This exact interval is Busy, Unknown, outside a verified common-free window, or invalid.";
+    }
+    renderRound1CommonWindows();
+    updateRound1AvailabilityControls();
+  }
+
+  function renderRound1SlotGrid() {
+    renderRound1CommonWindows();
   }
 
   function selectedRound1InterviewType() {
@@ -1789,14 +2016,18 @@
     const manual = isManualRound1Scheduling();
     $("save-schedule").textContent = manual ? "Save Manual Schedule" : "Save Schedule";
     for (const id of ["scheduling-time", "scheduling-end-time"]) {
-      $(`${id}-field`).hidden = !manual;
-      $(id).required = manual;
-      $(id).disabled = busy || !manual;
+      $(`${id}-field`).hidden = false;
+      $(id).required = true;
+      $(id).disabled = busy;
     }
     $("scheduling-manual-warning").hidden = !manual;
     $("scheduling-availability").hidden = manual;
-    $("scheduling-slot-field").hidden = manual;
-    $("scheduling-slot").required = !manual;
+    $("scheduling-common-window-field").hidden = manual;
+    $("scheduling-calendar-details").hidden = manual || !round1EvidenceIsCurrent();
+    $("scheduling-duration").disabled = busy || manual;
+    $("scheduling-custom-duration-field").hidden = manual || $("scheduling-duration").value !== "custom";
+    $("scheduling-custom-duration").required = !manual && $("scheduling-duration").value === "custom";
+    $("scheduling-custom-duration").disabled = busy || manual || $("scheduling-duration").value !== "custom";
     round1SelectionChanged();
   }
 
@@ -1827,8 +2058,8 @@
     if (!preserveManualTimes) {
       for (const id of ["scheduling-time", "scheduling-end-time"]) $(id).value = "";
     }
-    $("scheduling-slot").value = "";
-    $("scheduling-slot").disabled = true;
+    $("scheduling-validation-status").hidden = true;
+    $("scheduling-calendar-details").hidden = true;
     $("save-schedule").disabled = true;
     $("scheduling-availability-status").dataset.state = ROUND1_AVAILABILITY_STATE.idle.toLowerCase();
     renderRound1SlotGrid();
@@ -1864,8 +2095,12 @@
     try {
       const current = round1Selection();
       if (["candidateId", "actorId", "roomId", "taId", "date"].some((key) => current[key] !== evidence[key])) return null;
-      return evidence.slots.find((slot) => slot.startUtc === $("scheduling-slot").value &&
-        Date.parse(slot.startUtc) > Date.now()) || null;
+      const interval = round1SelectedInterval();
+      if (!interval) return null;
+      const window = evidence.windows.find((item) =>
+        Date.parse(item.startUtc) <= Date.parse(interval.startUtc) &&
+        Date.parse(item.endUtc) >= Date.parse(interval.endUtc));
+      return window ? { ...interval, evidenceCorrelationId: evidence.correlationId } : null;
     } catch (error) {
       if (error.message !== "DEV_DIRECT_WRITE_INVALID_RECORD_REFERENCE" && !error.message.startsWith("AVAILABILITY_")) throw error;
       return null;
@@ -1927,10 +2162,14 @@
       $(id).disabled = busy;
     }
     $("scheduling-location").required = selectedRound1InterviewType() === "offline";
-    for (const id of ["scheduling-time", "scheduling-end-time"]) $(id).disabled = busy || !manual;
+    for (const id of ["scheduling-time", "scheduling-end-time"]) $(id).disabled = busy;
+    $("scheduling-duration").disabled = busy || manual;
+    $("scheduling-custom-duration-field").hidden = manual || $("scheduling-duration").value !== "custom";
+    $("scheduling-custom-duration").required = !manual && $("scheduling-duration").value === "custom";
+    $("scheduling-custom-duration").disabled = busy || manual || $("scheduling-duration").value !== "custom";
     $("scheduling-manual-option").disabled = !round1Availability.manualSchedulingOperational;
-    $("scheduling-slot").disabled = busy || manual || round1Availability.checking ||
-      !round1Availability.evidence || round1Availability.evidence.slots.length === 0;
+    $("scheduling-common-window-field").hidden = manual;
+    $("scheduling-calendar-details").hidden = manual || !round1EvidenceIsCurrent();
     $("scheduling-booking-confirm").disabled = true;
     renderRound1SlotGrid();
     const blockers = [];
@@ -1959,11 +2198,13 @@
     $("save-schedule").disabled = blockers.length > 0 ||
       (manual ? !valid : !selectedVerifiedRound1Slot());
     const feedback = $("scheduling-validation-status");
-    feedback.hidden = !manual;
-    feedback.textContent = manual
-      ? [...new Set(blockers.concat(manualMessages))].join(" ") ||
-        "Ready to save Manual Scheduling - availability not checked."
-      : "";
+    if (manual) {
+      feedback.hidden = false;
+      feedback.textContent = [...new Set(blockers.concat(manualMessages))].join(" ") ||
+        "Ready to save Manual Scheduling - availability not checked.";
+    } else if (!round1EvidenceIsCurrent()) {
+      feedback.hidden = true;
+    }
     if (typeof updateRound1BookingControls === "function") updateRound1BookingControls();
   }
 
@@ -1973,7 +2214,8 @@
       throw new Error("AVAILABILITY_RESPONSE_INVALID");
     }
     const data = JSON.parse(result.ScopedData);
-    if (!data || data.schemaVersion !== 1) throw new Error("AVAILABILITY_RESPONSE_INVALID");
+    const expectedVersion = action === "GetRound1SchedulingCapabilities" ? 1 : 2;
+    if (!data || data.schemaVersion !== expectedVersion) throw new Error("AVAILABILITY_RESPONSE_INVALID");
     return data;
   }
 
@@ -2377,58 +2619,119 @@
   }
 
   function validateRound1Availability(data, selection, correlationId) {
-    const utc = (value) => typeof value === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value) &&
-      Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
+    const hasExactKeys = (value, keys) => value && typeof value === "object" && !Array.isArray(value) &&
+      Object.keys(value).sort().join("|") === [...keys].sort().join("|");
+    const resultKeys = ["schemaVersion", "state", "queryId", "candidateId", "actorId", "roomId",
+      "taId", "date", "interviewType", "timeZone", "requestedCalendars", "coverageStatus",
+      "providerStatus", "correlationId", "evidenceId", "observedAtUtc", "expiresAtUtc",
+      "windows", "calendars"];
+    const utc = (value) => typeof value === "string" &&
+      /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{7}Z$/.test(value) &&
+      Number.isFinite(Date.parse(value)) &&
+      new Date(value).toISOString().slice(0, 19) === value.slice(0, 19);
     const now = Date.now();
     const interviewType = selection.interviewType === "online" ? "Online" : "Offline";
     const expectedCalendars = [{ role: "TA", referenceId: selection.taId }];
     if (selection.interviewType === "offline") {
       expectedCalendars.push({ role: "Room", referenceId: selection.roomId });
     }
-    const expectedIntervals = round1GridIntervals(selection.date);
+    const expectedCoverage = round1CoverageInterval(selection.date)[0];
     const completeCoverage = data.coverageStatus === "Complete" &&
       data.providerStatus === "VerifiedFreeBusy";
-    if (data.state !== "Ready" || data.queryId !== correlationId ||
+    if (!hasExactKeys(data, resultKeys) || data.schemaVersion !== 2 ||
+        data.state !== "Ready" || data.queryId !== correlationId ||
         ["candidateId", "actorId", "roomId", "taId", "date"].some((key) => data[key] !== selection[key]) ||
         data.interviewType !== interviewType || data.timeZone !== "SE Asia Standard Time" ||
+        !expectedCoverage ||
         !Array.isArray(data.requestedCalendars) ||
         JSON.stringify(data.requestedCalendars) !== JSON.stringify(expectedCalendars) ||
         !completeCoverage ||
-        !Array.isArray(data.intervals) || data.intervals.length !== expectedIntervals.length ||
         data.correlationId !== correlationId || normalizeGuid(data.evidenceId) !== data.evidenceId ||
         data.evidenceId === "00000000-0000-0000-0000-000000000000" ||
         !utc(data.observedAtUtc) || !utc(data.expiresAtUtc) ||
         Date.parse(data.observedAtUtc) > now || now - Date.parse(data.observedAtUtc) > 120000 ||
         Date.parse(data.expiresAtUtc) <= now || Date.parse(data.expiresAtUtc) <= Date.parse(data.observedAtUtc) ||
         Date.parse(data.expiresAtUtc) - Date.parse(data.observedAtUtc) > 120000 ||
-        !Array.isArray(data.slots) || data.slots.length > expectedIntervals.length) throw new Error("AVAILABILITY_EVIDENCE_INVALID");
-    const freeIntervals = [];
-    for (const [index, interval] of data.intervals.entries()) {
-      const expected = expectedIntervals[index];
-      if (!interval || interval.startUtc !== expected.startUtc || interval.endUtc !== expected.endUtc ||
-         !["Free", "Busy", "Unknown"].includes(interval.state)) {
+        !Array.isArray(data.windows) || data.windows.length > 200 ||
+        !Array.isArray(data.calendars) || data.calendars.length !== expectedCalendars.length) {
+      throw new Error("AVAILABILITY_EVIDENCE_INVALID");
+    }
+    const coverageStart = Date.parse(expectedCoverage.startUtc);
+    const coverageEnd = Date.parse(expectedCoverage.endUtc);
+    for (const [index, calendar] of data.calendars.entries()) {
+      const expected = expectedCalendars[index];
+      if (!hasExactKeys(calendar, ["role", "referenceId", "intervals"]) ||
+          calendar.role !== expected.role ||
+          normalizeGuid(calendar.referenceId).toLowerCase() !== expected.referenceId ||
+          !Array.isArray(calendar.intervals) || calendar.intervals.length < 1 ||
+          calendar.intervals.length > 200) throw new Error("AVAILABILITY_CALENDAR_INVALID");
+      let previous = null;
+      for (const interval of calendar.intervals) {
+        if (!hasExactKeys(interval, ["startUtc", "endUtc", "state"]) ||
+            !utc(interval.startUtc) || !utc(interval.endUtc) ||
+            !["Free", "Busy", "Tentative", "OutOfOffice", "WorkingElsewhere", "Unknown"].includes(interval.state) ||
+            Date.parse(interval.startUtc) < coverageStart ||
+            Date.parse(interval.endUtc) <= Date.parse(interval.startUtc) ||
+            Date.parse(interval.endUtc) > coverageEnd) throw new Error("AVAILABILITY_INTERVAL_INVALID");
+        if (previous && (Date.parse(previous.startUtc) > Date.parse(interval.startUtc) ||
+            Date.parse(previous.startUtc) === Date.parse(interval.startUtc) &&
+            (Date.parse(previous.endUtc) > Date.parse(interval.endUtc) ||
+              Date.parse(previous.endUtc) === Date.parse(interval.endUtc) &&
+              previous.state > interval.state))) throw new Error("AVAILABILITY_INTERVAL_INVALID");
+        previous = interval;
+      }
+      const coverage = calendar.intervals.slice().sort((left, right) =>
+        Date.parse(left.startUtc) - Date.parse(right.startUtc) ||
+        Date.parse(left.endUtc) - Date.parse(right.endUtc));
+      let coveredUntil = coverageStart;
+      for (const interval of coverage) {
+        if (Date.parse(interval.startUtc) > coveredUntil) throw new Error("AVAILABILITY_INTERVAL_INVALID");
+        coveredUntil = Math.max(coveredUntil, Date.parse(interval.endUtc));
+      }
+      if (coveredUntil < coverageEnd) throw new Error("AVAILABILITY_INTERVAL_INVALID");
+      const free = calendar.intervals.filter((interval) => interval.state === "Free");
+      if (free.some((interval, freeIndex) =>
+        free.slice(freeIndex + 1).some((other) => Date.parse(interval.endUtc) > Date.parse(other.startUtc))) ||
+          free.some((interval) => calendar.intervals.some((other) => other.state !== "Free" &&
+            Date.parse(interval.startUtc) < Date.parse(other.endUtc) &&
+            Date.parse(interval.endUtc) > Date.parse(other.startUtc)))) {
         throw new Error("AVAILABILITY_INTERVAL_INVALID");
       }
-      if (interval.state === "Free") freeIntervals.push(`${interval.startUtc}|${interval.endUtc}`);
     }
-    const slotIntervals = data.slots.map((slot) => `${slot.startUtc}|${slot.endUtc}`);
-    if (freeIntervals.length !== slotIntervals.length ||
-        freeIntervals.some((interval, index) => interval !== slotIntervals[index])) {
-      throw new Error("AVAILABILITY_INTERVAL_INVALID");
-    }
-    let previousStart = 0;
-    for (const slot of data.slots) {
-      if (!slot || !utc(slot.startUtc) || !utc(slot.endUtc) ||
-          slot.evidenceCorrelationId !== correlationId ||
-          Date.parse(slot.endUtc) - Date.parse(slot.startUtc) !== 1800000 ||
-          Date.parse(slot.startUtc) <= now || Date.parse(slot.startUtc) <= previousStart ||
-          Date.parse(slot.startUtc) < Date.parse(selection.startUtc) ||
-          Date.parse(slot.endUtc) > Date.parse(selection.endUtc) ||
-          Date.parse(slot.startUtc) % 900000 !== 0 ||
-          [0, 6].includes(new Date(`${selection.date}T12:00:00+07:00`).getUTCDay())) {
-        throw new Error("AVAILABILITY_SLOT_INVALID");
+    const intersections = data.calendars.map((calendar) =>
+      calendar.intervals.filter((item) => item.state === "Free")
+        .map((item) => ({ startUtc: Date.parse(item.startUtc), endUtc: Date.parse(item.endUtc) })));
+    let common = intersections.shift() || [];
+    for (const intervals of intersections) {
+      const next = [];
+      for (const left of common) for (const right of intervals) {
+        const start = Math.max(left.startUtc, right.startUtc);
+        const end = Math.min(left.endUtc, right.endUtc);
+        if (start < end) next.push({ startUtc: start, endUtc: end });
       }
-      previousStart = Date.parse(slot.startUtc);
+      common = next;
+    }
+    common.sort((left, right) => left.startUtc - right.startUtc || left.endUtc - right.endUtc);
+    const merged = [];
+    for (const interval of common) {
+      const previous = merged[merged.length - 1];
+      if (!previous || interval.startUtc > previous.endUtc) merged.push({ ...interval });
+      else previous.endUtc = Math.max(previous.endUtc, interval.endUtc);
+    }
+    if (data.windows.length !== merged.length) throw new Error("AVAILABILITY_WINDOWS_INVALID");
+    let previousEnd = coverageStart;
+    for (const [index, window] of data.windows.entries()) {
+      const expected = merged[index];
+      if (!hasExactKeys(window, ["startUtc", "endUtc", "evidenceCorrelationId"]) ||
+          !utc(window.startUtc) || !utc(window.endUtc) ||
+          window.evidenceCorrelationId !== correlationId ||
+          Date.parse(window.startUtc) !== expected.startUtc ||
+          Date.parse(window.endUtc) !== expected.endUtc ||
+          Date.parse(window.startUtc) < previousEnd ||
+          Date.parse(window.endUtc) <= Date.parse(window.startUtc)) {
+        throw new Error("AVAILABILITY_WINDOWS_INVALID");
+      }
+      previousEnd = Date.parse(window.endUtc);
     }
     return data;
   }
@@ -2453,7 +2756,7 @@
         if (data.queryId !== correlationId || data.correlationId !== correlationId ||
             ["candidateId", "actorId", "roomId", "taId", "date"]
               .some((key) => data[key] !== selection[key]) ||
-            !Array.isArray(data.slots) || data.slots.length !== 0) {
+            !Array.isArray(data.windows) || data.windows.length !== 0) {
           throw new Error("AVAILABILITY_RESPONSE_INVALID");
         }
         return data;
@@ -2465,7 +2768,7 @@
     throw new Error("AVAILABILITY_TIMEOUT");
   }
 
-  async function checkRound1Availability() {
+  async function checkRound1Availability(preserveTimes = false) {
     if (busy || round1Availability.checking || !canRequestRound1Availability() ||
         !requiresTrustedScheduleAvailability()) return;
     const inputState = round1AvailabilityInputState();
@@ -2483,7 +2786,7 @@
         : "Select Offline, a valid Meeting Room, Interview Date and authorized Interviewer / TA.", true);
       return;
     }
-    invalidateRound1Availability();
+    invalidateRound1Availability(false, preserveTimes);
     const generation = round1Availability.generation;
     const correlationId = newCorrelationId();
     round1Availability.correlationId = correlationId;
@@ -2507,10 +2810,9 @@
       round1Availability.evidence = data;
       const requiredCalendars = inputState.interviewType === "online" ? "TA"
         : "Meeting Room and TA";
-      setRound1AvailabilityState(data.slots.length
-        ? ROUND1_AVAILABILITY_STATE.available : ROUND1_AVAILABILITY_STATE.unknown, data.slots.length
-        ? `${data.slots.length} verified Free 30-minute intervals for ${requiredCalendars}. Schedule saving remains disabled.`
-        : "No verified free intervals were returned. Busy and Unknown intervals remain unselectable.");
+      setRound1AvailabilityState(ROUND1_AVAILABILITY_STATE.available, data.windows.length
+        ? `${data.windows.length} merged common-free window${data.windows.length === 1 ? "" : "s"} for ${requiredCalendars}. Choose a window or enter an exact start and end time.`
+        : `Outlook details verified for ${requiredCalendars}; no common-free windows were returned.`);
       round1Availability.expiryTimer = window.setTimeout(() => {
         if (generation !== round1Availability.generation) return;
         invalidateRound1Availability();
@@ -2519,7 +2821,7 @@
               ? "Availability evidence expired. Verify TA availability again."
               : "Availability evidence expired. Verify Room + TA availability again.");
         updateRound1AvailabilityControls();
-      }, Math.min(Date.parse(data.expiresAtUtc), ...data.slots.map((slot) => Date.parse(slot.startUtc))) - Date.now());
+      }, Date.parse(data.expiresAtUtc) - Date.now());
       return data;
     } catch (error) {
       if (generation !== round1Availability.generation) return;
@@ -2587,7 +2889,7 @@
     const dateValue = new Date(`${date}T12:00:00+07:00`);
     const validDate = /^\d{4}-\d{2}-\d{2}$/.test(date) && Number.isFinite(dateValue.getTime()) &&
       dateValue.toISOString().slice(0, 10) === date && date >= localToday &&
-      ![0, 6].includes(dateValue.getUTCDay()) && round1GridIntervals(date).length > 0;
+      ![0, 6].includes(dateValue.getUTCDay()) && round1CoverageInterval(date).length > 0;
     if (!validDate) messages.push("Select a valid future weekday Interview Date.");
     if (!hasAuthorizedRound1Reference("scheduling-ta")) {
       messages.push("Select an authorized active Interviewer / TA.");
@@ -2634,11 +2936,7 @@
   }
 
   function selectRound1Slot() {
-    const slot = selectedDisplayedRound1Slot();
-    const localTime = (value) => new Date(Date.parse(value) + 7 * 3600000).toISOString().slice(11, 16);
-    $("scheduling-time").value = slot ? localTime(slot.startUtc) : "";
-    $("scheduling-end-time").value = slot ? localTime(slot.endUtc) : "";
-    updateRound1AvailabilityControls();
+    round1TimeInputChanged();
   }
 
   function configureSchedulingAvailability() {
@@ -2648,20 +2946,26 @@
     $("scheduling-manual-warning").hidden = true;
     $("scheduling-validation-status").hidden = true;
     invalidateRound1Availability(true);
-    $("scheduling-time-field").hidden = required;
-    $("scheduling-end-time-field").hidden = required;
+    $("scheduling-time-field").hidden = false;
+    $("scheduling-end-time-field").hidden = false;
     for (const id of ["scheduling-time", "scheduling-end-time"]) {
-      $(id).disabled = required;
-      $(id).required = !required;
+      $(id).disabled = false;
+      $(id).required = true;
     }
     $("scheduling-location-label").textContent = "Meeting Room";
     $("scheduling-location-field").hidden = true;
     $("scheduling-location").required = false;
     $("scheduling-location").value = "";
     $("scheduling-availability").hidden = !required;
-    $("scheduling-slot-field").hidden = !required;
-    $("scheduling-slot").required = required;
-    $("scheduling-slot").disabled = true;
+    $("scheduling-common-window-field").hidden = !required;
+    $("scheduling-calendar-details").hidden = true;
+    $("scheduling-duration").disabled = !required;
+    $("scheduling-custom-duration-field").hidden =
+      !required || $("scheduling-duration").value !== "custom";
+    $("scheduling-custom-duration").required =
+      required && $("scheduling-duration").value === "custom";
+    $("scheduling-custom-duration").disabled =
+      !required || $("scheduling-duration").value !== "custom";
     $("save-schedule").textContent = "Save Schedule";
     setRound1AvailabilityState(ROUND1_AVAILABILITY_STATE.idle,
       "Waiting for inputs. Select an interview type, date and authorized Interviewer / TA.");
@@ -3196,13 +3500,15 @@
     const action = manual ? "RecordManualRound1Schedule" : "MarkRound1Scheduled";
     if (!manual) {
       const selectedStart = slot.startUtc;
-      const refreshedEvidence = await checkRound1Availability();
-      slot = refreshedEvidence?.slots.find((candidate) => candidate.startUtc === selectedStart) || null;
+      const selectedEnd = slot.endUtc;
+      const refreshedEvidence = await checkRound1Availability(true);
+      const refreshedInterval = refreshedEvidence ? selectedVerifiedRound1Slot() : null;
+      slot = refreshedInterval && refreshedInterval.startUtc === selectedStart &&
+        refreshedInterval.endUtc === selectedEnd ? refreshedInterval : null;
       if (!slot) {
-        showNotice("Schedule not saved. The selected slot is no longer available; select a current verified slot.", true);
+        showNotice("Schedule not saved. The exact selected interval is no longer verified free; choose another interval.", true);
         return;
       }
-      $("scheduling-slot").value = selectedStart;
     }
     const timeWindow = manual ? selection : slot;
     const notes = manual ? $("scheduling-notes").value : $("scheduling-notes").value.trim();
@@ -3220,8 +3526,12 @@
         const current = manualRound1Selection();
         if (!isManualRound1Scheduling() || ["candidateId", "roomId", "taId", "date", "startUtc", "endUtc"]
             .some((key) => current[key] !== selection[key])) throw new Error("MANUAL_SCHEDULE_SELECTION_CHANGED");
-      } else if (isManualRound1Scheduling() || selectedVerifiedRound1Slot() !== slot) {
-        throw new Error("AVAILABILITY_SELECTION_CHANGED");
+      } else {
+        const currentSlot = selectedVerifiedRound1Slot();
+        if (isManualRound1Scheduling() || !currentSlot ||
+            currentSlot.startUtc !== slot.startUtc || currentSlot.endUtc !== slot.endUtc ||
+            currentSlot.evidenceCorrelationId !== slot.evidenceCorrelationId)
+          throw new Error("AVAILABILITY_SELECTION_CHANGED");
       }
       const { result } = await invokeCandidateCore(action, {
         CandidateId: selection.candidateId, ExpectedStatus: STATUS.waitingManualScheduling,
@@ -4768,9 +5078,28 @@
       $(id).addEventListener("input", round1SelectionChanged);
       $(id).addEventListener("change", round1SelectionChanged);
     }
-    $("scheduling-slot").addEventListener("change", selectRound1Slot);
     $("scheduling-method").addEventListener("change", round1SchedulingMethodChanged);
-    for (const id of ["scheduling-time", "scheduling-end-time", "scheduling-reason"]) {
+    for (const id of ["scheduling-time", "scheduling-end-time"]) {
+      $(id).addEventListener("input", round1TimeInputChanged);
+      $(id).addEventListener("change", round1TimeInputChanged);
+    }
+    $("scheduling-duration").addEventListener("change", () => {
+      const duration = round1DurationMinutes();
+      $("scheduling-custom-duration-field").hidden = $("scheduling-duration").value !== "custom";
+      $("scheduling-custom-duration").required = $("scheduling-duration").value === "custom";
+      $("scheduling-custom-duration").disabled = busy || $("scheduling-duration").value !== "custom";
+      if (duration && $("scheduling-time").value) {
+        const start = new Date(`${$("scheduling-date").value}T${$("scheduling-time").value}:00+07:00`);
+        $("scheduling-end-time").value = round1LocalTime(new Date(start.getTime() + duration * 60000).toISOString());
+      }
+      renderRound1CommonWindows();
+      round1TimeInputChanged();
+    });
+    $("scheduling-custom-duration").addEventListener("input", () => {
+      renderRound1CommonWindows();
+      updateRound1AvailabilityControls();
+    });
+    for (const id of ["scheduling-reason"]) {
       $(id).addEventListener("input", updateRound1AvailabilityControls);
     }
     $("cancellation-form").addEventListener("submit", cancelRound1);
@@ -4829,6 +5158,9 @@
       }
     });
     $("close-detail").addEventListener("click", () => {
+      activityGeneration++;
+      $("candidate-list-panel").hidden = false;
+      $("open-create-candidate").hidden = false;
       $("detail-panel").hidden = true;
       $("call-entry-panel").hidden = true;
       $("edit-candidate-panel").hidden = true;
@@ -4840,6 +5172,7 @@
       $("scheduling-panel").hidden = true;
       $("cancellation-panel").hidden = true;
       $("interview-result-panel").hidden = true;
+      $("detail-panel").dataset.stage = "";
       selectedCandidate = null;
       selectedSchedule = null;
       renderCandidateRows(currentRows);

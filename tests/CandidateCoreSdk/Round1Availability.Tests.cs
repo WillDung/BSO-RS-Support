@@ -52,11 +52,11 @@ internal static partial class Program
             TimeSpan.FromHours(9), TimeSpan.FromHours(17), Guid.NewGuid());
         var free = FreeEvidence(selection, now);
         var result = Round1Availability.Calculate(selection, free, now);
-        Check(result.Slots.Count == 31 && result.Slots[0].StartUtc.Hour == 2 &&
-            result.Slots.Last().EndUtc.Hour == 10 &&
-            result.Slots.All(slot => slot.EndUtc - slot.StartUtc == TimeSpan.FromMinutes(30) &&
-                slot.EvidenceCorrelation == selection.Correlation),
-            "32 adjacent provider quarters produce 31 bound 30-minute UTC alternatives");
+        Check(result.Slots.Count == 1 && result.Slots[0].StartUtc.Hour == 2 &&
+            result.Slots[0].EndUtc.Hour == 10 &&
+            result.Slots[0].EndUtc - result.Slots[0].StartUtc == TimeSpan.FromHours(8) &&
+            result.Slots[0].EvidenceCorrelation == selection.Correlation,
+            "32 adjacent provider coverage intervals merge into one bound common-free window");
         Check(result.ToJson().Contains("\"date\":\"2026-11-16\"") &&
             result.ToJson().Contains("\"state\":\"Ready\"") &&
             result.ToJson().Contains("\"queryId\":\"" + selection.Correlation.ToString("D") + "\"") &&
@@ -68,21 +68,21 @@ internal static partial class Program
             new Round1ProviderEvidence(online, Guid.NewGuid(), room, ta,
                 Round1CoverageStatus.Complete, Round1ProviderStatus.VerifiedFreeBusy);
         var onlineResult = Round1Availability.Calculate(online, OnlineEvidence(free.Ta), now);
-        Check(onlineResult.Slots.Count == 31 && onlineResult.Slots[0].StartUtc.Hour == 2 &&
-            onlineResult.Slots.Last().EndUtc.Hour == 10 &&
-            onlineResult.Intervals.Count == 31 &&
+        Check(onlineResult.Slots.Count == 1 && onlineResult.Slots[0].StartUtc.Hour == 2 &&
+            onlineResult.Slots[0].EndUtc.Hour == 10 &&
+            onlineResult.Calendars[0].Intervals.Count == 32 &&
             onlineResult.ToJson().Contains("\"interviewType\":\"Online\"") &&
             onlineResult.ToJson().Contains("\"timeZone\":\"SE Asia Standard Time\"") &&
             onlineResult.ToJson().Contains("\"role\":\"TA\"") &&
             !onlineResult.ToJson().Contains("\"role\":\"Room\""),
-            "Online uses complete TA evidence alone for quarter-hour-start Vietnam-time slots");
+            "Online uses complete TA evidence alone and retains detailed coverage intervals");
         var partialResult = Round1Availability.Calculate(online,
             new Round1ProviderEvidence(online, Guid.NewGuid(), null, free.Ta,
                 Round1CoverageStatus.Partial, Round1ProviderStatus.SuggestionsOnly), now);
         Check(partialResult.CoverageStatus == Round1CoverageStatus.Partial &&
             partialResult.ProviderStatus == Round1ProviderStatus.SuggestionsOnly &&
             partialResult.Slots.Count == 0 &&
-            partialResult.Intervals.All(interval => interval.State == Round1BusyState.Unknown) &&
+            partialResult.Calendars[0].Intervals.All(interval => interval.State == Round1BusyState.Unknown) &&
             partialResult.ToJson().Contains("\"coverageStatus\":\"Partial\"") &&
             partialResult.ToJson().Contains("\"providerStatus\":\"SuggestionsOnly\""),
             "Partial suggestions never become free or selectable availability");
@@ -116,11 +116,11 @@ internal static partial class Program
             var blockedTa = new Round1ResourceEvidence(online.Ta, online.Correlation,
                 ta.ObservedAt, ta.ExpiresAt, ta.Start, ta.End, true, intervals);
             var blockedResult = Round1Availability.Calculate(online, OnlineEvidence(blockedTa), now);
-            Check(blockedResult.Slots.Count == 30 &&
-                blockedResult.Intervals[0].State == unavailable &&
+            Check(blockedResult.Slots.Count == 1 &&
+                blockedResult.Calendars[0].Intervals[0].State == unavailable &&
                 blockedResult.ToJson().Contains("\"state\":\"" +
                     (unavailable == Round1BusyState.Busy ? "Busy" : "Unknown") + "\""),
-                "Online rejects a complete slot containing TA " + unavailable);
+                "Online excludes TA " + unavailable + " from common free windows");
         }
         RejectAvailability(() => Round1Availability.Calculate(online, OnlineEvidence(null), now),
             "AVAILABILITY_EVIDENCE_INCOMPLETE");
@@ -152,14 +152,14 @@ internal static partial class Program
             Round1BusyState.OutOfOffice, Round1BusyState.Unknown, (Round1BusyState)99 })
         {
             var blocked = FreeEvidence(selection, now, unavailable);
-            Check(Round1Availability.Calculate(selection, blocked, now).Slots.Count == 30,
-                "Any unavailable first quarter excludes the entire first slot: " + unavailable);
+            Check(Round1Availability.Calculate(selection, blocked, now).Slots.Count == 1,
+                "An unavailable detailed interval does not split unrelated common-free time: " + unavailable);
             var taBlocked = new Round1ProviderEvidence(selection, Guid.NewGuid(), free.Room,
                 new Round1ResourceEvidence(selection.Ta, selection.Correlation, now, now.AddMinutes(1),
                     free.Ta!.Start, free.Ta.End, true, blocked.Room!.Intervals),
                 Round1CoverageStatus.Complete, Round1ProviderStatus.VerifiedFreeBusy);
-            Check(Round1Availability.Calculate(selection, taBlocked, now).Slots.Count == 30,
-                "The full-slot intersection independently checks TA " + unavailable);
+            Check(Round1Availability.Calculate(selection, taBlocked, now).Slots.Count == 1,
+                "The common-free windows independently honor TA " + unavailable);
         }
         var room = free.Room!;
         Round1ProviderEvidence WithRoom(Round1ResourceEvidence? replacement) =>
@@ -191,8 +191,8 @@ internal static partial class Program
             RejectAvailability(() => Round1Availability.Calculate(selection,
                 new Round1ProviderEvidence(other, Guid.NewGuid(), free.Room, free.Ta), now), "AVAILABILITY_EVIDENCE_MISMATCH");
         var lateNow = now.AddHours(1).AddMinutes(15);
-        Check(Round1Availability.Calculate(selection, FreeEvidence(selection, lateNow), lateNow).Slots.Count == 29,
-            "Past slot starts are excluded even when the remaining quarter is free");
+        Check(Round1Availability.Calculate(selection, FreeEvidence(selection, lateNow), lateNow).Slots.Count == 1,
+            "Merged evidence preserves the provider's full free-window boundaries.");
         var overnight = new Round1Selection(Actor, Candidate, selection.Room, selection.Ta, date,
             TimeSpan.Zero, TimeSpan.FromHours(1), Guid.NewGuid());
         var beforeMidnight = now.AddHours(-9);

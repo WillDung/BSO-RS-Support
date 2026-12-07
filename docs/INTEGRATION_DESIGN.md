@@ -12,6 +12,23 @@ Before booking, validate candidate status, active TA, valid linked LEGO Career, 
 
 The detailed P0 Slice 2 proposal is in [P0 Slice 2 calendar availability and booking](#p0-slice-2-calendar-availability-and-booking-proposed--architecture-approved).
 
+### Minute-precise availability UX (OWNER-APPROVED, 2026-12-07; OFFLINE SOURCE)
+
+The Console source presents merged selectable common-free windows alongside separate
+per-calendar Busy/Free/Unknown intervals. The Graph adapter preserves exact
+`scheduleItems` start/end timestamps, maps calendars by their requested `scheduleId`,
+and uses the 15-minute `availabilityView` only for conservative coverage; unmatched
+non-free coverage remains Unknown. The Console re-queries and revalidates the exact
+selected minute interval before the existing automatic scheduling action. Configured
+durations may be any whole-minute value from 1 through 480; UI validation is not the
+authorization boundary.
+
+This implementation has not activated or changed a Flow, connection, permission, or
+provider. The normal server handoff is still fail-closed and the Console booking
+confirmation remains disabled. Source-level synthetic tests do not establish live
+Production Graph access, runtime schema compatibility, or event creation. Preserve the
+existing separation between read-only availability and Calendar booking mutations.
+
 ## P0 Slice 2 calendar availability and booking (PROPOSED / ARCHITECTURE APPROVED)
 
 **Runtime wiring (2026-11-05): `P0_SLICE_2A_RUNTIME_WIRING_DEPLOYED_FEATURE_OFF`.**
@@ -30,9 +47,9 @@ The drift override applies only after reference validation has produced a snapsh
 
 See the [execution report](P0_SLICE_2A_DEV_PROVISIONING_REPORT.md).
 
-**Offline Flow hardening (2026-11-06):** the local [Flow source](../solutions/AvailabilityQuery/os_sr_avchk.clientdata.json) now applies secure inputs/outputs at each sensitive action boundary, including the snapshot setters, response loop/filtering, observation and slot actions, reference comparisons, and terminal write. Recursive static tests cover nested actions. The deployed VN LMV IT Flow remains unchanged and OFF; local source changes are not deployment evidence.
+**Offline Flow hardening (2026-11-06; source contract clarification 2026-12-07):** the local [Flow source](../solutions/AvailabilityQuery/os_sr_avchk.clientdata.json) applies secure inputs/outputs to supported sensitive actions, including snapshot setters, provider response handling, observations, slots, reference comparisons, and terminal writes. Recursive tests reject `secureData` on `If`, `Scope`, and `Foreach` control actions; child actions are configured individually where supported. The deployed Flow remains unchanged and OFF; local source changes are not deployment evidence.
 
-Microsoft's [secure data guidance](https://learn.microsoft.com/en-us/power-automate/guidance/coding-guidelines/use-secure-inputs-outputs-triggers) documents secure inputs/outputs as action settings, but does not establish that every action type here retains the setting through Flow updates or solution import, or hides data in run history. This remains `RUNTIME_VERIFICATION_REQUIRED`, especially for trigger outputs, SetVariable, Scope, If and Foreach. Before activation, verify the accepted settings in an independently authorized OFF-definition readback; if a setting is rejected or dropped, stop and do not activate. Actual suppression requires a separately approved bounded synthetic run and run-history inspection. Verify no mailbox addresses, snapshots, provider response/diagnostics, attendee observations, loop items or derived sensitive values are visible. If a setting is ineffective, stop and follow the separately approved OFF-restoration and incident plan; do not retry.
+Microsoft's [secure data guidance](https://learn.microsoft.com/en-us/power-automate/guidance/coding-guidelines/use-secure-inputs-outputs-triggers) documents secure inputs/outputs as action settings, but source checks do not prove that the configured actions retain them through Flow updates or solution import, or that run history is masked. This remains `RUNTIME_VERIFICATION_REQUIRED`. Before activation, verify the accepted settings in an independently authorized OFF-definition readback; if a setting is rejected or dropped, stop and do not activate. Actual suppression requires a separately approved bounded synthetic run and run-history inspection. Verify no mailbox addresses, snapshots, provider response/diagnostics, attendee observations, loop items or derived sensitive values are visible. If sensitive data remains visible, stop and follow the separately approved OFF-restoration and incident plan; do not retry.
 
 The offline source retains `Float` environment-variable parameters and `int(string(...))` conversion, `sort(union(...), 'startUtc')`, and `string()` serialization. Static inspection cannot establish Power Automate binding/serialization or evaluation behavior for these expressions. Do not change them speculatively; record them as `RUNTIME_VERIFICATION_REQUIRED` and use separately authorized bounded synthetic probes. Malformed/null nested provider shapes must fail to a safe error with no raw payload; supported UTC representation remains exact, with no automatic timezone conversion.
 

@@ -543,7 +543,8 @@ namespace os_sr_avqg.BookingTransport
             if (startZone != AvailabilitySettings.TimeZoneId ||
                 endZone != startZone || duration <= TimeSpan.Zero ||
                 duration > TimeSpan.FromHours(8) ||
-                duration.TotalMinutes % AvailabilitySettings.IntervalMinutes != 0 ||
+                start.Ticks % TimeSpan.TicksPerMinute != 0 ||
+                end.Ticks % TimeSpan.TicksPerMinute != 0 ||
                 start.Date != end.Date || start.DayOfWeek == DayOfWeek.Saturday ||
                 start.DayOfWeek == DayOfWeek.Sunday ||
                 start.TimeOfDay < TimeSpan.FromHours(9) ||

@@ -200,10 +200,14 @@ $schedulingOrder = @(
     $html.IndexOf('id="scheduling-candidate"'),
     $html.IndexOf('id="scheduling-interview-type"'),
     $html.IndexOf('id="scheduling-date"'),
+    $html.IndexOf('id="scheduling-duration"'),
     $html.IndexOf('id="scheduling-location-field"'),
     $html.IndexOf('id="scheduling-ta"'),
     $html.IndexOf('id="scheduling-availability-status"'),
-    $html.IndexOf('id="scheduling-slot-grid"'),
+    $html.IndexOf('id="scheduling-common-windows"'),
+    $html.IndexOf('id="scheduling-calendar-details"'),
+    $html.IndexOf('id="scheduling-time"'),
+    $html.IndexOf('id="scheduling-end-time"'),
     $html.IndexOf('id="scheduling-booking-confirm"')
 )
 $sortedSchedulingOrder = @($schedulingOrder | Sort-Object)
@@ -211,11 +215,14 @@ Assert-Test (($schedulingOrder | Where-Object { $_ -lt 0 }).Count -eq 0 -and
     [string]::Join('|', $schedulingOrder) -ceq [string]::Join('|', $sortedSchedulingOrder) -and
     ([regex]::Matches($html, 'type="date"')).Count -eq 1 -and
     $html.Contains('id="scheduling-candidate" readonly') -and
+    $html.Contains('id="scheduling-custom-duration" type="number" min="1" max="480" step="1"') -and
+    $html.Contains('id="scheduling-time" type="time" step="60"') -and
+    $html.Contains('id="scheduling-end-time" type="time" step="60"') -and
     $html.Contains('<select id="scheduling-ta" required>') -and
     -not $html.Contains('id="scheduling-check-availability"') -and
     -not $html.Contains('Verify availability') -and
     $html -match 'id="scheduling-booking-confirm"[^>]*disabled') `
-    'Keep Schedule Round 1 in the requested order, read-only Candidate context, one date, required TA, and no Verify action'
+    'Keep minute-precision scheduling controls in order with read-only Candidate context and no fixed-grid Verify action'
 Assert-Test ($script.Contains('waitingForInputs: "WaitingForInputs"') -and
     $script.Contains('providerUnavailable: "ProviderUnavailable"') -and
     $script.Contains('ROUND1_AVAILABILITY_DEBOUNCE_MS = 300') -and
@@ -1134,14 +1141,15 @@ Assert-Test ($phase22DManifest.status -ceq 'LOCAL_ONLY_NOT_DEPLOYED' -and
         $_.webResourceId -cne $polishMap[[string]$_.name].webResourceId
     }).Count -eq 0 -and
     $phase22DMap['os_/bso/candidate-console.html'].sha256 -ceq '5b04b546afd835f798c6b1cd0a4b8ba876f27df97573c6c91060aeb200ce6324' -and
-    $phase22DMap['os_/bso/candidate-console.css'].sha256 -ceq $currentStyleHash -and
+    $phase22DMap['os_/bso/candidate-console.css'].sha256 -ceq 'c6a22d22af4213cc1a50ec9deb0546603feb4c4eb5be9a501d70b25c98c7c0aa' -and
     $phase22DMap['os_/bso/candidate-console.js'].sha256 -ceq 'de47a76594281b84ae56005fd1227d4de209a77cea903eeab1d96cbf107703a6' -and
     $phase22DMap['os_/bso/candidate-console.html'].cacheReferences.javascript -ceq 'candidate-console.js?v=de47a7659428' -and
-    $phase22DMap['os_/bso/candidate-console.html'].cacheReferences.stylesheet -ceq "candidate-console.css?v=$($currentStyleHash.Substring(0, 12))" -and
+    $phase22DMap['os_/bso/candidate-console.html'].cacheReferences.stylesheet -ceq 'candidate-console.css?v=c6a22d22af42' -and
     $combinedSource.deploymentEligible -eq $false -and
     $localSource.deploymentEligible -eq $false -and
     $localSource.ancestorManifest -ceq 'P0_RUNTIME_COMBINED_SOURCE_MANIFEST.json' -and
     $localSourceMap['solutions/CandidateConsole/WebResources/os_/bso/candidate-console.html'] -ceq $currentHtmlHash -and
+    $localSourceMap['solutions/CandidateConsole/WebResources/os_/bso/candidate-console.css'] -ceq $currentStyleHash -and
     $localSourceMap['solutions/CandidateConsole/WebResources/os_/bso/candidate-console.js'] -ceq $currentScriptHash -and
     $html.Contains("candidate-console.js?v=$($currentScriptHash.Substring(0, 12))")) `
     'Preserve historical Phase 2.2D pins and verify current source-only Console hashes'

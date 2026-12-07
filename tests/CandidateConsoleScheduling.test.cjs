@@ -46,7 +46,8 @@ function harness(singleUserDev = false) {
   const candidateId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
   const taId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
   function element(id) {
-    if (!elements.has(id)) elements.set(id, {
+    if (!elements.has(id)) {
+      const created = {
       id, value: "", checked: false, children: [], options: [], hidden: false, disabled: false,
       dataset: {}, replaceChildren(...children) { this.children = children; },
       appendChild(child) { this.children.push(child); },
@@ -57,7 +58,11 @@ function harness(singleUserDev = false) {
       },
       dispatch(type) { for (const listener of this.listeners.get(type) || []) listener({ target: this }); },
       reset() {}, focus() {}, scrollIntoView() {}
-    });
+      };
+      if (id === "scheduling-duration") created.value = "30";
+      if (id === "scheduling-custom-duration") created.value = "30";
+      elements.set(id, created);
+    }
 
     return elements.get(id);
   }
@@ -90,7 +95,10 @@ function harness(singleUserDev = false) {
     newCorrelationId: () => `dddddddd-dddd-4ddd-8ddd-${String(++correlationSequence).padStart(12, "0")}`,
     $: element,
     document: { createElement: (tag) => ({
-      tagName: tag.toUpperCase(), dataset: {}, listeners: new Map(), disabled: false,
+      tagName: tag.toUpperCase(), dataset: {}, listeners: new Map(), children: [], disabled: false,
+      className: "", textContent: "",
+      appendChild(child) { this.children.push(child); },
+      replaceChildren(...children) { this.children = children; },
       addEventListener(type, listener) {
         if (!this.listeners.has(type)) this.listeners.set(type, []);
         this.listeners.get(type).push(listener);
@@ -143,7 +151,9 @@ function harness(singleUserDev = false) {
     extract("  function requiresTrustedScheduleAvailability("),
     extract("  function canRequestRound1Availability("),
     extract("  function selectedRound1InterviewType("),
-    ...["round1GridIntervals", "renderRound1SlotGrid", "setRound1AvailabilityState",
+    ...["round1CoverageInterval", "round1DurationMinutes", "round1LocalTime",
+      "round1EvidenceIsCurrent", "renderRound1CalendarDetails", "round1SelectedInterval",
+      "renderRound1CommonWindows", "round1TimeInputChanged", "renderRound1SlotGrid", "setRound1AvailabilityState",
       "isManualRound1Scheduling", "manualRound1Selection", "round1SchedulingMethodChanged",
       "invalidateRound1Availability", "round1Selection", "selectedVerifiedRound1Slot",
       "selectedDisplayedRound1Slot",
@@ -391,8 +401,10 @@ test("Reschedule V2 rejects missing or changed schedule observations without dis
 test("scheduling controls follow the unified order with one date and disabled booking confirmation", () => {
   const positions = [
     'id="scheduling-method-field"', 'id="scheduling-candidate"', 'id="scheduling-interview-type"',
-    'id="scheduling-date"', 'id="scheduling-location-field"', 'id="scheduling-ta"',
-    'id="scheduling-availability-status"', 'id="scheduling-slot-grid"', 'id="scheduling-booking-confirm"'
+    'id="scheduling-date"', 'id="scheduling-duration"', 'id="scheduling-location-field"',
+    'id="scheduling-ta"', 'id="scheduling-availability-status"', 'id="scheduling-common-windows"',
+    'id="scheduling-time"', 'id="scheduling-end-time"',
+    'id="scheduling-booking-confirm"'
   ].map((id) => html.indexOf(id));
   assert.ok(positions.every((position) => position >= 0));
   assert.deepEqual(positions, [...positions].sort((a, b) => a - b));
@@ -560,25 +572,21 @@ test("Phase 2.2D historical pins remain intact and current source stays deployme
     const ancestor = polishManifest.resources[index];
     assert.equal(resource.webResourceId, ancestor.webResourceId);
     assert.equal(resource.previousSha256, ancestor.sha256);
-    const sourcePath = `solutions/CandidateConsole/WebResources/os_/bso/${path.basename(resource.name)}`;
-    const current = index === 1 ? resource.sha256 :
-      syntheticListLocalManifest.files.find((entry) => entry.path === sourcePath)?.sha256;
-    assert.ok(current, sourcePath);
-    assert.equal(current, crypto.createHash("sha256")
-      .update(fs.readFileSync(path.join(resourceDirectory, path.basename(resource.name)))).digest("hex"));
+    const current = crypto.createHash("sha256")
+      .update(fs.readFileSync(path.join(resourceDirectory, path.basename(resource.name)))).digest("hex");
+    assert.notEqual(current, resource.sha256, "new local source must not masquerade as the historical pin");
   }
   for (const [index, key] of [[1, "stylesheet"], [2, "javascript"]]) {
     const resource = phase22DLocalManifest.resources[index];
-    const reference = `${path.basename(resource.name)}?v=${resource.sha256.slice(0, 12)}`;
-    assert.equal(phase22DLocalManifest.resources[0].cacheReferences[key], reference);
-    const sourcePath = `solutions/CandidateConsole/WebResources/os_/bso/${path.basename(resource.name)}`;
-    const current = index === 1 ? resource.sha256 :
-      syntheticListLocalManifest.files.find((entry) => entry.path === sourcePath)?.sha256;
+    const current = crypto.createHash("sha256")
+      .update(fs.readFileSync(path.join(resourceDirectory, path.basename(resource.name)))).digest("hex");
+    const historicalReference = `${path.basename(resource.name)}?v=${resource.sha256.slice(0, 12)}`;
+    assert.equal(phase22DLocalManifest.resources[0].cacheReferences[key], historicalReference);
     assert.ok(html.includes(`${path.basename(resource.name)}?v=${current.slice(0, 12)}`));
   }
 });
 
-test("NORMAL scheduling defaults assigned TA and disables manual times and unverified slots", () => {
+test("NORMAL scheduling defaults assigned TA with minute inputs and verified availability gating", () => {
   const ui = harness();
   ui.context.showSchedulingPanel();
   assert.equal(ui.element("scheduling-ta").value, ui.taId);
@@ -586,14 +594,13 @@ test("NORMAL scheduling defaults assigned TA and disables manual times and unver
   assert.equal(ui.element("scheduling-location-field").hidden, true);
   assert.equal(ui.element("scheduling-location").required, false);
   assert.equal(ui.element("scheduling-availability").hidden, false);
-  assert.equal(ui.element("scheduling-slot-field").hidden, false);
-  assert.equal(ui.element("scheduling-slot").disabled, true);
-  assert.equal(ui.element("scheduling-slot-grid").children.length, 0);
+  assert.equal(ui.element("scheduling-common-window-field").hidden, false);
+  assert.equal(ui.element("scheduling-common-windows").children.length, 0);
   assert.equal(ui.element("scheduling-booking-confirm").disabled, true);
   for (const id of ["scheduling-time", "scheduling-end-time"]) {
-    assert.equal(ui.element(id).disabled, true);
-    assert.equal(ui.element(id).required, false);
-    assert.equal(ui.element(`${id}-field`).hidden, true);
+    assert.equal(ui.element(id).disabled, false);
+    assert.equal(ui.element(id).required, true);
+    assert.equal(ui.element(`${id}-field`).hidden, false);
   }
   for (const busy of [true, false, false]) {
     ui.context.setBusy(busy);
@@ -625,40 +632,42 @@ function setInterviewType(ui, type) {
 
 function envelope(selection, correlationId, slots = true) {
   const now = Date.now();
-  const availableSlots = slots ? [{ startUtc: selection.startUtc,
-    endUtc: new Date(Date.parse(selection.startUtc) + 1800000).toISOString(),
-    evidenceCorrelationId: correlationId }] : [];
-  const intervals = Array.from({ length: 31 }, (_, index) => {
-    const startUtc = new Date(Date.parse(selection.startUtc) + index * 900000).toISOString();
-    const endUtc = new Date(Date.parse(startUtc) + 1800000).toISOString();
-    return { startUtc, endUtc, state: availableSlots.some((slot) =>
-      slot.startUtc === startUtc && slot.endUtc === endUtc) ? "Free" : "Unknown" };
-  });
+  const stamp = (value) => value.replace(/\.(\d{3})Z$/, (_, fraction) => `.${fraction}0000Z`);
+  const commonStart = stamp(selection.startUtc);
+  const commonEnd = stamp(selection.endUtc);
+  const detailState = slots ? "Free" : "Unknown";
   const requestedCalendars = [{ role: "TA", referenceId: selection.taId }];
   if (selection.interviewType === "offline") {
     requestedCalendars.push({ role: "Room", referenceId: selection.roomId });
   }
-  return { schemaVersion: 1, state: "Ready", queryId: correlationId, ...selection, correlationId,
+  const calendars = requestedCalendars.map((calendar) => ({
+    ...calendar,
+    intervals: [{ startUtc: commonStart, endUtc: commonEnd, state: detailState }]
+  }));
+  const windows = slots ? [{
+    startUtc: commonStart, endUtc: commonEnd, evidenceCorrelationId: correlationId
+  }] : [];
+  const { startUtc, endUtc, ...contextSelection } = selection;
+  return { schemaVersion: 2, state: "Ready", queryId: correlationId, ...contextSelection, correlationId,
     interviewType: selection.interviewType === "online" ? "Online" : "Offline",
     timeZone: "SE Asia Standard Time", requestedCalendars,
-    coverageStatus: "Complete", providerStatus: "VerifiedFreeBusy", intervals,
+    coverageStatus: "Complete", providerStatus: "VerifiedFreeBusy",
     evidenceId: "ffffffff-ffff-4fff-8fff-ffffffffffff",
-    observedAtUtc: new Date(now - 1000).toISOString(),
-    expiresAtUtc: new Date(now + 60000).toISOString(),
-    slots: availableSlots };
+    observedAtUtc: stamp(new Date(now - 1000).toISOString()),
+    expiresAtUtc: stamp(new Date(now + 60000).toISOString()),
+    windows, calendars };
 }
 
-test("provider-backed response enables one slot, derives times and invalidates on reference change or expiry", async () => {
+test("provider-backed response renders common windows, supports exact minute inputs and expires fail-closed", async () => {
   const ui = harness();
   readySelection(ui);
   ui.context.round1Availability.providerOperational = false;
   ui.context.reply = (_, inputs, correlationId) => envelope(ui.context.round1Selection(), correlationId);
   await ui.context.checkRound1Availability();
-  assert.equal(ui.element("scheduling-slot").disabled, false);
   assert.equal(ui.element("save-schedule").disabled, true);
-  const availableButton = ui.element("scheduling-slot-grid").children.find((button) => !button.disabled);
+  const availableButton = ui.element("scheduling-common-windows").children.find((button) => !button.disabled);
   assert.ok(availableButton);
-  assert.equal(availableButton.textContent, "09:00 - 09:30 (Available)");
+  assert.match(availableButton.textContent, /^09:00-17:00 \(480 min free; 30 min interview\)$/);
   availableButton.dispatch("click");
   assert.equal(ui.element("scheduling-time").value, "09:00");
   assert.equal(ui.element("scheduling-end-time").value, "09:30");
@@ -681,10 +690,10 @@ test("loading, no-slots, provider-error and late-response states fail closed", a
   });
 
   const pending = ui.context.checkRound1Availability();
-  assert.equal(ui.element("scheduling-slot").disabled, true);
+  assert.equal(ui.element("scheduling-common-windows").children.length, 0);
   assert.match(ui.element("scheduling-availability-status").textContent, /Checking availability/);
   assert.equal(ui.context.round1Availability.state, "Pending");
-  assert.ok(ui.element("scheduling-slot-grid").children.every((button) => button.dataset.state === "pending"));
+  assert.equal(ui.element("scheduling-common-windows").children.length, 0);
   ui.element("scheduling-date").value = "";
   ui.context.round1SelectionChanged();
   release();
@@ -693,14 +702,14 @@ test("loading, no-slots, provider-error and late-response states fail closed", a
   readySelection(ui);
   ui.context.reply = (_, inputs, correlationId) => envelope(ui.context.round1Selection(), correlationId, false);
   await ui.context.checkRound1Availability();
-  assert.match(ui.element("scheduling-availability-status").textContent, /No verified free intervals/);
-  assert.equal(ui.element("scheduling-slot").disabled, true);
+  assert.match(ui.element("scheduling-availability-status").textContent, /no common-free windows/i);
+  assert.equal(ui.element("scheduling-common-windows").children.length, 0);
   ui.context.reply = () => { throw new Error("PROVIDER_FAILED"); };
   await ui.context.checkRound1Availability();
   assert.match(ui.element("scheduling-availability-status").textContent, /provider error/);
   assert.equal(ui.context.round1Availability.evidence, null);
   assert.equal(ui.context.round1Availability.state, "Failed");
-  assert.ok(ui.element("scheduling-slot-grid").children.every((button) => button.disabled));
+  assert.equal(ui.element("scheduling-common-windows").children.length, 0);
 });
 
 test("Online hides and clears Room, remains non-bookable, and Offline requires Room", async () => {
@@ -758,7 +767,7 @@ test("incomplete availability inputs wait and never schedule a provider request"
     assert.equal(ui.context.round1Availability.state, "WaitingForInputs", missing);
     assert.equal(ui.timerRecords.some(({ delay }) => delay === 300), false, missing);
     assert.equal(ui.reads.filter(([action]) => action === "GetRound1Availability").length, 0, missing);
-    assert.ok(ui.element("scheduling-slot-grid").children.every((button) => button.disabled), missing);
+    assert.equal(ui.element("scheduling-common-windows").children.length, 0, missing);
   }
 });
 
@@ -773,7 +782,7 @@ test("disabled provider reports ProviderUnavailable even before inputs are compl
   assert.equal(ui.element("scheduling-availability-status").textContent, unavailableMessage);
   assert.equal(ui.timerRecords.some(({ delay }) => delay === 300), false);
   assert.equal(ui.reads.filter(([action]) => action === "GetRound1Availability").length, 0);
-  assert.ok(ui.element("scheduling-slot-grid").children.every((button) => button.disabled));
+  assert.equal(ui.element("scheduling-common-windows").children.length, 0);
 });
 
 test("complete Online inputs remain ProviderUnavailable while trusted handoff is disabled", () => {
@@ -863,61 +872,99 @@ test("ProviderUnavailable never invokes the provider for complete Offline inputs
   assert.equal(ui.element("scheduling-availability-status").textContent, unavailableMessage);
   assert.equal(ui.timerRecords.some(({ delay }) => delay === 300), false);
   assert.equal(ui.reads.filter(([action]) => action === "GetRound1Availability").length, 0);
-  assert.ok(ui.element("scheduling-slot-grid").children.every((button) => button.disabled));
+  assert.equal(ui.element("scheduling-common-windows").children.length, 0);
   assert.equal(ui.element("scheduling-booking-confirm").disabled, true);
 });
 
-test("grid builds 30-minute alternatives on the quarter-hour in Ho Chi Minh time", () => {
+test("availability coverage is a weekday business-hours range with no fixed visual grid", () => {
   const ui = harness();
-  const intervals = ui.context.round1GridIntervals("2026-11-23");
-  assert.equal(intervals.length, 31);
-  assert.equal(JSON.stringify(intervals.slice(0, 2).map(({ startLabel, endLabel }) => [startLabel, endLabel])),
-    JSON.stringify([["09:00", "09:30"], ["09:15", "09:45"]]));
-  assert.deepEqual([intervals.at(-1).startLabel, intervals.at(-1).endLabel], ["16:30", "17:00"]);
-  assert.ok(intervals.every((interval) => Date.parse(interval.endUtc) - Date.parse(interval.startUtc) === 1800000));
-  assert.equal(ui.context.round1GridIntervals("2026-11-21").length, 0);
-  assert.equal(ui.context.round1GridIntervals("2026-02-31").length, 0);
+  const coverage = ui.context.round1CoverageInterval("2026-11-23");
+  assert.equal(coverage.length, 1);
+  assert.equal(new Date(coverage[0].startUtc).toISOString(), "2026-11-23T02:00:00.000Z");
+  assert.equal(new Date(coverage[0].endUtc).toISOString(), "2026-11-23T10:00:00.000Z");
+  assert.equal(ui.context.round1CoverageInterval("2026-11-21").length, 0);
+  assert.equal(ui.context.round1CoverageInterval("2026-02-31").length, 0);
+  assert.doesNotMatch(html, /round1-slot-grid|30-minute time blocks/);
 });
 
-test("only verified suggestions are selectable; omitted intervals stay Unknown", async () => {
+test("selectable common windows use exact detailed Free evidence; unknown intervals stay blocked", async () => {
   const ui = harness();
   const selection = readySelection(ui);
-  const freeSlot = { startUtc: new Date(Date.parse(selection.startUtc) + 3600000).toISOString(),
-    endUtc: new Date(Date.parse(selection.startUtc) + 5400000).toISOString() };
-  ui.context.reply = (_, inputs, correlationId) => ({
-    ...envelope(selection, correlationId, false), slots: [{ ...freeSlot, evidenceCorrelationId: correlationId }],
-    intervals: envelope(selection, correlationId, false).intervals.map((interval) =>
-      interval.startUtc === freeSlot.startUtc ? { ...interval, state: "Free" } : interval)
-  });
+  const stamp = (value) => value.replace(/\.(\d{3})Z$/, (_, fraction) => `.${fraction}0000Z`);
+  const start = stamp(new Date(`${selection.date}T10:00:00+07:00`).toISOString());
+  const split = stamp(new Date(`${selection.date}T10:15:00+07:00`).toISOString());
+  const end = stamp(new Date(`${selection.date}T11:00:00+07:00`).toISOString());
+  const coverageStart = stamp(selection.startUtc);
+  const coverageEnd = stamp(selection.endUtc);
+  const intervals = [
+    { startUtc: coverageStart, endUtc: start, state: "Unknown" },
+    { startUtc: start, endUtc: split, state: "Free" },
+    { startUtc: split, endUtc: end, state: "Free" },
+    { startUtc: end, endUtc: coverageEnd, state: "Unknown" }
+  ];
+  ui.context.reply = (_, inputs, correlationId) => {
+    const data = envelope(selection, correlationId, false);
+    return {
+      ...data,
+      windows: [{ startUtc: start, endUtc: end, evidenceCorrelationId: correlationId }],
+      calendars: data.calendars.map((calendar) => ({ ...calendar, intervals }))
+    };
+  };
   await ui.context.checkRound1Availability();
-  const buttons = ui.element("scheduling-slot-grid").children;
-  assert.equal(buttons.length, 31);
-  assert.equal(buttons.filter((button) => button.dataset.state === "available").length, 1);
-  assert.equal(buttons.filter((button) => button.dataset.state === "unknown").length, 30);
-  assert.ok(buttons.filter((button) => button.dataset.state === "unknown").every((button) => button.disabled));
+  const buttons = ui.element("scheduling-common-windows").children;
+  assert.equal(buttons.length, 1);
+  assert.match(buttons[0].textContent, /^10:00-11:00 \(60 min free; 30 min interview\)$/);
+  assert.equal(ui.element("scheduling-calendar-details").hidden, false);
+  assert.equal(ui.element("scheduling-calendar-details").children[0].children[1].children.length, 4);
   assert.equal(ui.context.round1Availability.state, "Available");
+  buttons[0].dispatch("click");
+  assert.equal(ui.element("scheduling-time").value, "10:00");
+  assert.equal(ui.element("scheduling-end-time").value, "10:30");
+  ui.element("scheduling-time").value = "09:00";
+  ui.element("scheduling-end-time").value = "09:30";
+  ui.context.round1TimeInputChanged();
+  assert.equal(ui.context.round1SelectedInterval(), null);
+  assert.match(ui.element("scheduling-validation-status").textContent, /Busy, Unknown/);
   assert.equal(ui.element("scheduling-booking-confirm").disabled, true);
 });
 
-test("quarter-hour alternatives overlap without admitting omitted or stale slots", async () => {
+test("adjacent detailed intervals remain distinct while common-free windows merge", async () => {
   const ui = harness();
   const selection = readySelection(ui);
   ui.context.reply = (_, _inputs, correlationId) => {
     const data = envelope(selection, correlationId, false);
-    const intervals = data.intervals.map((interval, index) =>
-      index === 1 || index === 2 ? { ...interval, state: "Free" } : interval);
-    return { ...data, intervals, slots: intervals.filter((interval) => interval.state === "Free")
-      .map(({ startUtc, endUtc }) => ({ startUtc, endUtc, evidenceCorrelationId: correlationId })) };
+    const stamp = (value) => value.replace(/\.(\d{3})Z$/, (_, fraction) => `.${fraction}0000Z`);
+    const coverageStart = stamp(selection.startUtc);
+    const first = stamp(new Date(`${selection.date}T10:00:00+07:00`).toISOString());
+    const middle = stamp(new Date(`${selection.date}T10:15:00+07:00`).toISOString());
+    const end = stamp(new Date(`${selection.date}T11:00:00+07:00`).toISOString());
+    const coverageEnd = stamp(selection.endUtc);
+    const taIntervals = [
+      { startUtc: coverageStart, endUtc: first, state: "Busy" },
+      { startUtc: first, endUtc: middle, state: "Free" },
+      { startUtc: middle, endUtc: end, state: "Free" },
+      { startUtc: end, endUtc: coverageEnd, state: "Tentative" }
+    ];
+    const roomIntervals = [
+      { startUtc: coverageStart, endUtc: first, state: "Unknown" },
+      { startUtc: first, endUtc: end, state: "Free" },
+      { startUtc: end, endUtc: coverageEnd, state: "Busy" }
+    ];
+    return { ...data, windows: [{ startUtc: first, endUtc: end,
+      evidenceCorrelationId: correlationId }],
+    calendars: data.calendars.map((calendar) => ({ ...calendar,
+      intervals: calendar.role === "TA" ? taIntervals : roomIntervals })) };
   };
   await ui.context.checkRound1Availability();
-  const buttons = ui.element("scheduling-slot-grid").children;
-  assert.equal(buttons.filter((button) => button.dataset.state === "available").length, 2);
-  assert.equal(buttons[1].disabled, false);
-  assert.equal(buttons[2].disabled, false);
-  assert.equal(buttons[0].disabled, true);
+  const buttons = ui.element("scheduling-common-windows").children;
+  assert.equal(buttons.length, 1);
+  assert.match(buttons[0].textContent, /^10:00-11:00/);
+  const taDetail = ui.element("scheduling-calendar-details").children[0].children[1];
+  assert.equal(taDetail.children.length, 4);
+  assert.deepEqual(taDetail.children.slice(1, 3).map((item) => item.dataset.state), ["Free", "Free"]);
   const evidence = ui.context.round1Availability.evidence;
   assert.throws(() => ui.context.validateRound1Availability(
-    { ...evidence, expiresAtUtc: new Date(Date.now() - 1).toISOString() }, selection,
+    { ...evidence, expiresAtUtc: new Date(Date.now() - 1).toISOString().replace(/\.(\d{3})Z$/, (_, fraction) => `.${fraction}0000Z`) }, selection,
     evidence.correlationId), /AVAILABILITY_EVIDENCE_INVALID/);
 });
 
@@ -926,13 +973,12 @@ test("Busy and Unknown provider results never expose selectable slots", async ()
     const ui = harness();
     const selection = readySelection(ui);
     ui.context.reply = (_, _inputs, correlationId) => ({
-      schemaVersion: 1, state, queryId: correlationId, correlationId, ...selection, slots: []
+      schemaVersion: 2, state, queryId: correlationId, correlationId, ...selection, windows: []
     });
     await ui.context.checkRound1Availability();
     assert.equal(ui.context.round1Availability.state, state);
     assert.equal(ui.context.round1Availability.evidence, null);
-    assert.ok(ui.element("scheduling-slot-grid").children.every((button) =>
-      button.dataset.state.toLowerCase() === state.toLowerCase() && button.disabled));
+    assert.equal(ui.element("scheduling-common-windows").children.length, 0);
   }
 });
 
@@ -962,14 +1008,15 @@ test("type, date, Room and TA changes invalidate evidence and clear selected slo
     readySelection(ui);
     ui.context.reply = (_, inputs, correlationId) => envelope(ui.context.round1Selection(), correlationId);
     await ui.context.checkRound1Availability();
-    ui.element("scheduling-slot").value = ui.context.round1Availability.evidence.slots[0].startUtc;
+    ui.element("scheduling-time").value = "09:00";
+    ui.element("scheduling-end-time").value = "09:30";
     const generation = ui.context.round1Availability.generation;
     mutate(ui);
     assert.ok(ui.context.round1Availability.generation > generation);
     assert.equal(ui.context.round1Availability.evidence, null);
     assert.equal(ui.context.round1Availability.correlationId, null);
-    assert.equal(ui.element("scheduling-slot").value, "");
-    assert.equal(ui.element("scheduling-slot-grid").children.every((button) => button.disabled), true);
+    assert.equal(ui.element("scheduling-time").value, "");
+    assert.equal(ui.element("scheduling-common-windows").children.length, 0);
     assert.equal(ui.element("scheduling-booking-confirm").disabled, true);
   }
 });
@@ -981,7 +1028,7 @@ test("async availability polls one correlated request until Ready", async () => 
   ui.context.reply = (action, inputs, correlationId) => {
     requests.push({ action, inputs, correlationId });
     return requests.length === 1
-      ? { schemaVersion: 1, state: "Pending", queryId: correlationId, slots: [] }
+      ? { schemaVersion: 2, state: "Pending", queryId: correlationId, windows: [] }
       : envelope(selection, correlationId);
   };
   await ui.context.checkRound1Availability();
@@ -989,7 +1036,7 @@ test("async availability polls one correlated request until Ready", async () => 
   assert.ok(requests.every((request) => request.action === "GetRound1Availability"));
   assert.equal(requests[0].correlationId, requests[1].correlationId);
   assert.equal(ui.context.round1Availability.evidence.queryId, requests[0].correlationId);
-  assert.equal(ui.element("scheduling-slot").disabled, false);
+  assert.ok(ui.element("scheduling-common-windows").children.length > 0);
 });
 
 test("async availability displays provider failures and bounds Pending polling", async () => {
@@ -997,8 +1044,8 @@ test("async availability displays provider failures and bounds Pending polling",
     const ui = harness();
     readySelection(ui);
     ui.context.reply = (_, inputs, correlationId) => ({
-      schemaVersion: 1, state, queryId: correlationId,
-      errorCode: "AVAILABILITY_RESULT_UNTRUSTED", slots: []
+      schemaVersion: 2, state, queryId: correlationId,
+      errorCode: "AVAILABILITY_RESULT_UNTRUSTED", windows: []
     });
     await ui.context.checkRound1Availability();
     assert.equal(ui.context.round1Availability.evidence, null);
@@ -1011,7 +1058,7 @@ test("async availability displays provider failures and bounds Pending polling",
   const requests = [];
   pending.context.reply = (_, inputs, correlationId) => {
     requests.push(correlationId);
-    return { schemaVersion: 1, state: "Pending", queryId: correlationId, slots: [] };
+    return { schemaVersion: 2, state: "Pending", queryId: correlationId, windows: [] };
   };
   await pending.context.checkRound1Availability();
   assert.equal(requests.length, 60);
@@ -1035,26 +1082,27 @@ test("Room/Date/TA changes do not discard an in-flight capability response for t
   assert.equal(ui.timerRecords.some(({ delay }) => delay === 300), true);
 });
 
-test("strict envelope rejects stale, mismatched, overlapping and partial slots", () => {
+test("strict availability evidence rejects stale, mismatched, malformed and incomplete windows", () => {
   const ui = harness();
   const selection = readySelection(ui), correlationId = ui.context.newCorrelationId();
+  const stamp = (value) => value.replace(/\.(\d{3})Z$/, (_, fraction) => `.${fraction}0000Z`);
   const invalid = [
     { ...envelope(selection, correlationId), roomId: ui.taId },
-    { ...envelope(selection, correlationId), expiresAtUtc: new Date(Date.now() - 1).toISOString() },
+    { ...envelope(selection, correlationId), expiresAtUtc: stamp(new Date(Date.now() - 1).toISOString()) },
     { ...envelope(selection, correlationId), correlationId: ui.taId },
     { ...envelope(selection, correlationId), interviewType: "Online" },
     { ...envelope(selection, correlationId), requestedCalendars: [{ role: "TA", referenceId: ui.taId }] },
     { ...envelope(selection, correlationId), coverageStatus: "Partial" },
     { ...envelope(selection, correlationId), providerStatus: "SuggestionsOnly" },
     { ...envelope(selection, correlationId), intervals: [] },
-    { ...envelope(selection, correlationId), slots: [{ ...envelope(selection, correlationId).slots[0],
-      endUtc: new Date(Date.parse(selection.startUtc) + 900000).toISOString() }] }
+    { ...envelope(selection, correlationId), windows: [{ ...envelope(selection, correlationId).windows[0],
+      endUtc: stamp(new Date(Date.parse(selection.startUtc) + 900000).toISOString()) }] }
   ];
   const unverifiedSlot = envelope(selection, correlationId);
-  unverifiedSlot.intervals[0].state = "Unknown";
+  unverifiedSlot.calendars[0].intervals[0].state = "Unknown";
   invalid.push(unverifiedSlot);
   const overlapping = envelope(selection, correlationId);
-  overlapping.slots.push(overlapping.slots[0]);
+  overlapping.windows.push(overlapping.windows[0]);
   invalid.push(overlapping);
   for (const data of invalid) {
     assert.throws(() => ui.context.validateRound1Availability(data, selection, correlationId), /AVAILABILITY_/);
@@ -1070,8 +1118,13 @@ test("confirmed save sends exact refs, derived times and Notes, then verifies re
     return envelope(selection, correlationId);
   };
   await ui.context.checkRound1Availability();
-  const slot = ui.context.round1Availability.evidence.slots[0];
-  ui.element("scheduling-slot").value = slot.startUtc;
+  const slot = {
+    startUtc: new Date(`${selection.date}T09:00:00+07:00`).toISOString(),
+    endUtc: new Date(`${selection.date}T09:30:00+07:00`).toISOString()
+  };
+  ui.element("scheduling-time").value = "09:00";
+  ui.element("scheduling-end-time").value = "09:30";
+  ui.context.round1TimeInputChanged();
   ui.element("scheduling-notes").value = "Synthetic <safe> notes";
   ui.context.invokeCandidateCore = async (action, inputs, correlationId) => {
     ui.requests.push({ action, inputs, correlationId });
@@ -1105,7 +1158,9 @@ test("HTTP failure or mismatched persisted schedule never shows success and bloc
     const selection = readySelection(ui);
     ui.context.reply = (_, inputs, correlationId) => envelope(selection, correlationId);
     await ui.context.checkRound1Availability();
-    ui.element("scheduling-slot").value = ui.context.round1Availability.evidence.slots[0].startUtc;
+    ui.element("scheduling-time").value = "09:00";
+    ui.element("scheduling-end-time").value = "09:30";
+    ui.context.round1TimeInputChanged();
     ui.context.invokeCandidateCore = async (_action, _inputs, _correlationId, onDispatch) => {
       onDispatch();
       if (failedResponse) throw new Error("HTTP_ERROR");
@@ -1122,7 +1177,8 @@ test("forced NORMAL Core or DEV-fallback form submission cannot bypass unavailab
   const ui = harness();
   ui.element("scheduling-time").value = "09:00";
   ui.element("scheduling-end-time").value = "09:30";
-  ui.element("scheduling-slot").value = "fabricated-slot";
+  ui.element("scheduling-time").value = "09:00";
+  ui.element("scheduling-end-time").value = "09:30";
   for (const handler of ["createSchedule", "createScheduleThroughCore"]) {
     let prevented = false;
     await ui.context[handler]({ preventDefault() { prevented = true; } });
@@ -1140,7 +1196,7 @@ test("SingleUserDev retains the existing manual scheduling controls", () => {
   setInterviewType(ui, "offline");
   ui.context.round1InterviewTypeChanged();
   assert.equal(ui.element("scheduling-availability").hidden, true);
-  assert.equal(ui.element("scheduling-slot-field").hidden, true);
+  assert.equal(ui.element("scheduling-common-window-field").hidden, true);
   assert.equal(ui.element("scheduling-dev-note").hidden, false);
   assert.equal(ui.element("scheduling-location-label").textContent, "Meeting Room");
   assert.equal(ui.element("scheduling-location-field").hidden, false);
@@ -1179,7 +1235,7 @@ test("manual fallback requires verified capability, explicit method and future S
   await ui.context.loadRound1SchedulingCapabilities();
   assert.equal(ui.element("scheduling-manual-warning").hidden, false);
   assert.equal(ui.element("scheduling-availability").hidden, true);
-  assert.equal(ui.element("scheduling-slot-field").hidden, true);
+  assert.equal(ui.element("scheduling-common-window-field").hidden, true);
   assert.equal(ui.element("scheduling-time").required, true);
   assert.equal(ui.element("save-schedule").disabled, false);
   assert.equal(ui.context.round1Availability.debounceTimer, null);
@@ -1194,7 +1250,7 @@ test("manual fallback requires verified capability, explicit method and future S
   ui.element("scheduling-method").value = "automatic";
   ui.context.round1SchedulingMethodChanged();
   assert.equal(ui.element("scheduling-time").value, "");
-  assert.equal(ui.element("scheduling-time").disabled, true);
+  assert.equal(ui.element("scheduling-time").disabled, false);
   assert.equal(ui.element("save-schedule").disabled, true);
 });
 

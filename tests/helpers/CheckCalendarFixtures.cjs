@@ -22,7 +22,7 @@ function buildFixture(now = new Date()) {
     .map((day) => [day, { opens: "09:00", closes: "17:00" }]));
   const settings = {
     os_sr_avq_bhrs: JSON.stringify(hours),
-    os_sr_avq_durs: "15,30,45,60",
+    os_sr_avq_durs: "15,30,45,50,60",
     os_sr_avq_lead: "15",
     os_sr_avq_hzn: "7",
     os_sr_avq_exp: "10",
@@ -41,18 +41,16 @@ function buildFixture(now = new Date()) {
     ta: { id: IDS.ta, statecode: 0, email: "ta@example.invalid" },
     location: { id: IDS.location, statecode: 0, roomEmail: "room@example.invalid" }
   };
-  const canonicalTime = (date) => date.toISOString().replace(".000Z", "Z");
   return {
     now: now.toISOString(), start, end, slotEnd, settings, parameters, references,
     localStart: start.toISOString().slice(0, 10) + "T09:00",
-    localEnd: end.toISOString().slice(0, 10) + "T17:00",
-    canonicalSlots: JSON.stringify([{ startUtc: canonicalTime(start), endUtc: canonicalTime(slotEnd) }])
+    localEnd: end.toISOString().slice(0, 10) + "T17:00"
   };
 }
 
 function providerResult(fixture, options = {}) {
   const { onsite = false, roomBusy = false, empty = false, schedules, freeIntervals, itemStatus,
-    timezone = "SE Asia Standard Time" } = options;
+    scheduleItems, timezone = "SE Asia Standard Time" } = options;
   const requestedSchedules = schedules || [
     fixture.references.ta.email,
     ...(onsite ? [fixture.references.location.roomEmail] : [])
@@ -66,7 +64,7 @@ function providerResult(fixture, options = {}) {
         freeIntervalIndexes.has(index) &&
           !(roomBusy && scheduleId === fixture.references.location.roomEmail)
           ? "0" : "2").join(""),
-      scheduleItems: itemStatus ? [{
+      scheduleItems: scheduleItems ? structuredClone(scheduleItems) : itemStatus ? [{
         start: { dateTime: `${day}T09:00:00`, timeZone: "SE Asia Standard Time" },
         end: { dateTime: `${day}T17:00:00`, timeZone: "SE Asia Standard Time" },
         status: itemStatus

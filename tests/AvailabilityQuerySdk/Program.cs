@@ -87,8 +87,12 @@ internal static partial class Program
         Equal(null, AvailabilityRules.ValidateQuery(Query(InterviewMode.Online, locationActive: null),
             Settings(), Now), "Online does not require a Location.");
 
-        Equal("INVALID_REQUEST", AvailabilityRules.ValidateQuery(
-            Query(InterviewMode.Online, Start: Start.AddMinutes(1)), Settings(), Now), "Unaligned start is rejected.");
+        Equal(null, AvailabilityRules.ValidateQuery(
+            Query(InterviewMode.Online, Start: Start.AddMinutes(1)), Settings(), Now),
+            "Whole-minute coverage starts are accepted.");
+        Equal(null, AvailabilityRules.ValidateQuery(
+            Query(InterviewMode.Online, duration: 50), Settings(durations: new[] { 50 }), Now),
+            "Configured whole-minute custom durations are accepted.");
         Equal("INVALID_REQUEST", AvailabilityRules.ValidateQuery(
             Query(InterviewMode.Online, Start: Start.AddTicks(1)), Settings(), Now),
             "Sub-minute start precision is rejected.");
@@ -343,7 +347,8 @@ internal static partial class Program
         RejectValue("os_sr_avq_hzn", "0");
         RejectValue("os_sr_avq_maxc", "0");
         RejectValue("os_sr_avq_maxc", "201");
-        RejectValue("os_sr_avq_durs", "30,40");
+        RejectValue("os_sr_avq_durs", "0,30");
+        RejectValue("os_sr_avq_durs", "30,481");
         RejectValue("os_sr_avq_durs", "30,30");
         RejectValue("os_sr_avq_dom", "example.invalid\nclient_secret=synthetic");
         RejectValue("os_sr_avq_exp", "12\nUnknown=value");
@@ -376,8 +381,11 @@ internal static partial class Program
         }
         ConfigurationRejects(() => PluginConfiguration.Parse(rendered.Replace("MaximumHorizonDays=60",
             "MaximumHorizonDays=62")), "Real parser rejects horizon above 61.");
-        ConfigurationRejects(() => PluginConfiguration.Parse(rendered.Replace("30,60,90", "30,40")),
-            "Real parser rejects durations not divisible by 15.");
+        ConfigurationRejects(() => PluginConfiguration.Parse(rendered.Replace("30,60,90", "30,481")),
+            "Real parser rejects durations above eight hours.");
+        Equal(true, PluginConfiguration.Parse(rendered.Replace("30,60,90", "30,40"))
+            .AllowedDurationsMinutes.Contains(40),
+            "Real parser accepts configured whole-minute custom durations.");
         ConfigurationRejects(() => PluginConfiguration.Parse(rendered + "\nBusinessHours.Holiday=09:00-17:00"),
             "Unknown business-day parser key rejects.");
         ConfigurationRejects(() => PluginConfiguration.Parse(rendered + "\nIntegrationApplicationUserId=" +
@@ -461,7 +469,7 @@ internal static partial class Program
         var references = typeof(ProtectAvailabilityQuery).Assembly.GetReferencedAssemblies()
             .Select(reference => reference.Name).OrderBy(name => name, StringComparer.Ordinal).ToArray();
         Equal("", string.Join(",", references.Where(name => !allowed.Contains(name))),
-            "Guard assembly references only sandbox-provided assemblies (no System.Memory).");
+            "Guard assembly references only sandbox-provided assemblies (no client proxy assemblies).");
     }
 
     private static void Equal<T>(T expected, T actual, string description)

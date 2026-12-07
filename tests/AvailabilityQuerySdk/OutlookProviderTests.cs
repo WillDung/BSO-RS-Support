@@ -132,8 +132,15 @@ internal static partial class Program
             Suggestion(Start.AddMinutes(15), Start.AddMinutes(75),
                 Attendee("ta@example.invalid", "required", "busy"), freeRoom)), Settings(), Now),
             "TA and room free at different intervals do not establish combined availability");
-        AssertNoSlots(Evaluate(onsite, Suggestion(Start.AddMinutes(5), Start.AddMinutes(65), freeTa, freeRoom)),
-            "A full-duration but non-quarter-hour combined slot is rejected");
+        var minutePrecision = AvailabilityRules.Calculate(onsite,
+            Provider(Suggestion(Start.AddMinutes(5), Start.AddMinutes(65), freeTa, freeRoom)),
+            Settings(), Now);
+        Equal(QueryState.Available, minutePrecision.State,
+            "A full-duration common-free interval can start at any whole minute.");
+        Equal(Start.AddMinutes(5), minutePrecision.Slots.Single().StartUtc,
+            "Minute-precision availability preserves the provider's exact start.");
+        Equal(Start.AddMinutes(65), minutePrecision.Slots.Single().EndUtc,
+            "Minute-precision availability preserves the provider's exact end.");
     }
 
     private static void TestDocumentedOutlookFixture()
@@ -253,8 +260,12 @@ internal static partial class Program
             "Start outside requested window");
         AssertNoSlots(Evaluate(query, Suggestion(End.AddMinutes(-30), End.AddMinutes(30), ta)),
             "End outside requested window");
-        AssertNoSlots(Evaluate(query, Suggestion(Start.AddMinutes(5), Start.AddMinutes(65), ta)),
-            "Misaligned slot");
+        var minutePrecision = Evaluate(query,
+            Suggestion(Start.AddMinutes(5), Start.AddMinutes(65), ta));
+        Equal(QueryState.Available, minutePrecision.State,
+            "Whole-minute starts are not restricted to the old quarter-hour grid.");
+        Equal(Start.AddMinutes(5), minutePrecision.Slots.Single().StartUtc,
+            "Exact minute start is preserved.");
 
         var now = Utc("2026-01-05T01:00:00Z");
         AssertNoSlots(AvailabilityRules.Calculate(query, Provider(Suggestion(Start, Start.AddHours(1), ta)),

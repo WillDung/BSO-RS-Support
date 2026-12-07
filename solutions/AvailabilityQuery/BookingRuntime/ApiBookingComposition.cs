@@ -62,7 +62,7 @@ namespace os_sr_avqg.BookingRuntime
                 settings.AllowedModes == null || settings.AllowedModes.Count == 0 ||
                 settings.AllowedModes.Any(m => m != InterviewMode.Online && m != InterviewMode.Onsite) ||
                 settings.AllowedDurations == null || settings.AllowedDurations.Count == 0 ||
-                settings.AllowedDurations.Any(d => d <= 0 || d % AvailabilitySettings.IntervalMinutes != 0) ||
+                settings.AllowedDurations.Any(d => d <= 0 || d > 480) ||
                 !ValidStates(settings.StateValues))
                 throw new CandidateBookingContractException("BOOKING_API_DISABLED");
 

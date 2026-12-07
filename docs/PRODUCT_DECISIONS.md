@@ -2,6 +2,10 @@
 
 This log separates explicit product rules from choices requiring confirmation. Dated entries identify the applicable decision and acceptance evidence; a design proposal is not approval.
 
+## Core 1.0.16 submission quiescence (OWNER CONFIRMED, 2026-12-07)
+
+The owner explicitly confirms ATSSug submissions are paused and no transactions are in progress. Proceed with the previously authorized single guarded Production Apply against the qualified release, using the prepared local v2 policy and approval evidence. This is an operational confirmation, not a new dispatch allowance. Check the existing journal before dispatch and preserve all mandatory freshness, target, security and recovery checks. If the pause no longer holds or any mandatory check fails, stop before dispatch; never repeat an ambiguous Apply. After verified package and v2 readback, perform controlled business UAT with the existing authorized administrator session (BSO User 2). Defer BSO User 1 UAT until an existing authenticated session is available; administrator UAT is not ordinary-user acceptance. No rebuild, privilege change or Calendar activation. This records the owner's confirmation, not execution or independently observed quiescence.
+
 ## Core 1.0.16 Production deployment (OWNER AUTHORIZED, 2026-12-07)
 
 **Source:** explicit owner approval in the ATSSug conversation on 2026-12-07, authorizing Core 1.0.16 and exact-target v2 configuration deployment on VN LMV IT Production against qualified commit `ea24f88969572aadfa3274b24c52b9eb9f132092`.

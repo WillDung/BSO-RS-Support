@@ -2,6 +2,16 @@
 
 This log separates explicit product rules from choices requiring confirmation. Dated entries identify the applicable decision and acceptance evidence; a design proposal is not approval.
 
+## Core 1.0.16 Production deployment (OWNER AUTHORIZED, 2026-12-07)
+
+**Source:** explicit owner approval in the ATSSug conversation on 2026-12-07, authorizing Core 1.0.16 and exact-target v2 configuration deployment on VN LMV IT Production against qualified commit `ea24f88969572aadfa3274b24c52b9eb9f132092`.
+
+- Authorized operation: `CORE_1_0_16_ASSEMBLY_AND_V2_CONFIGURATION`, exactly one guarded Apply with the qualified package SHA-256 `5067a2292132d64190749371db89e494c46ffcb59cfbf6fa97303f228c80521e` and verified recovery package SHA-256 `8615d30b01f3f6355b4b6e9af9d7bd63d33aeb6782d001a4998125c0dd85f2a5`.
+- Owner confirms backup/recovery and rollback plan and agrees to pause ATSSug submissions during migration. The local operator must verify actual quiescence and required recovery inputs before dispatch. Construct the exact-org two-principal v2 policy and schema-v1 action approval locally from verified evidence, including the actual policy hash and this approval reference. Keep identities, configuration values and protected evidence outside Git.
+- Preserve all mandatory target, freshness, topology, security and action-specific approval checks. If conditions fail, stop before dispatch. If dispatch outcome is ambiguous, do not repeat Apply; follow guarded read-only reconciliation. Recovery plan confirmation is not a separate authorization to execute Recover.
+- After verified package and v2 readback, conduct controlled business UAT under the approved identities; report actual operation results, transaction/history integrity and any ordinary-user record-sharing limitations. No rebuild, privilege or role change, Calendar activation or destination deployment.
+- This entry records authorization, not execution, live acceptance or a claim that the local approval JSON has already been created.
+
 ## Production-to-Production delivery (OWNER CORRECTION, 2026-12-06)
 
 **Source:** owner decision at commit `b2057ca4bf599880b28f1fce03f77a87e46ab752`. Both the current environment and the future destination are Production; development activity does not change the environment type. Use existing authorized access and applicable Production controls, not DEV-only exceptions. Qualify the current target independently of the future destination's identities, sharing and connections, without weakening current-target security.

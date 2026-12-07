@@ -17,10 +17,21 @@ Graph calls or Dataverse writes were made, and the Console booking confirmation 
 disabled. The exact-minute implementation is source/test evidence only; it does not
 establish that a current Production Flow can return or persist this schema.
 
-**Offline qualification:** with .NET SDK 10.0.404, Candidate Core package 1.0.17 and
-Availability Query package 1.0.4 both rebuilt with zero warnings or errors. Those
-pre-commit package bytes are not release evidence; the final packages must be rebuilt
-from the committed source before recording provenance and hashes.
+**Offline package qualification:** from source commit
+`27a13afc31de49b8a84d523e7db3a004ac83de99`, both Release rebuilds completed under
+.NET SDK 10.0.404 with zero warnings or errors. Core package
+`solutions/CandidateCorePackage/bin/Release/os_sr_cact_pkg.1.0.17.nupkg` has SHA-256
+`c2b73924a7178ef953fe278cf17a1c015ba3c8c07e03ef3a1f2e354bdd4cee64`. Its `os_sr_cact`
+assembly/file version is `1.0.17.0`, ProductVersion is
+`1.0.17+27a13afc31de49b8a84d523e7db3a004ac83de99`, and its built and embedded DLL
+SHA-256 is `54df9c7ee0b4f7a59dac464f7e9538ad835e9460bb16de78a5b16670811d59f2`.
+Availability Query package
+`solutions/AvailabilityQuery/bin/Release/os_sr_avqg_pkg.1.0.4.nupkg` has SHA-256
+`c12894386e1c159875163ed3a593a4fc1b9988807c0e5765c12b26e8827e111e`. Its `os_sr_avqg`
+assembly/file version is `1.0.4.0`, ProductVersion is
+`1.0.4+27a13afc31de49b8a84d523e7db3a004ac83de99`, and its built and embedded DLL
+SHA-256 is `8b2a116cc41a76becf13a6574241b3223188bb03379ab753f231866961282cc0`. Both
+packages target .NET Framework 4.6.2 and have empty NuGet dependency groups.
 
 The focused Node suites passed (97 tests), Candidate Console static checks passed
 (109), Flow preservation checks passed (385), Availability Query SDK checks passed

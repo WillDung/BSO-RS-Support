@@ -4,17 +4,17 @@
 
 The [owner's correction](PRODUCT_DECISIONS.md#production-to-production-delivery-owner-correction-2026-12-06) identifies both the current and future destination environments as Production. Earlier DEV labels describe tooling or historical records, not an authorization to use DEV exceptions on the current target. Future destination identities, sharing, connections and acceptance are separate from current-target qualification.
 
-The [package updater](../scripts/Update-BsoRsCandidatePluginPackage.ps1) now supports `PROD` read-only Preflight and guarded `AssemblyOnlyPatch` Apply. Production must pass the existing approval gate, target identity, artifact and rollback pins, topology, full membership and security baseline; Apply repeats the baseline, freshness and security checks, and post-dispatch reconciliation also checks the Solution, app, guards and membership. Production Preflight, Apply and Reconcile reject the unchecked non-patch path. The import gate accepts the manifest's expected Solution version while retaining its other Production approval requirements. The protected baseline must explicitly say `PRODUCTION`, not the historical DEV classification. Synthetic tests exercise these routes; they do not prove live compatibility or authorize deployment.
+The [package updater](../scripts/Update-BsoRsCandidatePluginPackage.ps1) supports `PROD` read-only Preflight, guarded assembly-only Apply, read-only reconciliation, and coordinated recovery. Its Production approval input binds owner approval, target, package and rollback hashes, v2 policy hash, backup/recovery confirmation, and rollback-plan confirmation to the requested action; an unrelated managed Solution archive is not required for this existing-package-only update. Solution imports retain their separate import gate. Preflight and Apply validate the exact target, topology, full 106-row membership and security baseline; Apply repeats freshness/security checks, dispatches once to the existing package record, then conditionally activates v2 with the current row ETag and verifies readback. Reconcile reports package/configuration state without writing. Recover accepts only the manifest-pinned 1.0.13 package, a target-bound prior journal with locally DPAPI-protected captured v1 configuration, a new journal, and a recovery-action approval; it rechecks topology/security and restores v1 through a conditional ETag update and readback. The protected baseline must explicitly say `PRODUCTION`, not the historical DEV classification. Offline regression tests exercise these controls; they do not prove live compatibility or authorize deployment.
 
 The [portable builder](../scripts/Build-BsoRsPortableSolution.ps1) takes the separately qualified Core 1.0.16 package and verifies both package and embedded assembly hashes. The 24 checked-in roots are ten entities, two roles, one Custom Page, seven WebResources, one sitemap, one app and two choices. Compared with the historical 20-root authored set, the four additions are Reference Admin, the Custom Page, and the two Recruitment Dashboard WebResources. Dashboard payloads exist locally, but the declared Custom Page has no local `CanvasApps` source; the builder stops with `CANVAS_APP_SOURCE_MISSING` and produces no artifact. The XML has no explicit package root; inclusion of the package and dependencies in an eventual round-trip remains to be demonstrated, not assumed. No export or import was performed. The source Solution version is `1.0.0.1`; it must not be presented as the observed current `1.0.0.4` or as a managed destination release.
 
 The Console fixtures now model the paginated list GET and SingleUserDev page contract. The synthetic paginated Candidate filter also retains the existing linked-reference predicates; these client filters are not authorization. The current Console changes are [local-only](CANDIDATE_CONSOLE_SYNTHETIC_LIST_LOCAL_MANIFEST.json), not deployed, and historical release pins are unchanged. [Git attributes](../.gitattributes) require LF checkout for Console text resources so their byte-based cache tokens remain stable on Windows. Seven focused Node suites passed 149 tests with LF resources. The PowerShell Console suite passed 109 checks using a separately cached, hash-matched historical 1.0.10 package. The historical Production-readiness and release-source suites stop on their old 21-root assertions. These do not qualify live Console behavior.
 
-No live target operation, configuration change or release dispatch was performed. The retained security fingerprint is historical, the two identity and administrator confirmations and shared-record access remain unresolved, and the existing Production gate still requires its separately approved managed artifact and approval evidence. A conditional v2 configuration update and exact 1.0.13 package recovery path remain unverified. Calendar activation is separate.
+No live target operation, configuration change or release dispatch was performed. The candidate manifest still contains the historical security fingerprint; no fresh current-target security reconciliation or guarded Production Preflight was completed in this worktree. Identity, administrator, and shared-record evidence were not re-collected. Calendar activation is separate.
 
 ### Production package commands (prepared, not authorized for execution)
 
-After confirming the exact target and obtaining the existing Production approvals, populate these local environment variables with the target URL, environment and organization IDs, absolute qualified package and rollback paths, protected reconciled baseline, approval evidence, approved managed artifact, and a new external journal path. Never commit their values. The baseline's `Classification` must be `PRODUCTION`, with the independently verified 106-row membership and current security fingerprint; do not simply copy the historical fingerprint.
+After reconciling the protected Production baseline to fresh read-only target evidence, populate these local environment variables with the target URL, environment and organization IDs, absolute qualified package and rollback paths, the baseline, v2 policy file, action-specific approval evidence, and a new external journal path. Never commit their values. The baseline's `Classification` must be `PRODUCTION`, with the independently verified 106-row membership and current security fingerprint; do not simply copy the historical fingerprint. Preflight does not require approval evidence or a managed Solution archive.
 
 ```powershell
 $repo = (Get-Location).Path # corrective branch worktree root
@@ -32,15 +32,29 @@ $inputs = @{
     ExpectedPackageUniqueName = 'os_sr_cact_pkg'
     ExpectedHandlerTypeName = 'os_sr_cact.ApplyCandidateAction'
     ExpectedTargetBaselinePath = $env:BSO_PROTECTED_BASELINE
-    ApprovalEvidencePath = $env:BSO_PRODUCTION_APPROVAL
-    ManagedSolutionArtifactPath = $env:BSO_APPROVED_MANAGED_ARTIFACT
+    ApprovalEvidencePath = $env:BSO_PRODUCTION_DEPLOY_APPROVAL
     JournalPath = $env:BSO_NEW_EXTERNAL_JOURNAL
     AssemblyOnlyPatch = $true
 }
 & $updater -Mode Preflight @inputs
 ```
 
-Only after a passing current-target Preflight, supported coordinated recovery is established, and the owner separately authorizes deployment, pause submissions and run `& $updater -Mode Apply @inputs` once. For an ambiguous outcome use `& $updater -Mode Reconcile @inputs`; do not rerun Apply. The [migration and rollback sequence](ROLLBACK_PLAN.md#core-1016-coordinated-configuration-and-package-recovery) requires both package and compatible configuration. No safe executable v2 activation or exact 1.0.13 recovery command is currently established; do not substitute the v1-only deployer.
+For Apply only, set `NormalBusinessPolicyPath = $env:BSO_CORE_1016_V2_POLICY` and use approval JSON whose `operation` is `CORE_1_0_16_ASSEMBLY_AND_V2_CONFIGURATION`. After a passing current-target Preflight and separate owner authorization, pause submissions and run:
+
+```powershell
+$inputs.NormalBusinessPolicyPath = $env:BSO_CORE_1016_V2_POLICY
+& $updater -Mode Apply @inputs
+```
+
+For any ambiguous outcome, use a separate read-only approval JSON whose `operation` is `CORE_PACKAGE_CONFIGURATION_READ_ONLY_RECONCILIATION`; clone the inputs and set `ApprovalEvidencePath` to that file:
+
+```powershell
+$reconcileInputs = $inputs.Clone()
+$reconcileInputs.ApprovalEvidencePath = $env:BSO_PRODUCTION_RECONCILE_APPROVAL
+& $updater -Mode Reconcile @reconcileInputs
+```
+
+Never rerun Apply. The [migration and rollback sequence](ROLLBACK_PLAN.md#core-1016-coordinated-configuration-and-package-recovery) documents the guarded 1.0.13 recovery command and configuration restoration. These procedures are offline-qualified only; no live Preflight, activation, recovery, or deployment is claimed.
 
 ## Corrective NORMAL business authorization (source-only, 2026-12-06)
 

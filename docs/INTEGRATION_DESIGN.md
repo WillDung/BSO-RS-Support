@@ -50,6 +50,27 @@ The owner approved the Slice 2A architecture on 2026-11-05 with these invariants
 
 `P0_SLICE_1_LIVE_FUNCTIONALLY_ACCEPTED` is unchanged. The Slice 1 manual workflow (Waiting Manual Scheduling → `MarkRound1Scheduled` → Round 1 Scheduled, with `os_sr_intv` as the authoritative internal record) is not connected to Slice 2A. No manual/external scheduling switch exists or is proposed for 2A; that decision belongs to Slice 2B.
 
+### Combined booking source checkpoint (2026-12-04; offline and unregistered)
+
+The owner-approved offline architecture now has executable source composition:
+the Console v1 capability/submit/status service calls the booking coordinator
+through a Candidate Core lifecycle adapter; Candidate Core's SDK-backed
+persistence store validates the V2 claim against persisted intent and performs
+the durable attempt claim before provider I/O. Confirmed outcomes commit the
+schedule, Candidate transition, history, and receipt in a separate transaction.
+A .NET 8 offline host drives the actual Console handlers through synthetic
+Candidate Core records and an intercepted Graph connector. The synthetic
+connector enforces the mapped conditional `If-Match` request; it is not
+evidence that a real connector preserves that header or meets the required
+effective-URL, timeout, and redirect guarantees.
+
+This source does not supersede the approved Slice 2A display-only boundary or
+approve production booking. API/plug-in dispatch and registration, approved
+schema and permission bindings, production capability storage, and trusted
+runtime identity remain absent; Console booking remains disabled by default.
+No tenant, connector, permission, API/schema, or deployment change is implied.
+See the [combined workstream status](CURRENT_STATE.md#p0-combined-booking-source-integration-2026-12-04-offline-only).
+
 ### Trusted integration boundary
 
 The existing DEV identity boundary uses the configured requester, owner-confirmed on 2026-12-02 as the permanent official BSO, and the distinct current DEV owner as Dataverse result writer and Outlook connection owner. The earlier separate-BSO-test-identity label describes historical test use only. The Outlook connection belongs to the owner, not to or impersonating the BSO; the guard checks both calling and initiating identity. `DEV_FUNCTIONAL_IDENTITY_ELEVATED_NOT_SECURITY_ACCEPTANCE`: this is not a least-privilege security acceptance. The actual provider runtime binding and trusted result handoff remain unverified; see the [current Flow contract](../solutions/AvailabilityQuery/availability-flow.contract.json).

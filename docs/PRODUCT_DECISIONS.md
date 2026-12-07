@@ -2,6 +2,18 @@
 
 This log separates explicit product rules from choices requiring confirmation. Dated entries identify the applicable decision and acceptance evidence; a design proposal is not approval.
 
+## Core 1.0.16 configuration-only continuation (OWNER AUTHORIZED, 2026-12-07)
+
+The owner explicitly authorizes one guarded ETag-conditional configuration-only activation on VN LMV IT Production following reconciliation at commit `751cfccf8c4c49d7d6ea89a25150cb8de2d6c4af`. The owner accepts the installation evidence from PAC success and reconciled topology (assembly 1.0.16.0), explicitly acknowledging that exact server package bytes/hash could not be verified. The owner confirms ATSSug remains paused.
+
+- The original package dispatch authorization is consumed. No package redispatch, rebuild, privilege change, Calendar activation or recovery dispatch is authorized.
+- Use only the previously verified exact-organization v2 policy, SHA-256 `14a2ab718fe64300fc9e4415fcc678aa852b5579fe40c3d55788b92e12a55c2c`. Preserve the original Apply journal (SHA-256 `6b55f7a2eb57c24ae62b047ba3c4f2e123d7ffa6abd3ef844dc32d461501c88f`), reconciliation evidence and protected v1 recovery value (SHA-256 `537685e64a07503ac522bea82537637944bdbaaffe4f91d7ab3f22d5c2223565`). Never fabricate missing original journal evidence; preserve the original and separately record any newly captured verified evidence.
+- Implement or verify a dedicated configuration-only route with action-bound approval, fresh exact-target reconciliation, unchanged relevant security/topology, current v1 value and record identity/ETag checks, durable new continuation journal, and verified protected recovery inputs before any mutation. Test the actual route offline, including zero package dispatches, interruption and ETag conflicts. Do not call Apply to activate v2.
+- If all mandatory checks pass, perform one conditional configuration write and verify readback. On an ambiguous result, stop writes and reconcile read-only; do not retry. If a prerequisite fails, stop before mutation. Recovery remains separately authorized.
+- After consistent package/configuration state is verified, perform controlled Admin Business UAT under the existing authorized BSO User 2 session. Keep ordinary-user acceptance separate; do not claim it from administrator testing. Preserve audit and report actual results before resuming normal submissions.
+
+This decision records owner authorization, not execution or live acceptance. Local action-specific approval evidence must bind the actual verified inputs and this decision; do not commit identities, configuration values or protected journals.
+
 ## Core 1.0.16 submission quiescence (OWNER CONFIRMED, 2026-12-07)
 
 The owner explicitly confirms ATSSug submissions are paused and no transactions are in progress. Proceed with the previously authorized single guarded Production Apply against the qualified release, using the prepared local v2 policy and approval evidence. This is an operational confirmation, not a new dispatch allowance. Check the existing journal before dispatch and preserve all mandatory freshness, target, security and recovery checks. If the pause no longer holds or any mandatory check fails, stop before dispatch; never repeat an ambiguous Apply. After verified package and v2 readback, perform controlled business UAT with the existing authorized administrator session (BSO User 2). Defer BSO User 1 UAT until an existing authenticated session is available; administrator UAT is not ordinary-user acceptance. No rebuild, privilege change or Calendar activation. This records the owner's confirmation, not execution or independently observed quiescence.

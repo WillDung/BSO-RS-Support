@@ -1,8 +1,8 @@
 {
   "manifestVersion": 1,
-  "status": "OFFLINE_PLAN_INPUTS_NOT_PREFLIGHT_OR_RELEASE_APPROVAL",
+  "status": "PROD_ASSEMBLY_PATCH_PREFLIGHT_READY_NOT_DISPATCHED",
   "scope": "CORE_V1_COMPAT_1.0.16",
-  "securityBaselineStatus": "HISTORICAL_ONLY_RECONCILIATION_REQUIRED",
+  "securityBaselineStatus": "FRESH_PRODUCTION_SECURITY_SCOPE_RECONCILED",
   "businessPolicyStatus": "V2_ACTIVATION_AND_ROLLOUT_NOT_AUTHORIZED",
   "release": {
     "name": "Candidate Core bounded business authorization package",
@@ -38,7 +38,7 @@
     "operation": "EXISTING_PLUGINPACKAGE_ASSEMBLY_REPLACEMENT",
     "securityMetadataWrites": 0,
     "allowedMutations": ["EXISTING_PLUGINPACKAGE_CONTENT"],
-    "securityBaselineSha256": "1cb88bf132899c6feec4101bc1290acfbaaa25a0161d8c36a628c55efaa2e26c"
+    "securityBaselineSha256": "9a2f749560123b0297c51f80e0890df1f591736a3e3778d39e9344d7308f240e"
   },
   "candidateCore": {
     "packageFileName": "os_sr_cact_pkg.1.0.16.nupkg",

@@ -752,12 +752,10 @@ if (-not [string]::IsNullOrWhiteSpace($CandidateConsolePhase22BReleaseManifestPa
     } else {
         'CANDIDATE_CONSOLE_PHASE_2_2A_RELEASE_MANIFEST.json'
     }
-    $expectedOwnerApproval = if ($isMinutePreciseRelease -and
-        $phase22BUiRelease.status -ceq 'PREPARED_BLOCKED') {
-        'PENDING_OWNER_PUBLICATION_APPROVAL'
-    } else {
-        'APPROVED_IN_DEPLOYMENT_REQUEST'
-    }
+    $ownerApprovalValid = Test-CandidateConsoleReleaseOwnerApproval `
+        -Status ([string]$phase22BUiRelease.status) `
+        -OwnerDeploymentApproval ([string]$phase22BUiRelease.ownerDeploymentApproval) `
+        -MinutePreciseRelease:$isMinutePreciseRelease
     if ($phase22BUiRelease.manifestVersion -ne 1 -or
         $phase22BUiRelease.scope -cne $expectedReleaseScope -or
         $phase22BUiRelease.status -cnotin @(
@@ -766,7 +764,7 @@ if (-not [string]::IsNullOrWhiteSpace($CandidateConsolePhase22BReleaseManifestPa
         $phase22BUiRelease.environmentName -cne $target.EnvironmentName -or
         $phase22BUiRelease.appUniqueName -cne $target.AppUniqueName -or
         $phase22BUiRelease.solutionUniqueName -cne $target.SolutionUniqueName -or
-        $phase22BUiRelease.ownerDeploymentApproval -cne $expectedOwnerApproval -or
+        -not $ownerApprovalValid -or
         $phase22BUiRelease.deploymentHelperCompatibility -cne $expectedCompatibility -or
         $phase22BUiRelease.exclusivePublishingWindow -cnotin @(
             'NOT_CONFIRMED_FOR_THIS_RELEASE',

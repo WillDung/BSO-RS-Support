@@ -10,9 +10,15 @@ The existing deployer supports exact matching approved drafts and conditional PA
 
 The existing publisher now has an explicit restore route for the minute-precise UI backup. It is not part of forward-publication approval and has not been live-tested. Before any restore, obtain a separate owner decision in the current Git history under a `Minute-precise Scheduling UI rollback (OWNER AUTHORIZED, YYYY-MM-DD)` heading. The decision must identify VN LMV IT Production, the exact HTML/CSS/JavaScript resource names, and authorize restore. The publisher checks that commit is present in the current history and that the required scope is present in its `PRODUCT_DECISIONS.md` additions.
 
+An approved owner decision and a blocked release status are compatible: owner approval does not make an unqualified release ready. Preserve the approval while preflight, coordination, backup, target, or concurrency gates remain unverified.
+
 The restore route verifies the read-only backup manifest and bytes against the release pin, requires the currently published/current/served resources to match the exact minute-precise candidate with no drafts, obtains fresh row ETags, conditionally restores only the three pinned WebResources, and issues one exact-ID WebResource-only `PublishXml`. It journals before dispatch, verifies current/published/served readback, and stops without retry on any uncertain outcome. A failed or ambiguous restore requires read-only reconciliation; never invoke restore again blindly.
 
 An authorized future restore uses `Deploy-BsoRsCandidateConsole.ps1` with `-RestoreFromRecoveryBackup -Apply -RefreshExisting`, the PUBLISHED minute-precise release manifest, its exact external `backup-manifest.json`, a new evidence path, the three exact resource names, and the separate rollback-approval commit hash. Supply the verified target arguments already required by the script. Do not use this route unless a separate rollback decision exists and the manifest, backup, target, resource state, hashes and fresh ETags all pass.
+
+## Minute-precise Scheduling UI Production publication
+
+**Published and readback-verified on 2026-12-08.** The release manifest records the bounded owner-confirmed window, fresh preflight and backup hashes, exact three-resource scope, Apply journal hash, HTTP outcomes, published versions, and current/published/served hashes. The guarded forward Apply performed three conditional WebResource PATCHes (HTTP 204 each) and one exact-three-resource `PublishXml` (HTTP 204), with zero retries and no Site Map or Publish All operation. No further forward publication is authorized by this receipt; any future change needs its own release evidence and applicable approval. LIVE rollback remains untested and requires separate owner approval and fresh ETags.
 
 ## Phase 2.2C manifest-driven deployer preparation
 

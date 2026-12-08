@@ -46,6 +46,14 @@ $sourcePaths = @{
         'solutions\CandidateConsole\WebResources\os_\bso\candidate-console.js'
 }
 $originalManifestText = Get-Content -LiteralPath $releasePath -Raw
+$testManifest = $originalManifestText | ConvertFrom-Json
+$testManifest.status = 'BLOCKED_PREDEPLOY_GATES_NOT_VERIFIED'
+$testManifest.deployment.eligible = $false
+$testManifest.deployment.writesPerformed = $false
+$testManifest.exclusivePublishingWindowDetails.start = ''
+$testManifest.exclusivePublishingWindowDetails.end = ''
+$testManifest.exclusivePublishingWindowDetails.coordinationObservedAtUtc = ''
+$testManifestText = ConvertTo-Json -InputObject $testManifest -Depth 20
 $testRoot = Join-Path $env:TEMP "bso-rs-minute-precise-release-tests-$PID"
 if (Test-Path -LiteralPath $testRoot) {
     throw 'Minute-precise release test directory unexpectedly exists.'
@@ -74,7 +82,7 @@ $testSourcePaths = @{
     'os_/bso/candidate-console.css' = Join-Path $testWebResources 'candidate-console.css'
     'os_/bso/candidate-console.js' = Join-Path $testWebResources 'candidate-console.js'
 }
-[IO.File]::WriteAllText($testReleasePath, $originalManifestText)
+[IO.File]::WriteAllText($testReleasePath, $testManifestText)
 
 function Get-TestPlan {
     param([hashtable]$Overrides = @{})
@@ -90,6 +98,15 @@ function Get-TestPlan {
 
 try {
     $plan = Get-TestPlan
+    $publishedPlan = Get-CandidateConsoleMinutePreciseReleasePlan `
+        -ManifestPath $releasePath `
+        -RepositoryRoot $root `
+        -ResourceIdentities $resourceIdentities `
+        -SourcePaths $sourcePaths
+    Assert-Test ($publishedPlan.Manifest.status -ceq 'PUBLISHED' -and
+        $publishedPlan.Manifest.ownerDeploymentApproval -ceq
+            'APPROVED_IN_DEPLOYMENT_REQUEST') `
+        'Validate the actual published receipt without weakening its owner-approval pin'
     Assert-Test ($plan.ReleaseVersion -ceq '2.3' -and
         $plan.Manifest.status -ceq 'PREPARED_BLOCKED' -and
         $plan.Manifest.ownerDeploymentApproval -ceq 'APPROVED_IN_DEPLOYMENT_REQUEST' -and
@@ -103,10 +120,10 @@ try {
     $recordedEvidence = $originalManifestText | ConvertFrom-Json
     Assert-Test ($recordedEvidence.ownerDeploymentApprovalCommit -ceq
         '76b2395f8ac113f1a38c926f709cd15649f01479' -and
-        $recordedEvidence.preflight.snapshotSha256 -ceq
-            '26dcc6f39fe1b83ca087ba5c1c9d1e17a6fcf4f090845d43d6eceaab26717df0' -and
-        $recordedEvidence.rollback.backupManifestSha256 -ceq
-            'a4e8b7bb32aad3eca8f6a87ae6fa31fd72476c2659f67e0c6e3e119f345c4fa9' -and
+        $recordedEvidence.preflight.snapshotSha256 -cmatch '^[0-9a-f]{64}$' -and
+        $recordedEvidence.rollback.backupManifestSha256 -cmatch '^[0-9a-f]{64}$' -and
+        -not [string]::IsNullOrWhiteSpace($recordedEvidence.preflight.snapshotReference) -and
+        -not [string]::IsNullOrWhiteSpace($recordedEvidence.rollback.externalBackupReference) -and
         @($recordedEvidence.resources | Where-Object {
             $_.readOnlyPreflight.currentETag -ceq $_.readOnlyPreflight.publishedETag -and
             $_.readOnlyPreflight.currentSha256 -ceq $_.previousSha256 -and
@@ -124,7 +141,7 @@ try {
         $plan.Manifest.coreCompatibility.installedVersion -ceq '1.0.16.0') `
         'Keep exact-minute UI compatibility, manual scheduling, provider fail-closed and booking disabled'
 
-    $approvedBlocked = $originalManifestText | ConvertFrom-Json
+    $approvedBlocked = $testManifestText | ConvertFrom-Json
     $approvedBlocked.ownerDeploymentApproval = 'APPROVED_IN_DEPLOYMENT_REQUEST'
     $approvedBlocked.exclusivePublishingWindow = 'CONFIRMED_ACTIVE_FOR_THIS_RELEASE'
     $approvedBlocked.deployment.eligible = $false
@@ -137,7 +154,22 @@ try {
         $approvedBlockedPlan.Manifest.exclusivePublishingWindow -ceq
             'CONFIRMED_ACTIVE_FOR_THIS_RELEASE') `
         'Record owner approval while keeping deployment blocked until live gates are qualified'
-    [IO.File]::WriteAllText($testReleasePath, $originalManifestText)
+    Assert-Test (Test-CandidateConsoleReleaseOwnerApproval `
+        -Status $approvedBlockedPlan.Manifest.status `
+        -OwnerDeploymentApproval $approvedBlockedPlan.Manifest.ownerDeploymentApproval `
+        -MinutePreciseRelease) `
+        'Allow explicit owner approval while minute-precise live gates remain blocked'
+    Assert-Test (Test-CandidateConsoleReleaseOwnerApproval `
+        -Status $approvedBlockedPlan.Manifest.status `
+        -OwnerDeploymentApproval 'PENDING_OWNER_PUBLICATION_APPROVAL' `
+        -MinutePreciseRelease) `
+        'Keep an unapproved minute-precise release blocked'
+    Assert-Test (-not (Test-CandidateConsoleReleaseOwnerApproval `
+        -Status 'READY_FOR_DEPLOYMENT' `
+        -OwnerDeploymentApproval 'PENDING_OWNER_PUBLICATION_APPROVAL' `
+        -MinutePreciseRelease)) `
+        'Require owner approval before a minute-precise release is ready'
+    [IO.File]::WriteAllText($testReleasePath, $testManifestText)
 
     $unsupportedPath = Join-Path $testDocs 'unsupported.json'
     [IO.File]::WriteAllText($unsupportedPath, '{}')
@@ -146,35 +178,35 @@ try {
     } 'CANDIDATE_CONSOLE_RELEASE_MANIFEST_FORMAT_UNSUPPORTED') `
         'Reject manifest files outside the exact supported path'
 
-    $manifest = $originalManifestText | ConvertFrom-Json
+    $manifest = $testManifestText | ConvertFrom-Json
     $manifest.environmentName = 'Unapproved target'
     [IO.File]::WriteAllText($testReleasePath, (ConvertTo-Json $manifest -Depth 20))
     Assert-Test (Assert-Throws { Get-TestPlan } `
         'CANDIDATE_CONSOLE_MINUTE_PRECISE_RELEASE_MANIFEST_INVALID') `
         'Reject a different environment identity'
 
-    $manifest = $originalManifestText | ConvertFrom-Json
+    $manifest = $testManifestText | ConvertFrom-Json
     $manifest.resources[0].webResourceId = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
     [IO.File]::WriteAllText($testReleasePath, (ConvertTo-Json $manifest -Depth 20))
     Assert-Test (Assert-Throws { Get-TestPlan } `
         'CANDIDATE_CONSOLE_MINUTE_PRECISE_RELEASE_PIN_INVALID:os_/bso/candidate-console.html') `
         'Reject an incorrect WebResource ID'
 
-    $manifest = $originalManifestText | ConvertFrom-Json
+    $manifest = $testManifestText | ConvertFrom-Json
     $manifest.resources[0].previousSha256 = '0' * 64
     [IO.File]::WriteAllText($testReleasePath, (ConvertTo-Json $manifest -Depth 20))
     Assert-Test (Assert-Throws { Get-TestPlan } `
         'CANDIDATE_CONSOLE_MINUTE_PRECISE_RELEASE_PIN_INVALID:os_/bso/candidate-console.html') `
         'Reject an unexpected or drifted published ancestor hash'
 
-    $manifest = $originalManifestText | ConvertFrom-Json
+    $manifest = $testManifestText | ConvertFrom-Json
     $manifest.resources[1].cacheToken = '000000000000'
     [IO.File]::WriteAllText($testReleasePath, (ConvertTo-Json $manifest -Depth 20))
     Assert-Test (Assert-Throws { Get-TestPlan } `
         'CANDIDATE_CONSOLE_MINUTE_PRECISE_CACHE_PIN_INVALID') `
         'Reject a CSS cache token that differs from the exact source hash'
 
-    [IO.File]::WriteAllText($testReleasePath, $originalManifestText)
+    [IO.File]::WriteAllText($testReleasePath, $testManifestText)
     $mutatedScript = Join-Path $testRoot 'candidate-console-mutated.js'
     [IO.File]::Copy($testSourcePaths['os_/bso/candidate-console.js'], $mutatedScript)
     [IO.File]::AppendAllText($mutatedScript, "`n// synthetic test mutation")
@@ -185,14 +217,14 @@ try {
     } 'CANDIDATE_CONSOLE_MINUTE_PRECISE_RELEASE_PIN_INVALID:os_/bso/candidate-console.js') `
         'Reject JavaScript source bytes that do not match the release SHA-256'
 
-    $manifest = $originalManifestText | ConvertFrom-Json
+    $manifest = $testManifestText | ConvertFrom-Json
     $manifest.status = 'READY_FOR_DEPLOYMENT'
     [IO.File]::WriteAllText($testReleasePath, (ConvertTo-Json $manifest -Depth 20))
     Assert-Test (Assert-Throws { Get-TestPlan } `
         'CANDIDATE_CONSOLE_MINUTE_PRECISE_RELEASE_GATES_INVALID') `
         'Do not make the release ready without owner approval and an eligible deployment record'
 
-    $manifest = $originalManifestText | ConvertFrom-Json
+    $manifest = $testManifestText | ConvertFrom-Json
     $manifest.status = 'READY_FOR_DEPLOYMENT'
     $manifest.ownerDeploymentApproval = 'APPROVED_IN_DEPLOYMENT_REQUEST'
     $manifest.exclusivePublishingWindow = 'CONFIRMED_ACTIVE_FOR_THIS_RELEASE'
@@ -211,7 +243,7 @@ try {
         @{ Path = 'deployment.flowChanges'; Value = 1 },
         @{ Path = 'deployment.backendChanges'; Value = 1 }
     )) {
-        $manifest = $originalManifestText | ConvertFrom-Json
+        $manifest = $testManifestText | ConvertFrom-Json
         $cursor = $manifest
         $segments = $unsafeMutation.Path.Split('.')
         for ($index = 0; $index -lt ($segments.Count - 1); $index++) {

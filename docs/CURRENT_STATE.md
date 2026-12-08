@@ -25,52 +25,53 @@ current Production definitions:
   exact `scheduleItems` intervals before producing the schema-v2 result. Offline
   source/tests do not establish that this path is deployed or operational.
 
-No Flow run, Graph request, connection change, activation, WebResource publication,
-booking, or business-data write was performed. Real NORMAL-mode availability and
-effective connector identity remain unverified; the provider remains fail-closed.
+No Flow run, Graph request, connection change, or Flow activation was performed as
+part of this inspection. The minute-precise Candidate Console was published separately
+on 2026-12-08; no Flow, booking, or business-data change accompanied that publication.
+Real NORMAL-mode availability and effective connector identity remain unverified; the
+provider remains fail-closed.
 The exact supported conditional Flow-definition update method is also unproven
 ([Stage B assessment](P0_SLICE_2A_STAGE_B_FLOW_UPDATE_METHOD.md)). Do not patch or
 activate the Production Flow until the existing approved connection identity and
-supported deployment path are verified. The UI release has recorded owner approval
-and an owner-confirmed exclusive window, but is still blocked until the exact window
-bounds and a fresh coordination observation are recorded.
+supported deployment path are verified. The UI release outcome and its independent
+publication scope are recorded below; it does not qualify or activate Outlook
+availability.
 
-## Scheduling source correction and release qualification (2026-12-07; source-only)
+## Minute-precise Scheduling UI Production publication (2026-12-08)
 
-The [minute-precise Candidate Console release manifest](CANDIDATE_CONSOLE_MINUTE_PRECISE_RELEASE_MANIFEST.json)
-is prepared as release-manifest version 2.3, independently targeting the currently
-installed Core `1.0.16.0`. It preserves manual scheduling and the approved
-minute-precise UI contract. Availability requests and booking remain disabled. The
-guarded read-only Production Preflight returned
-`CANDIDATE_CONSOLE_MINUTE_PRECISE_RELEASE_PREFLIGHT_READY` with zero Production writes;
-the captured snapshot SHA-256 is
-`e0d958311c011b5456279940a7f53788c7c53de4393dd29b95b940388108d2d1`. The verified
-three-resource rollback manifest SHA-256 is
-`b26ca85810407b29f6eee30d3c402b84fa2cd119c720b6738611b314e2a70130`, and the
-captured resource bytes matched its recorded hashes. The owner approved publication in commit
-`76b2395f8ac113f1a38c926f709cd15649f01479` and confirmed an exclusive publishing
-window in the deployment request. The bounded start/end values and fresh coordination
-observation required by the existing publisher are not recorded, so the manifest
-remains blocked and nothing was published. A fresh read-only preflight at
-`2026-12-08T06:29:52.0514078Z` returned
-`CANDIDATE_CONSOLE_MINUTE_PRECISE_RELEASE_PREFLIGHT_READY` with zero Production writes.
-Snapshot SHA-256 is
-`26dcc6f39fe1b83ca087ba5c1c9d1e17a6fcf4f090845d43d6eceaab26717df0`; the verified
-three-resource backup manifest SHA-256 is
-`a4e8b7bb32aad3eca8f6a87ae6fa31fd72476c2659f67e0c6e3e119f345c4fa9`. Current,
-published and served bytes matched the pinned ancestor, with no drafts:
+**Status: PUBLISHED AND CURRENT/PUBLISHED/SERVED READBACK VERIFIED.** The owner-approved
+release `2.3` was published to VN LMV IT Production during the confirmed
+`2026-12-08T13:42:28+07:00`–`2026-12-08T15:42:28+07:00` window. The guarded updater
+executed exactly three conditional WebResource PATCHes and one scoped WebResource-only
+`PublishXml`; all four returned HTTP 204. It made no Site Map change, used no
+Publish All, and performed zero automatic retries. The operation journal records
+14 served GETs and reconciled current, published and served hashes for each resource.
 
-| Resource | Version / ETag | Current = published = served SHA-256 |
-|---|---|---|
-| HTML | `15896607` / `W/"15896607"` | `18916a06106b62b55669a90bb531ba3bec90e543f77ee02f160e2fd1554fabcc` |
-| CSS | `15896597` / `W/"15896597"` | `5a70ee6e3a218a351a6e546e446f303f8bf95a2b4662c2e5b457bda3f192eacd` |
-| JavaScript | `15896602` / `W/"15896602"` | `e48fcb905870c5fd84b56d49b2c21a092a56d81c85569599d97a1e44a408b6c9` |
+| WebResource | Published version | Current = published = served SHA-256 |
+|---|---:|---|
+| HTML | `16050694` | `989a6e075424c686d24d84f6776ec4251f3114664cfe27833f97c5498cb1b2cc` |
+| CSS | `16050683` | `27cc97714eaf0e254891ecda227e132443d99f4839c6a5b873680d29d380ce93` |
+| JavaScript | `16050689` | `6947e6679d52d0b35c912f7b7d3c40b29659cfaba82c3e184cf912f540390f26` |
 
-The existing publisher now contains a separate rollback route that requires a
-distinct owner-approval commit, conditional writes, exact resource scope and
-stop-without-retry handling. Its focused offline checks pass; no LIVE restore has
-been run. A live restore still requires separate approval and fresh per-resource
-ETags.
+The published HTML contains the exact cache references `candidate-console.css?v=27cc97714eaf`
+and `candidate-console.js?v=6947e6679d52`. The fresh read-only preflight at
+`2026-12-08T06:48:43.3475913Z` had zero Production writes. Snapshot SHA-256:
+`c2bd035251475b37316d235ce23e9b2877358d92384e5a7bb3bf785ddc3baae9`. The external
+three-resource rollback backup manifest SHA-256 is
+`e1993d2e4cc3931a3593036053bc7d6335c0482be188f78c4f69431e0f0c7b55`; all captured
+bytes matched their manifest hashes. The external Apply journal
+`minute-precise-ui-publish-20261208T134807.apply-journal.json` has SHA-256
+`b54fec1f7e446d3ac771ccc82b2447f995aed585a94e3106b0cf47879c33f14c`.
+
+The release is compatible with the installed Core `1.0.16.0`; it changes no backend,
+Flow, security, configuration, or business data. Availability requests, online
+scheduling writes, booking, and invitations remain disabled. Owner fresh-browser
+acceptance remains pending. The backup is integrity-checked but LIVE rollback has not
+been tested; recovery requires separate approval and fresh ETags. See the
+[release manifest](CANDIDATE_CONSOLE_MINUTE_PRECISE_RELEASE_MANIFEST.json) and
+[deployment procedure](ALM_DEPLOYMENT.md#minute-precise-scheduling-ui-production-publication).
+
+## Scheduling backend and provider status (2026-12-07; separate from UI publication)
 
 The existing Core `1.0.17` package remains available and its package SHA-256 was
 verified as `c2b73924a7178ef953fe278cf17a1c015ba3c8c07e03ef3a1f2e354bdd4cee64`.

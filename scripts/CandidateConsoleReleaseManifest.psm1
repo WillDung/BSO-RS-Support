@@ -1032,6 +1032,24 @@ function Get-CandidateConsoleMinutePreciseReleasePlan {
     }
 }
 
+function Test-CandidateConsoleReleaseOwnerApproval {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$Status,
+        [Parameter(Mandatory)][string]$OwnerDeploymentApproval,
+        [switch]$MinutePreciseRelease
+    )
+
+    if ($MinutePreciseRelease -and $Status -ceq 'PREPARED_BLOCKED') {
+        return $OwnerDeploymentApproval -cin @(
+            'PENDING_OWNER_PUBLICATION_APPROVAL',
+            'APPROVED_IN_DEPLOYMENT_REQUEST'
+        )
+    }
+
+    return $OwnerDeploymentApproval -ceq 'APPROVED_IN_DEPLOYMENT_REQUEST'
+}
+
 function Test-CandidateConsoleRecoveryRestoreState {
     [CmdletBinding()]
     param(
@@ -1081,6 +1099,7 @@ Export-ModuleMember -Function @(
     'Get-CandidateConsolePhase22CReleasePlan',
     'Get-CandidateConsolePolishReleasePlan',
     'Get-CandidateConsoleMinutePreciseReleasePlan',
+    'Test-CandidateConsoleReleaseOwnerApproval',
     'Test-CandidateConsoleReleaseState',
     'Test-CandidateConsoleRecoveryRestoreState',
     'New-CandidateConsoleReleasePublishXml',

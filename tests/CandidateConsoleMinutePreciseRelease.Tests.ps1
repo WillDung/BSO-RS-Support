@@ -199,6 +199,25 @@ try {
         $plan.Manifest.coreCompatibility.installedVersion -ceq '1.0.16.0') `
         'Keep exact-minute UI compatibility, manual scheduling, provider fail-closed and booking disabled'
 
+    $capturedScheduling24ManifestText = Get-Content -LiteralPath $scheduling24ReleasePath -Raw
+    $blockedScheduling24Manifest = $capturedScheduling24ManifestText | ConvertFrom-Json
+    $blockedScheduling24Manifest.status = 'BLOCKED_PREDEPLOY_GATES_NOT_VERIFIED'
+    $blockedScheduling24Manifest.deployment.eligible = $false
+    $blockedScheduling24Manifest.deployment.writesPerformed = $false
+    $blockedScheduling24Manifest.exclusivePublishingWindow = 'NOT_CONFIRMED_FOR_THIS_RELEASE'
+    $blockedScheduling24Manifest.exclusivePublishingWindowDetails.start = ''
+    $blockedScheduling24Manifest.exclusivePublishingWindowDetails.end = ''
+    $blockedScheduling24Manifest.exclusivePublishingWindowDetails.exclusivePublisherCoordination = ''
+    $blockedScheduling24Manifest.exclusivePublishingWindowDetails.coordinationEvidence = ''
+    $blockedScheduling24Manifest.exclusivePublishingWindowDetails.coordinationReceiptTimestampLocal = ''
+    $blockedScheduling24Manifest.exclusivePublishingWindowDetails.coordinationObservedAtUtc = ''
+    $blockedScheduling24Manifest.exclusivePublishingWindowDetails.coordinationCommit = ''
+    $blockedScheduling24Manifest.preflight.exclusivePublishingWindowConfirmed = $false
+    [IO.File]::WriteAllText(
+        $scheduling24ReleasePath,
+        (ConvertTo-Json -InputObject $blockedScheduling24Manifest -Depth 20),
+        [Text.UTF8Encoding]::new($false)
+    )
     [IO.File]::WriteAllText($testReleasePath, $originalManifestText)
     try {
         $scheduling24Plan = Get-TestScheduling24Plan
@@ -228,13 +247,22 @@ try {
             $scheduling24UiOnlyPlan.Manifest.status -ceq 'PREPARED_BLOCKED' -and
             -not $scheduling24UiOnlyPlan.Manifest.deployment.eligible) `
             'Allow only explicit manual-only Core 1.0.16 compatibility without enabling provider or booking'
+        [IO.File]::WriteAllText(
+            $scheduling24ReleasePath,
+            $capturedScheduling24ManifestText,
+            [Text.UTF8Encoding]::new($false)
+        )
         $capturedUiOnlyEvidence = Get-Content -LiteralPath $scheduling24ReleasePath -Raw |
             ConvertFrom-Json
         Assert-Test ($capturedUiOnlyEvidence.preflight.result -ceq
             'CANDIDATE_CONSOLE_SCHEDULING_2_4_RELEASE_PREFLIGHT_READY' -and
             $capturedUiOnlyEvidence.preflight.compatibilityProfile -ceq 'UI_ONLY_CORE_1.0.16' -and
             $capturedUiOnlyEvidence.preflight.productionWrites -eq 0 -and
-            -not $capturedUiOnlyEvidence.preflight.exclusivePublishingWindowConfirmed -and
+            $capturedUiOnlyEvidence.preflight.exclusivePublishingWindowConfirmed -eq
+                ($capturedUiOnlyEvidence.exclusivePublishingWindow -ceq
+                    'CONFIRMED_ACTIVE_FOR_THIS_RELEASE') -and
+            $capturedUiOnlyEvidence.exclusivePublishingWindowDetails.coordinationCommit -cmatch
+                '^[0-9a-f]{40}$' -and
             $capturedUiOnlyEvidence.rollback.backupCapturedReadOnly -and
             -not $capturedUiOnlyEvidence.rollback.liveRollbackTested -and
             $capturedUiOnlyEvidence.rollback.backupManifestSha256 -cmatch '^[0-9a-f]{64}$' -and
@@ -247,7 +275,7 @@ try {
                 $_.readOnlyPreflight.servedSha256 -ceq $_.previousSha256 -and
                 $_.readOnlyPreflight.draftCount -eq 0
             }).Count -eq 3) `
-            'Preserve captured read-only 2.3 ETags and rollback evidence without treating it as deployment approval'
+            'Preserve owner coordination, captured read-only 2.3 ETags and rollback evidence without treating preflight as publication'
 
         $uiOnlyManifestText = Get-Content -LiteralPath $scheduling24ReleasePath -Raw
         $invalidUiOnlyManifest = $uiOnlyManifestText | ConvertFrom-Json

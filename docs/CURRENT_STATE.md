@@ -1,45 +1,59 @@
 # Current State
 
-## Scheduling UI 2.4 publication preflight (2026-12-08; blocked before Apply)
+## Scheduling UI 2.4 UI-only publication (2026-12-08; published and verified)
 
-Owner approval commit `b45d815ca84e2416470427874b70cacf69ebf7c0` authorizes only the
+Owner approval commit `b45d815ca84e2416470427874b70cacf69ebf7c0` authorized only the
 three Scheduling UI 2.4 Console WebResources using
-`Scheduling24UiOnlyCompatibility`, within the owner-confirmed window
-`2026-12-08T20:56:28+07:00` through `2026-12-08T22:56:28+07:00`. The active PAC
-organization was verified as VN LMV IT Production. A fresh guarded read-only
-Preflight completed at `2026-12-08T14:02:59.7506401Z` with
-`CANDIDATE_CONSOLE_SCHEDULING_2_4_RELEASE_PREFLIGHT_READY`: installed Core 1.0.16.0
-and AVQ 1.0.3.0 match the UI-only profile; the exact three resource identities and
+`Scheduling24UiOnlyCompatibility`, within the window
+`2026-12-08T20:56:28+07:00` through `2026-12-08T22:56:28+07:00`. Owner decision
+`3d897521cccb4ca589e863759eafe01efe6996fb` confirmed the active exclusive publisher
+freeze and accepted the actual owner attestation as coordination evidence. The
+receipt recorded in the [release manifest](CANDIDATE_CONSOLE_SCHEDULING_2_4_RELEASE_MANIFEST.json)
+was `2026-12-08T21:22:49+07:00` / `2026-12-08T14:22:49Z`.
+
+The fresh guarded Preflight completed at `2026-12-08T14:25:32.7364251Z` with
+`CANDIDATE_CONSOLE_SCHEDULING_2_4_RELEASE_PREFLIGHT_READY`. Installed Core 1.0.16.0
+and AVQ 1.0.3.0 matched the UI-only profile; the exact three resource identities and
 Solution memberships matched; current, published, and served bytes matched the 2.3
-baseline; and all draft counts were zero. The individual resource hashes and ETags
-are recorded in the [Scheduling 2.4 release manifest](CANDIDATE_CONSOLE_SCHEDULING_2_4_RELEASE_MANIFEST.json).
+baseline; and all draft counts were zero. The snapshot SHA-256 is
+`43559718850e6bfe5505ddc8cdf6cf32d0b685a87e9d498b72f2cce2a71df20f`.
 
-The fresh baseline snapshot is retained at
-`session-state/files/scheduling24-ui-publication-20261208T210218/baseline-snapshot.json`
-with SHA-256 `20994e4f89a4ffeaf98556a22de9a4369973fbce752e0ff3658e053e3d308202`.
-The read-only recovery backup is retained at
-`session-state/files/scheduling24-ui-publication-20261208T210218/recovery-backup/`;
-its manifest SHA-256 is
-`fe766a795252ae14280abf2e4dac1d694ca6106f8bda141be4b9413f01d8725f`. All three
-backup files are read-only and independently hash-match the captured current,
-published, and served bytes. A live restore has not been tested.
+The guarded Apply completed once with result
+`CANDIDATE_CONSOLE_SCHEDULING_2_4_RELEASE_PUBLISHED`. It conditionally PATCHed the
+HTML and JavaScript resources (HTTP 204 each); the CSS was already identical and
+required no PATCH. One scoped PublishXml for exactly the three approved resources
+returned HTTP 204. There were zero Site Map changes, PublishAll operations, automatic
+retries, provider calls, Candidate/schedule writes, or invitations. The publisher
+performed 14 served GETs and reconciled current, published, and authenticated direct
+served hashes:
 
-**Apply did not run.** The owner decision explicitly says its receipt is not
-independent live publisher-coordination evidence. No fresh independent coordination
-observation was available, so the manifest remains blocked,
-`exclusivePublishingWindow` remains unconfirmed, and the release is not deployment
-eligible. This run made zero production writes and zero retries; Scheduling UI 2.3
-remains the published baseline. Keep Core, AVQ, Flow, security, and automatic booking
-unchanged. The next step is a fresh independent coordination observation within the
-approved window, followed by a new guarded Preflight and Apply only if every gate
-passes.
+| WebResource | Published version | Current / published / served SHA-256 |
+|---|---:|---|
+| `os_/bso/candidate-console.html` | `16056904` | `dd9ba67876c3938329726eec077136f7db7ca5fd01fa9512caaa5edea9ce223a` |
+| `os_/bso/candidate-console.css` | `16050683` | `27cc97714eaf0e254891ecda227e132443d99f4839c6a5b873680d29d380ce93` |
+| `os_/bso/candidate-console.js` | `16056899` | `809468b7453930f791dfa1f12cc8a58583e76b4a4830dc58f6127890ff82ed93` |
 
-## Final Scheduling Production release qualification (2026-12-08; read-only)
+The published HTML retains cache references `candidate-console.css?v=27cc97714eaf`
+and `candidate-console.js?v=809468b74539`. The preflight snapshot, read-only rollback
+bytes, Apply journal, and result are preserved under
+`session-state/files/scheduling24-ui-publication-20261208T212451/`; the journal
+SHA-256 is `2e25305839bacef655e8f9d19fa7eb6aef830e905f4a0084f7fd7bfd43ec23c9`.
+The rollback backup manifest SHA-256 is
+`a566514d1d390e7ceced00da40ec563a5751a4ddfc07aaa56245e031e59be047`. A live restore
+has not been tested and would require separate rollback approval and fresh ETags.
 
-**Outcome: NOT READY FOR PRODUCTION DEPLOYMENT.** This qualification made no package
-dispatch, Flow update or activation, Graph request, WebResource write, Solution import,
-or business-data mutation. Scheduling UI 2.3 remains the published baseline; Scheduling
-2.4 and its Core 1.0.19 / Availability Query 1.0.4 dependencies remain candidates.
+Scheduling UI 2.4 is now the published Console baseline. This verifies publication
+and resource readback, not browser acceptance or live Outlook availability. Core
+1.0.16, AVQ 1.0.3, Flow, configuration, and security were not changed; availability
+requests/provider operation and automatic booking remain disabled, with manual
+scheduling preserved.
+
+## Final Scheduling Production release qualification (2026-12-08; backend/provider read-only)
+
+**Outcome: Scheduling UI 2.4 is published; backend/provider deployment is NOT READY.**
+This qualification made no package dispatch, Flow update or activation, Graph request,
+WebResource write, Solution import, or business-data mutation. The UI-only 2.4 release
+is documented above. Core 1.0.19 and Availability Query 1.0.4 remain backend candidates.
 
 Fresh Production readback shows package-backed Core assembly `os_sr_cact` at
 `1.0.16.0` and Availability Query assembly `os_sr_avqg` at `1.0.3.0`; the package
@@ -53,8 +67,8 @@ Availability Query 1.0.4 Release artifact
 (`solutions/AvailabilityQuery/bin/Release/os_sr_avqg_pkg.1.0.4.nupkg`) hashes to
 `f761fa8f70c1e790c1d1408c26cc38b092182063d0450411d449fa965e6325b9`, with embedded
 assembly hash `33166dc091e587d971314fa38f6543c9f5283b061e9d570f3479ff4564448ca5`.
-These local files match the blocked 2.4 manifest pins; neither was rebuilt for this
-qualification.
+These local files match the backend candidate pins in the 2.4 release manifest; neither
+was rebuilt for this qualification.
 
 Rollback provenance is mixed. The retained Core 1.0.16 Release artifact from source
 commit `7a378e1bc2a37efc653c39a7eaf23da13e1cf6fa` has package SHA-256

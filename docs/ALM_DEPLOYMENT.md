@@ -23,17 +23,34 @@ An authorized future restore uses `Deploy-BsoRsCandidateConsole.ps1` with `-Rest
 ## Scheduling UI 2.4 and Graph availability candidate
 
 The [2.4 release manifest](CANDIDATE_CONSOLE_SCHEDULING_2_4_RELEASE_MANIFEST.json)
-is `BLOCKED_PREDEPLOY_GATES_NOT_VERIFIED`. It descends from the published 2.3
-release, pins exactly the Candidate Console HTML/CSS/JavaScript, and keeps external
-booking disabled. Its candidate runtime prerequisites are Core `os_sr_cact` 1.0.19.0
-and Availability Query `os_sr_avqg` 1.0.4.0. The guarded publisher checks both
-package-backed assembly versions, exact WebResource identities and hashes, the 2.3
-published baseline, current ETags, rollback backup, and scoped PublishXml. A matching
-assembly version is a compatibility gate, not evidence of server package bytes.
-The existing publisher also supports an explicit `-Scheduling24UiOnlyCompatibility`
-profile for installed Core 1.0.16 / AVQ 1.0.3. It disables availability requests and
-provider operation while retaining manual scheduling; it does not qualify Graph or
-enable external booking.
+is `PUBLISHED`. The owner approved the UI-only
+`-Scheduling24UiOnlyCompatibility` profile for installed Core 1.0.16.0 and AVQ
+1.0.3.0 within `2026-12-08T20:56:28+07:00`–`2026-12-08T22:56:28+07:00`. Owner
+decision `3d897521cccb4ca589e863759eafe01efe6996fb` accepted the recorded owner
+attestation as sufficient coordination evidence. The fresh guarded Preflight passed,
+including exact resource identities, installed assembly versions, baseline hashes,
+ETags, Solution memberships, and rollback bytes.
+
+The guarded Apply was invoked once and returned
+`CANDIDATE_CONSOLE_SCHEDULING_2_4_RELEASE_PUBLISHED`. It used two conditional
+WebResource PATCHes (HTML and JavaScript; HTTP 204), left the already-identical CSS
+unchanged, then issued one HTTP 204 scoped PublishXml for exactly the three approved
+resources. It performed zero PublishAll, Site Map changes, retries, provider calls,
+Candidate/schedule writes, or invitations. The publisher reconciled current,
+published, and authenticated direct served hashes for all three resources and
+verified the HTML cache references. Versions, hashes, and journal/result pins are in
+the release manifest.
+
+The fresh snapshot and rollback evidence are preserved at
+`session-state/files/scheduling24-ui-publication-20261208T212451/`. Snapshot SHA-256:
+`43559718850e6bfe5505ddc8cdf6cf32d0b685a87e9d498b72f2cce2a71df20f`; rollback
+manifest SHA-256:
+`a566514d1d390e7ceced00da40ec563a5751a4ddfc07aaa56245e031e59be047`; Apply journal
+SHA-256: `2e25305839bacef655e8f9d19fa7eb6aef830e905f4a0084f7fd7bfd43ec23c9`.
+Live rollback has not been tested. Do not replay Apply or treat publication as
+browser/business acceptance. Availability requests and provider operation remain
+disabled by this profile; manual scheduling remains available, and external booking
+is disabled.
 
 The owner-approved provider is Microsoft Graph `getSchedule`; that decision is not
 Flow update or activation approval. The existing Stage B assessment
@@ -52,16 +69,10 @@ candidate.
 The latest read-only Production qualification is recorded in
 [Current State](CURRENT_STATE.md#final-scheduling-production-release-qualification-2026-12-08-read-only).
 Production remains at Core 1.0.16.0 and AVQ 1.0.3.0. On 2026-12-08 the publisher's
-manual-only compatibility preflight passed read-only against those assembly versions.
-It captured all three 2.3 baseline resources, their ETags, hashes, served readback,
-and zero drafts. The snapshot SHA-256 is
-`bd0483471736695512d859536554fca88aa9757b6452aa9f88805b356672ec00`; the external
-rollback manifest SHA-256 is
-`729ec25eae9be914d8fe1cd3f13dcd62a1d94183d8ef191407766dfbc6a5231c`. Evidence is
-preserved under `session-state/files/scheduling24-ui-rollback-20261208/`. No UI
-publication was attempted; the manifest is still blocked pending a new owner approval
-and exclusive window. Do not interpret local package hash pins as installed-byte
-verification or as completed target-bound backend manifests.
+manual-only compatibility preflight passed read-only against those assembly versions
+before the UI-only publication. Do not interpret local package hash pins as
+installed-byte verification or as completed target-bound backend manifests. The UI
+publication did not deploy or qualify Core 1.0.19 or AVQ 1.0.4.
 
 The Flow was observed as `Draft/Draft` and OFF. Its read-only action inventory showed
 a Graph `getSchedule` action with 30-minute coverage and a terminal `ProviderResponse`
@@ -77,80 +88,34 @@ lacks proof that a supported conditional write preserves the complete definition
 protected metadata. No Flow mutation, activation, Graph request, or provider runtime
 acceptance occurred.
 
-Once separately approved, the visible UI-only route may proceed independently of
-Graph activation and backend package deployment:
+Remaining work is separate from the completed UI publication and requires its own
+authorization:
 
-1. Obtain new owner approval and an exclusive publishing window for exactly the
-   Console HTML, CSS, and JavaScript WebResources. The 2026-12-08 snapshot and backup
-   are evidence, not publication authorization. Run the existing publisher with
-   `-Scheduling24UiOnlyCompatibility`; refresh and validate ETags immediately before
-   Apply, then use the guarded exact-three-resource publication and scoped readback.
-   Do not update Core, AVQ, Flow, configuration, sitemap, or booking.
-2. For Core 1.0.19, use the retained manifest-pinned Core 1.0.16 package as the
+1. For Core 1.0.19, use the retained manifest-pinned Core 1.0.16 package as the
    candidate rollback, while retaining the limitation that server package bytes are
    unavailable. For AVQ 1.0.4, first bind one retained AVQ 1.0.3 package to the
    installed release through authoritative deployment evidence; local copies have
    different hashes. Then prepare target-bound manifests and run only the existing
    updater's `Plan` and read-only `Preflight` until all topology, membership, security,
    and rollback gates pass. Do not rebuild the unchanged candidate artifacts.
-3. Keep `os_sr_avchk` OFF. Preserve and compare its full definition, owner, Solution
+2. Keep `os_sr_avchk` OFF. Preserve and compare its full definition, owner, Solution
    membership, connection bindings, privacy settings, and ETag. Reconcile Production
    action bindings against the local candidate's Graph-to-`ProviderResponse` route and
    15-minute coverage. Update only reviewed `clientdata` through a supported method
    proven to enforce the exact ETag. If the preservation/concurrency method remains
    unproven, stop; do not use a wildcard precondition or whole-Solution import.
-4. Separately authorize the Flow update and later activation of only `os_sr_avchk` for
+3. Separately authorize the Flow update and later activation of only `os_sr_avchk` for
    a controlled synthetic, read-only availability test. Verify effective Graph
    identity, credential usability, exact `scheduleItems`, and schema-v2 result
    handoff. No event, invitation, Candidate write, or booking is in scope. On an
    ambiguous outcome, stop for separately authorized read-only reconciliation.
 
-The existing UI preflight command is read-only. Replace placeholders only with freshly
-verified target values and external evidence paths:
-
-```powershell
-$resources = @('os_/bso/candidate-console.html', 'os_/bso/candidate-console.css', 'os_/bso/candidate-console.js')
-$manifest = (Get-Item -LiteralPath .\docs\CANDIDATE_CONSOLE_SCHEDULING_2_4_RELEASE_MANIFEST.json).FullName
-& .\scripts\Deploy-BsoRsCandidateConsole.ps1 `
-  -DevelopmentSourceAhead -RefreshExisting -Scheduling24UiOnlyCompatibility `
-  -CandidateConsoleScheduling24ReleaseManifestPath $manifest `
-  -RefreshResourceNames $resources `
-  -BaselineSnapshotPath '<external-snapshot.json>' `
-  -RecoveryBackupOutputDirectoryPath '<external-backup-directory>' `
-  -EnvironmentName 'VN LMV IT' `
-  -OrganizationUrl '<freshly-owner-confirmed-organization-url>' `
-  -ExpectedEnvironmentId '<freshly-verified-environment-id>' `
-  -ExpectedOrganizationId '<freshly-verified-organization-id>' `
-  -EvidencePath '<external-preflight-evidence.json>'
-```
-
-For the UI-only compatibility profile, the publisher may be invoked after the UI
-gates alone pass: confirm installed Core 1.0.16 / AVQ 1.0.3 compatibility, obtain
-current owner approval and an exclusive publication window, capture fresh resource
-hashes/ETags and rollback bytes, and set the profile-specific release manifest to
-`READY_FOR_DEPLOYMENT`. Graph identity, Flow activation, and backend deployment are
-not prerequisites for this UI-only path because availability and external booking
-remain disabled. The normal Scheduling 2.4 profile still requires its backend and
-provider gates.
-
-```powershell
-& .\scripts\Deploy-BsoRsCandidateConsole.ps1 `
-  -Apply -RefreshExisting -DevelopmentSourceAhead -Scheduling24UiOnlyCompatibility `
-  -CandidateConsoleScheduling24ReleaseManifestPath $manifest `
-  -RefreshResourceNames $resources `
-  -ExclusivePublishingWindowConfirmed `
-  -RecoveryBackupManifestPath '<external-backup-directory>\backup-manifest.json' `
-  -EnvironmentName 'VN LMV IT' `
-  -OrganizationUrl '<freshly-owner-confirmed-organization-url>' `
-  -ExpectedEnvironmentId '<freshly-verified-environment-id>' `
-  -ExpectedOrganizationId '<freshly-verified-organization-id>' `
-  -EvidencePath '<external-apply-journal.json>'
-```
-
-It must publish only the three pinned WebResources and stop without retry on
-uncertainty. A future restore, never automatic, requires an independent rollback
-decision/commit, exact external backup, fresh target verification and conditional
-ETags:
+Do not rerun UI 2.4 Preflight or Apply against the now-`PUBLISHED` manifest. Any
+future UI change needs a distinct release manifest, applicable owner approval,
+exclusive window, fresh target verification, ETags, rollback bytes, and guarded
+scoped publication. A future restore, never automatic, requires an independent
+rollback decision/commit, exact external backup, fresh target verification, and
+conditional ETags:
 
 ```powershell
 & .\scripts\Deploy-BsoRsCandidateConsole.ps1 `

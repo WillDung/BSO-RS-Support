@@ -2,6 +2,14 @@
 
 This log separates explicit product rules from choices requiring confirmation. Dated entries identify the applicable decision and acceptance evidence; a design proposal is not approval.
 
+## Bounded Scheduling UI publishing window (OWNER CONFIRMED, 2026-12-08)
+
+Owner explicitly confirms an exclusive publishing window beginning immediately at confirmation and lasting 120 minutes, with fresh Preflight and backup followed by exactly one guarded Scheduling UI Apply only if all mandatory checks pass. Existing owner approval commit 76b2395f8ac113f1a38c926f709cd15649f01479 remains the authorization basis.
+
+- Confirmation receipt observed at 2026-12-08T13:42:28+07:00 (2026-12-08T06:42:28Z), using the current local clock immediately after the owner's message. Window start: 2026-12-08T13:42:28+07:00; window end: 2026-12-08T15:42:28+07:00; timezone Asia/Ho_Chi_Minh.
+- Owner confirms exclusive publisher coordination for this bounded window. The receipt is not an independent observation of live coordination or resource freshness. Executing operator must record actual fresh coordination observation according to the publisher's 15-minute limit, refresh preflight/backup/ETags, and execute only within this window.
+- Scope: the three minute-precise Console WebResources only; no backend, Flow, security, automatic booking, or unrelated changes. Stop without retry if outcome is ambiguous. No repeat deployment approval if existing conditions remain valid. If the window expires, do not backdate or invent coordination evidence.
+
 ## Minute-precise Scheduling UI publication (OWNER AUTHORIZED, 2026-12-08)
 
 The owner explicitly approves publication of the new Scheduling UI on VN LMV IT Production, conditional on compatibility with the installed Core, exact resource hashes, fresh ETags and required rollback checks passing. The owner confirms an exclusive publishing window. This is authorization for the scoped Console publication, not a claim that it has occurred.

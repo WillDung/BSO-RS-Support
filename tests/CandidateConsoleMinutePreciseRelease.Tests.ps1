@@ -92,10 +92,29 @@ try {
     $plan = Get-TestPlan
     Assert-Test ($plan.ReleaseVersion -ceq '2.3' -and
         $plan.Manifest.status -ceq 'PREPARED_BLOCKED' -and
-        $plan.Manifest.ownerDeploymentApproval -ceq 'PENDING_OWNER_PUBLICATION_APPROVAL' -and
+        $plan.Manifest.ownerDeploymentApproval -ceq 'APPROVED_IN_DEPLOYMENT_REQUEST' -and
+        $plan.Manifest.exclusivePublishingWindow -ceq 'CONFIRMED_ACTIVE_FOR_THIS_RELEASE' -and
+        [string]::IsNullOrWhiteSpace($plan.Manifest.exclusivePublishingWindowDetails.start) -and
+        [string]::IsNullOrWhiteSpace($plan.Manifest.exclusivePublishingWindowDetails.end) -and
+        [string]::IsNullOrWhiteSpace($plan.Manifest.exclusivePublishingWindowDetails.coordinationObservedAtUtc) -and
         $plan.Manifest.baseline.manifest -ceq 'CANDIDATE_CONSOLE_PHASE_2_2C_POLISH_LOCAL_MANIFEST.json' -and
         $plan.Manifest.resources.Count -eq 3) `
-        'Accept the exact three-resource Scheduling UI release while retaining the latest verified ancestor'
+        'Record owner authorization but keep the release blocked without bounded fresh coordination evidence'
+    $recordedEvidence = $originalManifestText | ConvertFrom-Json
+    Assert-Test ($recordedEvidence.ownerDeploymentApprovalCommit -ceq
+        '76b2395f8ac113f1a38c926f709cd15649f01479' -and
+        $recordedEvidence.preflight.snapshotSha256 -ceq
+            '26dcc6f39fe1b83ca087ba5c1c9d1e17a6fcf4f090845d43d6eceaab26717df0' -and
+        $recordedEvidence.rollback.backupManifestSha256 -ceq
+            'a4e8b7bb32aad3eca8f6a87ae6fa31fd72476c2659f67e0c6e3e119f345c4fa9' -and
+        @($recordedEvidence.resources | Where-Object {
+            $_.readOnlyPreflight.currentETag -ceq $_.readOnlyPreflight.publishedETag -and
+            $_.readOnlyPreflight.currentSha256 -ceq $_.previousSha256 -and
+            $_.readOnlyPreflight.publishedSha256 -ceq $_.previousSha256 -and
+            $_.readOnlyPreflight.effectiveSha256 -ceq $_.previousSha256 -and
+            $_.readOnlyPreflight.draftCount -eq 0
+        }).Count -eq 3) `
+        'Pin actual approval, read-only snapshot, backup hash, and all three reconciled ETags and hashes'
     Assert-Test ($plan.Manifest.uiContract.minutePrecision -and
         $plan.Manifest.uiContract.selectableMergedCommonFreeWindows -and
         $plan.Manifest.uiContract.detailedBusyFreeIntervalsRemainUnmerged -and
@@ -104,6 +123,21 @@ try {
         -not $plan.Manifest.uiContract.availabilityRequestsEnabled -and
         $plan.Manifest.coreCompatibility.installedVersion -ceq '1.0.16.0') `
         'Keep exact-minute UI compatibility, manual scheduling, provider fail-closed and booking disabled'
+
+    $approvedBlocked = $originalManifestText | ConvertFrom-Json
+    $approvedBlocked.ownerDeploymentApproval = 'APPROVED_IN_DEPLOYMENT_REQUEST'
+    $approvedBlocked.exclusivePublishingWindow = 'CONFIRMED_ACTIVE_FOR_THIS_RELEASE'
+    $approvedBlocked.deployment.eligible = $false
+    $approvedBlocked.deployment.writesPerformed = $false
+    [IO.File]::WriteAllText($testReleasePath, (ConvertTo-Json $approvedBlocked -Depth 20))
+    $approvedBlockedPlan = Get-TestPlan
+    Assert-Test ($approvedBlockedPlan.Manifest.status -ceq 'PREPARED_BLOCKED' -and
+        $approvedBlockedPlan.Manifest.ownerDeploymentApproval -ceq
+            'APPROVED_IN_DEPLOYMENT_REQUEST' -and
+        $approvedBlockedPlan.Manifest.exclusivePublishingWindow -ceq
+            'CONFIRMED_ACTIVE_FOR_THIS_RELEASE') `
+        'Record owner approval while keeping deployment blocked until live gates are qualified'
+    [IO.File]::WriteAllText($testReleasePath, $originalManifestText)
 
     $unsupportedPath = Join-Path $testDocs 'unsupported.json'
     [IO.File]::WriteAllText($unsupportedPath, '{}')
@@ -213,6 +247,53 @@ try {
         'ETAG_VERSION_MISMATCH' -in $etagGate.Failures) `
         'Reject stale ETag state rather than treating a concurrent draft as safe'
 
+    $restoreState = [pscustomobject]@{
+        WebResourceId = 'd83e5079-ced1-f111-a05a-7c1e52376817'
+        CurrentSha256 = 'a' * 64
+        PublishedSha256 = 'a' * 64
+        EffectiveSha256 = 'a' * 64
+        CurrentComponentState = 0
+        PublishedComponentState = 0
+        CurrentVersionNumber = '15896608'
+        PublishedVersionNumber = '15896608'
+        CurrentETag = 'W/"15896608"'
+        PublishedETag = 'W/"15896608"'
+        CurrentWebResourceIdUnique = '11111111-2222-3333-4444-555555555551'
+        PublishedWebResourceIdUnique = '11111111-2222-3333-4444-555555555552'
+        PublishedMatchesCurrent = $true
+    }
+    $restoreGate = Test-CandidateConsoleRecoveryRestoreState `
+        -State $restoreState `
+        -ExpectedWebResourceId $restoreState.WebResourceId `
+        -ExpectedCandidateSha256 ('a' * 64)
+    Assert-Test $restoreGate.CanRestore `
+        'Allow recovery when stable IDs, bytes and ETags agree despite distinct valid layer IDs'
+    $restoreState.CurrentSha256 = 'b' * 64
+    $restoreGate = Test-CandidateConsoleRecoveryRestoreState `
+        -State $restoreState `
+        -ExpectedWebResourceId $restoreState.WebResourceId `
+        -ExpectedCandidateSha256 ('a' * 64)
+    Assert-Test (-not $restoreGate.CanRestore -and
+        'CURRENT_PUBLISHED_OR_SERVED_HASH_MISMATCH' -in $restoreGate.Failures) `
+        'Reject recovery when the live resource has drifted from the exact published candidate'
+    $restoreState.CurrentWebResourceIdUnique = 'not-a-guid'
+    $restoreGate = Test-CandidateConsoleRecoveryRestoreState `
+        -State $restoreState `
+        -ExpectedWebResourceId $restoreState.WebResourceId `
+        -ExpectedCandidateSha256 ('a' * 64)
+    Assert-Test (-not $restoreGate.CanRestore -and
+        'DRAFT_OR_LAYER_IDENTITY_MISMATCH' -in $restoreGate.Failures) `
+        'Reject malformed layer identities without requiring valid layer IDs to match'
+    $restoreState.CurrentWebResourceIdUnique = '11111111-2222-3333-4444-555555555551'
+    $restoreState.CurrentETag = 'W/"15896607"'
+    $restoreGate = Test-CandidateConsoleRecoveryRestoreState `
+        -State $restoreState `
+        -ExpectedWebResourceId $restoreState.WebResourceId `
+        -ExpectedCandidateSha256 ('a' * 64)
+    Assert-Test (-not $restoreGate.CanRestore -and
+        'ETAG_VERSION_MISMATCH' -in $restoreGate.Failures) `
+        'Reject a stale recovery ETag even when hashes and versions appear unchanged'
+
     $expectedIds = @(
         'd83e5079-ced1-f111-a05a-7c1e52376817',
         'dbf3efa7-ced1-f111-a05a-002248a1ba20',
@@ -241,6 +322,30 @@ try {
         $deployment.Contains('New-CandidateConsoleReleasePublishXml') -and
         $deployment.Contains("If-Match")) `
         'Wire the new release through the existing guarded publisher and exact Core 1.0.16 preflight'
+    $rollbackDispatchStart = $deployment.IndexOf(
+        '$script:Journal.Result = ''CANDIDATE_CONSOLE_ROLLBACK_DISPATCHING'''
+    )
+    $rollbackStart = $deployment.LastIndexOf(
+        'if ($RestoreFromRecoveryBackup) {',
+        $rollbackDispatchStart
+    )
+    $rollbackEnd = $deployment.IndexOf(
+        "if (`$Apply -and `$candidateConsoleReleaseVersion -in @('2.2C', '2.3')",
+        $rollbackStart
+    )
+    $rollbackBlock = if ($rollbackStart -ge 0 -and $rollbackEnd -gt $rollbackStart) {
+        $deployment.Substring($rollbackStart, $rollbackEnd - $rollbackStart)
+    } else { '' }
+    $rollbackApprovalCall = $deployment.IndexOf(
+        '$RollbackApprovalCommit = Assert-RollbackApprovalCommit'
+    )
+    Assert-Test ($rollbackBlock -and
+        $rollbackApprovalCall -ge 0 -and $rollbackApprovalCall -lt $rollbackStart -and
+        $rollbackBlock.IndexOf('Test-Phase22BRecoveryBackup') -lt
+            $rollbackBlock.IndexOf('Invoke-DataverseRequest -Method PATCH') -and
+        $rollbackBlock.Contains('New-CandidateConsoleReleasePublishXml') -and
+        $rollbackBlock.Contains('stop without retry')) `
+        'Require separate owner rollback approval, verified backup bytes, exact scoped PublishXml and no retry'
     Write-Output "Candidate Console minute-precise release checks passed: $passed"
 } finally {
     Remove-Item -LiteralPath $testRoot -Recurse -Force

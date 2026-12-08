@@ -5,11 +5,12 @@
   "environmentName": "VN LMV IT",
   "appUniqueName": "srapp",
   "solutionUniqueName": "os_sr_bso_rs_support",
-  "ownerDeploymentApproval": "PENDING_OWNER_PUBLICATION_APPROVAL",
+  "ownerDeploymentApproval": "APPROVED_IN_DEPLOYMENT_REQUEST",
+  "ownerDeploymentApprovalCommit": "76b2395f8ac113f1a38c926f709cd15649f01479",
   "sourceManifest": "CANDIDATE_CONSOLE_MINUTE_PRECISE_LOCAL_MANIFEST.json",
   "ancestorManifest": "CANDIDATE_CONSOLE_PHASE_2_2C_POLISH_RELEASE_MANIFEST.json",
   "deploymentHelperCompatibility": "SUPPORTED_MINUTE_PRECISE_SCHEDULING_MANIFEST",
-  "exclusivePublishingWindow": "NOT_CONFIRMED_FOR_THIS_RELEASE",
+  "exclusivePublishingWindow": "CONFIRMED_ACTIVE_FOR_THIS_RELEASE",
   "exclusivePublishingWindowDetails": {
     "start": "",
     "end": "",
@@ -25,6 +26,18 @@
       "webResourceId": "d83e5079-ced1-f111-a05a-7c1e52376817",
       "previousSha256": "18916a06106b62b55669a90bb531ba3bec90e543f77ee02f160e2fd1554fabcc",
       "sha256": "989a6e075424c686d24d84f6776ec4251f3114664cfe27833f97c5498cb1b2cc",
+      "readOnlyPreflight": {
+        "capturedAtUtc": "2026-12-08T06:29:52.0514078Z",
+        "currentETag": "W/\"15896607\"",
+        "publishedETag": "W/\"15896607\"",
+        "publishedVersionNumber": "15896607",
+        "currentSha256": "18916a06106b62b55669a90bb531ba3bec90e543f77ee02f160e2fd1554fabcc",
+        "publishedSha256": "18916a06106b62b55669a90bb531ba3bec90e543f77ee02f160e2fd1554fabcc",
+        "effectiveSha256": "18916a06106b62b55669a90bb531ba3bec90e543f77ee02f160e2fd1554fabcc",
+        "currentComponentState": 0,
+        "publishedComponentState": 0,
+        "draftCount": 0
+      },
       "cacheReferences": {
         "stylesheet": "candidate-console.css?v=27cc97714eaf",
         "javascript": "candidate-console.js?v=6947e6679d52"
@@ -35,6 +48,18 @@
       "webResourceId": "dbf3efa7-ced1-f111-a05a-002248a1ba20",
       "previousSha256": "5a70ee6e3a218a351a6e546e446f303f8bf95a2b4662c2e5b457bda3f192eacd",
       "sha256": "27cc97714eaf0e254891ecda227e132443d99f4839c6a5b873680d29d380ce93",
+      "readOnlyPreflight": {
+        "capturedAtUtc": "2026-12-08T06:29:52.0514078Z",
+        "currentETag": "W/\"15896597\"",
+        "publishedETag": "W/\"15896597\"",
+        "publishedVersionNumber": "15896597",
+        "currentSha256": "5a70ee6e3a218a351a6e546e446f303f8bf95a2b4662c2e5b457bda3f192eacd",
+        "publishedSha256": "5a70ee6e3a218a351a6e546e446f303f8bf95a2b4662c2e5b457bda3f192eacd",
+        "effectiveSha256": "5a70ee6e3a218a351a6e546e446f303f8bf95a2b4662c2e5b457bda3f192eacd",
+        "currentComponentState": 0,
+        "publishedComponentState": 0,
+        "draftCount": 0
+      },
       "cacheToken": "27cc97714eaf"
     },
     {
@@ -42,6 +67,18 @@
       "webResourceId": "564803aa-ced1-f111-a05c-70a8a581cbfa",
       "previousSha256": "e48fcb905870c5fd84b56d49b2c21a092a56d81c85569599d97a1e44a408b6c9",
       "sha256": "6947e6679d52d0b35c912f7b7d3c40b29659cfaba82c3e184cf912f540390f26",
+      "readOnlyPreflight": {
+        "capturedAtUtc": "2026-12-08T06:29:52.0514078Z",
+        "currentETag": "W/\"15896602\"",
+        "publishedETag": "W/\"15896602\"",
+        "publishedVersionNumber": "15896602",
+        "currentSha256": "e48fcb905870c5fd84b56d49b2c21a092a56d81c85569599d97a1e44a408b6c9",
+        "publishedSha256": "e48fcb905870c5fd84b56d49b2c21a092a56d81c85569599d97a1e44a408b6c9",
+        "effectiveSha256": "e48fcb905870c5fd84b56d49b2c21a092a56d81c85569599d97a1e44a408b6c9",
+        "currentComponentState": 0,
+        "publishedComponentState": 0,
+        "draftCount": 0
+      },
       "cacheToken": "6947e6679d52"
     }
   ],
@@ -69,13 +106,14 @@
   },
   "rollback": {
     "backupCapturedReadOnly": true,
-    "backupManifestSha256": "b26ca85810407b29f6eee30d3c402b84fa2cd119c720b6738611b314e2a70130",
+    "backupManifestSha256": "a4e8b7bb32aad3eca8f6a87ae6fa31fd72476c2659f67e0c6e3e119f345c4fa9",
     "liveRollbackTested": false,
     "requiresSeparateApprovalAndFreshEtags": true
   },
   "preflight": {
     "result": "CANDIDATE_CONSOLE_MINUTE_PRECISE_RELEASE_PREFLIGHT_READY",
-    "snapshotSha256": "e0d958311c011b5456279940a7f53788c7c53de4393dd29b95b940388108d2d1",
+    "capturedAtUtc": "2026-12-08T06:29:52.0514078Z",
+    "snapshotSha256": "26dcc6f39fe1b83ca087ba5c1c9d1e17a6fcf4f090845d43d6eceaab26717df0",
     "productionWrites": 0
   },
   "deployment": {

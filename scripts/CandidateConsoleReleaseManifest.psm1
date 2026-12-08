@@ -882,7 +882,10 @@ function Get-CandidateConsoleMinutePreciseReleasePlan {
     $ready = $manifest.status -ceq 'READY_FOR_DEPLOYMENT'
     $published = $manifest.status -ceq 'PUBLISHED'
     if (($manifest.status -ceq 'BLOCKED_PREDEPLOY_GATES_NOT_VERIFIED' -and
-            ($manifest.ownerDeploymentApproval -cne 'PENDING_OWNER_PUBLICATION_APPROVAL' -or
+            ($manifest.ownerDeploymentApproval -cnotin @(
+                 'PENDING_OWNER_PUBLICATION_APPROVAL',
+                 'APPROVED_IN_DEPLOYMENT_REQUEST'
+             ) -or
              $manifest.deployment.eligible -ne $false -or
              $manifest.deployment.writesPerformed -ne $false)) -or
         ($ready -and
@@ -1029,11 +1032,57 @@ function Get-CandidateConsoleMinutePreciseReleasePlan {
     }
 }
 
+function Test-CandidateConsoleRecoveryRestoreState {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][pscustomobject]$State,
+        [Parameter(Mandatory)][string]$ExpectedWebResourceId,
+        [Parameter(Mandatory)][string]$ExpectedCandidateSha256
+    )
+
+    $failures = [System.Collections.Generic.List[string]]::new()
+    $version = [long]0
+    $versionsValid = [long]::TryParse([string]$State.CurrentVersionNumber, [ref]$version) -and
+        [string]$State.CurrentVersionNumber -ceq [string]$State.PublishedVersionNumber
+    $currentUniqueId = [Guid]::Empty
+    $publishedUniqueId = [Guid]::Empty
+    $layerIdsValid = [Guid]::TryParse(
+        [string]$State.CurrentWebResourceIdUnique, [ref]$currentUniqueId
+    ) -and [Guid]::TryParse(
+        [string]$State.PublishedWebResourceIdUnique, [ref]$publishedUniqueId
+    )
+    if ([string]$ExpectedCandidateSha256 -cnotmatch '^[0-9a-f]{64}$' -or
+        [string]$State.WebResourceId -ine $ExpectedWebResourceId) {
+        [void]$failures.Add('RESOURCE_IDENTITY_OR_PIN_INVALID')
+    }
+    if ([string]$State.CurrentSha256 -cne $ExpectedCandidateSha256 -or
+        [string]$State.PublishedSha256 -cne $ExpectedCandidateSha256 -or
+        [string]$State.EffectiveSha256 -cne $ExpectedCandidateSha256 -or
+        $State.PublishedMatchesCurrent -ne $true) {
+        [void]$failures.Add('CURRENT_PUBLISHED_OR_SERVED_HASH_MISMATCH')
+    }
+    if ([int]$State.CurrentComponentState -ne 0 -or
+        [int]$State.PublishedComponentState -ne 0 -or
+        -not $versionsValid -or
+        -not $layerIdsValid) {
+        [void]$failures.Add('DRAFT_OR_LAYER_IDENTITY_MISMATCH')
+    }
+    if ([string]$State.CurrentETag -cne ('W/"' + $State.CurrentVersionNumber + '"') -or
+        [string]$State.PublishedETag -cne ('W/"' + $State.PublishedVersionNumber + '"')) {
+        [void]$failures.Add('ETAG_VERSION_MISMATCH')
+    }
+    [pscustomobject]@{
+        CanRestore = $failures.Count -eq 0
+        Failures = @($failures)
+    }
+}
+
 Export-ModuleMember -Function @(
     'Get-CandidateConsolePhase22CReleasePlan',
     'Get-CandidateConsolePolishReleasePlan',
     'Get-CandidateConsoleMinutePreciseReleasePlan',
     'Test-CandidateConsoleReleaseState',
+    'Test-CandidateConsoleRecoveryRestoreState',
     'New-CandidateConsoleReleasePublishXml',
     'New-CandidateConsoleRecoveryBackupPackage'
 )

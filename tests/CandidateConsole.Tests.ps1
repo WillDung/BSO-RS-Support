@@ -775,10 +775,23 @@ Assert-Test ($parameterXml -ceq $expectedParameterXml -and
     'Build and journal WebResource-only PublishXml with exactly the selected resource IDs'
 $publishCalls = [regex]::Matches($deployment, "Invoke-DataverseRequest -Method POST -Path 'PublishXml'")
 $publishedReadbacks = [regex]::Matches($deployment, 'Assert-PublishedWebResourceReadback')
-Assert-Test ($publishCalls.Count -eq 4 -and
-    $publishedReadbacks.Count -eq 3 -and
+$rollbackDispatchIndex = $deployment.IndexOf(
+    '$script:Journal.Result = ''CANDIDATE_CONSOLE_ROLLBACK_DISPATCHING'''
+)
+$rollbackPublishIndex = $deployment.IndexOf(
+    "Invoke-DataverseRequest -Method POST -Path 'PublishXml'",
+    $rollbackDispatchIndex
+)
+$rollbackReadbackIndex = $deployment.IndexOf(
+    'Assert-PublishedWebResourceReadback',
+    $rollbackPublishIndex
+)
+Assert-Test ($publishCalls.Count -eq 5 -and
+    $publishedReadbacks.Count -eq 4 -and
     $publishedReadbacks[1].Index -gt $publishCalls[0].Index -and
     $publishedReadbacks[2].Index -gt $publishCalls[1].Index -and
+    $rollbackPublishIndex -gt $rollbackDispatchIndex -and
+    $rollbackReadbackIndex -gt $rollbackPublishIndex -and
     $deployment.Contains('PUBLISHED_GET_RECONCILED') -and
     $deployment.Contains('PUBLISH_ACCEPTED_RECONCILIATION_FAILED')) `
     'Require exact published-resource GET reconciliation after each scoped PublishXml'

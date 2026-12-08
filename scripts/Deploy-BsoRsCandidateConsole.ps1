@@ -16,6 +16,8 @@ param(
     [Alias('RecordCallReleaseManifestPath', 'SchedulingUiReleaseManifestPath', 'Round1SchedulingReleaseManifestPath')][string]$CandidatePaginationReleaseManifestPath,
     [switch]$PublishOnly,
     [switch]$ReconcilePublishOnly,
+    [switch]$RestoreFromRecoveryBackup,
+    [string]$RollbackApprovalCommit,
     [switch]$InspectPhase22BIdentity,
     [switch]$ResumePhase22BPublishOnly,
     [switch]$ExclusivePublishingWindowConfirmed,
@@ -858,7 +860,10 @@ if (-not [string]::IsNullOrWhiteSpace($CandidateConsolePhase22BReleaseManifestPa
          $phase22BUiRelease.exclusivePublishingWindow -cne 'CONFIRMED_ACTIVE_FOR_THIS_RELEASE')) {
         throw 'CANDIDATE_CONSOLE_PHASE_2_2B_EXCLUSIVE_WINDOW_REQUIRED'
     }
-    if ($Apply -and $phase22BUiRelease.status -cne 'READY_FOR_DEPLOYMENT') {
+    if ($Apply -and
+        (($RestoreFromRecoveryBackup -and $phase22BUiRelease.status -cne 'PUBLISHED') -or
+         (-not $RestoreFromRecoveryBackup -and
+             $phase22BUiRelease.status -cne 'READY_FOR_DEPLOYMENT'))) {
         throw 'CANDIDATE_CONSOLE_PHASE_2_2B_RELEASE_NOT_READY'
     }
     if ($ExclusivePublishingWindowConfirmed -and $null -eq $phase22BUiRelease) {
@@ -988,6 +993,17 @@ if ($EnvironmentName -cne $target.EnvironmentName -or
     ($isMinutePreciseRelease -and
         ($PublishOnly -or $ReconcilePublishOnly -or $ResumePhase22BPublishOnly -or
          $InspectPhase22BIdentity)) -or
+    ($RestoreFromRecoveryBackup -and
+        (-not $Apply -or -not $RefreshExisting -or -not $isMinutePreciseRelease -or
+         $Continue -or $ReleaseNeutralProfile -or $DevelopmentSourceAhead -or
+         $PublishOnly -or $ReconcilePublishOnly -or $ResumePhase22BPublishOnly -or
+         $InspectPhase22BIdentity -or $CreateNewResources -or
+         $RefreshResourceNames.Count -ne 3 -or
+         $phase22BUiRelease.status -cne 'PUBLISHED' -or
+         [string]::IsNullOrWhiteSpace($RecoveryBackupManifestPath) -or
+         [string]$RollbackApprovalCommit -cnotmatch '^[0-9a-f]{40}$')) -or
+    (-not $RestoreFromRecoveryBackup -and
+        -not [string]::IsNullOrWhiteSpace($RollbackApprovalCommit)) -or
     ($InspectPhase22BIdentity -and
         (-not $RefreshExisting -or $Apply -or $Continue -or $ReleaseNeutralProfile -or
          $DevelopmentSourceAhead -or $PublishOnly -or $ReconcilePublishOnly -or
@@ -1960,6 +1976,49 @@ function Assert-PacTarget {
     $identity
 }
 
+function Assert-RollbackApprovalCommit {
+    param([Parameter(Mandatory)][string]$Commit)
+
+    if ($Commit -cnotmatch '^[0-9a-f]{40}$') {
+        throw 'CANDIDATE_CONSOLE_ROLLBACK_APPROVAL_COMMIT_INVALID'
+    }
+    & git -C $repositoryRoot cat-file -e "$Commit^{commit}" 2>$null
+    if ($LASTEXITCODE -ne 0) {
+        throw 'CANDIDATE_CONSOLE_ROLLBACK_APPROVAL_COMMIT_MISSING'
+    }
+    & git -C $repositoryRoot merge-base --is-ancestor $Commit HEAD 2>$null
+    if ($LASTEXITCODE -ne 0) {
+        throw 'CANDIDATE_CONSOLE_ROLLBACK_APPROVAL_COMMIT_NOT_IN_CURRENT_HISTORY'
+    }
+    $approvalDiff = @(
+        & git -C $repositoryRoot show --format= --no-ext-diff $Commit -- docs/PRODUCT_DECISIONS.md 2>$null
+    )
+    if ($LASTEXITCODE -ne 0) {
+        throw 'CANDIDATE_CONSOLE_ROLLBACK_APPROVAL_EVIDENCE_UNREADABLE'
+    }
+    $approvalText = [string]::Join("`n", @($approvalDiff | Where-Object {
+        [string]$_ -match '^\+[^+]'
+    }))
+    if ($approvalText -notmatch
+        '(?im)^\+\s*## Minute-precise Scheduling UI rollback \(OWNER AUTHORIZED, \d{4}-\d{2}-\d{2}\)') {
+        throw 'CANDIDATE_CONSOLE_ROLLBACK_APPROVAL_SECTION_MISSING'
+    }
+    $requiredApprovalText = @(
+        'OWNER AUTHORIZED',
+        'VN LMV IT Production',
+        'os_/bso/candidate-console.html',
+        'os_/bso/candidate-console.css',
+        'os_/bso/candidate-console.js',
+        'restore'
+    )
+    if (@($requiredApprovalText | Where-Object {
+        $approvalText -notmatch [regex]::Escape($_)
+    }).Count -gt 0) {
+        throw 'CANDIDATE_CONSOLE_ROLLBACK_APPROVAL_SCOPE_MISMATCH'
+    }
+    $Commit
+}
+
 function Assert-SiteMapNode {
     param([string]$Xml)
     $settings = [System.Xml.XmlReaderSettings]::new()
@@ -2116,6 +2175,10 @@ function Write-DispatchState {
 }
 
 try {
+    if ($RestoreFromRecoveryBackup) {
+        $RollbackApprovalCommit = Assert-RollbackApprovalCommit `
+            -Commit $RollbackApprovalCommit
+    }
     if ($Continue) {
         $script:Journal = Get-Content -LiteralPath $EvidencePath -Raw | ConvertFrom-Json
         $journalNames = @($script:Journal.Dispatches | ForEach-Object { [string]$_.Name })
@@ -2556,7 +2619,23 @@ try {
             $remoteHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($remoteBytes)).ToLowerInvariant()
             $localHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($localBytes)).ToLowerInvariant()
             $state = $null
-            if ($null -ne $sourceAheadRelease) {
+            if ($RestoreFromRecoveryBackup) {
+                $pin = @($phase22BUiRelease.resources | Where-Object name -CEQ $resource.Name)
+                if ($pin.Count -ne 1) {
+                    throw 'CANDIDATE_CONSOLE_ROLLBACK_RELEASE_PIN_MISSING'
+                }
+                $state = Get-ExactWebResourceState -Resource $resource `
+                    -ResourceId $resourceId `
+                    -AllowDistinctDraftUniqueId `
+                    -AllowPublishedUniqueIdChange
+                $restoreState = Test-CandidateConsoleRecoveryRestoreState `
+                    -State $state `
+                    -ExpectedWebResourceId ([string]$target.WebResourceIdentities[$resource.Name].WebResourceId) `
+                    -ExpectedCandidateSha256 ([string]$pin[0].sha256)
+                if (-not $restoreState.CanRestore) {
+                    throw "CANDIDATE_CONSOLE_ROLLBACK_LIVE_STATE_INVALID:$($resource.Name):$([string]::Join(',', $restoreState.Failures))"
+                }
+            } elseif ($null -ne $sourceAheadRelease) {
                 $pin = @($sourceAheadRelease.resources | Where-Object name -CEQ $resource.Name)
                 if ($pin.Count -ne 1) {
                     throw 'CANDIDATE_CONSOLE_SOURCE_BASELINE_UNRECONCILED'
@@ -3716,6 +3795,193 @@ try {
                 ResourceHashReadback = $postPublishState
                 EvidencePath = $EvidencePath
             } | ConvertTo-Json -Depth 8
+            return
+        }
+
+        if ($RestoreFromRecoveryBackup) {
+            $recoveryBackup = Test-Phase22BRecoveryBackup `
+                -ManifestPath $RecoveryBackupManifestPath `
+                -ExpectedEnvironment $target.EnvironmentName `
+                -ExpectedApp $target.AppUniqueName `
+                -ExpectedSolution $target.SolutionUniqueName `
+                -ExpectedManifestSha256 ([string]$phase22BUiRelease.rollback.backupManifestSha256) `
+                -ExpectedCapturePurpose 'Read-only minute-precise Scheduling UI rollback capture to Phase 2.2C polish published baseline' `
+                -ResourceIdentities $target.WebResourceIdentities `
+                -ReleaseResources $phase22BResourceMap `
+                -ResourceNames @($phase22BUiRelease.resources | ForEach-Object name) `
+                -RepositoryRoot $repositoryRoot `
+                -AllowPublishedLayerUniqueIdDifference
+            $backupManifest = Get-Content -LiteralPath $recoveryBackup.ManifestPath -Raw |
+                ConvertFrom-Json
+            $backupDirectory = Split-Path -Parent $recoveryBackup.ManifestPath
+            $restoreFiles = @{}
+            $restoreHashes = @{}
+            $restoreIds = @()
+            foreach ($resource in $resources) {
+                $pin = $phase22BResourceMap[$resource.Name]
+                $backupRow = @($backupManifest.Resources | Where-Object Name -CEQ $resource.Name)
+                $identity = $target.WebResourceIdentities[$resource.Name]
+                if ($backupRow.Count -ne 1 -or $null -eq $identity -or
+                    [string]$backupRow[0].WebResourceId -ine [string]$identity.WebResourceId) {
+                    throw "CANDIDATE_CONSOLE_ROLLBACK_BACKUP_RESOURCE_MISMATCH:$($resource.Name)"
+                }
+                $backupPath = Join-Path $backupDirectory ([string]$backupRow[0].File)
+                $backupBytes = [IO.File]::ReadAllBytes($backupPath)
+                $backupHash = [Convert]::ToHexString(
+                    [Security.Cryptography.SHA256]::HashData($backupBytes)
+                ).ToLowerInvariant()
+                if ($backupHash -cne [string]$pin.previousSha256) {
+                    throw "CANDIDATE_CONSOLE_ROLLBACK_BACKUP_HASH_MISMATCH:$($resource.Name)"
+                }
+                $restoreFiles[$resource.Name] = $backupPath
+                $restoreHashes[$resource.Name] = $backupHash
+                $restoreIds += [string]$identity.WebResourceId
+            }
+            $parameterXml = New-CandidateConsoleReleasePublishXml -WebResourceIds $restoreIds
+            if ($restoreIds.Count -ne 3 -or
+                @($restoreIds | Select-Object -Unique).Count -ne 3) {
+                throw 'CANDIDATE_CONSOLE_ROLLBACK_PUBLISH_SCOPE_INVALID'
+            }
+
+            $script:Journal.Result = 'CANDIDATE_CONSOLE_ROLLBACK_DISPATCHING'
+            $script:Journal.RollbackApprovalCommit = $RollbackApprovalCommit
+            $script:Journal.RecoveryBackup = $recoveryBackup
+            $script:Journal.RollbackScope = @($resources | ForEach-Object Name)
+            $script:Journal.RollbackPublishXml = $parameterXml
+            $script:Journal.RollbackResourceHashes = [ordered]@{}
+            foreach ($resource in $resources) {
+                $script:Journal.RollbackResourceHashes[$resource.Name] = [ordered]@{
+                    InstalledSha256 = [string]$phase22BResourceMap[$resource.Name].sha256
+                    RestoreSha256 = [string]$restoreHashes[$resource.Name]
+                    WebResourceId = [string]$target.WebResourceIdentities[$resource.Name].WebResourceId
+                }
+            }
+            Save-Journal
+
+            foreach ($resource in $resources) {
+                $resourceId = [string]$target.WebResourceIdentities[$resource.Name].WebResourceId
+                $state = Get-ExactWebResourceState -Resource $resource `
+                    -ResourceId $resourceId -AllowDistinctDraftUniqueId -AllowPublishedUniqueIdChange
+                $stateGate = Test-CandidateConsoleRecoveryRestoreState `
+                    -State $state `
+                    -ExpectedWebResourceId $resourceId `
+                    -ExpectedCandidateSha256 ([string]$phase22BResourceMap[$resource.Name].sha256)
+                if (-not $stateGate.CanRestore) {
+                    throw "CANDIDATE_CONSOLE_ROLLBACK_LIVE_STATE_CHANGED:$($resource.Name):$([string]::Join(',', $stateGate.Failures))"
+                }
+                $read = Invoke-DataverseRequest -Method GET `
+                    -Path "$($target.WebResourceEntitySet)($resourceId)?%24select=webresourceid,name,displayname,webresourcetype,content"
+                $etag = [string]$read.Headers['ETag']
+                if ([int]$read.StatusCode -lt 200 -or [int]$read.StatusCode -ge 300 -or
+                    $etag -cne [string]$state.PublishedETag) {
+                    throw "CANDIDATE_CONSOLE_ROLLBACK_ETAG_OR_READBACK_INVALID:$($resource.Name)"
+                }
+                $entry = @($script:Journal.Dispatches | Where-Object Name -CEQ $resource.Name)
+                if ($entry.Count -ne 1 -or $entry[0].State -cne 'PLANNED') {
+                    throw "CANDIDATE_CONSOLE_ROLLBACK_JOURNAL_INVALID:$($resource.Name)"
+                }
+                $entry[0].WebResourceId = $resourceId
+                $entry[0].ETag = $etag
+                $entry[0].State = 'DISPATCH_RESERVED'
+                Save-Journal
+                $content = [Convert]::ToBase64String([IO.File]::ReadAllBytes($restoreFiles[$resource.Name]))
+                try {
+                    $patch = Invoke-DataverseRequest -Method PATCH `
+                        -Path "$($target.WebResourceEntitySet)($resourceId)" `
+                        -Body ([ordered]@{ content = $content }) `
+                        -ETag $etag -WithSolutionHeader
+                } catch {
+                    $entry[0].State = 'OUTCOME_AMBIGUOUS'
+                    $script:Journal.Result = 'CANDIDATE_CONSOLE_ROLLBACK_OUTCOME_AMBIGUOUS'
+                    Save-Journal
+                    throw 'Candidate Console rollback PATCH outcome is uncertain; stop without retry.'
+                }
+                $entry[0].HttpStatus = [int]$patch.StatusCode
+                if ([int]$patch.StatusCode -lt 200 -or [int]$patch.StatusCode -ge 300) {
+                    $entry[0].State = "REJECTED_OR_UNCERTAIN:$($patch.StatusCode)"
+                    $script:Journal.Result = 'CANDIDATE_CONSOLE_ROLLBACK_OUTCOME_AMBIGUOUS'
+                    Save-Journal
+                    throw "Candidate Console rollback PATCH failed or is uncertain: $($resource.Name); no retry."
+                }
+                $entry[0].State = 'PATCH_ACKNOWLEDGED'
+                Save-Journal
+                $draft = Get-CurrentWebResource -ResourceId $resourceId
+                if ([string]$draft.Row.name -cne $resource.Name -or
+                    [string]$draft.Row.content -cne $content) {
+                    $entry[0].State = 'RESTORE_DRAFT_READBACK_MISMATCH'
+                    $script:Journal.Result = 'CANDIDATE_CONSOLE_ROLLBACK_OUTCOME_AMBIGUOUS'
+                    Save-Journal
+                    throw "Candidate Console rollback draft readback differs: $($resource.Name); stop without retry."
+                }
+                $entry[0].State = 'RESTORE_DRAFT_RECONCILED'
+                Save-Journal
+            }
+
+            foreach ($resource in $resources) {
+                $resourceId = [string]$target.WebResourceIdentities[$resource.Name].WebResourceId
+                $state = Get-ExactWebResourceState -Resource $resource `
+                    -ResourceId $resourceId -AllowDistinctDraftUniqueId -AllowPublishedUniqueIdChange
+                $draftGate = Test-Phase22BPublishableDraft `
+                    -State $state `
+                    -ExpectedCurrentSha256 ([string]$restoreHashes[$resource.Name]) `
+                    -ExpectedPublishedSha256 ([string]$phase22BResourceMap[$resource.Name].sha256)
+                if (-not $draftGate.IsPublishable) {
+                    throw "CANDIDATE_CONSOLE_ROLLBACK_DRAFT_SET_INVALID:$($resource.Name):$([string]::Join(',', $draftGate.Failures))"
+                }
+            }
+            $publishEntry = @($script:Journal.Dispatches | Where-Object Name -CEQ $publishLabel)
+            if ($publishEntry.Count -ne 1 -or $script:Counts.POST -ne 0) {
+                throw 'CANDIDATE_CONSOLE_ROLLBACK_PUBLISH_JOURNAL_INVALID'
+            }
+            $publishEntry[0].State = 'DISPATCH_RESERVED'
+            $script:Journal.PublishXml = 'DISPATCH_RESERVED'
+            $script:Journal.ParameterXml = $parameterXml
+            Save-Journal
+            try {
+                $publish = Invoke-DataverseRequest -Method POST -Path 'PublishXml' `
+                    -Body ([ordered]@{ ParameterXml = $parameterXml })
+            } catch {
+                $publishEntry[0].State = 'OUTCOME_AMBIGUOUS'
+                $script:Journal.PublishXml = 'OUTCOME_AMBIGUOUS'
+                $script:Journal.Result = 'CANDIDATE_CONSOLE_ROLLBACK_OUTCOME_AMBIGUOUS'
+                Save-Journal
+                throw 'Scoped rollback PublishXml outcome is uncertain; stop without retry.'
+            }
+            $publishEntry[0].HttpStatus = [int]$publish.StatusCode
+            if ([int]$publish.StatusCode -lt 200 -or [int]$publish.StatusCode -ge 300) {
+                $publishEntry[0].State = "REJECTED_OR_UNCERTAIN:$($publish.StatusCode)"
+                $script:Journal.PublishXml = "REJECTED_OR_UNCERTAIN:$($publish.StatusCode)"
+                $script:Journal.Result = 'CANDIDATE_CONSOLE_ROLLBACK_OUTCOME_AMBIGUOUS'
+                Save-Journal
+                throw 'Scoped rollback PublishXml failed or is uncertain; stop without retry.'
+            }
+            $publishEntry[0].State = "ACCEPTED:$($publish.StatusCode)"
+            $script:Journal.PublishXml = "ACCEPTED:$($publish.StatusCode)"
+            foreach ($resource in $resources) {
+                $resource.Path = [string]$restoreFiles[$resource.Name]
+                $expectedCandidateConsoleHashes[$resource.Name] = [string]$restoreHashes[$resource.Name]
+            }
+            Assert-PublishedWebResourceReadback
+            $script:Journal.Result = 'CANDIDATE_CONSOLE_MINUTE_PRECISE_ROLLBACK_RECONCILED'
+            $script:Journal.RollbackState = 'RESTORED_AND_READBACK_VERIFIED'
+            $script:Journal.RequestCounts = $script:Counts
+            Save-Journal
+            [ordered]@{
+                Result = [string]$script:Journal.Result
+                Environment = $target.EnvironmentName
+                AppUniqueName = $target.AppUniqueName
+                ResourceNames = @($resources | ForEach-Object Name)
+                ResourceCount = $resources.Count
+                RestoredSha256 = $restoreHashes
+                PatchCount = $script:Counts.PATCH
+                PublishXmlCount = $script:Counts.POST
+                PublishXmlScope = 'Exact three approved WebResources'
+                PublishAllXml = 0
+                AutomaticRetries = 0
+                Readback = 'CURRENT_PUBLISHED_SERVED_GET_RECONCILED'
+                RollbackApprovalCommit = $RollbackApprovalCommit
+                EvidencePath = $EvidencePath
+            } | ConvertTo-Json -Depth 10
             return
         }
 

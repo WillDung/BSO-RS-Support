@@ -1,5 +1,86 @@
 # Current State
 
+## Final Scheduling Production release qualification (2026-12-08; read-only)
+
+**Outcome: NOT READY FOR PRODUCTION DEPLOYMENT.** This qualification made no package
+dispatch, Flow update or activation, Graph request, WebResource write, Solution import,
+or business-data mutation. Scheduling UI 2.3 remains the published baseline; Scheduling
+2.4 and its Core 1.0.19 / Availability Query 1.0.4 dependencies remain candidates.
+
+Fresh Production readback shows package-backed Core assembly `os_sr_cact` at
+`1.0.16.0` and Availability Query assembly `os_sr_avqg` at `1.0.3.0`; the package
+records report package version `1.0.0`. Server package bytes are unavailable, so
+assembly versions do not establish exact installed package hashes. The existing Core
+1.0.19 Release artifact
+(`solutions/CandidateCorePackage/bin/Release/os_sr_cact_pkg.1.0.19.nupkg`) hashes to
+`d381c3c8367800e4d28300f0ca9e5e82687be2caa2cad25f0a55816c089aeb29`, with embedded
+assembly hash `4ae4cb04e48a2f76afe54bf15888806bb7185ea431d12e15da5b1004d3ff2526`. The
+Availability Query 1.0.4 Release artifact
+(`solutions/AvailabilityQuery/bin/Release/os_sr_avqg_pkg.1.0.4.nupkg`) hashes to
+`f761fa8f70c1e790c1d1408c26cc38b092182063d0450411d449fa965e6325b9`, with embedded
+assembly hash `33166dc091e587d971314fa38f6543c9f5283b061e9d570f3479ff4564448ca5`.
+These local files match the blocked 2.4 manifest pins; neither was rebuilt for this
+qualification.
+
+Rollback is not fully qualified for the installed topology. The previously pinned
+Core 1.0.13 artifact hash is
+`8615d30b01f3f6355b4b6e9af9d7bd63d33aeb6782d001a4998125c0dd85f2a5`; it is not
+proof of the installed Core 1.0.16 bytes or of an approved downgrade path. Local
+Availability Query 1.0.3 package copies have differing hashes, with no authoritative
+pin tying either to the installed package: observed local copies include
+`b0f1eb660c4383ed5e6821badb34131ab1f4d46cad9a81a03dbe96b481693595` and
+`5b7a8b79e2331f766ffc9f6c49d0bdc29001803c04ae404e8d32c952dad6ebec`. Do not create
+target-bound package release manifests or run package Apply until the exact rollback
+inputs, fresh package topology, full Solution membership, and security baseline
+required by the existing updater are verified. The default
+`RELEASE_INPUT_MANIFEST.json` is not valid for these candidate packages.
+
+The production Flow `os_sr_avchk` is `Draft/Draft`; the targeted action inventory
+found no Graph `getSchedule` action on it. Existing connection records report
+`Connected`, but that does not verify this Flow's effective runtime identity or
+credential usability. No live connection test or Graph request was made. The
+schema-v2 trusted handoff and NORMAL-mode availability therefore remain unqualified;
+automatic booking stays disabled.
+
+The existing publisher could not produce a fresh three-resource 2.4 baseline or
+rollback capture. Its 2.4 refresh stopped at the Core compatibility gate because
+Production has Core 1.0.16 rather than the required 1.0.19
+(`CANDIDATE_CONSOLE_MINUTE_PRECISE_CORE_COMPATIBILITY_MISMATCH`). A separate refresh
+using the historical 2.3 release manifest stopped because that manifest expects the
+pre-2.3 HTML baseline (`18916a06106b62b55669a90bb531ba3bec90e543f77ee02f160e2fd1554fabcc`),
+while the current HTML hash is the published 2.3 hash
+(`989a6e075424c686d24d84f6776ec4251f3114664cfe27833f97c5498cb1b2cc`), resulting in
+`CANDIDATE_CONSOLE_SOURCE_BASELINE_UNRECONCILED`. The metadata read returned WebResource
+versions HTML `16050694`, JavaScript `16050689`, and CSS `16050683`. Neither attempt
+produced a snapshot or rollback files; the failed 2.3 attempt is not evidence for the
+other two resources.
+
+### Minimum safe continuation
+
+1. Establish an authoritative rollback artifact for the installed AVQ 1.0.3 package
+   and a supported Core recovery path; retain the explicit limitation that server
+   package bytes cannot currently be read.
+2. Capture the updater-required package/handler/API/guard topology, full Solution
+   membership, and security baseline. Prepare target-bound Core 1.0.19 and AVQ 1.0.4
+   inputs from those verified values, then run only the existing updater's offline
+   `Plan` and read-only `Preflight` until every gate passes.
+3. Obtain applicable package-change authorization before one guarded update per
+   package. On an ambiguous dispatch, stop and use read-only reconciliation; never
+   redispatch automatically.
+4. Separately authorize the Flow definition update while OFF. Preserve the existing
+   `clientdata` and protected Flow metadata, use a fresh exact ETag only through the
+   supported conditional route, and verify readback. The Workflow concurrency proof
+   supports the concurrency sub-outcome; it does not prove definition, state,
+   connection, privacy, owner, or Solution-membership preservation.
+5. After the Graph action and trusted result handoff are verified, obtain separate
+   approval for the bounded read-only availability test. Verify TA and Room
+   `scheduleItems`, exact-minute Busy/Free, and failure handling without events,
+   invitations, Candidate writes, or booking.
+6. Only after package and provider gates pass, capture a fresh 2.3 UI baseline and
+   rollback bytes, obtain the applicable UI publication approval and exclusive
+   window, and publish the exact three 2.4 WebResources with fresh ETags and scoped
+   readback. Do not use Publish All.
+
 ## Final Scheduling demo implementation (2026-12-08; local source only)
 
 **Status: implemented and offline-validated; not published or provider-qualified.** The

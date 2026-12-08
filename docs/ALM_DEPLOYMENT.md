@@ -33,13 +33,26 @@ assembly version is a compatibility gate, not evidence of server package bytes.
 
 The owner-approved provider is Microsoft Graph `getSchedule`; that decision is not
 Flow update or activation approval. The existing Stage B assessment
-([method report](P0_SLICE_2A_STAGE_B_FLOW_UPDATE_METHOD.md)) still classifies a
-version-conditional, state-preserving update of this solution-aware Flow as blocked:
-the endpoint-specific concurrency and complete preservation method remain unproven.
-Do not treat its illustrative `If-Match` request as executable. The documented Flow
-rollback is also blocked until an authoritative conditional update/restore method,
-fresh target/ETag, original definition, and separate rollback approval are established.
-No Flow mutation or runtime request is authorized by this candidate.
+([method report](P0_SLICE_2A_STAGE_B_FLOW_UPDATE_METHOD.md)) remains blocked for the
+complete state-preserving update. The later
+[Workflow concurrency proof](P0_SLICE_2A_WORKFLOW_CONCURRENCY_PROOF.md) establishes
+that the Workflow table's optimistic concurrency is enabled and supports the exact-ETag
+concurrency sub-outcome when freshly verified. It does not prove that the proposed
+`clientdata` update preserves this Flow's definition, OFF state, installation identity,
+owner, bindings, privacy settings, or Solution membership. Do not treat the
+illustrative `If-Match` request as an executable Flow update or restore procedure.
+Both remain blocked pending the bounded preservation/readback evidence and separate
+action-specific approval. No Flow mutation or runtime request is authorized by this
+candidate.
+
+The latest read-only Production qualification is recorded in
+[Current State](CURRENT_STATE.md#final-scheduling-production-release-qualification-2026-12-08-read-only).
+Production remains at Core 1.0.16.0 and AVQ 1.0.3.0; the Flow is `Draft/Draft` and
+does not yet contain the Graph action. Connected connection records do not establish
+credential usability or an effective runtime identity. The 2.4 publisher's read-only
+refresh stopped at its Core compatibility gate, so no fresh 2.4 snapshot or rollback
+capture exists. Do not interpret the local package hash pins as installed-byte
+verification or as target-bound release manifests.
 
 Once separately approved and technically unblocked, perform the release in this
 order:

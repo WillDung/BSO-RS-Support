@@ -2,6 +2,15 @@
 
 This log separates explicit product rules from choices requiring confirmation. Dated entries identify the applicable decision and acceptance evidence; a design proposal is not approval.
 
+## Publisher coordination simplification and live freeze confirmation (OWNER APPROVED, 2026-12-08)
+
+Owner explicitly confirms that the exclusive publisher freeze is active and there are no conflicting deployment activities. Owner approves actual confirmation by the Owner or an authorized operator as sufficient publisher-coordination evidence, replacing the requirement for a separate independent observation. This decision supersedes the independent-evidence clause in the Scheduling UI 2.4 publication authorization b45d815ca84e2416470427874b70cacf69ebf7c0 and applies to future ATSSug publications unless superseded.
+
+- Receipt of the actual Owner freeze confirmation was observed at 2026-12-08T21:22:49+07:00 (2026-12-08T14:22:49Z). This is an Owner attestation, not independently inspected tenant activity. Record it accurately as such, using this decision's commit as the source reference.
+- The original UI-only exclusive window remains 2026-12-08T20:56:28+07:00 through 2026-12-08T22:56:28+07:00, Asia/Ho_Chi_Minh. No extension is granted. If the publisher's existing coordination freshness limit expires, obtain a fresh actual Owner or authorized operator attestation; do not manufacture timestamps or treat the window as proof of ongoing freshness.
+- Continue Scheduling UI 2.4 publication with Scheduling24UiOnlyCompatibility, fresh Preflight, verified backup/rollback, exact ETags, scoped publication, and post-deployment verification. Apply at most once only if all applicable gates pass within the existing window. Preserve Core, AVQ, Flow, permissions and configuration; no automatic booking. No other Production writes are authorized.
+- Reconcile the manifest and operator documentation with this decision without weakening the technical gates or mislabelling the Owner attestation as independent observation. If the implementation requires a coordination evidence type or source, use the true Owner confirmation and its actual receipt timestamp, with a verifiable reference to this commit. No repeat approval for the already approved release.
+
 ## Scheduling UI 2.4 UI-only publication (OWNER AUTHORIZED, 2026-12-08)
 
 Owner explicitly approves publication to VN LMV IT Production using Scheduling24UiOnlyCompatibility, with a 120-minute exclusive publishing window starting immediately. Confirmation receipt observed using the local clock at 2026-12-08T20:56:28+07:00 (2026-12-08T13:56:28Z). Window starts at that timestamp and ends 2026-12-08T22:56:28+07:00 (2026-12-08T15:56:28Z), Asia/Ho_Chi_Minh.

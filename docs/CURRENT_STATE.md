@@ -15,11 +15,14 @@ current Production definitions:
   parses `scheduleItems`, but returns a Power Apps text response rather than the
   schema-v2 guarded handoff. The published `getSchedule` and `getSchedule-manual`
   definitions use a 30-minute interval; they do not consume `scheduleItems`.
-- These legacy definitions declare an `invoker` connection source. The referenced
-  Entra-auth Graph connection is non-SSO and its recorded expiry date is
-  `2026-12-01`, although the connection listing still reports `Connected`. This
-  does not prove token usability or the effective runtime principal. The
-  `os_sr_avchk` embedded connection reference has no Graph action to execute.
+- A fresh connection inventory reports existing Microsoft 365 Outlook and Graph
+  HTTP (`shared_webcontents`) connection records as `Connected`; multiple records
+  exist. The records are non-SSO, but their status and expiry metadata do not prove
+  credential usability or which identity a Flow run would use. No connection test,
+  reauthorization, or Graph request was performed. `os_sr_avchk` has an embedded
+  Graph HTTP connection reference but no Graph action, so it has no effective Graph
+  runtime identity to verify. The legacy definitions' `invoker` source is separate
+  and does not establish the identity for `os_sr_avchk`.
 - The local source uses Graph `getSchedule` with 15-minute `availabilityView` only
   as coverage evidence, passes the raw response to the guarded API, and validates
   exact `scheduleItems` intervals before producing the schema-v2 result. Offline
@@ -29,13 +32,63 @@ No Flow run, Graph request, connection change, or Flow activation was performed 
 part of this inspection. The minute-precise Candidate Console was published separately
 on 2026-12-08; no Flow, booking, or business-data change accompanied that publication.
 Real NORMAL-mode availability and effective connector identity remain unverified; the
-provider remains fail-closed.
-The exact supported conditional Flow-definition update method is also unproven
-([Stage B assessment](P0_SLICE_2A_STAGE_B_FLOW_UPDATE_METHOD.md)). Do not patch or
-activate the Production Flow until the existing approved connection identity and
-supported deployment path are verified. The UI release outcome and its independent
+provider remains fail-closed. The Workflow-specific proof establishes that exact-ETag
+conditional updates are supported for the existing Workflow row, but preservation of
+this Flow's definition, state, bindings, privacy settings, and Solution membership is
+not established by a read or by the concurrency proof
+([Workflow concurrency proof](P0_SLICE_2A_WORKFLOW_CONCURRENCY_PROOF.md);
+[Stage B assessment](P0_SLICE_2A_STAGE_B_FLOW_UPDATE_METHOD.md)). No update or
+activation is authorized by that proof. The UI release outcome and its independent
 publication scope are recorded below; it does not qualify or activate Outlook
 availability.
+
+## P0 live Outlook availability candidate qualification (2026-12-08; offline only)
+
+The local Flow source already contains an HTTP `getSchedule` action for the TA and,
+for onsite queries, Room calendars. It passes the raw response to the guarded
+`os_sr_avq_complete` operation, where the Dataverse implementation validates
+`scheduleItems` and creates the schema-v2 result. The 15-minute `availabilityView`
+is coverage evidence only; the exact interval boundaries come from Graph
+`scheduleItems`. The focused Flow tests also verify failure-without-retry and the
+single guarded result handoff. This code and test evidence are local only; the
+Production Flow remains Draft/Draft without a Graph action.
+
+At source revision `bb3f1b4a09215c6192ebbda0966bc86d9fca3d91`, .NET SDK `10.0.404`
+rebuilt both Release packages with `-t:Rebuild --no-restore`, zero warnings and zero
+errors. SDK `11.0.100` produced `NU5128` during packing; no project warning policy or
+package contents were changed to suppress it:
+
+| Candidate | Package / assembly version | Product version | Package SHA-256 | Embedded and built DLL SHA-256 |
+|---|---|---|---|---|
+| `os_sr_cact_pkg` | `1.0.18` / `1.0.18.0` | `1.0.18+bb3f1b4a09215c6192ebbda0966bc86d9fca3d91` | `73beafc8dadaa968576455aa98db55c592d5bb9e5b0d6127fda51b9bfed6b050` | `7d60cb8cacec97587b3610f95e374e2a268f7f73320d339fe58fde5c871a8ce9` |
+| `os_sr_avqg_pkg` | `1.0.4` / `1.0.4.0` | `1.0.4+bb3f1b4a09215c6192ebbda0966bc86d9fca3d91` | `f761fa8f70c1e790c1d1408c26cc38b092182063d0450411d449fa965e6325b9` | `33166dc091e587d971314fa38f6543c9f5283b061e9d570f3479ff4564448ca5` |
+
+Both packages have zero NuGet dependency entries. These are distinct local build
+artifacts from the previously recorded candidates because their ProductVersion
+contains the requested baseline revision; the earlier artifact records remain
+historical and unchanged. The package files are build outputs, not checked-in or
+deployed artifacts.
+
+Focused offline validation passed: Availability Query SDK `1,183` checks; Candidate
+Core SDK `1,138` adapter/guard assertions plus `469` synthetic-isolation assertions;
+53 Flow/availability/Console-availability Node tests; and 385 Flow-preservation
+checks. These suites use offline or synthetic fixtures; none verifies a live Graph
+token, Production Flow execution, effective connector identity, or real calendar
+results. The server provider still has `IsOperational=false`, and automatic booking
+remains disabled.
+
+**Open decision and release gates:** the current request specifies Graph
+`getSchedule`, while the approved Slice 2A direction records
+`SLICE_2A_CUSTOM_GRAPH_PATH_ABANDONED` and Office 365 Outlook `Find meeting times
+(V2)` as the provider. The project decision must be reconciled before changing the
+Production Flow. Microsoft Graph documents `Calendars.ReadBasic` as the least
+privileged permission for `getSchedule`; existing connection metadata does not prove
+that this permission is consented or that a request succeeds. The minimum next
+operator steps are to confirm the approved provider/identity design and existing
+test mailboxes, prove the existing connection with a controlled read-only request,
+and obtain the separate exact-scope Flow-update/activation authorization. Do not
+grant permissions, republish the Console, or enable the server provider or booking
+before those gates pass.
 
 ## Minute-precise Scheduling UI Production publication (2026-12-08)
 

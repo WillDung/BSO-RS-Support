@@ -2,6 +2,15 @@
 
 This log separates explicit product rules from choices requiring confirmation. Dated entries identify the applicable decision and acceptance evidence; a design proposal is not approval.
 
+## Minute-precise Scheduling UI publication (OWNER AUTHORIZED, 2026-12-08)
+
+The owner explicitly approves publication of the new Scheduling UI on VN LMV IT Production, conditional on compatibility with the installed Core, exact resource hashes, fresh ETags and required rollback checks passing. The owner confirms an exclusive publishing window. This is authorization for the scoped Console publication, not a claim that it has occurred.
+
+- Use the reviewed minute-precise Console release manifest and existing guarded publisher; preserve Core 1.0.16/v2, current business operations, existing configuration and security. Verify the exact live resource identities, hashes and freshness against the captured baseline and protected rollback bytes. If the rollback route is incomplete, qualify the existing supported restore path before writing; do not substitute historical manifests or invent evidence. Confirm the exclusive window remains valid at execution.
+- Execute only the manifest-bound resource updates and scoped publication; no PublishAll, unrelated customization, package deployment or role changes. Preserve the journal, verify published readback and do not blindly retry ambiguous writes. Report actual results and controlled UI acceptance; missing Outlook availability must be shown honestly.
+- Continue verifying and restoring the existing authorized Outlook connection using the legitimate operator and existing permissions. Do not disclose credentials or change identity boundaries. No automatic booking activation; this authorization does not authorize Flow-definition mutation, Flow activation, Core/Availability package deployment or external booking.
+- Do not request the same UI publication approval again if its conditions remain satisfied. Prioritize visible delivery. Record any genuine execution blocker precisely.
+
 ## Scheduling UX: selectable merged windows and exact-minute detail (OWNER CORRECTION, 2026-12-07)
 
 Owner rejects the proposed fixed 15-minute calendar grid. Focus delivery on the scheduling experience and real Outlook Busy/Free availability.

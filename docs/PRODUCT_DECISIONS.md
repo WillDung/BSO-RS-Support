@@ -2,6 +2,15 @@
 
 This log separates explicit product rules from choices requiring confirmation. Dated entries identify the applicable decision and acceptance evidence; a design proposal is not approval.
 
+## Unified verified-availability scheduling UX (OWNER FEEDBACK, 2026-12-08)
+
+Owner states that with Common Free Windows present, a separate Manual Scheduling workflow is no longer needed. Interpret this as a single user-facing scheduling flow, retaining the previously requested minute-precise editable start/end within a verified common-free window and detailed unmerged Busy/Free evidence.
+
+- Once live NORMAL Outlook availability and the booking path are qualified, consolidate the user-facing scheduling actions into selection of a common-free window, exact-minute time adjustment, conflict revalidation and one confirmation action.
+- Do not remove or disable the currently operational manual scheduling fallback in Production while the Outlook provider or replacement booking path is unavailable. Retain historical manual schedule readback and backend compatibility; removal of the independent UI path is conditional on verified replacement functionality.
+- Unknown or unavailable provider evidence must not be presented as free. Preserve separate TA/room details and existing duration rules.
+- This is a product UX decision, not approval for another publication, Flow activation, backend deployment or automatic booking activation.
+
 ## Bounded Scheduling UI publishing window (OWNER CONFIRMED, 2026-12-08)
 
 Owner explicitly confirms an exclusive publishing window beginning immediately at confirmation and lasting 120 minutes, with fresh Preflight and backup followed by exactly one guarded Scheduling UI Apply only if all mandatory checks pass. Existing owner approval commit 76b2395f8ac113f1a38c926f709cd15649f01479 remains the authorization basis.

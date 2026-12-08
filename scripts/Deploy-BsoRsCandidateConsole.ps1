@@ -6,6 +6,7 @@ param(
     [switch]$RefreshExisting,
     [switch]$ReleaseNeutralProfile,
     [switch]$DevelopmentSourceAhead,
+    [switch]$Scheduling24UiOnlyCompatibility,
     [string]$NormalReferenceSelectorsReleaseManifestPath,
     [string]$NormalModeReleaseManifestPath,
     [string]$CandidateConsoleReleaseManifestPath,
@@ -693,7 +694,8 @@ if (-not [string]::IsNullOrWhiteSpace($CandidateConsolePhase22BReleaseManifestPa
             -RepositoryRoot $repositoryRoot `
             -ResourceIdentities $target.WebResourceIdentities `
             -SourcePaths $scheduling24SourcePaths `
-            -Scheduling24Release
+            -Scheduling24Release `
+            -Scheduling24UiOnlyCompatibility:$Scheduling24UiOnlyCompatibility
         $phase22BUiRelease = $scheduling24ReleasePlan.Manifest
         $phase22BManifestRaw = ConvertTo-Json -InputObject $phase22BUiRelease -Depth 24
     } elseif ($isMinutePreciseRelease) {
@@ -736,6 +738,9 @@ if (-not [string]::IsNullOrWhiteSpace($CandidateConsolePhase22BReleaseManifestPa
     } else {
         $phase22BManifestRaw = Get-Content -LiteralPath $selectedManifestPath -Raw
         $phase22BUiRelease = $phase22BManifestRaw | ConvertFrom-Json
+    }
+    if ($Scheduling24UiOnlyCompatibility -and -not $isScheduling24Release) {
+        throw 'CANDIDATE_CONSOLE_SCHEDULING_2_4_COMPATIBILITY_MODE_INVALID'
     }
     $phase22BWindowEvidence = Get-Phase22BWindowEvidence -ManifestJson $phase22BManifestRaw
     $phase22ABaselinePath = Join-Path $repositoryRoot (
@@ -2290,7 +2295,11 @@ try {
     $availabilityQueryAssembly = $null
     if ($isMinutePreciseRelease) {
         $requiredCoreAssemblyVersion = if ($isScheduling24Release) {
-            [string]$phase22BUiRelease.coreCompatibility.requiredVersion
+            if ($Scheduling24UiOnlyCompatibility) {
+                [string]$phase22BUiRelease.uiOnlyCompatibility.coreAssemblyVersion
+            } else {
+                [string]$phase22BUiRelease.coreCompatibility.requiredVersion
+            }
         } else {
             [string]$phase22BUiRelease.coreCompatibility.installedVersion
         }
@@ -2316,12 +2325,17 @@ try {
         }
     }
     if ($isScheduling24Release) {
+        $requiredAvailabilityQueryAssemblyVersion = if ($Scheduling24UiOnlyCompatibility) {
+            [string]$phase22BUiRelease.uiOnlyCompatibility.availabilityQueryAssemblyVersion
+        } else {
+            [string]$phase22BUiRelease.availabilityQuery.assemblyVersion
+        }
         $availabilityAssemblies = Get-DataverseJson -Path (
             "pluginassemblies?%24select=pluginassemblyid,name,version,componentstate,_packageid_value&" +
             "%24filter=name eq 'os_sr_avqg'"
         )
         $matchingAvailabilityAssemblies = @($availabilityAssemblies.value | Where-Object {
-            [string]$_.version -ceq [string]$phase22BUiRelease.availabilityQuery.assemblyVersion -and
+            [string]$_.version -ceq $requiredAvailabilityQueryAssemblyVersion -and
             [int]$_.componentstate -eq 0 -and
             -not [string]::IsNullOrWhiteSpace(
                 [string]$_.PSObject.Properties['_packageid_value'].Value
@@ -2335,6 +2349,11 @@ try {
             Version = [string]$matchingAvailabilityAssemblies[0].version
             ComponentState = [int]$matchingAvailabilityAssemblies[0].componentstate
             PackageId = [string]$matchingAvailabilityAssemblies[0]._packageid_value
+            CompatibilityProfile = if ($Scheduling24UiOnlyCompatibility) {
+                'UI_ONLY_CORE_1.0.16'
+            } else {
+                'CORE_1.0.19_AVQ_1.0.4'
+            }
         }
     }
     $solutionRows = Get-DataverseJson -Path "solutions?%24select=solutionid,uniquename,_publisherid_value&%24filter=uniquename eq '$($target.SolutionUniqueName)'"

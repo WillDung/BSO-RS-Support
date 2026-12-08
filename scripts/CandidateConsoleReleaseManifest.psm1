@@ -781,8 +781,13 @@ function Get-CandidateConsoleMinutePreciseReleasePlan {
         [Parameter(Mandatory)][string]$RepositoryRoot,
         [Parameter(Mandatory)][hashtable]$ResourceIdentities,
         [Parameter(Mandatory)][hashtable]$SourcePaths,
-        [switch]$Scheduling24Release
+        [switch]$Scheduling24Release,
+        [switch]$Scheduling24UiOnlyCompatibility
     )
+
+    if ($Scheduling24UiOnlyCompatibility -and -not $Scheduling24Release) {
+        throw 'CANDIDATE_CONSOLE_SCHEDULING_2_4_COMPATIBILITY_MODE_INVALID'
+    }
 
     $expectedManifestName = if ($Scheduling24Release) {
         'CANDIDATE_CONSOLE_SCHEDULING_2_4_RELEASE_MANIFEST.json'
@@ -906,7 +911,25 @@ function Get-CandidateConsoleMinutePreciseReleasePlan {
         $manifest.uiContract.bookingEnabled -eq $false -and
         $manifest.uiContract.availabilityRequestsEnabled -eq $false
     }
-    $coreCompatibilityValid = if ($Scheduling24Release) {
+    $coreCompatibilityValid = if ($Scheduling24UiOnlyCompatibility) {
+        $manifest.coreCompatibility.packageId -ceq 'os_sr_cact_pkg' -and
+        $manifest.coreCompatibility.requiredVersion -ceq '1.0.19.0' -and
+        $manifest.coreCompatibility.packageSha256 -cmatch '^[0-9a-f]{64}$' -and
+        $manifest.coreCompatibility.assemblySha256 -cmatch '^[0-9a-f]{64}$' -and
+        $manifest.coreCompatibility.availabilityRequestEnabled -eq $true -and
+        $manifest.coreCompatibility.providerOperational -eq $false -and
+        $manifest.coreCompatibility.trustedResultHandoffRequired -eq $true -and
+        $manifest.uiOnlyCompatibility.profile -ceq 'CORE_1_0_16_MANUAL_ONLY' -and
+        $manifest.uiOnlyCompatibility.coreSourceCommit -ceq
+            '7a378e1bc2a37efc653c39a7eaf23da13e1cf6fa' -and
+        $manifest.uiOnlyCompatibility.coreAssemblyVersion -ceq '1.0.16.0' -and
+        $manifest.uiOnlyCompatibility.availabilityQueryAssemblyVersion -ceq '1.0.3.0' -and
+        $manifest.uiOnlyCompatibility.availabilityRequestEnabled -eq $false -and
+        $manifest.uiOnlyCompatibility.providerOperational -eq $false -and
+        $manifest.uiOnlyCompatibility.manualSchedulingOperational -eq $true -and
+        $manifest.uiOnlyCompatibility.manualScheduleOperation -ceq 'RecordManualRound1Schedule' -and
+        $manifest.uiOnlyCompatibility.externalBookingEnabled -eq $false
+    } elseif ($Scheduling24Release) {
         $manifest.coreCompatibility.packageId -ceq 'os_sr_cact_pkg' -and
         $manifest.coreCompatibility.requiredVersion -ceq '1.0.19.0' -and
         $manifest.coreCompatibility.packageSha256 -cmatch '^[0-9a-f]{64}$' -and
@@ -1130,6 +1153,7 @@ function Get-CandidateConsoleMinutePreciseReleasePlan {
             }
         }
         coreCompatibility = $manifest.coreCompatibility
+        uiOnlyCompatibility = if ($Scheduling24Release) { $manifest.uiOnlyCompatibility } else { $null }
         availabilityQuery = if ($Scheduling24Release) { $manifest.availabilityQuery } else { $null }
         flow = if ($Scheduling24Release) { $manifest.flow } else { $null }
         deployment = $manifest.deployment
@@ -1137,6 +1161,13 @@ function Get-CandidateConsoleMinutePreciseReleasePlan {
     }
     [pscustomobject]@{
         ReleaseVersion = if ($Scheduling24Release) { '2.4' } else { '2.3' }
+        CompatibilityProfile = if ($Scheduling24UiOnlyCompatibility) {
+            'UI_ONLY_CORE_1.0.16'
+        } elseif ($Scheduling24Release) {
+            'CORE_1.0.19_AVQ_1.0.4'
+        } else {
+            'CORE_1.0.16'
+        }
         Manifest = $normalized
         SourceManifest = $sourceManifest
         AncestorManifest = $ancestor

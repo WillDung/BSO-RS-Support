@@ -148,12 +148,14 @@ function Get-TestPlan {
 }
 
 function Get-TestScheduling24Plan {
+    param([switch]$UiOnlyCompatibility)
     Get-CandidateConsoleMinutePreciseReleasePlan `
         -ManifestPath $scheduling24ReleasePath `
         -RepositoryRoot $testRoot `
         -ResourceIdentities $resourceIdentities `
         -SourcePaths $scheduling24SourcePaths `
-        -Scheduling24Release
+        -Scheduling24Release `
+        -Scheduling24UiOnlyCompatibility:$UiOnlyCompatibility
 }
 
 try {
@@ -201,6 +203,7 @@ try {
     try {
         $scheduling24Plan = Get-TestScheduling24Plan
         Assert-Test ($scheduling24Plan.ReleaseVersion -ceq '2.4' -and
+            $scheduling24Plan.CompatibilityProfile -ceq 'CORE_1.0.19_AVQ_1.0.4' -and
             $scheduling24Plan.Manifest.status -ceq 'PREPARED_BLOCKED' -and
             $scheduling24Plan.Manifest.baseline.release -ceq '2.3' -and
             $scheduling24Plan.Manifest.resources.Count -eq 3 -and
@@ -214,6 +217,57 @@ try {
             -not $scheduling24Plan.Manifest.deployment.eligible -and
             -not $scheduling24Plan.Manifest.deployment.writesPerformed) `
             'Prepare 2.4 from the published 2.3 ancestor with both runtime package gates and honest blocked provider status'
+        $scheduling24UiOnlyPlan = Get-TestScheduling24Plan -UiOnlyCompatibility
+        Assert-Test ($scheduling24UiOnlyPlan.CompatibilityProfile -ceq 'UI_ONLY_CORE_1.0.16' -and
+            $scheduling24UiOnlyPlan.Manifest.uiOnlyCompatibility.coreAssemblyVersion -ceq '1.0.16.0' -and
+            $scheduling24UiOnlyPlan.Manifest.uiOnlyCompatibility.availabilityQueryAssemblyVersion -ceq '1.0.3.0' -and
+            -not $scheduling24UiOnlyPlan.Manifest.uiOnlyCompatibility.availabilityRequestEnabled -and
+            -not $scheduling24UiOnlyPlan.Manifest.uiOnlyCompatibility.providerOperational -and
+            $scheduling24UiOnlyPlan.Manifest.uiOnlyCompatibility.manualSchedulingOperational -and
+            -not $scheduling24UiOnlyPlan.Manifest.uiOnlyCompatibility.externalBookingEnabled -and
+            $scheduling24UiOnlyPlan.Manifest.status -ceq 'PREPARED_BLOCKED' -and
+            -not $scheduling24UiOnlyPlan.Manifest.deployment.eligible) `
+            'Allow only explicit manual-only Core 1.0.16 compatibility without enabling provider or booking'
+        $capturedUiOnlyEvidence = Get-Content -LiteralPath $scheduling24ReleasePath -Raw |
+            ConvertFrom-Json
+        Assert-Test ($capturedUiOnlyEvidence.preflight.result -ceq
+            'CANDIDATE_CONSOLE_SCHEDULING_2_4_RELEASE_PREFLIGHT_READY' -and
+            $capturedUiOnlyEvidence.preflight.compatibilityProfile -ceq 'UI_ONLY_CORE_1.0.16' -and
+            $capturedUiOnlyEvidence.preflight.productionWrites -eq 0 -and
+            -not $capturedUiOnlyEvidence.preflight.exclusivePublishingWindowConfirmed -and
+            $capturedUiOnlyEvidence.rollback.backupCapturedReadOnly -and
+            -not $capturedUiOnlyEvidence.rollback.liveRollbackTested -and
+            $capturedUiOnlyEvidence.rollback.backupManifestSha256 -cmatch '^[0-9a-f]{64}$' -and
+            -not [string]::IsNullOrWhiteSpace($capturedUiOnlyEvidence.rollback.externalBackupReference) -and
+            @($capturedUiOnlyEvidence.resources | Where-Object {
+                -not [string]::IsNullOrWhiteSpace($_.readOnlyPreflight.currentETag) -and
+                $_.readOnlyPreflight.currentETag -ceq $_.readOnlyPreflight.publishedETag -and
+                $_.readOnlyPreflight.currentSha256 -ceq $_.previousSha256 -and
+                $_.readOnlyPreflight.publishedSha256 -ceq $_.previousSha256 -and
+                $_.readOnlyPreflight.servedSha256 -ceq $_.previousSha256 -and
+                $_.readOnlyPreflight.draftCount -eq 0
+            }).Count -eq 3) `
+            'Preserve captured read-only 2.3 ETags and rollback evidence without treating it as deployment approval'
+
+        $uiOnlyManifestText = Get-Content -LiteralPath $scheduling24ReleasePath -Raw
+        $invalidUiOnlyManifest = $uiOnlyManifestText | ConvertFrom-Json
+        $invalidUiOnlyManifest.uiOnlyCompatibility.availabilityRequestEnabled = $true
+        [IO.File]::WriteAllText(
+            $scheduling24ReleasePath,
+            (ConvertTo-Json -InputObject $invalidUiOnlyManifest -Depth 20),
+            [Text.UTF8Encoding]::new($false)
+        )
+        try {
+            Assert-Test (Assert-Throws { Get-TestScheduling24Plan -UiOnlyCompatibility } `
+                'CANDIDATE_CONSOLE_MINUTE_PRECISE_RELEASE_SCOPE_INVALID') `
+                'Reject UI-only compatibility profiles that permit NORMAL availability requests'
+        } finally {
+            [IO.File]::WriteAllText(
+                $scheduling24ReleasePath,
+                $uiOnlyManifestText,
+                [Text.UTF8Encoding]::new($false)
+            )
+        }
         Assert-Test ((Test-Path -LiteralPath $scheduling24SourceManifestPath -PathType Leaf) -and
             (Get-Content -LiteralPath $scheduling24SourceManifestPath -Raw |
                 ConvertFrom-Json).deploymentEligible -eq $false) `
@@ -450,10 +504,13 @@ try {
     $deployment = Get-Content -LiteralPath $deploymentPath -Raw
     Assert-Test ($deployment.Contains('[string]$CandidateConsoleMinutePreciseReleaseManifestPath') -and
         $deployment.Contains('[string]$CandidateConsoleScheduling24ReleaseManifestPath') -and
+        $deployment.Contains('[switch]$Scheduling24UiOnlyCompatibility') -and
         $deployment.Contains('Get-CandidateConsoleMinutePreciseReleasePlan') -and
         $deployment.Contains("pluginassemblies?%24select=pluginassemblyid,name,version,componentstate,_packageid_value") -and
         $deployment.Contains('CANDIDATE_CONSOLE_MINUTE_PRECISE_CORE_COMPATIBILITY_MISMATCH') -and
         $deployment.Contains('$phase22BUiRelease.coreCompatibility.requiredVersion') -and
+        $deployment.Contains('$phase22BUiRelease.uiOnlyCompatibility.coreAssemblyVersion') -and
+        $deployment.Contains('$phase22BUiRelease.uiOnlyCompatibility.availabilityQueryAssemblyVersion') -and
         $deployment.Contains('$phase22BUiRelease.uiContract.manualFallbackPreservedUntilProviderOperational -eq $true') -and
         $deployment.Contains("name eq 'os_sr_avqg'") -and
         $deployment.Contains('CANDIDATE_CONSOLE_SCHEDULING_2_4_AVAILABILITY_COMPATIBILITY_MISMATCH') -and

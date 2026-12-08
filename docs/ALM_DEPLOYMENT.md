@@ -30,6 +30,10 @@ and Availability Query `os_sr_avqg` 1.0.4.0. The guarded publisher checks both
 package-backed assembly versions, exact WebResource identities and hashes, the 2.3
 published baseline, current ETags, rollback backup, and scoped PublishXml. A matching
 assembly version is a compatibility gate, not evidence of server package bytes.
+The existing publisher also supports an explicit `-Scheduling24UiOnlyCompatibility`
+profile for installed Core 1.0.16 / AVQ 1.0.3. It disables availability requests and
+provider operation while retaining manual scheduling; it does not qualify Graph or
+enable external booking.
 
 The owner-approved provider is Microsoft Graph `getSchedule`; that decision is not
 Flow update or activation approval. The existing Stage B assessment
@@ -47,40 +51,59 @@ candidate.
 
 The latest read-only Production qualification is recorded in
 [Current State](CURRENT_STATE.md#final-scheduling-production-release-qualification-2026-12-08-read-only).
-Production remains at Core 1.0.16.0 and AVQ 1.0.3.0; the Flow is `Draft/Draft` and
-does not yet contain the Graph action. Connected connection records do not establish
-credential usability or an effective runtime identity. The 2.4 publisher's read-only
-refresh stopped at its Core compatibility gate, so no fresh 2.4 snapshot or rollback
-capture exists. Do not interpret the local package hash pins as installed-byte
-verification or as target-bound release manifests.
+Production remains at Core 1.0.16.0 and AVQ 1.0.3.0. On 2026-12-08 the publisher's
+manual-only compatibility preflight passed read-only against those assembly versions.
+It captured all three 2.3 baseline resources, their ETags, hashes, served readback,
+and zero drafts. The snapshot SHA-256 is
+`bd0483471736695512d859536554fca88aa9757b6452aa9f88805b356672ec00`; the external
+rollback manifest SHA-256 is
+`729ec25eae9be914d8fe1cd3f13dcd62a1d94183d8ef191407766dfbc6a5231c`. Evidence is
+preserved under `session-state/files/scheduling24-ui-rollback-20261208/`. No UI
+publication was attempted; the manifest is still blocked pending a new owner approval
+and exclusive window. Do not interpret local package hash pins as installed-byte
+verification or as completed target-bound backend manifests.
 
-Once separately approved and technically unblocked, perform the release in this
-order:
+The Flow was observed as `Draft/Draft` and OFF. Its read-only action inventory showed
+a Graph `getSchedule` action with 30-minute coverage and a terminal `ProviderResponse`
+expression containing `Find_meeting_times`; the action-list output did not conclusively
+map that reference to the Graph action. Production Graph-to-schema-v2 handoff is
+therefore unverified. The local candidate now uses the existing Graph connection
+reference, 15-minute coverage, and passes the raw response to
+`os_sr_avq_complete.ProviderResponse`, where the server-side adapter validates exact
+`scheduleItems` timestamps. This does not establish deployed state or runtime
+acceptance. The existing connection reference being Active does not establish
+effective runtime identity or credential usability. The Flow update method still
+lacks proof that a supported conditional write preserves the complete definition and
+protected metadata. No Flow mutation, activation, Graph request, or provider runtime
+acceptance occurred.
 
-1. Reconfirm the exact Production target and caller. Prepare target-bound release and
-   rollback inputs for Core 1.0.19 and Availability Query 1.0.4, then use the existing
-   guarded package updater in its documented Plan/Preflight/Apply/Reconcile lifecycle.
-   The default `RELEASE_INPUT_MANIFEST.json` pins a different package artifact and is
-   not valid for these candidates. Until version-specific manifests and rollback
-   evidence are prepared, there is no executable package Apply command. Do not rebuild
-   these unchanged artifacts; reconcile both package-backed assembly versions before
-   continuing and never retry an ambiguous dispatch.
-2. Read and preserve the current `os_sr_avchk` definition, OFF state, owner, Solution
-   membership, connection bindings, privacy settings, and opaque ETag. Update only
-   the reviewed Graph `clientdata` while OFF using a method proven to enforce that
-   ETag. Read back the full definition and protected metadata. If that method remains
-   unproven, stop; do not substitute a wildcard precondition or whole-Solution import.
-3. Under separate action-specific authorization, activate only `os_sr_avchk` for a
-   controlled synthetic, read-only availability test. Verify the effective Graph
-   identity, credential usability, exact `scheduleItems`, and guarded schema-v2
-   `ProviderResponse` result. Preserve OFF-state recovery instructions. No event,
-   invitation, Candidate write, or booking operation is in scope. Any ambiguous
-   outcome means stop and perform only separately approved read-only reconciliation.
-4. After the provider and trusted handoff are accepted, capture a fresh three-resource
-   WebResource snapshot and external rollback bytes, obtain a new exclusive
-   publishing-window confirmation and UI publication approval, then complete the 2.4
-   manifest's preflight evidence. Owner approval does not waive target, ETag, backup,
-   source-hash, or package-version gates.
+Once separately approved, the visible UI-only route may proceed independently of
+Graph activation and backend package deployment:
+
+1. Obtain new owner approval and an exclusive publishing window for exactly the
+   Console HTML, CSS, and JavaScript WebResources. The 2026-12-08 snapshot and backup
+   are evidence, not publication authorization. Run the existing publisher with
+   `-Scheduling24UiOnlyCompatibility`; refresh and validate ETags immediately before
+   Apply, then use the guarded exact-three-resource publication and scoped readback.
+   Do not update Core, AVQ, Flow, configuration, sitemap, or booking.
+2. For Core 1.0.19, use the retained manifest-pinned Core 1.0.16 package as the
+   candidate rollback, while retaining the limitation that server package bytes are
+   unavailable. For AVQ 1.0.4, first bind one retained AVQ 1.0.3 package to the
+   installed release through authoritative deployment evidence; local copies have
+   different hashes. Then prepare target-bound manifests and run only the existing
+   updater's `Plan` and read-only `Preflight` until all topology, membership, security,
+   and rollback gates pass. Do not rebuild the unchanged candidate artifacts.
+3. Keep `os_sr_avchk` OFF. Preserve and compare its full definition, owner, Solution
+   membership, connection bindings, privacy settings, and ETag. Reconcile Production
+   action bindings against the local candidate's Graph-to-`ProviderResponse` route and
+   15-minute coverage. Update only reviewed `clientdata` through a supported method
+   proven to enforce the exact ETag. If the preservation/concurrency method remains
+   unproven, stop; do not use a wildcard precondition or whole-Solution import.
+4. Separately authorize the Flow update and later activation of only `os_sr_avchk` for
+   a controlled synthetic, read-only availability test. Verify effective Graph
+   identity, credential usability, exact `scheduleItems`, and schema-v2 result
+   handoff. No event, invitation, Candidate write, or booking is in scope. On an
+   ambiguous outcome, stop for separately authorized read-only reconciliation.
 
 The existing UI preflight command is read-only. Replace placeholders only with freshly
 verified target values and external evidence paths:
@@ -89,7 +112,7 @@ verified target values and external evidence paths:
 $resources = @('os_/bso/candidate-console.html', 'os_/bso/candidate-console.css', 'os_/bso/candidate-console.js')
 $manifest = (Get-Item -LiteralPath .\docs\CANDIDATE_CONSOLE_SCHEDULING_2_4_RELEASE_MANIFEST.json).FullName
 & .\scripts\Deploy-BsoRsCandidateConsole.ps1 `
-  -DevelopmentSourceAhead -RefreshExisting `
+  -DevelopmentSourceAhead -RefreshExisting -Scheduling24UiOnlyCompatibility `
   -CandidateConsoleScheduling24ReleaseManifestPath $manifest `
   -RefreshResourceNames $resources `
   -BaselineSnapshotPath '<external-snapshot.json>' `
@@ -101,13 +124,18 @@ $manifest = (Get-Item -LiteralPath .\docs\CANDIDATE_CONSOLE_SCHEDULING_2_4_RELEA
   -EvidencePath '<external-preflight-evidence.json>'
 ```
 
-Only after all preceding package/Flow/runtime gates pass and the 2.4 manifest has
-current owner approval, active coordination evidence, a fresh rollback hash, and
-`READY_FOR_DEPLOYMENT` status may the existing guarded publisher be invoked:
+For the UI-only compatibility profile, the publisher may be invoked after the UI
+gates alone pass: confirm installed Core 1.0.16 / AVQ 1.0.3 compatibility, obtain
+current owner approval and an exclusive publication window, capture fresh resource
+hashes/ETags and rollback bytes, and set the profile-specific release manifest to
+`READY_FOR_DEPLOYMENT`. Graph identity, Flow activation, and backend deployment are
+not prerequisites for this UI-only path because availability and external booking
+remain disabled. The normal Scheduling 2.4 profile still requires its backend and
+provider gates.
 
 ```powershell
 & .\scripts\Deploy-BsoRsCandidateConsole.ps1 `
-  -Apply -RefreshExisting -DevelopmentSourceAhead `
+  -Apply -RefreshExisting -DevelopmentSourceAhead -Scheduling24UiOnlyCompatibility `
   -CandidateConsoleScheduling24ReleaseManifestPath $manifest `
   -RefreshResourceNames $resources `
   -ExclusivePublishingWindowConfirmed `
@@ -137,6 +165,26 @@ ETags:
   -ExpectedOrganizationId '<freshly-verified-organization-id>' `
   -EvidencePath '<external-rollback-journal.json>'
 ```
+
+### Existing Graph connection operator check
+
+Before any separately approved live read-only provider test, use the existing
+Power Automate connection only:
+
+1. In Power Automate, select `VN LMV IT — PRODUCTION`, open Solutions >
+   `os_sr_bso_rs_support` > Connection references, and inspect
+   `new_sharedwebcontents_8b646`.
+2. Confirm its connector is HTTP with Microsoft Entra ID, its status is Connected,
+   and its underlying account is the already-authorized Microsoft 365 identity.
+   Verify the identity privately; do not record its UPN or credentials in Git.
+3. If the existing connection requires authentication, use Reconnect for that
+   existing connection and authenticate as the already-authorized account. Do not
+   create or remap a connection, grant consent or permissions, or switch identities.
+   Stop if the identity or usable authentication cannot be confirmed.
+4. Leave `os_sr_avchk` OFF. Reconnection is not a Flow update or provider test.
+   Runtime validation still needs its separate action-specific approval, supported
+   state-preserving Flow update method, approved synthetic mailboxes, and controlled
+   read-only test plan.
 
 ## Phase 2.2C manifest-driven deployer preparation
 

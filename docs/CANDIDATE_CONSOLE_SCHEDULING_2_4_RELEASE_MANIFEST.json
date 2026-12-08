@@ -26,6 +26,19 @@
       "webResourceId": "d83e5079-ced1-f111-a05a-7c1e52376817",
       "previousSha256": "989a6e075424c686d24d84f6776ec4251f3114664cfe27833f97c5498cb1b2cc",
       "sha256": "dd9ba67876c3938329726eec077136f7db7ca5fd01fa9512caaa5edea9ce223a",
+      "readOnlyPreflight": {
+        "capturedAtUtc": "2026-12-08T13:24:55.2056268Z",
+        "currentETag": "W/\"16050694\"",
+        "publishedETag": "W/\"16050694\"",
+        "publishedVersionNumber": "16050694",
+        "currentSha256": "989a6e075424c686d24d84f6776ec4251f3114664cfe27833f97c5498cb1b2cc",
+        "publishedSha256": "989a6e075424c686d24d84f6776ec4251f3114664cfe27833f97c5498cb1b2cc",
+        "effectiveSha256": "989a6e075424c686d24d84f6776ec4251f3114664cfe27833f97c5498cb1b2cc",
+        "servedSha256": "989a6e075424c686d24d84f6776ec4251f3114664cfe27833f97c5498cb1b2cc",
+        "currentComponentState": 0,
+        "publishedComponentState": 0,
+        "draftCount": 0
+      },
       "cacheReferences": {
         "stylesheet": "candidate-console.css?v=27cc97714eaf",
         "javascript": "candidate-console.js?v=809468b74539"
@@ -36,6 +49,19 @@
       "webResourceId": "dbf3efa7-ced1-f111-a05a-002248a1ba20",
       "previousSha256": "27cc97714eaf0e254891ecda227e132443d99f4839c6a5b873680d29d380ce93",
       "sha256": "27cc97714eaf0e254891ecda227e132443d99f4839c6a5b873680d29d380ce93",
+      "readOnlyPreflight": {
+        "capturedAtUtc": "2026-12-08T13:24:55.2056268Z",
+        "currentETag": "W/\"16050683\"",
+        "publishedETag": "W/\"16050683\"",
+        "publishedVersionNumber": "16050683",
+        "currentSha256": "27cc97714eaf0e254891ecda227e132443d99f4839c6a5b873680d29d380ce93",
+        "publishedSha256": "27cc97714eaf0e254891ecda227e132443d99f4839c6a5b873680d29d380ce93",
+        "effectiveSha256": "27cc97714eaf0e254891ecda227e132443d99c6a5b873680d29d380ce93",
+        "servedSha256": "27cc97714eaf0e254891ecda227e132443d99f4839c6a5b873680d29d380ce93",
+        "currentComponentState": 0,
+        "publishedComponentState": 0,
+        "draftCount": 0
+      },
       "cacheToken": "27cc97714eaf"
     },
     {
@@ -43,6 +69,19 @@
       "webResourceId": "564803aa-ced1-f111-a05c-70a8a581cbfa",
       "previousSha256": "6947e6679d52d0b35c912f7b7d3c40b29659cfaba82c3e184cf912f540390f26",
       "sha256": "809468b7453930f791dfa1f12cc8a58583e76b4a4830dc58f6127890ff82ed93",
+      "readOnlyPreflight": {
+        "capturedAtUtc": "2026-12-08T13:24:55.2056268Z",
+        "currentETag": "W/\"16050689\"",
+        "publishedETag": "W/\"16050689\"",
+        "publishedVersionNumber": "16050689",
+        "currentSha256": "6947e6679d52d0b35c912f7b7d3c40b29659cfaba82c3e184cf912f540390f26",
+        "publishedSha256": "6947e6679d52d0b35c912f7b7d3c40b29659cfaba82c3e184cf912f540390f26",
+        "effectiveSha256": "6947e6679d52d0b35c912f7b7d3c40b29659cfaba82c3e184cf912f540390f26",
+        "servedSha256": "6947e6679d52d0b35c912f7b7d3c40b29659cfaba82c3e184cf912f540390f26",
+        "currentComponentState": 0,
+        "publishedComponentState": 0,
+        "draftCount": 0
+      },
       "cacheToken": "809468b74539"
     }
   ],
@@ -81,6 +120,17 @@
     "providerOperational": false,
     "trustedResultHandoffRequired": true
   },
+  "uiOnlyCompatibility": {
+    "profile": "CORE_1_0_16_MANUAL_ONLY",
+    "coreSourceCommit": "7a378e1bc2a37efc653c39a7eaf23da13e1cf6fa",
+    "coreAssemblyVersion": "1.0.16.0",
+    "availabilityQueryAssemblyVersion": "1.0.3.0",
+    "availabilityRequestEnabled": false,
+    "providerOperational": false,
+    "manualSchedulingOperational": true,
+    "manualScheduleOperation": "RecordManualRound1Schedule",
+    "externalBookingEnabled": false
+  },
   "availabilityQuery": {
     "packageId": "os_sr_avqg_pkg",
     "assemblyName": "os_sr_avqg",
@@ -100,6 +150,18 @@
     "schemaV2RuntimeHandoffVerified": false,
     "availabilityRuntimeVerified": false,
     "automaticBookingEnabled": false
+  },
+  "preflight": {
+    "result": "CANDIDATE_CONSOLE_SCHEDULING_2_4_RELEASE_PREFLIGHT_READY",
+    "capturedAtUtc": "2026-12-08T13:24:55.2056268Z",
+    "snapshotReference": "session-state/files/scheduling24-ui-rollback-20261208/baseline.json",
+    "snapshotSha256": "bd0483471736695512d859536554fca88aa9757b6452aa9f88805b356672ec00",
+    "compatibilityProfile": "UI_ONLY_CORE_1.0.16",
+    "coreAssemblyVersion": "1.0.16.0",
+    "availabilityQueryAssemblyVersion": "1.0.3.0",
+    "baselineVersionsMatch": true,
+    "productionWrites": 0,
+    "exclusivePublishingWindowConfirmed": false
   },
   "deployment": {
     "eligible": false,
@@ -121,9 +183,9 @@
     "invitations": 0
   },
   "rollback": {
-    "backupCapturedReadOnly": false,
-    "backupManifestSha256": "",
-    "externalBackupReference": "",
+    "backupCapturedReadOnly": true,
+    "backupManifestSha256": "729ec25eae9be914d8fe1cd3f13dcd62a1d94183d8ef191407766dfbc6a5231c",
+    "externalBackupReference": "session-state/files/scheduling24-ui-rollback-20261208/recovery-backup",
     "liveRollbackTested": false,
     "requiresSeparateApprovalAndFreshEtags": true
   },

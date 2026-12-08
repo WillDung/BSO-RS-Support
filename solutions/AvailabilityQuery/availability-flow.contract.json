@@ -1,6 +1,22 @@
 {
   "status": "FLOW_DRAFT_OFF_RUNTIME_ACCEPTANCE_NOT_VERIFIED",
-  "deploymentState": "The latest read-only Production inspection recorded in CURRENT_STATE.md on 2026-12-08 reports os_sr_avchk as Draft/Draft and OFF with no Graph action. Existing connection records reported Connected do not establish credential usability or effective Flow identity. No availability request or Graph call occurred, and runtime identity, trusted result handoff, and UI acceptance remain unverified. The local Flow source and contract are not deployment evidence. Calendar availability and booking remain disabled; Manual Scheduling is preserved.",
+  "deploymentState": "The 2026-12-08 read-only Production action inventory reports os_sr_avchk as Draft/Draft and OFF. A Graph getSchedule HTTP action is present in the draft with a 30-minute availabilityView interval. The terminal ProviderResponse expression contains Find_meeting_times, but the action-list output did not conclusively map that reference to the Graph action; Production Graph-to-schema-v2 handoff is unverified. The active connection reference does not establish effective runtime identity or credential usability. No provider request or activation was performed by this qualification. The local Flow source and contract are not deployment evidence. Calendar availability and booking remain disabled; Manual Scheduling is preserved.",
+  "latestProductionObservation": {
+    "observedOn": "2026-12-08",
+    "flowState": "Draft/Draft (OFF)",
+    "graphActionPresentInDraft": true,
+    "graphEndpoint": "POST /v1.0/me/calendar/getSchedule",
+    "connectionReference": "new_sharedwebcontents_8b646",
+    "connectionRecordState": "Active",
+    "availabilityViewIntervalMinutes": 30,
+    "providerResponseStillReferences": "Find_meeting_times",
+    "providerResponseActionBindingVerified": false,
+    "graphResponseToProviderResponseVerified": false,
+    "effectiveRuntimeIdentityVerified": false,
+    "credentialUsabilityVerified": false,
+    "providerRequestExecutedByQualification": false,
+    "activationPerformedByQualification": false
+  },
   "solutionUniqueName": "os_sr_bso_rs_support",
   "name": "os_sr_avchk",
   "displayName": "BSO-RS Availability Check",
@@ -31,7 +47,7 @@
     "endpoint": "POST /v1.0/me/calendar/getSchedule",
     "participantPolicy": {
       "approvedDate": "2026-11-11",
-      "bso": "Optional calendar participant; organizer availability is excluded from the mandatory intersection. Business role does not alter connector identity or Dataverse privileges.",
+      "bso": "Not queried or supplied as a calendar participant. Business role does not alter Graph connector identity or Dataverse privileges.",
       "ta": "Required attendee resolved from the active authorized TA reference.",
       "room": "Required resource for Offline, resolved from the active authorized Location reference.",
       "requiredIntersection": "TA and, for Offline, Room free for the entire requested duration; BSO availability cannot veto or establish a slot.",
@@ -187,7 +203,7 @@
   "identity": {
     "requestCreator": "Configured RequesterUserId is the owner-confirmed permanent single BSO; exact UPN remains environment-only",
     "resultWriter": "Configured ResultWriterUserId is the distinct owner-confirmed environment-owner identity and owner of os_sr_avchk_dataverse_cr; no Flow result write has been observed",
-    "outlookConnection": "new_sharedwebcontents_8b646 (HTTP with Microsoft Entra ID); binding is active, but effective os_sr_avchk runtime identity has not been observed",
+    "graphConnection": "new_sharedwebcontents_8b646 (HTTP with Microsoft Entra ID); binding is active, but effective os_sr_avchk runtime identity has not been observed",
     "classification": "OWNER_CONFIRMED_SINGLE_BSO_AND_DISTINCT_RESULT_WRITER; RUNTIME_HANDOFF_UNVERIFIED",
     "production": "The existing requester/result-writer configuration matches the owner-confirmed identity model; no additional non-interactive principal is required. Use the official BSO session and an approved synthetic request path to verify effective runtime identity and handoff. Do not bypass Console or isolation gates, impersonate, or weaken the guard."
   },

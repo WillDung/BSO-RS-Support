@@ -1,5 +1,39 @@
 # Current State
 
+## Scheduling UI 2.4 publication preflight (2026-12-08; blocked before Apply)
+
+Owner approval commit `b45d815ca84e2416470427874b70cacf69ebf7c0` authorizes only the
+three Scheduling UI 2.4 Console WebResources using
+`Scheduling24UiOnlyCompatibility`, within the owner-confirmed window
+`2026-12-08T20:56:28+07:00` through `2026-12-08T22:56:28+07:00`. The active PAC
+organization was verified as VN LMV IT Production. A fresh guarded read-only
+Preflight completed at `2026-12-08T14:02:59.7506401Z` with
+`CANDIDATE_CONSOLE_SCHEDULING_2_4_RELEASE_PREFLIGHT_READY`: installed Core 1.0.16.0
+and AVQ 1.0.3.0 match the UI-only profile; the exact three resource identities and
+Solution memberships matched; current, published, and served bytes matched the 2.3
+baseline; and all draft counts were zero. The individual resource hashes and ETags
+are recorded in the [Scheduling 2.4 release manifest](CANDIDATE_CONSOLE_SCHEDULING_2_4_RELEASE_MANIFEST.json).
+
+The fresh baseline snapshot is retained at
+`session-state/files/scheduling24-ui-publication-20261208T210218/baseline-snapshot.json`
+with SHA-256 `20994e4f89a4ffeaf98556a22de9a4369973fbce752e0ff3658e053e3d308202`.
+The read-only recovery backup is retained at
+`session-state/files/scheduling24-ui-publication-20261208T210218/recovery-backup/`;
+its manifest SHA-256 is
+`fe766a795252ae14280abf2e4dac1d694ca6106f8bda141be4b9413f01d8725f`. All three
+backup files are read-only and independently hash-match the captured current,
+published, and served bytes. A live restore has not been tested.
+
+**Apply did not run.** The owner decision explicitly says its receipt is not
+independent live publisher-coordination evidence. No fresh independent coordination
+observation was available, so the manifest remains blocked,
+`exclusivePublishingWindow` remains unconfirmed, and the release is not deployment
+eligible. This run made zero production writes and zero retries; Scheduling UI 2.3
+remains the published baseline. Keep Core, AVQ, Flow, security, and automatic booking
+unchanged. The next step is a fresh independent coordination observation within the
+approved window, followed by a new guarded Preflight and Apply only if every gate
+passes.
+
 ## Final Scheduling Production release qualification (2026-12-08; read-only)
 
 **Outcome: NOT READY FOR PRODUCTION DEPLOYMENT.** This qualification made no package

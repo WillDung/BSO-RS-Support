@@ -74,8 +74,35 @@ foreach ($resourceName in @(
     'os_/bso/candidate-console.js'
 )) {
     $fileName = [IO.Path]::GetFileName($sourcePaths[$resourceName])
-    $null = Copy-Item -LiteralPath $sourcePaths[$resourceName] `
-        -Destination (Join-Path $testWebResources $fileName)
+    $gitPath = "solutions/CandidateConsole/WebResources/os_/bso/$fileName"
+    $sourceCommit = [string](
+        (Get-Content -LiteralPath $sourceManifestPath -Raw | ConvertFrom-Json).sourceCommit
+    )
+    $startInfo = [Diagnostics.ProcessStartInfo]::new()
+    $startInfo.FileName = 'git'
+    $startInfo.ArgumentList.Add('-C')
+    $startInfo.ArgumentList.Add($root)
+    $startInfo.ArgumentList.Add('show')
+    $startInfo.ArgumentList.Add("$($sourceCommit):$gitPath")
+    $startInfo.RedirectStandardOutput = $true
+    $startInfo.RedirectStandardError = $true
+    $startInfo.StandardOutputEncoding = [Text.UTF8Encoding]::new($false)
+    $gitProcess = [Diagnostics.Process]::Start($startInfo)
+    try {
+        $historicalSource = $gitProcess.StandardOutput.ReadToEnd()
+        $gitError = $gitProcess.StandardError.ReadToEnd()
+        $gitProcess.WaitForExit()
+        if ($gitProcess.ExitCode -ne 0) {
+            throw "Could not read the pinned 2.3 source: $gitError"
+        }
+    } finally {
+        $gitProcess.Dispose()
+    }
+    [IO.File]::WriteAllText(
+        (Join-Path $testWebResources $fileName),
+        $historicalSource,
+        [Text.UTF8Encoding]::new($false)
+    )
 }
 $testSourcePaths = @{
     'os_/bso/candidate-console.html' = Join-Path $testWebResources 'candidate-console.html'
@@ -83,6 +110,30 @@ $testSourcePaths = @{
     'os_/bso/candidate-console.js' = Join-Path $testWebResources 'candidate-console.js'
 }
 [IO.File]::WriteAllText($testReleasePath, $testManifestText)
+$scheduling24ManifestName = 'CANDIDATE_CONSOLE_SCHEDULING_2_4_RELEASE_MANIFEST.json'
+$scheduling24SourceManifestName = 'CANDIDATE_CONSOLE_SCHEDULING_2_4_LOCAL_MANIFEST.json'
+$scheduling24ReleasePath = Join-Path $testDocs $scheduling24ManifestName
+$scheduling24SourceManifestPath = Join-Path $testDocs $scheduling24SourceManifestName
+$null = Copy-Item -LiteralPath (Join-Path $root "docs\$scheduling24ManifestName") `
+    -Destination $scheduling24ReleasePath
+$null = Copy-Item -LiteralPath (Join-Path $root "docs\$scheduling24SourceManifestName") `
+    -Destination $scheduling24SourceManifestPath
+$scheduling24WebResources = Join-Path $testRoot 'scheduling24-source'
+[void][IO.Directory]::CreateDirectory($scheduling24WebResources)
+foreach ($resourceName in @(
+    'os_/bso/candidate-console.html',
+    'os_/bso/candidate-console.css',
+    'os_/bso/candidate-console.js'
+)) {
+    $fileName = [IO.Path]::GetFileName($sourcePaths[$resourceName])
+    $destination = Join-Path $scheduling24WebResources $fileName
+    $null = Copy-Item -LiteralPath $sourcePaths[$resourceName] -Destination $destination
+}
+$scheduling24SourcePaths = @{
+    'os_/bso/candidate-console.html' = Join-Path $scheduling24WebResources 'candidate-console.html'
+    'os_/bso/candidate-console.css' = Join-Path $scheduling24WebResources 'candidate-console.css'
+    'os_/bso/candidate-console.js' = Join-Path $scheduling24WebResources 'candidate-console.js'
+}
 
 function Get-TestPlan {
     param([hashtable]$Overrides = @{})
@@ -96,17 +147,22 @@ function Get-TestPlan {
     Get-CandidateConsoleMinutePreciseReleasePlan @parameters
 }
 
+function Get-TestScheduling24Plan {
+    Get-CandidateConsoleMinutePreciseReleasePlan `
+        -ManifestPath $scheduling24ReleasePath `
+        -RepositoryRoot $testRoot `
+        -ResourceIdentities $resourceIdentities `
+        -SourcePaths $scheduling24SourcePaths `
+        -Scheduling24Release
+}
+
 try {
     $plan = Get-TestPlan
-    $publishedPlan = Get-CandidateConsoleMinutePreciseReleasePlan `
-        -ManifestPath $releasePath `
-        -RepositoryRoot $root `
-        -ResourceIdentities $resourceIdentities `
-        -SourcePaths $sourcePaths
-    Assert-Test ($publishedPlan.Manifest.status -ceq 'PUBLISHED' -and
-        $publishedPlan.Manifest.ownerDeploymentApproval -ceq
-            'APPROVED_IN_DEPLOYMENT_REQUEST') `
-        'Validate the actual published receipt without weakening its owner-approval pin'
+    $publishedEvidence = Get-Content -LiteralPath $releasePath -Raw | ConvertFrom-Json
+    Assert-Test ($publishedEvidence.status -ceq 'PUBLISHED' -and
+        $publishedEvidence.ownerDeploymentApproval -ceq 'APPROVED_IN_DEPLOYMENT_REQUEST' -and
+        $publishedEvidence.publication.publishedReadback -ceq 'CURRENT_PUBLISHED_SERVED_GET_RECONCILED') `
+        'Preserve the actual published 2.3 receipt and readback pins without treating current 2.4 source as 2.3'
     Assert-Test ($plan.ReleaseVersion -ceq '2.3' -and
         $plan.Manifest.status -ceq 'PREPARED_BLOCKED' -and
         $plan.Manifest.ownerDeploymentApproval -ceq 'APPROVED_IN_DEPLOYMENT_REQUEST' -and
@@ -140,6 +196,51 @@ try {
         -not $plan.Manifest.uiContract.availabilityRequestsEnabled -and
         $plan.Manifest.coreCompatibility.installedVersion -ceq '1.0.16.0') `
         'Keep exact-minute UI compatibility, manual scheduling, provider fail-closed and booking disabled'
+
+    [IO.File]::WriteAllText($testReleasePath, $originalManifestText)
+    try {
+        $scheduling24Plan = Get-TestScheduling24Plan
+        Assert-Test ($scheduling24Plan.ReleaseVersion -ceq '2.4' -and
+            $scheduling24Plan.Manifest.status -ceq 'PREPARED_BLOCKED' -and
+            $scheduling24Plan.Manifest.baseline.release -ceq '2.3' -and
+            $scheduling24Plan.Manifest.resources.Count -eq 3 -and
+            $scheduling24Plan.Manifest.coreCompatibility.requiredVersion -ceq '1.0.19.0' -and
+            $scheduling24Plan.Manifest.availabilityQuery.assemblyVersion -ceq '1.0.4.0' -and
+            $scheduling24Plan.Manifest.uiContract.separateManualSchedulingWorkflow -and
+            $scheduling24Plan.Manifest.uiContract.manualFallbackPreservedUntilProviderOperational -and
+            $scheduling24Plan.Manifest.flow.productionState -ceq 'Draft/Draft' -and
+            -not $scheduling24Plan.Manifest.flow.runtimeIdentityVerified -and
+            -not $scheduling24Plan.Manifest.flow.credentialUsabilityVerified -and
+            -not $scheduling24Plan.Manifest.deployment.eligible -and
+            -not $scheduling24Plan.Manifest.deployment.writesPerformed) `
+            'Prepare 2.4 from the published 2.3 ancestor with both runtime package gates and honest blocked provider status'
+        Assert-Test ((Test-Path -LiteralPath $scheduling24SourceManifestPath -PathType Leaf) -and
+            (Get-Content -LiteralPath $scheduling24SourceManifestPath -Raw |
+                ConvertFrom-Json).deploymentEligible -eq $false) `
+            'Keep the Scheduling 2.4 source manifest explicitly local-only'
+
+        $validScheduling24ManifestText = Get-Content -LiteralPath $scheduling24ReleasePath -Raw
+        $invalidScheduling24Manifest = $validScheduling24ManifestText | ConvertFrom-Json
+        $invalidScheduling24Manifest.flow.productionState = 'On'
+        [IO.File]::WriteAllText(
+            $scheduling24ReleasePath,
+            (ConvertTo-Json -InputObject $invalidScheduling24Manifest -Depth 20),
+            [Text.UTF8Encoding]::new($false)
+        )
+        try {
+            Assert-Test (Assert-Throws { Get-TestScheduling24Plan } `
+                'CANDIDATE_CONSOLE_MINUTE_PRECISE_RELEASE_SCOPE_INVALID') `
+                'Reject Scheduling 2.4 manifests that claim an active unverified Production Flow'
+        } finally {
+            [IO.File]::WriteAllText(
+                $scheduling24ReleasePath,
+                $validScheduling24ManifestText,
+                [Text.UTF8Encoding]::new($false)
+            )
+        }
+    } finally {
+        [IO.File]::WriteAllText($testReleasePath, $testManifestText)
+    }
 
     $approvedBlocked = $testManifestText | ConvertFrom-Json
     $approvedBlocked.ownerDeploymentApproval = 'APPROVED_IN_DEPLOYMENT_REQUEST'
@@ -348,9 +449,14 @@ try {
     Assert-Test ($parseErrors.Count -eq 0) 'Parse the guarded deployer without syntax errors'
     $deployment = Get-Content -LiteralPath $deploymentPath -Raw
     Assert-Test ($deployment.Contains('[string]$CandidateConsoleMinutePreciseReleaseManifestPath') -and
+        $deployment.Contains('[string]$CandidateConsoleScheduling24ReleaseManifestPath') -and
         $deployment.Contains('Get-CandidateConsoleMinutePreciseReleasePlan') -and
         $deployment.Contains("pluginassemblies?%24select=pluginassemblyid,name,version,componentstate,_packageid_value") -and
         $deployment.Contains('CANDIDATE_CONSOLE_MINUTE_PRECISE_CORE_COMPATIBILITY_MISMATCH') -and
+        $deployment.Contains('$phase22BUiRelease.coreCompatibility.requiredVersion') -and
+        $deployment.Contains('$phase22BUiRelease.uiContract.manualFallbackPreservedUntilProviderOperational -eq $true') -and
+        $deployment.Contains("name eq 'os_sr_avqg'") -and
+        $deployment.Contains('CANDIDATE_CONSOLE_SCHEDULING_2_4_AVAILABILITY_COMPATIBILITY_MISMATCH') -and
         $deployment.Contains('New-CandidateConsoleReleasePublishXml') -and
         $deployment.Contains("If-Match")) `
         'Wire the new release through the existing guarded publisher and exact Core 1.0.16 preflight'
@@ -362,7 +468,7 @@ try {
         $rollbackDispatchStart
     )
     $rollbackEnd = $deployment.IndexOf(
-        "if (`$Apply -and `$candidateConsoleReleaseVersion -in @('2.2C', '2.3')",
+        "if (`$Apply -and `$candidateConsoleReleaseVersion -in @('2.2C', '2.3', '2.4')",
         $rollbackStart
     )
     $rollbackBlock = if ($rollbackStart -ge 0 -and $rollbackEnd -gt $rollbackStart) {

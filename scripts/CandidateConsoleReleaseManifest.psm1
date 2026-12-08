@@ -780,17 +780,43 @@ function Get-CandidateConsoleMinutePreciseReleasePlan {
         [Parameter(Mandatory)][string]$ManifestPath,
         [Parameter(Mandatory)][string]$RepositoryRoot,
         [Parameter(Mandatory)][hashtable]$ResourceIdentities,
-        [Parameter(Mandatory)][hashtable]$SourcePaths
+        [Parameter(Mandatory)][hashtable]$SourcePaths,
+        [switch]$Scheduling24Release
     )
 
-    $expectedPath = Join-Path $RepositoryRoot 'docs\CANDIDATE_CONSOLE_MINUTE_PRECISE_RELEASE_MANIFEST.json'
+    $expectedManifestName = if ($Scheduling24Release) {
+        'CANDIDATE_CONSOLE_SCHEDULING_2_4_RELEASE_MANIFEST.json'
+    } else {
+        'CANDIDATE_CONSOLE_MINUTE_PRECISE_RELEASE_MANIFEST.json'
+    }
+    $expectedPath = Join-Path $RepositoryRoot "docs\$expectedManifestName"
     if ([IO.Path]::GetFullPath($ManifestPath) -cne [IO.Path]::GetFullPath($expectedPath)) {
         throw 'CANDIDATE_CONSOLE_RELEASE_MANIFEST_FORMAT_UNSUPPORTED'
     }
 
     $manifest = Get-Content -LiteralPath $ManifestPath -Raw | ConvertFrom-Json
+    $expectedScope = if ($Scheduling24Release) {
+        'P0_FINAL_SCHEDULING_DEMO_UI_ONLY'
+    } else {
+        'P0_MINUTE_PRECISE_SCHEDULING_UI_ONLY'
+    }
+    $expectedSourceManifest = if ($Scheduling24Release) {
+        'CANDIDATE_CONSOLE_SCHEDULING_2_4_LOCAL_MANIFEST.json'
+    } else {
+        'CANDIDATE_CONSOLE_MINUTE_PRECISE_LOCAL_MANIFEST.json'
+    }
+    $expectedAncestorManifest = if ($Scheduling24Release) {
+        'CANDIDATE_CONSOLE_MINUTE_PRECISE_RELEASE_MANIFEST.json'
+    } else {
+        'CANDIDATE_CONSOLE_PHASE_2_2C_POLISH_RELEASE_MANIFEST.json'
+    }
+    $expectedCompatibility = if ($Scheduling24Release) {
+        'SUPPORTED_SCHEDULING_2_4_MANIFEST'
+    } else {
+        'SUPPORTED_MINUTE_PRECISE_SCHEDULING_MANIFEST'
+    }
     if ($manifest.manifestVersion -ne 1 -or
-        $manifest.scope -cne 'P0_MINUTE_PRECISE_SCHEDULING_UI_ONLY' -or
+        $manifest.scope -cne $expectedScope -or
         $manifest.status -cnotin @(
             'BLOCKED_PREDEPLOY_GATES_NOT_VERIFIED',
             'READY_FOR_DEPLOYMENT',
@@ -799,9 +825,9 @@ function Get-CandidateConsoleMinutePreciseReleasePlan {
         $manifest.environmentName -cne 'VN LMV IT' -or
         $manifest.appUniqueName -cne 'srapp' -or
         $manifest.solutionUniqueName -cne 'os_sr_bso_rs_support' -or
-        $manifest.deploymentHelperCompatibility -cne 'SUPPORTED_MINUTE_PRECISE_SCHEDULING_MANIFEST' -or
-        $manifest.sourceManifest -cne 'CANDIDATE_CONSOLE_MINUTE_PRECISE_LOCAL_MANIFEST.json' -or
-        $manifest.ancestorManifest -cne 'CANDIDATE_CONSOLE_PHASE_2_2C_POLISH_RELEASE_MANIFEST.json' -or
+        $manifest.deploymentHelperCompatibility -cne $expectedCompatibility -or
+        $manifest.sourceManifest -cne $expectedSourceManifest -or
+        $manifest.ancestorManifest -cne $expectedAncestorManifest -or
         $manifest.exclusivePublishingWindow -cnotin @(
             'NOT_CONFIRMED_FOR_THIS_RELEASE',
             'CONFIRMED_ACTIVE_FOR_THIS_RELEASE'
@@ -819,20 +845,108 @@ function Get-CandidateConsoleMinutePreciseReleasePlan {
         Join-Path $RepositoryRoot "docs\$($ancestor.sourceManifest)"
     ) -Raw | ConvertFrom-Json
     $expectedNames = @($script:CandidateConsoleReleaseNames | Sort-Object -CaseSensitive)
-    if ($sourceManifest.scope -cne 'P0_MINUTE_PRECISE_SCHEDULING_UI_LOCAL_ONLY' -or
+    $expectedSourceScope = if ($Scheduling24Release) {
+        'P0_FINAL_SCHEDULING_DEMO_UI_LOCAL_ONLY'
+    } else {
+        'P0_MINUTE_PRECISE_SCHEDULING_UI_LOCAL_ONLY'
+    }
+    $expectedAncestorScope = if ($Scheduling24Release) {
+        'P0_MINUTE_PRECISE_SCHEDULING_UI_ONLY'
+    } else {
+        'PHASE_2_2C_UI_POLISH_ONLY'
+    }
+    $expectedAncestorSourceManifest = if ($Scheduling24Release) {
+        'CANDIDATE_CONSOLE_MINUTE_PRECISE_LOCAL_MANIFEST.json'
+    } else {
+        'CANDIDATE_CONSOLE_PHASE_2_2C_POLISH_LOCAL_MANIFEST.json'
+    }
+    $ancestorPublishedEvidenceValid = if ($Scheduling24Release) {
+        $ancestor.publication.result -ceq 'CANDIDATE_CONSOLE_MINUTE_PRECISE_RELEASE_PUBLISHED' -and
+        $ancestor.publication.publishedReadback -ceq 'CURRENT_PUBLISHED_SERVED_GET_RECONCILED' -and
+        $ancestor.publication.publishXmlScope -ceq '3 exact web resources' -and
+        $ancestor.publication.publishAllXml -eq 0
+    } else {
+        $ancestor.publication.result -ceq 'PUBLISHED_AND_INDEPENDENTLY_VERIFIED' -and
+        $ancestor.publication.exactThreeResourceScope -eq $true -and
+        $ancestor.publication.currentPublishedServedHashesMatch -eq $true
+    }
+    $ancestorSourceDeploymentEligible = if ($Scheduling24Release) {
+        $ancestorSource.deploymentEligible
+    } else {
+        $ancestorSource.deployment.eligible
+    }
+    $uiContractValid = if ($Scheduling24Release) {
+        $manifest.uiContract.finalFlow -ceq
+            'Talent Acquisition > Meeting Room > Interview Date > Load Availability > Select Time > Confirm Schedule' -and
+        [string]::Join('|', @($manifest.uiContract.selectionModes)) -ceq
+            'CONTIGUOUS_15_MINUTE_FREE_SLOTS|COMMON_FREE_WINDOWS_EXACT_MINUTE' -and
+        [string]::Join('|', @($manifest.uiContract.autoRefreshOn)) -ceq 'TA|Room|Date' -and
+        $manifest.uiContract.detailedIntervalsUnmerged -eq $true -and
+        $manifest.uiContract.exactMinuteProviderTimestamps -eq $true -and
+        $manifest.uiContract.exactIntervalRevalidation -eq $true -and
+        $manifest.uiContract.singleConfirmationAction -eq $true -and
+        $manifest.uiContract.manualScheduleOperation -ceq 'RecordManualRound1Schedule' -and
+        $manifest.uiContract.separateManualSchedulingWorkflow -eq $true -and
+        $manifest.uiContract.manualFallbackPreservedUntilProviderOperational -eq $true -and
+        $manifest.uiContract.availabilityRequestsEnabled -eq $true -and
+        $manifest.uiContract.providerOperational -eq $false -and
+        $manifest.uiContract.externalBookingEnabled -eq $false -and
+        $manifest.uiContract.candidateDashboardListDetailsAndHistoryPreserved -eq $true
+    } else {
+        $manifest.uiContract.minutePrecision -eq $true -and
+        $manifest.uiContract.fixedFifteenMinuteGrid -eq $false -and
+        $manifest.uiContract.selectableMergedCommonFreeWindows -eq $true -and
+        $manifest.uiContract.detailedBusyFreeIntervalsRemainUnmerged -eq $true -and
+        $manifest.uiContract.taAndRoomAvailabilityAreSeparate -eq $true -and
+        $manifest.uiContract.customInterviewDuration -eq $true -and
+        $manifest.uiContract.immediateConflictValidation -eq $true -and
+        $manifest.uiContract.exactIntervalRevalidation -eq $true -and
+        $manifest.uiContract.manualSchedulingPreserved -eq $true -and
+        $manifest.uiContract.providerUnavailableStateHonest -eq $true -and
+        $manifest.uiContract.bookingEnabled -eq $false -and
+        $manifest.uiContract.availabilityRequestsEnabled -eq $false
+    }
+    $coreCompatibilityValid = if ($Scheduling24Release) {
+        $manifest.coreCompatibility.packageId -ceq 'os_sr_cact_pkg' -and
+        $manifest.coreCompatibility.requiredVersion -ceq '1.0.19.0' -and
+        $manifest.coreCompatibility.packageSha256 -cmatch '^[0-9a-f]{64}$' -and
+        $manifest.coreCompatibility.assemblySha256 -cmatch '^[0-9a-f]{64}$' -and
+        $manifest.coreCompatibility.availabilityRequestEnabled -eq $true -and
+        $manifest.coreCompatibility.providerOperational -eq $false -and
+        $manifest.coreCompatibility.trustedResultHandoffRequired -eq $true
+    } else {
+        $manifest.coreCompatibility.installedVersion -ceq '1.0.16.0' -and
+        $manifest.coreCompatibility.providerOperational -eq $false -and
+        $manifest.coreCompatibility.trustedResultHandoffRequired -eq $true
+    }
+    $availabilityDependencyValid = if ($Scheduling24Release) {
+        $manifest.availabilityQuery.packageId -ceq 'os_sr_avqg_pkg' -and
+        $manifest.availabilityQuery.assemblyName -ceq 'os_sr_avqg' -and
+        $manifest.availabilityQuery.version -ceq '1.0.4' -and
+        $manifest.availabilityQuery.assemblyVersion -ceq '1.0.4.0' -and
+        $manifest.availabilityQuery.packageSha256 -cmatch '^[0-9a-f]{64}$' -and
+        $manifest.availabilityQuery.assemblySha256 -cmatch '^[0-9a-f]{64}$' -and
+        $manifest.flow.provider -ceq 'Microsoft Graph getSchedule' -and
+        $manifest.flow.endpoint -ceq 'POST /v1.0/me/calendar/getSchedule' -and
+        $manifest.flow.handoff -ceq 'os_sr_avq_complete.ProviderResponse' -and
+        $manifest.flow.productionState -ceq 'Draft/Draft' -and
+        $manifest.flow.runtimeIdentityVerified -eq $false -and
+        $manifest.flow.credentialUsabilityVerified -eq $false
+    } else {
+        $true
+    }
+    if ($sourceManifest.scope -cne $expectedSourceScope -or
         $sourceManifest.status -cne 'LOCAL_ONLY_NOT_DEPLOYED' -or
         $sourceManifest.deploymentEligible -ne $false -or
         $sourceManifest.ancestorManifest -cne $manifest.ancestorManifest -or
         @($sourceManifest.resources).Count -ne 3 -or
-        $ancestor.scope -cne 'PHASE_2_2C_UI_POLISH_ONLY' -or
+        $ancestor.scope -cne $expectedAncestorScope -or
         $ancestor.status -cne 'PUBLISHED' -or
-        $ancestor.sourceManifest -cne 'CANDIDATE_CONSOLE_PHASE_2_2C_POLISH_LOCAL_MANIFEST.json' -or
-        $ancestor.publication.result -cne 'PUBLISHED_AND_INDEPENDENTLY_VERIFIED' -or
-        $ancestor.publication.exactThreeResourceScope -ne $true -or
-        $ancestor.publication.currentPublishedServedHashesMatch -ne $true -or
+        $ancestor.sourceManifest -cne $expectedAncestorSourceManifest -or
+        -not $ancestorPublishedEvidenceValid -or
         $ancestor.publication.cacheReferencesVerified -ne $true -or
         $ancestorSource.status -cne 'LOCAL_ONLY_NOT_DEPLOYED' -or
-        $ancestorSource.deployment.eligible -ne $false -or
+        $ancestorSourceDeploymentEligible -ne $false -or
         @($ancestorSource.resources).Count -ne 3 -or
         @($ancestor.publication.resources).Count -ne 3 -or
         [string]::Join('|', @($manifest.resources | ForEach-Object name | Sort-Object -CaseSensitive)) -cne
@@ -843,25 +957,12 @@ function Get-CandidateConsoleMinutePreciseReleasePlan {
             'PENDING_OWNER_PUBLICATION_APPROVAL',
             'APPROVED_IN_DEPLOYMENT_REQUEST'
         ) -or
-        $manifest.uiContract -eq $null -or
-        $manifest.uiContract.minutePrecision -ne $true -or
-        $manifest.uiContract.fixedFifteenMinuteGrid -ne $false -or
-        $manifest.uiContract.selectableMergedCommonFreeWindows -ne $true -or
-        $manifest.uiContract.detailedBusyFreeIntervalsRemainUnmerged -ne $true -or
-        $manifest.uiContract.taAndRoomAvailabilityAreSeparate -ne $true -or
-        $manifest.uiContract.customInterviewDuration -ne $true -or
-        $manifest.uiContract.immediateConflictValidation -ne $true -or
-        $manifest.uiContract.exactIntervalRevalidation -ne $true -or
-        $manifest.uiContract.manualSchedulingPreserved -ne $true -or
-        $manifest.uiContract.providerUnavailableStateHonest -ne $true -or
-        $manifest.uiContract.bookingEnabled -ne $false -or
-        $manifest.uiContract.availabilityRequestsEnabled -ne $false -or
-        $manifest.coreCompatibility.installedVersion -cne '1.0.16.0' -or
+        -not $uiContractValid -or
         $manifest.coreCompatibility.capabilitiesAction -cne 'GetRound1SchedulingCapabilities' -or
         $manifest.coreCompatibility.availabilityAction -cne 'GetRound1Availability' -or
         $manifest.coreCompatibility.manualSchedulingAction -cne 'RecordManualRound1Schedule' -or
-        $manifest.coreCompatibility.providerOperational -ne $false -or
-        $manifest.coreCompatibility.trustedResultHandoffRequired -ne $true -or
+        -not $coreCompatibilityValid -or
+        -not $availabilityDependencyValid -or
         $manifest.deployment.resourceCount -ne 3 -or
         [string]::Join('|', @($manifest.deployment.allowedResources | Sort-Object -CaseSensitive)) -cne
             [string]::Join('|', $expectedNames) -or
@@ -980,7 +1081,7 @@ function Get-CandidateConsoleMinutePreciseReleasePlan {
     }
     $normalized = [pscustomobject]@{
         manifestVersion = 1
-        releaseVersion = '2.3'
+        releaseVersion = if ($Scheduling24Release) { '2.4' } else { '2.3' }
         scope = $manifest.scope
         status = if ($manifest.status -ceq 'BLOCKED_PREDEPLOY_GATES_NOT_VERIFIED') {
             'PREPARED_BLOCKED'
@@ -989,18 +1090,25 @@ function Get-CandidateConsoleMinutePreciseReleasePlan {
         appUniqueName = $manifest.appUniqueName
         solutionUniqueName = $manifest.solutionUniqueName
         ownerDeploymentApproval = $manifest.ownerDeploymentApproval
-        deploymentHelperCompatibility = 'SUPPORTED_MINUTE_PRECISE_SCHEDULING_MANIFEST'
+        deploymentHelperCompatibility = $expectedCompatibility
         exclusivePublishingWindow = [string]$manifest.exclusivePublishingWindow
         exclusivePublishingWindowDetails = $window
         resources = @($normalizedResources)
         baseline = [pscustomobject]@{
-            release = 'PHASE_2_2C'
-            manifest = 'CANDIDATE_CONSOLE_PHASE_2_2C_POLISH_LOCAL_MANIFEST.json'
+            release = if ($Scheduling24Release) { '2.3' } else { 'PHASE_2_2C' }
+            manifest = if ($Scheduling24Release) {
+                'CANDIDATE_CONSOLE_MINUTE_PRECISE_RELEASE_MANIFEST.json'
+            } else {
+                'CANDIDATE_CONSOLE_PHASE_2_2C_POLISH_LOCAL_MANIFEST.json'
+            }
             resources = @($normalizedBaseline)
             allCurrentPublishedServedMatch = $true
             allDraftCountsZero = $true
         }
-        uiContract = [pscustomobject]@{
+        uiContract = if ($Scheduling24Release) {
+            $manifest.uiContract
+        } else {
+            [pscustomobject]@{
             control = 'Required native radio group inside fieldset/legend, styled as a segmented control'
             options = @('Online', 'Offline')
             keyboardOperable = $true
@@ -1019,13 +1127,16 @@ function Get-CandidateConsoleMinutePreciseReleasePlan {
             availabilityRequestsEnabled = $false
             manualSchedulingPreserved = $true
             candidateDashboardListDetailsAndHistoryPreserved = $true
+            }
         }
         coreCompatibility = $manifest.coreCompatibility
+        availabilityQuery = if ($Scheduling24Release) { $manifest.availabilityQuery } else { $null }
+        flow = if ($Scheduling24Release) { $manifest.flow } else { $null }
         deployment = $manifest.deployment
         rollback = $manifest.rollback
     }
     [pscustomobject]@{
-        ReleaseVersion = '2.3'
+        ReleaseVersion = if ($Scheduling24Release) { '2.4' } else { '2.3' }
         Manifest = $normalized
         SourceManifest = $sourceManifest
         AncestorManifest = $ancestor

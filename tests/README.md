@@ -21,7 +21,7 @@ Run `node --test .\tests\CandidateConsoleScheduling.test.cjs` and `pwsh -NoLogo 
 
 Run `pwsh -NoLogo -NoProfile -File .\tests\CandidateConsoleReleaseManifest.Tests.ps1` for offline coverage of the allowlisted Phase 2.2C manifest, Phase 2.2B ancestry, source hashes, LIVE drift and draft gates, attestation freshness, conditional PATCH failure, exact-ID PublishXml scope, no-write-before-gates ordering, and fresh rollback-backup package generation/readback. The suite uses synthetic snapshots in a temporary directory; it does not connect to Dataverse or write production resources.
 
-Run `pwsh -NoLogo -NoProfile -File .\tests\CandidateConsoleMinutePreciseRelease.Tests.ps1` for the minute-precise UI manifest allowlist, source and cache-token pins, latest published ancestor, deployed Core 1.0.16 contract, pending owner/publication gates, provider/booking fail-closed rules, stale ETag rejection, exact three-resource PublishXml scope, and deployer syntax. It uses copied local source and historical manifests in a temporary directory; it does not connect to Dataverse or publish resources.
+Run `pwsh -NoLogo -NoProfile -File .\tests\CandidateConsoleMinutePreciseRelease.Tests.ps1` for the published 2.3 and blocked 2.4 manifest paths, source/cache-token pins, published ancestry, Core 1.0.16 compatibility for 2.3, Core 1.0.19 and Availability Query 1.0.4 prerequisites for 2.4, provider/booking fail-closed rules, stale ETag rejection, exact three-resource PublishXml scope, and deployer syntax. It uses copied local source and historical manifests in a temporary directory; it does not connect to Dataverse or publish resources.
 
 ## Manual Save disabled-state validation
 

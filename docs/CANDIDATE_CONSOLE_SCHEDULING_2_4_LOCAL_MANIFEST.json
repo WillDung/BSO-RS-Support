@@ -1,0 +1,57 @@
+{
+  "manifestVersion": 1,
+  "scope": "P0_FINAL_SCHEDULING_DEMO_UI_LOCAL_ONLY",
+  "status": "LOCAL_ONLY_NOT_DEPLOYED",
+  "deploymentEligible": false,
+  "sourceCommit": "095819d63e3421a1abbaf326ab35871883bd7dc6",
+  "ancestorManifest": "CANDIDATE_CONSOLE_MINUTE_PRECISE_RELEASE_MANIFEST.json",
+  "resources": [
+    {
+      "name": "os_/bso/candidate-console.html",
+      "webResourceId": "d83e5079-ced1-f111-a05a-7c1e52376817",
+      "previousSha256": "989a6e075424c686d24d84f6776ec4251f3114664cfe27833f97c5498cb1b2cc",
+      "sha256": "dd9ba67876c3938329726eec077136f7db7ca5fd01fa9512caaa5edea9ce223a",
+      "cacheReferences": {
+        "stylesheet": "candidate-console.css?v=27cc97714eaf",
+        "javascript": "candidate-console.js?v=809468b74539"
+      }
+    },
+    {
+      "name": "os_/bso/candidate-console.css",
+      "webResourceId": "dbf3efa7-ced1-f111-a05a-002248a1ba20",
+      "previousSha256": "27cc97714eaf0e254891ecda227e132443d99f4839c6a5b873680d29d380ce93",
+      "sha256": "27cc97714eaf0e254891ecda227e132443d99f4839c6a5b873680d29d380ce93",
+      "cacheToken": "27cc97714eaf"
+    },
+    {
+      "name": "os_/bso/candidate-console.js",
+      "webResourceId": "564803aa-ced1-f111-a05c-70a8a581cbfa",
+      "previousSha256": "6947e6679d52d0b35c912f7b7d3c40b29659cfaba82c3e184cf912f540390f26",
+      "sha256": "809468b7453930f791dfa1f12cc8a58583e76b4a4830dc58f6127890ff82ed93",
+      "cacheToken": "809468b74539"
+    }
+  ],
+  "requirements": {
+    "finalFlow": "Talent Acquisition > Meeting Room > Interview Date > Load Availability > Select Time > Confirm Schedule",
+    "selectionModes": [
+      "CONTIGUOUS_15_MINUTE_FREE_SLOTS",
+      "COMMON_FREE_WINDOWS_EXACT_MINUTE"
+    ],
+    "autoRefreshOn": [
+      "TA",
+      "Room",
+      "Date"
+    ],
+    "detailedIntervalsUnmerged": true,
+    "exactMinuteProviderTimestamps": true,
+    "exactIntervalRevalidation": true,
+    "singleConfirmationAction": true,
+    "manualScheduleOperation": "RecordManualRound1Schedule",
+    "separateManualSchedulingWorkflow": true,
+    "manualFallbackPreservedUntilProviderOperational": true,
+    "availabilityRequestsEnabled": true,
+    "providerOperational": false,
+    "externalBookingEnabled": false,
+    "candidateDashboardListDetailsAndHistoryPreserved": true
+  }
+}

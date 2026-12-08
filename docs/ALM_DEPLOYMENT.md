@@ -20,6 +20,111 @@ An authorized future restore uses `Deploy-BsoRsCandidateConsole.ps1` with `-Rest
 
 **Published and readback-verified on 2026-12-08.** The release manifest records the bounded owner-confirmed window, fresh preflight and backup hashes, exact three-resource scope, Apply journal hash, HTTP outcomes, published versions, and current/published/served hashes. The guarded forward Apply performed three conditional WebResource PATCHes (HTTP 204 each) and one exact-three-resource `PublishXml` (HTTP 204), with zero retries and no Site Map or Publish All operation. No further forward publication is authorized by this receipt; any future change needs its own release evidence and applicable approval. LIVE rollback remains untested and requires separate owner approval and fresh ETags.
 
+## Scheduling UI 2.4 and Graph availability candidate
+
+The [2.4 release manifest](CANDIDATE_CONSOLE_SCHEDULING_2_4_RELEASE_MANIFEST.json)
+is `BLOCKED_PREDEPLOY_GATES_NOT_VERIFIED`. It descends from the published 2.3
+release, pins exactly the Candidate Console HTML/CSS/JavaScript, and keeps external
+booking disabled. Its candidate runtime prerequisites are Core `os_sr_cact` 1.0.19.0
+and Availability Query `os_sr_avqg` 1.0.4.0. The guarded publisher checks both
+package-backed assembly versions, exact WebResource identities and hashes, the 2.3
+published baseline, current ETags, rollback backup, and scoped PublishXml. A matching
+assembly version is a compatibility gate, not evidence of server package bytes.
+
+The owner-approved provider is Microsoft Graph `getSchedule`; that decision is not
+Flow update or activation approval. The existing Stage B assessment
+([method report](P0_SLICE_2A_STAGE_B_FLOW_UPDATE_METHOD.md)) still classifies a
+version-conditional, state-preserving update of this solution-aware Flow as blocked:
+the endpoint-specific concurrency and complete preservation method remain unproven.
+Do not treat its illustrative `If-Match` request as executable. The documented Flow
+rollback is also blocked until an authoritative conditional update/restore method,
+fresh target/ETag, original definition, and separate rollback approval are established.
+No Flow mutation or runtime request is authorized by this candidate.
+
+Once separately approved and technically unblocked, perform the release in this
+order:
+
+1. Reconfirm the exact Production target and caller. Prepare target-bound release and
+   rollback inputs for Core 1.0.19 and Availability Query 1.0.4, then use the existing
+   guarded package updater in its documented Plan/Preflight/Apply/Reconcile lifecycle.
+   The default `RELEASE_INPUT_MANIFEST.json` pins a different package artifact and is
+   not valid for these candidates. Until version-specific manifests and rollback
+   evidence are prepared, there is no executable package Apply command. Do not rebuild
+   these unchanged artifacts; reconcile both package-backed assembly versions before
+   continuing and never retry an ambiguous dispatch.
+2. Read and preserve the current `os_sr_avchk` definition, OFF state, owner, Solution
+   membership, connection bindings, privacy settings, and opaque ETag. Update only
+   the reviewed Graph `clientdata` while OFF using a method proven to enforce that
+   ETag. Read back the full definition and protected metadata. If that method remains
+   unproven, stop; do not substitute a wildcard precondition or whole-Solution import.
+3. Under separate action-specific authorization, activate only `os_sr_avchk` for a
+   controlled synthetic, read-only availability test. Verify the effective Graph
+   identity, credential usability, exact `scheduleItems`, and guarded schema-v2
+   `ProviderResponse` result. Preserve OFF-state recovery instructions. No event,
+   invitation, Candidate write, or booking operation is in scope. Any ambiguous
+   outcome means stop and perform only separately approved read-only reconciliation.
+4. After the provider and trusted handoff are accepted, capture a fresh three-resource
+   WebResource snapshot and external rollback bytes, obtain a new exclusive
+   publishing-window confirmation and UI publication approval, then complete the 2.4
+   manifest's preflight evidence. Owner approval does not waive target, ETag, backup,
+   source-hash, or package-version gates.
+
+The existing UI preflight command is read-only. Replace placeholders only with freshly
+verified target values and external evidence paths:
+
+```powershell
+$resources = @('os_/bso/candidate-console.html', 'os_/bso/candidate-console.css', 'os_/bso/candidate-console.js')
+$manifest = (Get-Item -LiteralPath .\docs\CANDIDATE_CONSOLE_SCHEDULING_2_4_RELEASE_MANIFEST.json).FullName
+& .\scripts\Deploy-BsoRsCandidateConsole.ps1 `
+  -DevelopmentSourceAhead -RefreshExisting `
+  -CandidateConsoleScheduling24ReleaseManifestPath $manifest `
+  -RefreshResourceNames $resources `
+  -BaselineSnapshotPath '<external-snapshot.json>' `
+  -RecoveryBackupOutputDirectoryPath '<external-backup-directory>' `
+  -EnvironmentName 'VN LMV IT' `
+  -OrganizationUrl '<freshly-owner-confirmed-organization-url>' `
+  -ExpectedEnvironmentId '<freshly-verified-environment-id>' `
+  -ExpectedOrganizationId '<freshly-verified-organization-id>' `
+  -EvidencePath '<external-preflight-evidence.json>'
+```
+
+Only after all preceding package/Flow/runtime gates pass and the 2.4 manifest has
+current owner approval, active coordination evidence, a fresh rollback hash, and
+`READY_FOR_DEPLOYMENT` status may the existing guarded publisher be invoked:
+
+```powershell
+& .\scripts\Deploy-BsoRsCandidateConsole.ps1 `
+  -Apply -RefreshExisting -DevelopmentSourceAhead `
+  -CandidateConsoleScheduling24ReleaseManifestPath $manifest `
+  -RefreshResourceNames $resources `
+  -ExclusivePublishingWindowConfirmed `
+  -RecoveryBackupManifestPath '<external-backup-directory>\backup-manifest.json' `
+  -EnvironmentName 'VN LMV IT' `
+  -OrganizationUrl '<freshly-owner-confirmed-organization-url>' `
+  -ExpectedEnvironmentId '<freshly-verified-environment-id>' `
+  -ExpectedOrganizationId '<freshly-verified-organization-id>' `
+  -EvidencePath '<external-apply-journal.json>'
+```
+
+It must publish only the three pinned WebResources and stop without retry on
+uncertainty. A future restore, never automatic, requires an independent rollback
+decision/commit, exact external backup, fresh target verification and conditional
+ETags:
+
+```powershell
+& .\scripts\Deploy-BsoRsCandidateConsole.ps1 `
+  -Apply -RestoreFromRecoveryBackup -RefreshExisting `
+  -CandidateConsoleScheduling24ReleaseManifestPath $manifest `
+  -RefreshResourceNames $resources `
+  -RecoveryBackupManifestPath '<external-backup-directory>\backup-manifest.json' `
+  -RollbackApprovalCommit '<separate-owner-rollback-decision-commit>' `
+  -EnvironmentName 'VN LMV IT' `
+  -OrganizationUrl '<freshly-owner-confirmed-organization-url>' `
+  -ExpectedEnvironmentId '<freshly-verified-environment-id>' `
+  -ExpectedOrganizationId '<freshly-verified-organization-id>' `
+  -EvidencePath '<external-rollback-journal.json>'
+```
+
 ## Phase 2.2C manifest-driven deployer preparation
 
 **Status: PUBLISHED AND INDEPENDENTLY VERIFIED; OWNER BROWSER ACCEPTANCE PENDING.** The separate [Phase 2.2C release manifest](CANDIDATE_CONSOLE_PHASE_2_2C_RELEASE_MANIFEST.json) pins the HTML/JavaScript/CSS, exact three stable WebResource IDs, source hashes and cache tokens to the independently verified Phase 2.2B published ancestor. The [Candidate Console deployer](../scripts/Deploy-BsoRsCandidateConsole.ps1) accepts the allowlisted Phase 2.2B, 2.2C and polish manifests; it validates source, ancestor, UI contract, release scope and exact resource identities, and retains conditional ETag writes, the no-PATCH publish-only continuation, and exact-ID `PublishXml`. Phase 2.2A and 2.2B release history is unchanged.

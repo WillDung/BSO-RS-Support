@@ -1,6 +1,6 @@
 {
   "status": "FLOW_DRAFT_OFF_RUNTIME_ACCEPTANCE_NOT_VERIFIED",
-  "deploymentState": "The latest read-only status verification on 2026-12-02 reports the existing os_sr_avchk Flow as Draft/Draft and OFF with no active workflow. No availability request or Graph call occurred, and runtime identity, result handoff, and UI acceptance remain unverified. The local Flow source and contract are not deployment evidence. Calendar availability and booking remain disabled; Manual Scheduling is preserved.",
+  "deploymentState": "The latest read-only Production inspection recorded in CURRENT_STATE.md on 2026-12-08 reports os_sr_avchk as Draft/Draft and OFF with no Graph action. Existing connection records reported Connected do not establish credential usability or effective Flow identity. No availability request or Graph call occurred, and runtime identity, trusted result handoff, and UI acceptance remain unverified. The local Flow source and contract are not deployment evidence. Calendar availability and booking remain disabled; Manual Scheduling is preserved.",
   "solutionUniqueName": "os_sr_bso_rs_support",
   "name": "os_sr_avchk",
   "displayName": "BSO-RS Availability Check",

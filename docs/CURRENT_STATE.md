@@ -1,5 +1,70 @@
 # Current State
 
+## Scheduling source correction and release qualification (2026-12-07; source-only)
+
+The [minute-precise Candidate Console release manifest](CANDIDATE_CONSOLE_MINUTE_PRECISE_RELEASE_MANIFEST.json)
+is prepared as release-manifest version 2.3, independently targeting the currently
+installed Core `1.0.16.0`. It preserves manual scheduling and the approved
+minute-precise UI contract. Availability requests and booking remain disabled. The
+guarded read-only Production Preflight returned
+`CANDIDATE_CONSOLE_MINUTE_PRECISE_RELEASE_PREFLIGHT_READY` with zero Production writes;
+the captured snapshot SHA-256 is
+`e0d958311c011b5456279940a7f53788c7c53de4393dd29b95b940388108d2d1`. The verified
+three-resource rollback manifest SHA-256 is
+`b26ca85810407b29f6eee30d3c402b84fa2cd119c720b6738611b314e2a70130`, and the
+captured resource bytes matched its recorded hashes. The release manifest records
+these facts, but remains blocked: owner publication approval and an exclusive
+publishing window are not confirmed. Nothing was published. The backup has not been
+live-restored; rollback still requires separate approval and fresh per-resource ETags,
+and no standalone restore execution route is qualified.
+
+The existing Core `1.0.17` package remains available and its package SHA-256 was
+verified as `c2b73924a7178ef953fe278cf17a1c015ba3c8c07e03ef3a1f2e354bdd4cee64`.
+Focused SDK tests reproduced a fail-open detail-state defect in
+[`Round1Availability.cs`](../solutions/CandidateCore/Round1Availability.cs): non-verified
+`SuggestionsOnly` evidence could emit interval details as `Free`, while incomplete
+coverage could omit interval gaps. Core now returns `Unknown` for all detailed
+intervals unless coverage is `Complete` and provider status is `VerifiedFreeBusy`,
+and rejects interval evidence that does not exactly and contiguously cover the
+requested window.
+
+The corrective source is commit
+`ee7baa1d3a70546d8aa22b5c093159ce11743583`. Its offline Release rebuild under
+.NET SDK `10.0.404` succeeded with zero warnings and errors, producing
+`solutions/CandidateCorePackage/bin/Release/os_sr_cact_pkg.1.0.18.nupkg`
+(package SHA-256 `7f7a7f4b6db0dd0b8b73ae0c02d668d5517cddd5870e292c291c4ac3b393db79`).
+The `os_sr_cact` assembly and file versions are `1.0.18.0`; ProductVersion is
+`1.0.18+ee7baa1d3a70546d8aa22b5c093159ce11743583`. The built and embedded DLL SHA-256
+is `171cd1249b3e212f19ceaeff5d86c751b575a2971e998bc8023627109db7664b`; they match.
+Reflection identified five plug-in types: `os_sr_cact.ApplyCandidateAction`,
+`os_sr_cact.ObservedRound1V2`, `os_sr_cact.ProtectCandidateCore`,
+`os_sr_cact.SyntheticIsolationGuard`, and
+`os_sr_cact.SyntheticIsolationReadGuard`. The existing V1 operation handler remains
+`ApplyCandidateAction`; including the separate V2 type does not register or activate
+its API. The package is unsigned and has no external NuGet package dependencies. This
+is an offline candidate only, not a Production deployment. The Console release
+remains compatible with the actually installed Core `1.0.16.0`.
+
+The latest read-only Flow inspection found `os_sr_avchk` in `Draft/Draft` state with
+no Microsoft Graph/Outlook action. Existing connection objects do not prove a Flow
+binding or effective runtime identity. The server provider still has
+`IsOperational=false`, and the trusted result-handoff predicate remains mandatory.
+Accordingly, real Outlook availability is not operational or verified: no live Graph
+call, Flow activation, provider handoff, booking, or business-data write occurred.
+Offline Graph `scheduleItems`/exact-minute tests are not live evidence. The minimum
+next step is to complete and authorize the existing Flow's supported Outlook action
+and trusted schema-v2 result handoff, verify its effective identities, then run a
+controlled read-only availability test. Do not enable the provider or booking before
+that verification.
+
+Offline checks in this qualification: Candidate Core SDK `1,138` assertions plus
+`469` synthetic-isolation assertions; Candidate Console Node suites `112` tests;
+minute-precise release-gate tests `20`; Flow/Calendar integration Node tests `20`;
+Availability Query SDK `1,183` checks; Flow preservation `385` checks; and Console
+JavaScript syntax validation all passed. The broader Console PowerShell suite passed
+`109` checks using the separately cached historical Core `1.0.10` package, whose
+SHA-256 matches the pinned pagination manifest.
+
 ## Scheduling experience implementation (2026-12-07; offline source only)
 
 The owner-approved scheduling UX now has source changes in the Candidate Console and

@@ -12,6 +12,7 @@ param(
     [string]$CandidateConsolePhase22AReleaseManifestPath,
     [string]$CandidateConsolePhase22BReleaseManifestPath,
     [string]$CandidateConsolePhase22CReleaseManifestPath,
+    [string]$CandidateConsoleMinutePreciseReleaseManifestPath,
     [Alias('RecordCallReleaseManifestPath', 'SchedulingUiReleaseManifestPath', 'Round1SchedulingReleaseManifestPath')][string]$CandidatePaginationReleaseManifestPath,
     [switch]$PublishOnly,
     [switch]$ReconcilePublishOnly,
@@ -117,7 +118,8 @@ $resources = @($allResources | Where-Object {
 $repositoryRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 if (-not [string]::IsNullOrWhiteSpace($CandidateConsoleReleaseManifestPath)) {
     if (-not [string]::IsNullOrWhiteSpace($CandidateConsolePhase22BReleaseManifestPath) -or
-        -not [string]::IsNullOrWhiteSpace($CandidateConsolePhase22CReleaseManifestPath)) {
+        -not [string]::IsNullOrWhiteSpace($CandidateConsolePhase22CReleaseManifestPath) -or
+        -not [string]::IsNullOrWhiteSpace($CandidateConsoleMinutePreciseReleaseManifestPath)) {
         throw 'CANDIDATE_CONSOLE_RELEASE_MANIFEST_AMBIGUOUS'
     }
     $genericManifestPath = [IO.Path]::GetFullPath($CandidateConsoleReleaseManifestPath)
@@ -127,12 +129,16 @@ if (-not [string]::IsNullOrWhiteSpace($CandidateConsoleReleaseManifestPath)) {
         'docs\CANDIDATE_CONSOLE_PHASE_2_2C_RELEASE_MANIFEST.json'))
     $approvedPolishPath = [IO.Path]::GetFullPath((Join-Path $repositoryRoot `
         'docs\CANDIDATE_CONSOLE_PHASE_2_2C_POLISH_RELEASE_MANIFEST.json'))
+    $approvedMinutePrecisePath = [IO.Path]::GetFullPath((Join-Path $repositoryRoot `
+        'docs\CANDIDATE_CONSOLE_MINUTE_PRECISE_RELEASE_MANIFEST.json'))
     if ($genericManifestPath -ceq $approvedPhase22BPath) {
         $CandidateConsolePhase22BReleaseManifestPath = $genericManifestPath
     } elseif ($genericManifestPath -ceq $approvedPhase22CPath) {
         $CandidateConsolePhase22CReleaseManifestPath = $genericManifestPath
     } elseif ($genericManifestPath -ceq $approvedPolishPath) {
         $CandidateConsolePhase22CReleaseManifestPath = $genericManifestPath
+    } elseif ($genericManifestPath -ceq $approvedMinutePrecisePath) {
+        $CandidateConsoleMinutePreciseReleaseManifestPath = $genericManifestPath
     } else {
         throw 'CANDIDATE_CONSOLE_RELEASE_MANIFEST_FORMAT_UNSUPPORTED'
     }
@@ -237,6 +243,7 @@ $phase22AUiRelease = $null
 $phase22BUiRelease = $null
 $phase22CReleasePlan = $null
 $isPolishRelease = $false
+$isMinutePreciseRelease = $false
 $phase22CReleasePath = Join-Path $repositoryRoot 'docs\CANDIDATE_CONSOLE_PHASE_2_2C_RELEASE_MANIFEST.json'
 $candidateConsoleReleaseVersion = '2.2B'
 $phase22UiRelease = $null
@@ -596,28 +603,48 @@ if (-not [string]::IsNullOrWhiteSpace($CandidateConsolePhase22AReleaseManifestPa
     $phase22UiRelease = $phase22AUiRelease
 }
 if (-not [string]::IsNullOrWhiteSpace($CandidateConsolePhase22BReleaseManifestPath) -or
-    -not [string]::IsNullOrWhiteSpace($CandidateConsolePhase22CReleaseManifestPath)) {
+    -not [string]::IsNullOrWhiteSpace($CandidateConsolePhase22CReleaseManifestPath) -or
+    -not [string]::IsNullOrWhiteSpace($CandidateConsoleMinutePreciseReleaseManifestPath)) {
     Import-Module (Join-Path $PSScriptRoot 'CandidateConsoleReleaseManifest.psm1') -Force
     $expectedNames = @(
         'os_/bso/candidate-console.css',
         'os_/bso/candidate-console.html',
         'os_/bso/candidate-console.js'
     )
+    $isMinutePreciseRelease = -not [string]::IsNullOrWhiteSpace(
+        $CandidateConsoleMinutePreciseReleaseManifestPath
+    )
     $isPhase22CRelease = -not [string]::IsNullOrWhiteSpace(
         $CandidateConsolePhase22CReleaseManifestPath
     )
-    $candidateConsoleReleaseVersion = if ($isPhase22CRelease) { '2.2C' } else { '2.2B' }
+    $selectedManifestCount = @(
+        $isMinutePreciseRelease
+        $isPhase22CRelease
+        -not [string]::IsNullOrWhiteSpace($CandidateConsolePhase22BReleaseManifestPath)
+    ).Where({ $_ }).Count
+    if ($selectedManifestCount -ne 1) {
+        throw 'CANDIDATE_CONSOLE_RELEASE_MANIFEST_AMBIGUOUS'
+    }
+    $candidateConsoleReleaseVersion = if ($isMinutePreciseRelease) {
+        '2.3'
+    } elseif ($isPhase22CRelease) {
+        '2.2C'
+    } else { '2.2B' }
     $isPolishRelease = $isPhase22CRelease -and
         [IO.Path]::GetFullPath($CandidateConsolePhase22CReleaseManifestPath) -ceq
             [IO.Path]::GetFullPath((Join-Path $repositoryRoot 'docs\CANDIDATE_CONSOLE_PHASE_2_2C_POLISH_RELEASE_MANIFEST.json'))
-    $expectedManifestPath = if ($isPolishRelease) {
+    $expectedManifestPath = if ($isMinutePreciseRelease) {
+        Join-Path $repositoryRoot 'docs\CANDIDATE_CONSOLE_MINUTE_PRECISE_RELEASE_MANIFEST.json'
+    } elseif ($isPolishRelease) {
         Join-Path $repositoryRoot 'docs\CANDIDATE_CONSOLE_PHASE_2_2C_POLISH_RELEASE_MANIFEST.json'
     } elseif ($isPhase22CRelease) {
         Join-Path $repositoryRoot 'docs\CANDIDATE_CONSOLE_PHASE_2_2C_RELEASE_MANIFEST.json'
     } else {
         Join-Path $repositoryRoot 'docs\CANDIDATE_CONSOLE_PHASE_2_2B_RELEASE_MANIFEST.json'
     }
-    $selectedManifestPath = if ($isPhase22CRelease) {
+    $selectedManifestPath = if ($isMinutePreciseRelease) {
+        $CandidateConsoleMinutePreciseReleaseManifestPath
+    } elseif ($isPhase22CRelease) {
         $CandidateConsolePhase22CReleaseManifestPath
     } else {
         $CandidateConsolePhase22BReleaseManifestPath
@@ -625,6 +652,7 @@ if (-not [string]::IsNullOrWhiteSpace($CandidateConsolePhase22BReleaseManifestPa
     if ((-not $DevelopmentSourceAhead -and -not $InspectPhase22BIdentity -and
             -not $ResumePhase22BPublishOnly) -or
         ($isPhase22CRelease -and $InspectPhase22BIdentity) -or
+        ($isMinutePreciseRelease -and ($InspectPhase22BIdentity -or $ResumePhase22BPublishOnly)) -or
         [IO.Path]::GetFullPath($selectedManifestPath) -cne $expectedManifestPath -or
         -not [string]::IsNullOrWhiteSpace($NormalReferenceSelectorsReleaseManifestPath) -or
         -not [string]::IsNullOrWhiteSpace($NormalModeReleaseManifestPath) -or
@@ -632,7 +660,23 @@ if (-not [string]::IsNullOrWhiteSpace($CandidateConsolePhase22BReleaseManifestPa
         -not [string]::IsNullOrWhiteSpace($CandidatePaginationReleaseManifestPath)) {
         throw 'CANDIDATE_CONSOLE_RELEASE_MANIFEST_AMBIGUOUS'
     }
-    if ($isPhase22CRelease) {
+    if ($isMinutePreciseRelease) {
+        $minutePreciseSourcePaths = @{
+            'os_/bso/candidate-console.html' = Join-Path $repositoryRoot `
+                'solutions\CandidateConsole\WebResources\os_\bso\candidate-console.html'
+            'os_/bso/candidate-console.css' = Join-Path $repositoryRoot `
+                'solutions\CandidateConsole\WebResources\os_\bso\candidate-console.css'
+            'os_/bso/candidate-console.js' = Join-Path $repositoryRoot `
+                'solutions\CandidateConsole\WebResources\os_\bso\candidate-console.js'
+        }
+        $minutePreciseReleasePlan = Get-CandidateConsoleMinutePreciseReleasePlan `
+            -ManifestPath $selectedManifestPath `
+            -RepositoryRoot $repositoryRoot `
+            -ResourceIdentities $target.WebResourceIdentities `
+            -SourcePaths $minutePreciseSourcePaths
+        $phase22BUiRelease = $minutePreciseReleasePlan.Manifest
+        $phase22BManifestRaw = ConvertTo-Json -InputObject $phase22BUiRelease -Depth 20
+    } elseif ($isPhase22CRelease) {
         $phase22CSourcePaths = @{
             'os_/bso/candidate-console.html' = Join-Path $repositoryRoot `
                 'solutions\CandidateConsole\WebResources\os_\bso\candidate-console.html'
@@ -678,6 +722,8 @@ if (-not [string]::IsNullOrWhiteSpace($CandidateConsolePhase22BReleaseManifestPa
     $baselineNames = @($phase22BBaselineMap.Keys | Sort-Object -CaseSensitive)
     $expectedReleaseScope = if ($isPolishRelease) {
         'PHASE_2_2C_UI_POLISH_ONLY'
+    } elseif ($isMinutePreciseRelease) {
+        'P0_MINUTE_PRECISE_SCHEDULING_UI_ONLY'
     } elseif ($isPhase22CRelease) {
         'PHASE_2_2C_AUTOMATIC_SLOT_DISCOVERY_UI_ONLY'
     } else {
@@ -685,18 +731,30 @@ if (-not [string]::IsNullOrWhiteSpace($CandidateConsolePhase22BReleaseManifestPa
     }
     $expectedCompatibility = if ($isPolishRelease) {
         'SUPPORTED_PHASE_2_2C_POLISH_MANIFEST'
+    } elseif ($isMinutePreciseRelease) {
+        'SUPPORTED_MINUTE_PRECISE_SCHEDULING_MANIFEST'
     } elseif ($isPhase22CRelease) {
         'SUPPORTED_PHASE_2_2C_MANIFEST'
     } else {
         'SUPPORTED_PHASE_2_2B_MANIFEST'
     }
-    $expectedBaselineRelease = if ($isPolishRelease) { 'PHASE_2_2C' } elseif ($isPhase22CRelease) { 'PHASE_2_2B' } else { 'PHASE_2_2A' }
-    $expectedBaselineManifest = if ($isPolishRelease) {
+    $expectedBaselineRelease = if ($isPolishRelease -or $isMinutePreciseRelease) {
+        'PHASE_2_2C'
+    } elseif ($isPhase22CRelease) { 'PHASE_2_2B' } else { 'PHASE_2_2A' }
+    $expectedBaselineManifest = if ($isMinutePreciseRelease) {
+        'CANDIDATE_CONSOLE_PHASE_2_2C_POLISH_LOCAL_MANIFEST.json'
+    } elseif ($isPolishRelease) {
         'CANDIDATE_CONSOLE_PHASE_2_2C_RELEASE_MANIFEST.json'
     } elseif ($isPhase22CRelease) {
         'CANDIDATE_CONSOLE_PHASE_2_2B_RELEASE_MANIFEST.json'
     } else {
         'CANDIDATE_CONSOLE_PHASE_2_2A_RELEASE_MANIFEST.json'
+    }
+    $expectedOwnerApproval = if ($isMinutePreciseRelease -and
+        $phase22BUiRelease.status -ceq 'PREPARED_BLOCKED') {
+        'PENDING_OWNER_PUBLICATION_APPROVAL'
+    } else {
+        'APPROVED_IN_DEPLOYMENT_REQUEST'
     }
     if ($phase22BUiRelease.manifestVersion -ne 1 -or
         $phase22BUiRelease.scope -cne $expectedReleaseScope -or
@@ -706,7 +764,7 @@ if (-not [string]::IsNullOrWhiteSpace($CandidateConsolePhase22BReleaseManifestPa
         $phase22BUiRelease.environmentName -cne $target.EnvironmentName -or
         $phase22BUiRelease.appUniqueName -cne $target.AppUniqueName -or
         $phase22BUiRelease.solutionUniqueName -cne $target.SolutionUniqueName -or
-        $phase22BUiRelease.ownerDeploymentApproval -cne 'APPROVED_IN_DEPLOYMENT_REQUEST' -or
+        $phase22BUiRelease.ownerDeploymentApproval -cne $expectedOwnerApproval -or
         $phase22BUiRelease.deploymentHelperCompatibility -cne $expectedCompatibility -or
         $phase22BUiRelease.exclusivePublishingWindow -cnotin @(
             'NOT_CONFIRMED_FOR_THIS_RELEASE',
@@ -927,6 +985,9 @@ if ($EnvironmentName -cne $target.EnvironmentName -or
     ($PublishOnly -and (-not $Apply -or -not $RefreshExisting -or -not $ReleaseNeutralProfile -or
         $Continue -or $CreateNewResources -or $RefreshResourceNames.Count -ne 5)) -or
     ($CreateNewResources -and ($Continue -or $RefreshResourceNames.Count -ne 2)) -or
+    ($isMinutePreciseRelease -and
+        ($PublishOnly -or $ReconcilePublishOnly -or $ResumePhase22BPublishOnly -or
+         $InspectPhase22BIdentity)) -or
     ($InspectPhase22BIdentity -and
         (-not $RefreshExisting -or $Apply -or $Continue -or $ReleaseNeutralProfile -or
          $DevelopmentSourceAhead -or $PublishOnly -or $ReconcilePublishOnly -or
@@ -938,9 +999,9 @@ if ($EnvironmentName -cne $target.EnvironmentName -or
          -not [string]::IsNullOrWhiteSpace($EnvironmentConfigurationPath) -or
          -not [string]::IsNullOrWhiteSpace($EnvironmentHtmlPath))) -or
     (-not $ResumePhase22BPublishOnly -and
-        ($candidateConsoleReleaseVersion -ne '2.2C' -or -not $Apply) -and
+        ($candidateConsoleReleaseVersion -notin @('2.2C', '2.3') -or -not $Apply) -and
         -not [string]::IsNullOrWhiteSpace($RecoveryBackupManifestPath)) -or
-    ($Apply -and $candidateConsoleReleaseVersion -eq '2.2C' -and
+    ($Apply -and $candidateConsoleReleaseVersion -in @('2.2C', '2.3') -and
         -not $ResumePhase22BPublishOnly -and
         [string]::IsNullOrWhiteSpace($RecoveryBackupManifestPath)) -or
     ($ResumePhase22BPublishOnly -and
@@ -1045,7 +1106,7 @@ if (-not [string]::IsNullOrWhiteSpace($BaselineSnapshotPath)) {
             $repositoryRoot,
             $recoveryOutputFullPath
         )
-        if ($candidateConsoleReleaseVersion -ne '2.2C' -or
+        if ($candidateConsoleReleaseVersion -notin @('2.2C', '2.3') -or
             -not $DevelopmentSourceAhead -or -not $RefreshExisting -or $Apply -or $Continue -or
             $ResumePhase22BPublishOnly -or
             [string]::IsNullOrWhiteSpace($BaselineSnapshotPath) -or
@@ -2102,6 +2163,29 @@ try {
         if ($PublishOnly) { throw 'MANAGED_ARTIFACT_SOURCE_QUALIFICATION_FAILED' }
         throw 'Dataverse WhoAmI differs from PAC identity or expected organization.'
     }
+    $minutePreciseCoreAssembly = $null
+    if ($isMinutePreciseRelease) {
+        $coreAssemblies = Get-DataverseJson -Path (
+            "pluginassemblies?%24select=pluginassemblyid,name,version,componentstate,_packageid_value&" +
+            "%24filter=name eq 'os_sr_cact'"
+        )
+        $matchingCoreAssemblies = @($coreAssemblies.value | Where-Object {
+            [string]$_.version -ceq [string]$phase22BUiRelease.coreCompatibility.installedVersion -and
+            [int]$_.componentstate -eq 0 -and
+            -not [string]::IsNullOrWhiteSpace(
+                [string]$_.PSObject.Properties['_packageid_value'].Value
+            )
+        })
+        if ($matchingCoreAssemblies.Count -ne 1) {
+            throw 'CANDIDATE_CONSOLE_MINUTE_PRECISE_CORE_COMPATIBILITY_MISMATCH'
+        }
+        $minutePreciseCoreAssembly = [ordered]@{
+            AssemblyName = [string]$matchingCoreAssemblies[0].name
+            Version = [string]$matchingCoreAssemblies[0].version
+            ComponentState = [int]$matchingCoreAssemblies[0].componentstate
+            PackageId = [string]$matchingCoreAssemblies[0]._packageid_value
+        }
+    }
     $solutionRows = Get-DataverseJson -Path "solutions?%24select=solutionid,uniquename,_publisherid_value&%24filter=uniquename eq '$($target.SolutionUniqueName)'"
     if (@($solutionRows.value).Count -ne 1) {
         if ($PublishOnly) { throw 'MANAGED_ARTIFACT_SOURCE_QUALIFICATION_FAILED' }
@@ -2482,13 +2566,14 @@ try {
                     -AllowDistinctDraftUniqueId:($candidateConsoleReleaseVersion -eq '2.2B' -or $ResumePhase22BPublishOnly -or ($isPolishRelease -and $Apply)) `
                     -AllowPublishedUniqueIdChange:($null -ne $phase22BUiRelease)
                 $phase22BDraftCheck = $null
-                if ($null -ne $phase22BUiRelease -and $candidateConsoleReleaseVersion -ne '2.2C') {
+                if ($null -ne $phase22BUiRelease -and
+                    $candidateConsoleReleaseVersion -notin @('2.2C', '2.3')) {
                     $phase22BDraftCheck = Test-Phase22BPublishableDraft `
                         -State $state `
                         -ExpectedCurrentSha256 ([string]$pin[0].sha256) `
                         -ExpectedPublishedSha256 ([string]$pin[0].previousSha256)
                 }
-                if (($candidateConsoleReleaseVersion -eq '2.2C' -and
+                if (($candidateConsoleReleaseVersion -in @('2.2C', '2.3') -and
                         -not (Test-Phase22CReconciliationState -State $state `
                             -SourceSha256 ([string]$pin[0].sha256) `
                             -BaselineSha256 ([string]$pin[0].previousSha256) `
@@ -2496,7 +2581,7 @@ try {
                             -PublishOnly:$ResumePhase22BPublishOnly `
                             -AllowMatchingDrafts:($isPolishRelease -and $Apply -and -not $ResumePhase22BPublishOnly))) -or
                     ($null -ne $phase22BUiRelease -and
-                        $candidateConsoleReleaseVersion -ne '2.2C' -and
+                        $candidateConsoleReleaseVersion -notin @('2.2C', '2.3') -and
                         -not $phase22BDraftCheck.IsPublishable) -or
                     ($null -eq $phase22BUiRelease -and
                         (-not $state.PublishedMatchesCurrent -or
@@ -2749,7 +2834,9 @@ try {
                 $snapshot = [ordered]@{
                     SchemaVersion = 1
                     CapturePurpose = if ($null -ne $phase22BUiRelease) {
-                        if ($isPolishRelease) {
+                        if ($isMinutePreciseRelease) {
+                            'Read-only minute-precise Scheduling UI rollback capture to Phase 2.2C polish published baseline'
+                        } elseif ($isPolishRelease) {
                             'Read-only Phase 2.2C polish LIVE rollback capture to Phase 2.2C published baseline'
                         } elseif ($candidateConsoleReleaseVersion -eq '2.2C') {
                             'Read-only Phase 2.2C LIVE rollback capture to Phase 2.2B published baseline'
@@ -2805,7 +2892,9 @@ try {
             [ordered]@{
                 Result = if ($DevelopmentSourceAhead) {
                         if ($null -ne $phase22BUiRelease) {
-                        if ($candidateConsoleReleaseVersion -eq '2.2C') {
+                        if ($isMinutePreciseRelease) {
+                            'CANDIDATE_CONSOLE_MINUTE_PRECISE_RELEASE_PREFLIGHT_READY'
+                        } elseif ($candidateConsoleReleaseVersion -eq '2.2C') {
                             'CANDIDATE_CONSOLE_PHASE_2_2C_RELEASE_PREFLIGHT_READY'
                         } else {
                             'CANDIDATE_CONSOLE_PHASE_2_2B_RELEASE_PREFLIGHT_READY'
@@ -2841,9 +2930,12 @@ try {
                 NormalModeRelease = [bool]$normalModeRelease
                 Phase22AUiRelease = $null -ne $phase22AUiRelease
                 Phase22BUiRelease = $null -ne $phase22BUiRelease
+                MinutePreciseUiRelease = $isMinutePreciseRelease
                 VersionedUiRelease = if ($null -ne $phase22BUiRelease) {
                     $candidateConsoleReleaseVersion
                 } else { $null }
+                CoreCompatibilityVerified = $null -ne $minutePreciseCoreAssembly
+                CoreAssembly = $minutePreciseCoreAssembly
                 RecoveryBackup = $capturedRecoveryBackup
                 ExclusivePublishingWindowConfirmed = [bool]$ExclusivePublishingWindowConfirmed
                 ExclusiveWindowCheck = $phase22BWindowCheck
@@ -2881,6 +2973,8 @@ try {
             SolutionUniqueName = $target.SolutionUniqueName
             DevelopmentSourceAhead = [bool]$DevelopmentSourceAhead
             SourceAheadReleaseScope = [string]$sourceAheadRelease.scope
+            MinutePreciseUiRelease = $isMinutePreciseRelease
+            CoreAssembly = $minutePreciseCoreAssembly
             Phase22AUiRelease = $null -ne $phase22AUiRelease
             Phase22BUiRelease = $null -ne $phase22BUiRelease
             ExclusivePublishingWindowConfirmed = [bool]$ExclusivePublishingWindowConfirmed
@@ -3625,7 +3719,7 @@ try {
             return
         }
 
-        if ($Apply -and $candidateConsoleReleaseVersion -eq '2.2C' -and
+        if ($Apply -and $candidateConsoleReleaseVersion -in @('2.2C', '2.3') -and
             -not $ResumePhase22BPublishOnly) {
             $recoveryBackup = Test-Phase22BRecoveryBackup `
                 -ManifestPath $RecoveryBackupManifestPath `
@@ -3633,7 +3727,9 @@ try {
                 -ExpectedApp $target.AppUniqueName `
                 -ExpectedSolution $target.SolutionUniqueName `
                 -ExpectedManifestSha256 ([string]$phase22BUiRelease.rollback.backupManifestSha256) `
-                -ExpectedCapturePurpose $(if ($isPolishRelease) {
+                -ExpectedCapturePurpose $(if ($isMinutePreciseRelease) {
+                    'Read-only minute-precise Scheduling UI rollback capture to Phase 2.2C polish published baseline'
+                } elseif ($isPolishRelease) {
                     'Read-only Phase 2.2C polish LIVE rollback capture to Phase 2.2C published baseline'
                 } else {
                     'Read-only Phase 2.2C LIVE rollback capture to Phase 2.2B published baseline'
@@ -3674,7 +3770,7 @@ try {
                 $preWriteState = Get-ExactWebResourceState `
                     -Resource $resource -ResourceId $resourceId `
                     -AllowDistinctDraftUniqueId:($candidateConsoleReleaseVersion -eq '2.2B' -or $isPolishRelease) `
-                    -AllowPublishedUniqueIdChange:($candidateConsoleReleaseVersion -eq '2.2C')
+                    -AllowPublishedUniqueIdChange:($candidateConsoleReleaseVersion -in @('2.2C', '2.3'))
                 $polishStateValid = $false
                 if ($isPolishRelease) {
                     $polishPin = @($phase22BUiRelease.resources | Where-Object name -CEQ $resource.Name)[0]
@@ -3784,7 +3880,7 @@ try {
                     $prePublishState = Get-ExactWebResourceState `
                         -Resource $resource -ResourceId $resourceId `
                         -AllowDistinctDraftUniqueId `
-                        -AllowPublishedUniqueIdChange:($candidateConsoleReleaseVersion -eq '2.2C')
+                        -AllowPublishedUniqueIdChange:($candidateConsoleReleaseVersion -in @('2.2C', '2.3'))
                     if ($resourceId -ine [string]$identity.WebResourceId -or
                         ($candidateConsoleReleaseVersion -eq '2.2B' -and
                             [string]$current.webresourceidunique -ine
@@ -3833,7 +3929,9 @@ try {
         $script:Journal.PublishXml = "ACCEPTED:$($publish.StatusCode)"
         Assert-PublishedWebResourceReadback
         $script:Journal.Result = if ($null -ne $phase22BUiRelease) {
-            if ($candidateConsoleReleaseVersion -eq '2.2C') {
+            if ($isMinutePreciseRelease) {
+                'CANDIDATE_CONSOLE_MINUTE_PRECISE_RELEASE_PUBLISHED'
+            } elseif ($candidateConsoleReleaseVersion -eq '2.2C') {
                 'CANDIDATE_CONSOLE_PHASE_2_2C_RELEASE_PUBLISHED'
             } else {
                 'CANDIDATE_CONSOLE_PHASE_2_2B_RELEASE_PUBLISHED'
@@ -3847,7 +3945,9 @@ try {
         [ordered]@{
             Result = if ($DevelopmentSourceAhead) {
                 if ($null -ne $phase22BUiRelease) {
-                    if ($candidateConsoleReleaseVersion -eq '2.2C') {
+                    if ($isMinutePreciseRelease) {
+                        'CANDIDATE_CONSOLE_MINUTE_PRECISE_RELEASE_PUBLISHED'
+                    } elseif ($candidateConsoleReleaseVersion -eq '2.2C') {
                         'CANDIDATE_CONSOLE_PHASE_2_2C_RELEASE_PUBLISHED'
                     } else {
                         'CANDIDATE_CONSOLE_PHASE_2_2B_RELEASE_PUBLISHED'

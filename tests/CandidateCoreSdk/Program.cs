@@ -1726,9 +1726,10 @@ internal static partial class Program
         public ParameterCollection Input = new ParameterCollection(), Output = new ParameterCollection(), Shared = new ParameterCollection();
         public Dictionary<string, object?> MainValues;
         public IPluginExecutionContext MainContext;
-        public Entity? Receipt, ReceiptCreateTarget, CreatedCandidate, CreatedCall, CreatedHistory;
+        public Entity? Receipt, ReceiptCreateTarget, CreatedCandidate, CreatedCall, CreatedHistory,
+            CreatedAvailabilityQuery;
         public int Calls, Histories, Updates, ScheduleCreates, ScheduleUpdates, CreatedCandidates,
-            OrganizationReads, CallerProtectedWriteAttempts, Status = 100010000;
+            OrganizationReads, CallerProtectedWriteAttempts, AvailabilityQueryCreates, Status = 100010000;
         public bool OrganizationAuditEnabled = true, TamperTarget, TamperCreateReadback;
         public bool TamperAuthorizationVersion;
         public int CandidateReads;
@@ -1924,6 +1925,15 @@ internal static partial class Program
                         }
                     });
                 }
+                if (query.EntityName == "os_sr_avq")
+                {
+                    if (serviceUser != MainContext.InitiatingUserId || query.TopCount != 2 ||
+                        !query.Criteria.Conditions.Any(condition => condition.AttributeName == "os_sr_avqid"))
+                        throw new Exception("Availability query lookup escaped the caller and correlation boundary");
+                    return CreatedAvailabilityQuery == null
+                        ? new EntityCollection()
+                        : new EntityCollection(new List<Entity> { CreatedAvailabilityQuery });
+                }
                 if (query.EntityName == "os_sr_oprc")
                     Check(serviceUser == null, "SDK SYSTEM service reads Operation Receipt");
                 else if (query.EntityName == "os_sr_intv")
@@ -1949,6 +1959,17 @@ internal static partial class Program
             if (call.MethodName == "Create")
             {
                 var row = (Entity)call.Args[0];
+                if (row.LogicalName == "os_sr_avq")
+                {
+                    if (serviceUser != MainContext.InitiatingUserId ||
+                        row.Id == Guid.Empty ||
+                        row.GetAttributeValue<string>("os_sr_avq_corr") != row.Id.ToString("D"))
+                        throw new Exception("Availability query create escaped the caller/correlation boundary");
+                    AvailabilityQueryCreates++;
+                    ServiceOperations.Add("Create:os_sr_avq");
+                    CreatedAvailabilityQuery = row;
+                    return row.Id;
+                }
                 if (MainContext.MessageName == "os_sr_devcs")
                 {
                     if (serviceUser != Actor) throw new Exception("DEV slice unexpectedly used SYSTEM");

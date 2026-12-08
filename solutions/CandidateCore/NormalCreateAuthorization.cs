@@ -20,7 +20,8 @@ namespace os_sr_cact
             if (actorId == Guid.Empty || actorId != policy.FirstActor && actorId != policy.SecondActor)
                 throw new OperationError("NORMAL_BUSINESS_ACTOR_REJECTED");
             if (!CandidateOperation.MutationMatrix.ContainsKey(action) &&
-                action != Round1Availability.CapabilitiesAction)
+                action != Round1Availability.CapabilitiesAction &&
+                action != Round1Availability.QueryAction)
                 throw new OperationError("NORMAL_BUSINESS_ACTION_REJECTED");
             if (action == "CreateCandidate") return null;
             if (!candidateId.HasValue || candidateId.Value == Guid.Empty)
@@ -34,6 +35,7 @@ namespace os_sr_cact
             });
             if ((access.AccessRights & AccessRights.ReadAccess) == 0)
                 throw new OperationError("NORMAL_BUSINESS_RECORD_ACCESS_REQUIRED");
+            if (action == Round1Availability.QueryAction) return null;
             var candidate = service.Retrieve("os_sr_cand", candidateId.Value, new ColumnSet("ownerid", "versionnumber"));
             var owner = candidate.GetAttributeValue<EntityReference>("ownerid");
             if (candidate.LogicalName != "os_sr_cand" || candidate.Id != candidateId.Value || owner == null ||

@@ -232,14 +232,18 @@ internal static partial class Program
         new ApplyCandidateAction().Execute(capability);
         Check((string)capability.Output["ResultCode"] == "AvailabilityRead" &&
             (string)capability.Output["ScopedData"] ==
-                "{\"schemaVersion\":1,\"providerOperational\":false,\"manualSchedulingOperational\":true,\"availabilityRequestEnabled\":false}" &&
+                "{\"schemaVersion\":1,\"providerOperational\":false,\"manualSchedulingOperational\":true,\"availabilityRequestEnabled\":true}" &&
             capability.Updates == 0 && capability.Receipt == null,
-            "Production capability is server-controlled, explicitly false and read-only");
+            "NORMAL capability enables only the read-only request path while provider-backed writes remain disabled");
         var query = SchedulingHost(Round1Availability.QueryAction);
-        Reject(() => new ApplyCandidateAction().Execute(query), "AVAILABILITY_ACCEPTANCE_DEV_ONLY");
-        Check(query.ServiceOperations.Count == 0 &&
-            query.Updates == 0 && query.Receipt == null,
-            "Unscoped availability queries are rejected before any AVQ or Candidate access");
+        query.CandidateWriteAccess = false;
+        query.CandidateOwnerId = Guid.NewGuid();
+        new ApplyCandidateAction().Execute(query);
+        Check((string)query.Output["ResultCode"] == "AvailabilityRead" &&
+            ((string)query.Output["ScopedData"]).Contains("\"state\":\"Pending\"") &&
+            query.AvailabilityQueryCreates == 1 && query.Updates == 0 &&
+            query.ScheduleCreates == 0 && query.ScheduleUpdates == 0 && query.Receipt == null,
+            "NORMAL availability creates one caller-scoped AVQ request with Candidate Read and no Candidate Write");
         var onlineQuery = SchedulingHost(Round1Availability.QueryAction);
         onlineQuery.Input["LocationId"] = Guid.Empty;
         onlineQuery.Input.Remove("Notes");
@@ -247,10 +251,17 @@ internal static partial class Program
             onlineQuery.Input.ToDictionary(pair => pair.Key, pair => (object?)pair.Value), DateTime.UtcNow);
         Check(Round1Availability.FromRequest(onlineRequest).Mode == Round1InterviewMode.Online,
             "An empty LocationId is interpreted as TA-only Online availability context");
-        Reject(() => new ApplyCandidateAction().Execute(onlineQuery), "AVAILABILITY_ACCEPTANCE_DEV_ONLY");
-        Check(onlineQuery.ServiceOperations.Count == 0 &&
-            onlineQuery.Updates == 0 && onlineQuery.Receipt == null,
-            "Online availability also requires the authorized synthetic acceptance scope");
+        new ApplyCandidateAction().Execute(onlineQuery);
+        Check(onlineQuery.AvailabilityQueryCreates == 1 && onlineQuery.Updates == 0 &&
+            onlineQuery.ScheduleCreates == 0 && onlineQuery.Receipt == null,
+            "NORMAL Online availability uses the same read-only TA-only request path");
+        var devQuery = SchedulingHost(Round1Availability.QueryAction);
+        devQuery.MainValues["OrganizationId"] = DevOrganization;
+        devQuery.NormalCreatePolicyOrganizationId = DevOrganization;
+        Reject(() => new ApplyCandidateAction().Execute(devQuery), "AVAILABILITY_SYNTHETIC_SCOPE_REQUIRED");
+        Check(devQuery.AvailabilityQueryCreates == 0 && devQuery.Updates == 0 &&
+            devQuery.ScheduleCreates == 0 && devQuery.Receipt == null,
+            "Unscoped DEV availability remains blocked before any AVQ or Candidate access");
         var emptyRoomWrite = SchedulingHost("MarkRound1Scheduled");
         emptyRoomWrite.Input["LocationId"] = Guid.Empty;
         RejectAvailability(() => new ActionRequest(Actor,
@@ -271,7 +282,10 @@ internal static partial class Program
         Reject(() => new ApplyCandidateAction().Execute(denied), "NORMAL_BUSINESS_RECORD_ACCESS_REQUIRED");
         var fabricated = SchedulingHost(Round1Availability.QueryAction);
         fabricated.Input["FreeBusy"] = "Free";
-        Reject(() => new ApplyCandidateAction().Execute(fabricated), "AVAILABILITY_ACCEPTANCE_DEV_ONLY");
+        Reject(() => new ApplyCandidateAction().Execute(fabricated), "UNEXPECTED_INPUT:SDK_ADAPTER:OTHER");
+        Check(fabricated.AvailabilityQueryCreates == 0 && fabricated.Updates == 0 &&
+            fabricated.ScheduleCreates == 0 && fabricated.Receipt == null,
+            "Browser-supplied availability is rejected before AVQ or business writes");
         var replay = SchedulingHost("MarkRound1Scheduled");
         var replayRequest = new ActionRequest(Actor,
             replay.Input.ToDictionary(pair => pair.Key, pair => (object?)pair.Value), DateTime.UtcNow);

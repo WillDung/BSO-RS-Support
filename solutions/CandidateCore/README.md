@@ -1,5 +1,22 @@
 # Candidate Core server operations
 
+## NORMAL read-only availability requests (1.0.19 source; not deployed)
+
+The 1.0.19 source allows `GetRound1Availability` for an unscoped NORMAL request
+only outside the pinned Development organization and only after the existing
+exact-organization/two-actor policy and Candidate Read authorization pass. It
+creates the correlated `os_sr_avq` request through the initiating caller's
+service; Candidate Write is not required. It does not create an Interview
+Schedule, update a Candidate, or write an Operation Receipt.
+
+Development availability remains synthetic-scope-only. `availabilityRequestEnabled`
+is true for this authorized read path, while `providerOperational` remains false.
+Automatic scheduling writes therefore continue to require a separately verified
+trusted provider result handoff and remain fail-closed. The existing AVQ
+requester/result-writer boundary is unchanged; this source does not route
+additional requesters or establish Flow, Graph, identity, permission, deployment,
+or runtime acceptance.
+
 ## NORMAL business authorization (1.0.16 corrective source; not deployed)
 
 The existing `os_sr_cact` handler uses an explicitly enabled, exact-organization server policy for NORMAL business actions. Its existing `os_sr_ncrcfg` value must use the strict format `v2|enabled=true|organizationId=<organization-guid>|firstActor=<systemuser-guid>|secondActor=<systemuser-guid>`; the two nonempty actor IDs must differ. Missing, disabled, malformed, duplicate or legacy v1 values fail closed. These placeholders are not tenant configuration. Only an authorized administrator may control the value; secure configuration and the exact two identities require separate organizational verification and approval.

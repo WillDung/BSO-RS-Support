@@ -325,15 +325,18 @@ namespace os_sr_cact
                 var requestedScope = scopeInput is Guid scopeId && scopeId != Guid.Empty;
                 if (requestedAction == ActionRequest.ManualScheduleAction && requestedScope)
                     throw new OperationError("MANUAL_SCHEDULE_NORMAL_CONTEXT_REQUIRED");
+                var developmentOrganization = context.OrganizationId == DevCandidateSlice.DevelopmentOrganizationId;
+                var normalAvailabilityRead = requestedAction == Round1Availability.QueryAction &&
+                    !requestedScope && !developmentOrganization;
                 var normalBusiness = !requestedScope && requestedAction != null &&
                     (CandidateOperation.MutationMatrix.ContainsKey(requestedAction) ||
-                        requestedAction == Round1Availability.CapabilitiesAction);
+                        requestedAction == Round1Availability.CapabilitiesAction || normalAvailabilityRead);
                 var isSyntheticVerifier = requestedAction == SyntheticIsolation.VerifyAction;
                 var isSingleUserDevVerifier = requestedAction == SyntheticIsolation.VerifySingleUserDevAction;
-                var developmentOrganization = context.OrganizationId == DevCandidateSlice.DevelopmentOrganizationId;
                 var controlledAvailabilityRead = developmentOrganization && requestedScope &&
                     Round1Availability.IsReadAction(requestedAction);
-                if (requestedAction == Round1Availability.QueryAction && !requestedScope)
+                if (requestedAction == Round1Availability.QueryAction && !requestedScope &&
+                    developmentOrganization)
                     throw new OperationError(developmentOrganization
                         ? "AVAILABILITY_SYNTHETIC_SCOPE_REQUIRED"
                         : "AVAILABILITY_ACCEPTANCE_DEV_ONLY");
@@ -424,7 +427,7 @@ namespace os_sr_cact
                         context.OutputParameters["ScopedData"] = "{\"schemaVersion\":1,\"providerOperational\":" +
                             (availabilityProvider.IsOperational ? "true" : "false") +
                             ",\"manualSchedulingOperational\":true,\"availabilityRequestEnabled\":" +
-                            (syntheticRead ? "true" : "false") + "}";
+                            (normalBusiness || syntheticRead ? "true" : "false") + "}";
                     else
                     {
                         var selection = Round1Availability.FromRequest(request);

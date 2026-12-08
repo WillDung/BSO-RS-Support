@@ -2,6 +2,16 @@
 
 This log separates explicit product rules from choices requiring confirmation. Dated entries identify the applicable decision and acceptance evidence; a design proposal is not approval.
 
+## Microsoft Graph getSchedule — official Availability Provider (OWNER APPROVED, 2026-12-08)
+
+The owner explicitly selects Microsoft Graph getSchedule as the official Availability Provider, replacing Outlook Find meeting times (V2). This supersedes the historical Slice 2A provider decision (SLICE_2A_CUSTOM_GRAPH_PATH_ABANDONED) for availability only, and resolves the provider choice in the final Scheduling demo acceptance decision. Retain the historical records as evidence; their unrelated controls remain applicable.
+
+- Reuse only existing authorized Microsoft 365/Graph and Dataverse connections and permissions. Verify the intended connection, effective identity, credential usability and existing permission sufficiency; if not sufficient, report the exact blocker without granting new permissions.
+- Implement and integrate the approved TA -> Room where applicable -> Date -> availability -> dual time-selection UI. Use actual Graph scheduleItems timestamps and coverage validation for precise Busy/Free/Unknown, selectable contiguous 15-minute free slots and merged common-free windows with exact-minute inputs. Never represent unknown or synthetic data as free.
+- Finish the trusted NORMAL-mode result handoff; do not merely flip IsOperational or TrustedResultHandoffVerified. Prepare the exact existing Flow clientdata-only conditional update, fresh ETag, preservation readback, rollback, controlled test mailbox scope and activation sequence; verify the package and API composition required for the provider. Keep external booking, invitations and automatic booking disabled.
+- Owner authorizes continued implementation, integration and preparation for Production, not an actual Flow update/activation, package deployment or a new UI publication. The previous UI approval was consumed for release 2.3; prepare a separate bounded release for the approved final demo. Do not reuse old approval or publishing window.
+- Coordinate with the local unpushed UI commit 4b02a6a: preserve it, reconcile this documentation commit without force-pushing, and push the integrated source. Reuse existing qualified artifacts where source is unchanged; avoid additional architecture proposals and unnecessary rebuilds.
+
 ## Scheduling demo final acceptance (OWNER APPROVED, 2026-12-08)
 
 Owner explicitly approves the latest Scheduling demo described in the preceding selection-sequence decision (commit 2690582e8a1ebc306795afe8bdc425987e6f79f8). Freeze that UX as the implementation acceptance target: TA -> Meeting Room (where applicable) -> Interview Date -> automatically load real availability -> choose contiguous free 15-minute slots OR Common Free Windows with editable exact-minute start/end -> one Validate & Confirm action. Keep detailed unmerged TA/Room Busy/Free/Unknown evidence. Clear stale selection and refresh availability when inputs change. Remove the independent manual workflow only after the verified replacement is operational. Demo data is illustrative and must not be shipped as live availability.

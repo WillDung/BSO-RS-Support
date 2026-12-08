@@ -2,6 +2,16 @@
 
 This log separates explicit product rules from choices requiring confirmation. Dated entries identify the applicable decision and acceptance evidence; a design proposal is not approval.
 
+## Scheduling selection sequence and dual time-selection modes (OWNER CORRECTION, 2026-12-08)
+
+Owner clarifies the required interaction sequence: select Talent Acquisition, select Meeting Room, select interview date, then select time slots. Common Free Windows is the alternative to selecting 15-minute slots: enter start and end times directly at minute precision. This supersedes earlier UX decisions excluding a 15-minute visual slot selector or treating Common Free Windows as the only selection method.
+
+- Required order for on-site scheduling: TA -> Meeting Room -> Interview Date -> fetch real Outlook availability -> select time -> validate and confirm. For online interviews preserve existing room-not-applicable business rules; do not invent a room requirement. Changing any input invalidates the previously loaded availability and selection, and triggers a fresh query once required inputs are valid.
+- One scheduling workflow with two time selection modes: selectable 15-minute Free slots (show both Busy and Free, partial/unknown not selectable; contiguous selection only), or Common Free Windows with merged continuous verified common-free ranges and editable exact-minute start/end. The latter must not round to 15-minute boundaries or require selection of grid cells.
+- Preserve separately detailed actual TA/Room Busy/Free/Unknown interval boundaries; only the common-free summary is merged. Use exact provider scheduleItems and validated coverage, not coarse availabilityView alone, for availability claims. Both selection modes feed the same validated interval and confirmation action. Preserve applicable duration and business rules, revalidate exact interval before booking, and clear stale selection on reference/date changes.
+- No separate manual scheduling workflow once the verified replacement works. Until real availability and booking are qualified, retain the existing operational fallback clearly distinguished from verified booking, without presenting unverified data as free.
+- This UX clarification authorizes source implementation, not Production publication, Flow activation, package deployment or automatic booking activation.
+
 ## Unified verified-availability scheduling UX (OWNER FEEDBACK, 2026-12-08)
 
 Owner states that with Common Free Windows present, a separate Manual Scheduling workflow is no longer needed. Interpret this as a single user-facing scheduling flow, retaining the previously requested minute-precise editable start/end within a verified common-free window and detailed unmerged Busy/Free evidence.

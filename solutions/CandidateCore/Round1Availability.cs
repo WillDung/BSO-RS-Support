@@ -291,6 +291,11 @@ namespace os_sr_cact
             var ta = ValidateResource(evidence.Ta, selection.Ta, selection.Correlation, start, end, nowUtc);
             var verified = evidence.CoverageStatus == Round1CoverageStatus.Complete &&
                 evidence.ProviderStatus == Round1ProviderStatus.VerifiedFreeBusy;
+            if (!verified)
+            {
+                ta = UnknownIntervals(ta);
+                if (room != null) room = UnknownIntervals(room);
+            }
             var common = verified
                 ? MergeFreeIntervals(FreeIntervals(ta))
                 : new List<Round1ProviderInterval>();
@@ -363,16 +368,29 @@ namespace os_sr_cact
                 interval.Start.UtcDateTime < start || interval.End.UtcDateTime > end ||
                 interval.End <= interval.Start || !Enum.IsDefined(typeof(Round1BusyState), interval.State)))
                 throw new OperationError("AVAILABILITY_EVIDENCE_INCOMPLETE");
-            var free = evidence.Intervals.Where(interval => interval.State == Round1BusyState.Free)
-                .OrderBy(interval => interval.Start).ToArray();
+            var ordered = evidence.Intervals.OrderBy(interval => interval.Start)
+                .ThenBy(interval => interval.End).ToArray();
+            if (ordered[0].Start.UtcDateTime != start ||
+                ordered[ordered.Length - 1].End.UtcDateTime != end ||
+                ordered.Zip(ordered.Skip(1), (left, right) => left.End != right.Start)
+                    .Any(gapOrOverlap => gapOrOverlap))
+                throw new OperationError("AVAILABILITY_EVIDENCE_INCOMPLETE");
+            var free = ordered.Where(interval => interval.State == Round1BusyState.Free).ToArray();
             if (free.Zip(free.Skip(1), (left, right) => left.End > right.Start).Any(overlap => overlap))
                 throw new OperationError("AVAILABILITY_EVIDENCE_INCOMPLETE");
-            return evidence.Intervals.OrderBy(interval => interval.Start).ThenBy(interval => interval.End).ToArray();
+            return ordered;
         }
 
         private static List<Round1ProviderInterval> FreeIntervals(IEnumerable<Round1ProviderInterval> source)
         {
             return source.Where(interval => interval.State == Round1BusyState.Free).ToList();
+        }
+
+        private static Round1ProviderInterval[] UnknownIntervals(
+            IEnumerable<Round1ProviderInterval> source)
+        {
+            return source.Select(interval => new Round1ProviderInterval(interval.Start,
+                interval.End, Round1BusyState.Unknown)).ToArray();
         }
 
         private static List<Round1ProviderInterval> MergeFreeIntervals(

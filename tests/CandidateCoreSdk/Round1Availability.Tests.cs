@@ -149,7 +149,7 @@ internal static partial class Program
             onlineResult.Slots[0].EndUtc, onlineProvider, () => now), "AVAILABILITY_REQUEST_INVALID");
         Check(onlineProvider.Reads == 0, "Online availability cannot enable schedule writes");
         foreach (var unavailable in new[] { Round1BusyState.Busy, Round1BusyState.Tentative,
-            Round1BusyState.OutOfOffice, Round1BusyState.Unknown, (Round1BusyState)99 })
+            Round1BusyState.OutOfOffice, Round1BusyState.Unknown })
         {
             var blocked = FreeEvidence(selection, now, unavailable);
             Check(Round1Availability.Calculate(selection, blocked, now).Slots.Count == 1,
@@ -161,6 +161,9 @@ internal static partial class Program
             Check(Round1Availability.Calculate(selection, taBlocked, now).Slots.Count == 1,
                 "The common-free windows independently honor TA " + unavailable);
         }
+        RejectAvailability(() => Round1Availability.Calculate(selection,
+            FreeEvidence(selection, now, (Round1BusyState)99), now),
+            "AVAILABILITY_EVIDENCE_INCOMPLETE");
         var room = free.Room!;
         Round1ProviderEvidence WithRoom(Round1ResourceEvidence? replacement) =>
             new Round1ProviderEvidence(selection, Guid.NewGuid(), replacement, free.Ta,

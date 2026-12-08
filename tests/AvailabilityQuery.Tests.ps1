@@ -54,8 +54,14 @@ Assert-Test ($flow.status -eq 'FLOW_DRAFT_OFF_RUNTIME_ACCEPTANCE_NOT_VERIFIED' -
     $flow.latestProductionObservation.graphEndpoint -eq 'POST /v1.0/me/calendar/getSchedule' -and
     $flow.latestProductionObservation.availabilityViewIntervalMinutes -eq 30 -and
     $flow.latestProductionObservation.providerResponseStillReferences -eq 'Find_meeting_times' -and
-    -not $flow.latestProductionObservation.providerResponseActionBindingVerified -and
-    -not $flow.latestProductionObservation.graphResponseToProviderResponseVerified -and
+    $flow.latestProductionObservation.providerResponseActionBindingVerified -and
+    $flow.latestProductionObservation.graphResponseToProviderResponseVerified -and
+    $flow.latestProductionObservation.providerResponseMappingVerificationLevel -eq 'DEFINITION_LEVEL_ONLY_RUNTIME_UNVERIFIED' -and
+    -not $flow.latestProductionObservation.graphResponseToProviderResponseRuntimeVerified -and
+    $flow.latestProductionObservation.sanitizedCandidateComparison.productionTopLevelActionCount -eq 23 -and
+    $flow.latestProductionObservation.sanitizedCandidateComparison.candidateTopLevelActionCount -eq 23 -and
+    $flow.latestProductionObservation.sanitizedCandidateComparison.differingDefinitionLeafPathCount -eq 8 -and
+    -not $flow.latestProductionObservation.sanitizedCandidateComparison.runtimeOrConnectorValuesIncluded -and
     -not $flow.latestProductionObservation.effectiveRuntimeIdentityVerified -and
     -not $flow.latestProductionObservation.credentialUsabilityVerified -and
     -not $flow.latestProductionObservation.providerRequestExecutedByQualification) 'Latest read-only Flow inventory remains disabled and the Graph handoff is incomplete.'

@@ -1,6 +1,6 @@
 {
   "status": "FLOW_DRAFT_OFF_RUNTIME_ACCEPTANCE_NOT_VERIFIED",
-  "deploymentState": "The 2026-12-08 read-only Production action inventory reports os_sr_avchk as Draft/Draft and OFF. A Graph getSchedule HTTP action is present in the draft with a 30-minute availabilityView interval. The terminal ProviderResponse expression contains Find_meeting_times, but the action-list output did not conclusively map that reference to the Graph action; Production Graph-to-schema-v2 handoff is unverified. The active connection reference does not establish effective runtime identity or credential usability. No provider request or activation was performed by this qualification. The local Flow source and contract are not deployment evidence. Calendar availability and booking remain disabled; Manual Scheduling is preserved.",
+  "deploymentState": "The 2026-12-08 read-only Production workflow.clientdata inspection reports os_sr_avchk as Draft/Draft and OFF. It confirms at definition level that the Graph getSchedule response is mapped to os_sr_avq_complete.ProviderResponse for successful responses up to 1 MiB; the oversized fallback is an empty value array and fails closed in the local adapter. Production requests 30-minute coverage, while the local candidate requires 15-minute coverage. A sanitized structural comparison found 23 actions on each side and eight differing definition leaf paths, covering the Graph interval, duration validation, and related validation expressions. This is not a deployment-ready update delta or runtime acceptance. Connection metadata does not establish current credential usability or effective runtime identity. No provider request, Flow update, or activation was performed. Calendar availability and booking remain disabled; Manual Scheduling is preserved.",
   "latestProductionObservation": {
     "observedOn": "2026-12-08",
     "flowState": "Draft/Draft (OFF)",
@@ -10,8 +10,21 @@
     "connectionRecordState": "Active",
     "availabilityViewIntervalMinutes": 30,
     "providerResponseStillReferences": "Find_meeting_times",
-    "providerResponseActionBindingVerified": false,
-    "graphResponseToProviderResponseVerified": false,
+    "providerResponseActionBindingVerified": true,
+    "graphResponseToProviderResponseVerified": true,
+    "providerResponseMappingVerificationLevel": "DEFINITION_LEVEL_ONLY_RUNTIME_UNVERIFIED",
+    "graphResponseToProviderResponseRuntimeVerified": false,
+    "sanitizedCandidateComparison": {
+      "productionTopLevelActionCount": 23,
+      "candidateTopLevelActionCount": 23,
+      "differingDefinitionLeafPathCount": 8,
+      "differenceCategories": [
+        "Graph availabilityView interval: Production 30 minutes; candidate 15 minutes",
+        "Custom-duration schema constraints",
+        "Duration validation expressions"
+      ],
+      "runtimeOrConnectorValuesIncluded": false
+    },
     "effectiveRuntimeIdentityVerified": false,
     "credentialUsabilityVerified": false,
     "providerRequestExecutedByQualification": false,

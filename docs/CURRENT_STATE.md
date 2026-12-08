@@ -56,36 +56,35 @@ WebResource write, Solution import, or business-data mutation. The UI-only 2.4 r
 is documented above. Core 1.0.19 and Availability Query 1.0.4 remain backend candidates.
 
 Fresh Production readback shows package-backed Core assembly `os_sr_cact` at
-`1.0.16.0` and Availability Query assembly `os_sr_avqg` at `1.0.3.0`; the package
-records report package version `1.0.0`. Server package bytes are unavailable, so
-assembly versions do not establish exact installed package hashes. The existing Core
-1.0.19 Release artifact
-(`solutions/CandidateCorePackage/bin/Release/os_sr_cact_pkg.1.0.19.nupkg`) hashes to
-`d381c3c8367800e4d28300f0ca9e5e82687be2caa2cad25f0a55816c089aeb29`, with embedded
-assembly hash `4ae4cb04e48a2f76afe54bf15888806bb7185ea431d12e15da5b1004d3ff2526`. The
-Availability Query 1.0.4 Release artifact
-(`solutions/AvailabilityQuery/bin/Release/os_sr_avqg_pkg.1.0.4.nupkg`) hashes to
-`f761fa8f70c1e790c1d1408c26cc38b092182063d0450411d449fa965e6325b9`, with embedded
-assembly hash `33166dc091e587d971314fa38f6543c9f5283b061e9d570f3479ff4564448ca5`.
-These local files match the backend candidate pins in the 2.4 release manifest; neither
-was rebuilt for this qualification.
+`1.0.16.0` and Availability Query assembly `os_sr_avqg` at `1.0.3.0`. Each assembly's
+`packageid` links to its installed `pluginpackage` record. Read-only downloads of those
+records' package FILE columns recovered the exact installed rollback packages:
 
-Rollback provenance is mixed. The retained Core 1.0.16 Release artifact from source
-commit `7a378e1bc2a37efc653c39a7eaf23da13e1cf6fa` has package SHA-256
-`5067a2292132d64190749371db89e494c46ffcb59cfbf6fa97303f228c80521e` and embedded
-assembly SHA-256
-`626c80b0c8d730dfd4ea47e7f39646b2308ff12ed79327733f8317efe060fa6b`. This is the
-manifest-pinned 1.0.16 artifact and a candidate rollback for Core 1.0.19; it does not
-prove the bytes currently installed on the server. Retained AVQ 1.0.3 packages do not
-agree: the source-pinned package from commit `8eeb9e48b51cb4954ac90a9eb4792c5139ee089e`
-has package/DLL hashes `5b7a8b79e2331f766ffc9f6c49d0bdc29001803c04ae404e8d32c952dad6ebec` /
-`4916cb13e52cc98c5f9fa87dd3206852586cf32fe1c0ac45d22da95e68bdf8fa`; separate debug
-packages include `b0f1eb660c4383ed5e6821badb34131ab1f4d46cad9a81a03dbe96b481693595`
-and `515accff004e54451d018c2c41e3693d08467b414466274110606b88857ca718`. No retained
-backend deployment journal in the searched worktrees/session files binds an AVQ
-artifact to the installed package. The package record does not expose server bytes.
-Do not treat any AVQ copy as the proven installed artifact or create a deployable
-AVQ 1.0.4 manifest until its rollback provenance is resolved.
+| Installed rollback | Package / assembly version | Package SHA-256 | Embedded DLL SHA-256 |
+|---|---|---|---|
+| Core `os_sr_cact_pkg` | `1.0.16` / `1.0.16.0` | `5067a2292132d64190749371db89e494c46ffcb59cfbf6fa97303f228c80521e` | `626c80b0c8d730dfd4ea47e7f39646b2308ff12ed79327733f8317efe060fa6b` |
+| AVQ `os_sr_avqg_pkg` | `1.0.3` / `1.0.3.0` | `5b7a8b79e2331f766ffc9f6c49d0bdc29001803c04ae404e8d32c952dad6ebec` | `4916cb13e52cc98c5f9fa87dd3206852586cf32fe1c0ac45d22da95e68bdf8fa` |
+
+Both hashes match the retained source-pinned artifacts (Core source commit
+`7a378e1bc2a37efc653c39a7eaf23da13e1cf6fa`; AVQ source commit
+`8eeb9e48b51cb4954ac90a9eb4792c5139ee089e`). The downloaded rollback package files
+are preserved outside the repository in protected session files and surfaced as task
+artifacts. This resolves exact package-byte provenance for the installed Core 1.0.16
+and AVQ 1.0.3 packages.
+
+The existing Core 1.0.19 Release artifact
+(`solutions/CandidateCorePackage/bin/Release/os_sr_cact_pkg.1.0.19.nupkg`) was
+reverified without rebuilding: package version `1.0.19`, assembly/file version
+`1.0.19.0`, package SHA-256
+`d381c3c8367800e4d28300f0ca9e5e82687be2caa2cad25f0a55816c089aeb29`, embedded DLL
+SHA-256 `4ae4cb04e48a2f76afe54bf15888806bb7185ea431d12e15da5b1004d3ff2526`. The
+existing Availability Query 1.0.4 artifact
+(`solutions/AvailabilityQuery/bin/Release/os_sr_avqg_pkg.1.0.4.nupkg`) was likewise
+reverified without rebuilding: package version `1.0.4`, assembly/file version
+`1.0.4.0`, package SHA-256
+`f761fa8f70c1e790c1d1408c26cc38b092182063d0450411d449fa965e6325b9`, embedded DLL
+SHA-256 `33166dc091e587d971314fa38f6543c9f5283b061e9d570f3479ff4564448ca5`. Both
+match the candidate pins in the 2.4 manifest.
 
 The latest recorded complete Production baseline remains the 2026-12-07 guarded
 preflight: 106 Solution memberships with SHA-256
@@ -96,21 +95,47 @@ remain in the Solution; it did not recompute the full membership/security
 fingerprints. No Core 1.0.19 or AVQ 1.0.4 target-bound release manifest is complete.
 The default `RELEASE_INPUT_MANIFEST.json` is not valid for these candidate packages.
 
-The Production Flow `os_sr_avchk` was observed as `Draft/Draft` and OFF in the
-2026-12-08 read-only action inventory. It showed a Graph `getSchedule` action with a
-30-minute availability view and a terminal `ProviderResponse` expression containing
-the action name `Find_meeting_times`; the action-list output did not conclusively map
-that expression reference to the Graph action. Therefore Production Graph-to-schema-v2
-handoff is unverified, not proven broken or working. The local candidate source now
-uses the existing Graph connection reference, 15-minute coverage, and passes the raw
-Graph response to the reviewed `os_sr_avq_complete.ProviderResponse` input for strict
-server-side `scheduleItems` evaluation. This is source evidence only, not a deployed
-Flow or runtime acceptance. The existing connection reference was Active, but neither
-effective runtime identity nor credential usability was established. No Graph
-request or availability test was made. NORMAL-mode availability and automatic booking
-remain disabled.
+The 2026-12-08 read-only `workflow.clientdata` read confirmed `os_sr_avchk` is
+`Draft/Draft` and OFF (`statecode=0`, `statuscode=1`). Its exact `clientdata` string
+SHA-256 is `24baa6e92e7adbf5f013078a26ab9688353144c38efe8b9b3c6213017c1659c6`.
+The action binding is verified at definition level: `Find_meeting_times` is an
+`OpenApiConnection` `InvokeHttp` POST to `/v1.0/me/calendar/getSchedule`, and
+`Write_terminal_result` invokes Dataverse `PerformUnboundAction` with
+`actionName=os_sr_avq_complete`. Its `item/ProviderResponse` input passes
+`body('Find_meeting_times')` when successful and at most 1 MiB; otherwise it passes
+`{"value":[]}` or `null`. This verifies the configured action-to-API parameter
+mapping, not a successful Flow run or trusted runtime handoff.
 
-### Updated read-only Scheduling 2.4 UI preflight (2026-12-08 13:24Z)
+The sanitized Production-versus-local definition comparison found 23 top-level
+actions in each definition and eight differing leaf paths: the Graph interval,
+custom-duration constraints, and duration-validation expressions. The comparison
+reported paths/counts only; it did not retain connector values or raw Production
+`clientdata`. This is not a deployment-ready update delta.
+
+The Production request still uses a 30-minute `availabilityViewInterval`; the local
+Graph candidate and `GraphScheduleAdapter` require 15-minute coverage (32 intervals
+per calendar) and exact `scheduleItems`. The oversized-response fallback has an empty
+`value` array, which does not satisfy the adapter's required TA/Room calendar count
+and returns `PROVIDER_RESPONSE_INVALID`; it fails closed rather than asserting Free.
+The existing connection metadata reports Connected but has an expiration timestamp
+of 2026-12-01; this does not prove current credential usability or effective runtime
+identity. No Graph request, Flow update/activation, or package dispatch was made.
+
+NORMAL availability also remains disabled in the existing Core candidate:
+`AsyncRound1AvailabilityProvider.IsOperational` is hard-coded false, and
+`StartOrRead`/`Query` require the separate `TrustedResultHandoffVerified` checks
+before consuming Available/NoSlots evidence. Do not enable the provider by changing
+only that property or the trust gate. Core 1.0.19 and AVQ 1.0.4 target-bound release
+manifests remain incomplete: the full current Solution membership/security baseline
+has not been refreshed, and no separate Production package/Flow authorization was
+provided. The default `RELEASE_INPUT_MANIFEST.json` remains invalid for these
+candidates. Manual scheduling stays available; automatic booking stays disabled.
+
+### Historical pre-publication Scheduling 2.4 UI preflight (2026-12-08 13:24Z)
+
+This pre-publication snapshot is superseded by the verified UI 2.4 publication at
+the top of this document. Its ETags, backup, and approval status are historical and
+must not be reused for another publication or rollback.
 
 The existing publisher now supports an explicit `CORE_1_0_16_MANUAL_ONLY` profile.
 With that switch, its read-only preflight returned
@@ -135,40 +160,40 @@ read-only backup manifest SHA-256 is
 `729ec25eae9be914d8fe1cd3f13dcd62a1d94183d8ef191407766dfbc6a5231c`; both and the
 three backup byte files are preserved outside Git under
 `session-state/files/scheduling24-ui-rollback-20261208/`. Live rollback was not
-tested. No 2.4 publication approval or exclusive window is present, and no publish
-was attempted.
+tested. This pre-publication snapshot was superseded by the completed guarded
+publication recorded above.
 
-### Minimum safe continuation
+### Minimum safe provider continuation
 
-1. If visible UI delivery is the priority, obtain a new owner approval and exclusive
-   publishing window for only the three Console WebResources. Run the existing
-   publisher with `-Scheduling24UiOnlyCompatibility`, refresh ETags immediately
-   before Apply, and use its guarded exact-resource publication and readback. This
-   does not activate availability or booking.
-2. Before Core 1.0.19 / AVQ 1.0.4 package changes, bind the installed AVQ 1.0.3
-   rollback to an authoritative deployment journal or supported package readback.
-   Then prepare version-specific target manifests and run the existing updater's
-   offline `Plan` and read-only `Preflight` against fresh topology/security evidence.
-   Do not use the historical Core 1.0.13 artifact as the immediate rollback from
-   Core 1.0.16.
-3. Keep `os_sr_avchk` OFF. The local candidate already routes the raw Graph response
-   through `os_sr_avq_complete.ProviderResponse` with 15-minute coverage; reconcile
-   that source against the Production action binding before any update. Verify the
-   existing connection identity and credentials only through the approved read-only
-   test path. Flow mutation remains blocked until a supported exact-ETag update and
-   rollback method preserving the complete Flow state is proven and separately
-   authorized.
-4. After the Production provider handoff is verified and separately authorized, run a controlled
-   read-only availability test for TA and Room `scheduleItems`, exact-minute
-   Busy/Free and fail-closed cases. No events, invitations, Candidate writes or
-   booking are in scope. Never retry an ambiguous mutation or use Publish All.
+1. Keep the published UI 2.4 frozen; do not repeat its publication or preflight
+   absent a confirmed browser defect.
+2. The exact installed Core 1.0.16 and AVQ 1.0.3 package bytes are now recovered and
+   hash-verified as rollback candidates. The existing Core 1.0.19 and AVQ 1.0.4
+   artifacts are also hash/version-verified without rebuilding. Refresh the full
+   target Solution-membership/security baseline before completing target-bound
+   package manifests; do not treat the older 2026-12-07 snapshot as current.
+3. Keep `os_sr_avchk` OFF. The action-to-`os_sr_avq_complete.ProviderResponse`
+   mapping is verified, but update the reviewed clientdata to 15-minute coverage
+   only under separate authorization and a fresh exact Workflow ETag. Preserve the
+   complete pre-image and verify state, identity, owner, membership, bindings,
+   privacy settings, and definition after the one conditional update. Rollback is a
+   separate conditional write using a fresh ETag and separate approval.
+4. Reconnect only the existing Graph connection if its authorized operator confirms
+   authentication is required. Then separately authorize one controlled, synthetic,
+   read-only TA/Room test; verify identity, credential usability, 32 intervals per
+   calendar, exact `scheduleItems`, guarded API success, trust-gate acceptance, and
+   fail-closed cases. Core 1.0.19 currently reports provider operation disabled, so
+   do not represent package deployment alone as enabling NORMAL availability.
+   No events, invitations, Candidate writes, booking, Publish All, or ambiguous
+   retries are in scope.
 
-## Final Scheduling demo implementation (2026-12-08; local source only)
+## Final Scheduling demo implementation (2026-12-08; published UI, provider unqualified)
 
-**Status: implemented and offline-validated; not published or provider-qualified.** The
-source follows the owner-approved [final Scheduling demo](PRODUCT_DECISIONS.md#scheduling-demo-final-acceptance-owner-approved-2026-12-08)
-on the published Console 2.3 baseline. The single scheduling form orders TA, interview
-type and applicable room, date, then availability and time selection. It offers
+**Status: implemented and offline-validated; UI 2.4 is published; live provider is
+not qualified.** The source follows the owner-approved
+[final Scheduling demo](PRODUCT_DECISIONS.md#scheduling-demo-final-acceptance-owner-approved-2026-12-08)
+and was implemented on the published Console 2.3 baseline. The single scheduling
+form orders TA, interview type and applicable room, date, then availability and time selection. It offers
 contiguous 15-minute start slots only when the full selected duration is verified Free,
 or Common Free Windows with directly editable minute-precision start/end times. The
 existing TA/Room detail remains unmerged; stale evidence is cleared and availability is
@@ -180,8 +205,9 @@ schedule only. Outlook event creation remains hidden and disabled, invitations a
 sent, and the operational manual scheduling fallback is retained until live NORMAL
 availability and the replacement booking path are qualified. Unknown, incomplete, or
 non-Free evidence is never selectable. These are source/test results, not live calendar
-evidence. The local-only Console source manifest was refreshed to the actual HTML/JS
-hashes and remains `deploymentEligible: false`; historical release pins are unchanged.
+evidence. The local-only Console source manifest remains `deploymentEligible: false`;
+the separate published release manifest and verified resource hashes are recorded at
+the top of this document. Historical release pins are unchanged.
 
 Focused validation passed:
 
@@ -203,12 +229,13 @@ the test stopped at that file prerequisite. No package was rebuilt to satisfy it
 The previously captured 2026-12-08 WebResource ETags are not a fresh pre-Apply
 baseline; publication still requires a new read-only capture and current approval.
 
-No Flow, connection, package, security, business data, or Production resource was changed.
-The [earlier Production Flow discovery](#production-outlook-flow-discovery-2026-12-08-earlier-read-only-snapshot)
-reported no Graph action, but the later same-day action inventory found one with
-30-minute coverage. Its binding to the terminal `ProviderResponse` expression remains
-unverified; connection status does not establish credential usability or effective
-runtime identity. Real availability remains fail-closed.
+No Flow, connection, package, security, business data, or Production resource was changed
+by the source-validation work summarized above. The earlier Flow discovery was
+superseded by the read-only `workflow.clientdata` inspection recorded at the top: it
+confirmed the Graph-to-`os_sr_avq_complete.ProviderResponse` action mapping, but also
+confirmed the 30-minute interval mismatch. Connection status does not establish
+credential usability or effective runtime identity. Real availability remains
+fail-closed.
 
 **Approval-ready Flow sequence, not authorization or an executable command:** the
 owner selected Microsoft Graph `getSchedule` in
@@ -228,7 +255,9 @@ precondition, whole-Solution import, automatic retry, or activation as part of t
 definition update.
 
 After a separately approved single-Flow update, read back and compare the complete
-definition and protected metadata while the Flow remains OFF. Any timeout, `412`,
+definition and protected metadata while the Flow remains OFF. Exact-ETag conditional
+update semantics are supported when freshly verified; preservation remains a separate
+postflight acceptance gate. Any timeout, `412`,
 unexpected normalization, or incomplete readback means stop and use only separately
 permitted read-only reconciliation. Rollback requires separate authorization, the
 captured original definition, a freshly verified target and ETag, a conditional
@@ -241,11 +270,11 @@ enable the UI request path or claim NORMAL availability.
 
 ## Production Outlook Flow discovery (2026-12-08; earlier read-only snapshot)
 
-This earlier read-only inspection distinguishes local source from Production. A later
-same-day action inventory is described above and supersedes its observation that no
-Graph action was present: that inventory found a Graph `getSchedule` action with
-30-minute coverage, but did not conclusively map the terminal
-`ProviderResponse` reference to that action.
+This earlier inspection is historical. The later read-only `workflow.clientdata`
+inspection recorded in the current qualification above supersedes its finding that no
+Graph action was present and confirms the definition-level Graph-to-
+`os_sr_avq_complete.ProviderResponse` mapping. Production still uses 30-minute
+coverage, and no runtime handoff or credential usability has been verified.
 
 - `os_sr_avchk` was observed as `Draft/Draft`. The earlier inventory described its
   guarded `os_sr_avq_complete` terminal action, including `ProviderResponse`, but did
@@ -331,22 +360,22 @@ remains disabled.
 resolved the provider choice in decision
 `85538427c187fcc49b544692be5296ade985be2b`, selecting Microsoft Graph `getSchedule`.
 That decision does not establish Production connection permission, credential
-usability, effective runtime identity, Flow handoff, or authorize Flow mutation or
-activation. Existing connection metadata is insufficient proof of a successful
-request. The remaining operator gates are to verify/re-authenticate only the existing
-approved connection, reconcile the Production action binding against the local
-Graph-to-schema-v2 source, prove a supported exact-ETag update/rollback method, and
-obtain separate action-specific authorization before a controlled synthetic
-read-only test. Do not grant permissions, activate the Flow, or enable booking.
+usability, effective runtime identity, or authorize Flow mutation or activation.
+The definition-level action binding is now verified; the remaining operator gates
+are to revalidate/re-authenticate only the existing approved connection, update the
+30-minute interval to the reviewed 15-minute contract using the supported exact-ETag
+method, prove preservation with complete postflight readback, and obtain separate
+action-specific authorization before a controlled synthetic read-only test. Do not
+grant permissions, activate the Flow, or enable booking.
 
-## Scheduling 2.4 and Graph provider candidate (2026-12-08; offline only)
+## Scheduling 2.4 and Graph provider candidate (2026-12-08; source and package evidence)
 
-**Status: source and offline package candidates are prepared; Production qualification
-and deployment remain blocked.** Owner decision
+**Status: Scheduling UI 2.4 is published; backend/provider deployment remains blocked.**
+Owner decision
 `85538427c187fcc49b544692be5296ade985be2b` selects Graph `getSchedule` as the
 official availability provider. This decision approves the provider choice, not a
-Production Flow update/activation, package deployment, UI publication, or live
-calendar request.
+Production Flow update/activation, package deployment, or live calendar request. UI
+publication was separately approved and verified above.
 
 The final demo UI source is exactly the implementation merged at
 `095819d63e3421a1abbaf326ab35871883bd7dc6`, based on the published 2.3 release. The
@@ -366,9 +395,10 @@ TA/Room/Date changes; one confirmation for the availability-backed flow; and the
 existing manual scheduling operation.
 Because the real provider is not operational, the existing explicit manual fallback
 is retained; its removal is gated on successful provider runtime acceptance. It does
-not create calendar events or invitations. The release manifest
+not create calendar events or invitations. The separate release manifest
 [CANDIDATE_CONSOLE_SCHEDULING_2_4_RELEASE_MANIFEST.json](CANDIDATE_CONSOLE_SCHEDULING_2_4_RELEASE_MANIFEST.json)
-keeps deployment status blocked and records missing Production evidence.
+records the completed UI publication; it is not authorization for backend or Flow
+changes.
 
 Core `1.0.18` does not permit the NORMAL read-only availability query path required by
 this UI. A source change was therefore made as Candidate Core `1.0.19`; it permits
@@ -399,29 +429,30 @@ PowerShell **385**; the 2.3/2.4 guarded release-manifest test **34**; and Availa
 Query SDK **1,183**. These checks do not establish live Graph identity, credential
 usability, Flow execution, or Production state.
 
-The local Flow source requests Graph `getSchedule` and hands the raw response to
-`os_sr_avq_complete.ProviderResponse`. Existing read-only Production evidence records
-`os_sr_avchk` as Draft/Draft and OFF, without a Graph action. Effective connector
-identity, credential usability, deployed schema-v2 handoff, and real availability
-remain unverified. `providerOperational` and external booking remain false. No
-Production target read, connection test, Flow update, Graph request, package dispatch,
-publication, or business-data write was performed for this candidate.
+The local Flow source requests Graph `getSchedule` with 15-minute coverage and hands
+the raw response to `os_sr_avq_complete.ProviderResponse`. The latest Production
+definition read confirms that the Graph response is mapped to that API input, but
+Production still requests 30-minute coverage. Effective connector identity,
+credential usability, and runtime acceptance remain unverified.
+`providerOperational` and external booking remain false. No Flow update, Graph
+request, package dispatch, or business-data write was performed for this candidate.
 No version-specific target-bound package release/rollback manifest was prepared. The
 default `RELEASE_INPUT_MANIFEST.json` still pins a different package artifact, so it
 must not be used to deploy either candidate.
 
-The existing Console publisher now accepts the 2.4 manifest and checks exact resource
-hashes/cache tokens, published 2.3 ancestry, target/resource identity, current ETags,
-and package-backed Core `1.0.19.0` plus Availability Query `1.0.4.0` before any
-publication route. The release has no fresh target snapshot, ETags, external rollback
-backup, exclusive window, or publication approval, so it remains blocked. The
-minimum forward sequence is: separately authorize and deploy the two qualified
-packages with their existing guarded updater; update only `os_sr_avchk` while OFF by
-the approved exact-ETag Flow procedure; read back the definition and protected
-metadata; obtain separate authorization for controlled synthetic read-only runtime
-verification and activation; verify effective identity, credentials and trusted
-handoff; then capture fresh Console baseline/rollback evidence and publish 2.4 only
-under a new scoped approval. Never enable booking or retry an ambiguous operation.
+The owner-approved `Scheduling24UiOnlyCompatibility` publication used the installed
+Core `1.0.16.0` and AVQ `1.0.3.0`; its guarded Apply and published/current/served
+hashes are recorded above. The separate backend-compatible candidate route targets
+Core `1.0.19.0` and AVQ `1.0.4.0`, but neither package was dispatched. Do not rerun
+UI publication.
+The minimum provider sequence is: refresh the complete target Solution/security
+baseline and prepare separate Core/AVQ target-bound manifests; obtain distinct
+authorization for package deployment; update only `os_sr_avchk` while OFF using a
+fresh exact-ETag conditional PATCH and verify full preservation; obtain separate
+authorization for a controlled synthetic read-only test and any Flow activation;
+verify effective identity, credential usability, 15-minute coverage, exact
+`scheduleItems`, and the trusted result gate. Never enable booking or retry an
+ambiguous operation.
 See the [2.4 ALM procedure](ALM_DEPLOYMENT.md#scheduling-ui-24-and-graph-availability-candidate).
 
 ## Minute-precise Scheduling UI Production publication (2026-12-08)

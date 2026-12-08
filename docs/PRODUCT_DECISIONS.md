@@ -2,6 +2,14 @@
 
 This log separates explicit product rules from choices requiring confirmation. Dated entries identify the applicable decision and acceptance evidence; a design proposal is not approval.
 
+## Scheduling UI 2.4 UI-only publication (OWNER AUTHORIZED, 2026-12-08)
+
+Owner explicitly approves publication to VN LMV IT Production using Scheduling24UiOnlyCompatibility, with a 120-minute exclusive publishing window starting immediately. Confirmation receipt observed using the local clock at 2026-12-08T20:56:28+07:00 (2026-12-08T13:56:28Z). Window starts at that timestamp and ends 2026-12-08T22:56:28+07:00 (2026-12-08T15:56:28Z), Asia/Ho_Chi_Minh.
+
+- Baseline implementation: e080edc338335a0a3854fff55d8456537f4fa0b2. Use the existing guarded publisher's explicit Scheduling24UiOnlyCompatibility profile and exact reviewed 2.4 resources; keep installed Core 1.0.16, AVQ 1.0.3, Flow and security unchanged. Provider requests, availability and automatic booking remain disabled.
+- Record actual fresh coordination observation, capture fresh Preflight, verified rollback bytes and ETags, and execute Apply exactly once only if every mandatory check passes and the window remains active. Owner receipt is not independent live coordination evidence. Do not backdate or extend the window, bypass gates, or retry an ambiguous write.
+- Verify published/served readback and cache references, preserve journal, record outcome and push evidence. No package deployment, Flow update/activation, calendar call, booking, invitation, business-data mutation or unrelated customization is authorized by this UI approval. No repeat request for the same approval within its valid scope and window.
+
 ## Microsoft Graph getSchedule — official Availability Provider (OWNER APPROVED, 2026-12-08)
 
 The owner explicitly selects Microsoft Graph getSchedule as the official Availability Provider, replacing Outlook Find meeting times (V2). This supersedes the historical Slice 2A provider decision (SLICE_2A_CUSTOM_GRAPH_PATH_ABANDONED) for availability only, and resolves the provider choice in the final Scheduling demo acceptance decision. Retain the historical records as evidence; their unrelated controls remain applicable.

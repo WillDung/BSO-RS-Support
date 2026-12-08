@@ -8,7 +8,7 @@
   <script src="../../ClientGlobalContext.js.aspx"></script>
   <script defer src="candidate-console-environment.js?v=21ddcd925916"></script>
   <script defer src="candidate-console-policy.js?v=7969ce5c27f4"></script>
-  <script defer src="candidate-console.js?v=6947e6679d52"></script>
+  <script defer src="candidate-console.js?v=809468b74539"></script>
 </head>
 <body>
   <main class="shell">
@@ -298,7 +298,7 @@
             <h3 id="scheduling-heading">Schedule Round 1</h3>
           </div>
         </div>
-        <p class="form-intro">Round 1 · SE Asia Standard Time (UTC+07:00). Manual scheduling does not check availability or create a calendar booking.</p>
+        <p class="form-intro">Round 1 · SE Asia Standard Time (UTC+07:00). Validate &amp; Confirm saves the ATSugg schedule only; it does not create an Outlook event.</p>
         <form id="scheduling-form" class="form-grid">
           <label id="scheduling-method-field" class="field field-wide" hidden>
             <span>Scheduling method <b aria-hidden="true">*</b></span>
@@ -308,6 +308,12 @@
             </select>
           </label>
           <input id="scheduling-candidate" readonly type="hidden">
+          <label class="field">
+            <span>Interviewer / TA <b aria-hidden="true">*</b></span>
+            <select id="scheduling-ta" required>
+              <option value="">Select interviewer</option>
+            </select>
+          </label>
           <fieldset id="scheduling-interview-type" class="field scheduling-interview-type-group">
             <legend>Interview Type <b aria-hidden="true">*</b></legend>
             <div class="segmented-control">
@@ -323,6 +329,12 @@
               </label>
             </div>
           </fieldset>
+          <label id="scheduling-location-field" class="field" hidden>
+            <span><span id="scheduling-location-label">Meeting Room</span> <b aria-hidden="true">*</b></span>
+            <select id="scheduling-location">
+              <option value="">Select meeting room</option>
+            </select>
+          </label>
           <label class="field">
             <span>Interview Date <b aria-hidden="true">*</b></span>
             <input id="scheduling-date" type="date" required>
@@ -340,18 +352,6 @@
             <span>Custom Duration (minutes) <b aria-hidden="true">*</b></span>
             <input id="scheduling-custom-duration" type="number" min="1" max="480" step="1" value="30">
           </label>
-          <label id="scheduling-location-field" class="field" hidden>
-            <span><span id="scheduling-location-label">Meeting Room</span> <b aria-hidden="true">*</b></span>
-            <select id="scheduling-location">
-              <option value="">Select meeting room</option>
-            </select>
-          </label>
-          <label class="field">
-            <span>Interviewer / TA <b aria-hidden="true">*</b></span>
-            <select id="scheduling-ta" required>
-              <option value="">Select interviewer</option>
-            </select>
-          </label>
           <div id="scheduling-availability" class="field field-wide" hidden>
             <p>Outlook availability, Monday-Friday 09:00-17:00, Vietnam time (UTC+07:00).</p>
             <p id="scheduling-availability-status" class="storage-warning" role="status" aria-live="polite"
@@ -360,6 +360,21 @@
             <p class="muted" id="scheduling-availability-help">
               Only complete server-verified Outlook evidence is shown. Busy, tentative, out-of-office and unknown time
               cannot be selected. Calendar availability is read-only; booking remains separately gated.
+            </p>
+          </div>
+          <label id="scheduling-time-selection-mode-field" class="field field-wide" hidden>
+            <span>Time selection mode <b aria-hidden="true">*</b></span>
+            <select id="scheduling-time-selection-mode">
+              <option value="slots">Contiguous 15-minute Free slots</option>
+              <option value="windows" selected>Common Free Windows</option>
+            </select>
+          </label>
+          <div id="scheduling-slots-field" class="field field-wide" hidden>
+            <span>Available start times</span>
+            <div id="scheduling-available-slots" class="round1-window-list" role="group"
+              aria-label="Contiguous 15-minute Free slots in Vietnam time"></div>
+            <p id="scheduling-slots-empty" class="muted" role="status" hidden>
+              No verified 15-minute start times fit the selected duration.
             </p>
           </div>
           <div id="scheduling-common-window-field" class="field field-wide" hidden>
@@ -379,9 +394,9 @@
           </div>
           <div class="form-actions field-wide">
             <button id="scheduling-booking-confirm" class="button button-primary" type="button"
-              aria-describedby="scheduling-booking-status" disabled>Confirm Booking</button>
+              aria-describedby="scheduling-booking-status" disabled hidden>Confirm Booking</button>
             <span id="scheduling-booking-status" class="storage-warning" role="status" aria-live="polite">
-              Booking is disabled until a server-authoritative booking capability and API are available.
+              Outlook event creation is disabled. Validate &amp; Confirm records the ATSugg schedule only.
             </span>
           </div>
           <p id="scheduling-manual-warning" class="storage-warning field-wide" role="status" hidden>

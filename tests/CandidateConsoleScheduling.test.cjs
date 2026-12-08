@@ -61,6 +61,7 @@ function harness(singleUserDev = false) {
       };
       if (id === "scheduling-duration") created.value = "30";
       if (id === "scheduling-custom-duration") created.value = "30";
+      if (id === "scheduling-time-selection-mode") created.value = "windows";
       elements.set(id, created);
     }
 
@@ -151,9 +152,11 @@ function harness(singleUserDev = false) {
     extract("  function requiresTrustedScheduleAvailability("),
     extract("  function canRequestRound1Availability("),
     extract("  function selectedRound1InterviewType("),
-    ...["round1CoverageInterval", "round1DurationMinutes", "round1LocalTime",
-      "round1EvidenceIsCurrent", "renderRound1CalendarDetails", "round1SelectedInterval",
-      "renderRound1CommonWindows", "round1TimeInputChanged", "renderRound1SlotGrid", "setRound1AvailabilityState",
+    ...["round1CoverageInterval", "round1DurationMinutes", "round1LocalTime", "round1DisplayTime",
+      "round1TimeSelectionMode", "round1EvidenceIsCurrent", "renderRound1CalendarDetails",
+      "round1IntervalIsVerified", "round1SelectedInterval", "renderRound1CommonWindows",
+      "renderRound1AvailableSlots", "round1TimeSelectionModeChanged", "round1TimeInputChanged",
+      "renderRound1SlotGrid", "setRound1AvailabilityState",
       "isManualRound1Scheduling", "manualRound1Selection", "round1SchedulingMethodChanged",
       "invalidateRound1Availability", "round1Selection", "selectedVerifiedRound1Slot",
       "selectedDisplayedRound1Slot",
@@ -398,11 +401,13 @@ test("Reschedule V2 rejects missing or changed schedule observations without dis
   }
 });
 
-test("scheduling controls follow the unified order with one date and disabled booking confirmation", () => {
+test("scheduling controls follow TA, room, date order with dual modes and one visible confirmation", () => {
   const positions = [
-    'id="scheduling-method-field"', 'id="scheduling-candidate"', 'id="scheduling-interview-type"',
-    'id="scheduling-date"', 'id="scheduling-duration"', 'id="scheduling-location-field"',
-    'id="scheduling-ta"', 'id="scheduling-availability-status"', 'id="scheduling-common-windows"',
+    'id="scheduling-method-field"', 'id="scheduling-candidate"', 'id="scheduling-ta"',
+    'id="scheduling-interview-type"', 'id="scheduling-location-field"', 'id="scheduling-date"',
+    'id="scheduling-duration"', 'id="scheduling-availability-status"',
+    'id="scheduling-time-selection-mode"', 'id="scheduling-available-slots"',
+    'id="scheduling-common-windows"',
     'id="scheduling-time"', 'id="scheduling-end-time"',
     'id="scheduling-booking-confirm"'
   ].map((id) => html.indexOf(id));
@@ -413,6 +418,11 @@ test("scheduling controls follow the unified order with one date and disabled bo
   assert.match(html, /<select id="scheduling-ta" required>/);
   assert.doesNotMatch(html, /id="scheduling-check-availability"|Verify availability/i);
   assert.match(html, /id="scheduling-booking-confirm"[^>]*disabled/);
+  assert.match(html, /id="scheduling-booking-confirm"[^>]*hidden/);
+  assert.match(html, /option value="slots">Contiguous 15-minute Free slots/);
+  assert.match(html, /option value="windows" selected>Common Free Windows/);
+  assert.match(source,
+    /scheduling-time-selection-mode"\)\.addEventListener\("change", round1TimeSelectionModeChanged\)/);
 });
 
 test("Interview Type uses a required native radio group with visible selected and focus states", () => {
@@ -594,6 +604,10 @@ test("NORMAL scheduling defaults assigned TA with minute inputs and verified ava
   assert.equal(ui.element("scheduling-location-field").hidden, true);
   assert.equal(ui.element("scheduling-location").required, false);
   assert.equal(ui.element("scheduling-availability").hidden, false);
+  assert.equal(ui.element("scheduling-time-selection-mode-field").hidden, false);
+  assert.equal(ui.element("scheduling-time-selection-mode").value, "windows");
+  assert.equal(ui.element("save-schedule").textContent, "Validate & Confirm");
+  assert.equal(ui.element("scheduling-slots-field").hidden, true);
   assert.equal(ui.element("scheduling-common-window-field").hidden, false);
   assert.equal(ui.element("scheduling-common-windows").children.length, 0);
   assert.equal(ui.element("scheduling-booking-confirm").disabled, true);
@@ -679,6 +693,93 @@ test("provider-backed response renders common windows, supports exact minute inp
   assert.equal(ui.element("save-schedule").disabled, true);
   assert.equal(ui.context.round1Availability.evidence, null);
   assert.match(ui.element("scheduling-availability-status").textContent, /expired/);
+});
+
+test("15-minute mode offers only complete verified starts and keeps selection contiguous", async () => {
+  const ui = harness();
+  const selection = readySelection(ui);
+  const stamp = (value) => value.replace(/\.(\d{3})Z$/, (_, fraction) => `.${fraction}0000Z`);
+  const coverageStart = stamp(selection.startUtc);
+  const coverageEnd = stamp(selection.endUtc);
+  const start = stamp(new Date(`${selection.date}T10:07:00+07:00`).toISOString());
+  const end = stamp(new Date(`${selection.date}T11:00:00+07:00`).toISOString());
+  ui.context.reply = (_, _inputs, correlationId) => {
+    const data = envelope(selection, correlationId, false);
+    return {
+      ...data,
+      windows: [{ startUtc: start, endUtc: end, evidenceCorrelationId: correlationId }],
+      calendars: data.calendars.map((calendar) => ({
+        ...calendar,
+        intervals: [
+          { startUtc: coverageStart, endUtc: start, state: "Unknown" },
+          { startUtc: start, endUtc: end, state: "Free" },
+          { startUtc: end, endUtc: coverageEnd, state: "Unknown" }
+        ]
+      }))
+    };
+  };
+  await ui.context.checkRound1Availability();
+  ui.element("scheduling-time-selection-mode").value = "slots";
+  ui.context.round1TimeSelectionModeChanged();
+  const buttons = ui.element("scheduling-available-slots").children;
+  assert.deepEqual(buttons.map((button) => button.textContent), [
+    "10:15-10:45 (30 min)", "10:30-11:00 (30 min)"
+  ]);
+  assert.equal(ui.element("scheduling-time").readOnly, true);
+  assert.equal(ui.element("scheduling-end-time").readOnly, true);
+  buttons[0].dispatch("click");
+  assert.equal(ui.element("scheduling-time").value, "10:15");
+  assert.equal(ui.element("scheduling-end-time").value, "10:45");
+  assert.equal(ui.context.round1SelectedInterval().durationMinutes, 30);
+});
+
+test("Common Free Windows keeps arbitrary minute inputs unrounded", async () => {
+  const ui = harness();
+  const selection = readySelection(ui);
+  ui.context.reply = (_, _inputs, correlationId) => envelope(selection, correlationId);
+  await ui.context.checkRound1Availability();
+  ui.element("scheduling-time-selection-mode").value = "windows";
+  ui.context.round1TimeSelectionModeChanged();
+  ui.element("scheduling-time").value = "10:07";
+  ui.element("scheduling-end-time").value = "10:37";
+  ui.context.round1TimeInputChanged();
+  const interval = ui.context.round1SelectedInterval();
+  assert.equal(interval.startUtc, `${selection.date}T03:07:00.000Z`);
+  assert.equal(interval.endUtc, `${selection.date}T03:37:00.000Z`);
+  assert.equal(ui.element("scheduling-time").readOnly, false);
+  assert.equal(ui.element("scheduling-end-time").readOnly, false);
+});
+
+test("TA, room and date changes invalidate evidence and schedule a fresh automatic check", async () => {
+  for (const id of ["scheduling-ta", "scheduling-location", "scheduling-date"]) {
+    const ui = harness();
+    const selection = readySelection(ui);
+    ui.context.reply = (_, _inputs, correlationId) => envelope(ui.context.round1Selection(), correlationId);
+    await ui.context.checkRound1Availability();
+    assert.ok(ui.context.round1Availability.evidence, id);
+
+    if (id === "scheduling-date") {
+      const next = new Date(`${selection.date}T12:00:00+07:00`);
+      do { next.setUTCDate(next.getUTCDate() + 1); }
+      while ([0, 6].includes(next.getUTCDay()));
+      ui.element(id).value = next.toISOString().slice(0, 10);
+    } else {
+      const nextId = id === "scheduling-ta"
+        ? "ffffffff-ffff-4fff-8fff-ffffffffffff"
+        : "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeef";
+      ui.element(id).options.push({ value: nextId, disabled: false });
+      ui.element(id).value = nextId;
+    }
+
+    const before = ui.reads.filter(([action]) => action === "GetRound1Availability").length;
+    ui.context.round1SelectionChanged();
+    assert.equal(ui.context.round1Availability.evidence, null, id);
+    assert.equal(ui.element("scheduling-time").value, "", id);
+    assert.equal(ui.timerRecords.at(-1).delay, 300, id);
+    await ui.fireTimer(300);
+    assert.equal(ui.reads.filter(([action]) => action === "GetRound1Availability").length, before + 1, id);
+    assert.ok(ui.context.round1Availability.evidence, id);
+  }
 });
 
 test("loading, no-slots, provider-error and late-response states fail closed", async () => {

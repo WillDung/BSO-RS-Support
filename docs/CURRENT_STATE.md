@@ -1,5 +1,62 @@
 # Current State
 
+## Final Scheduling demo implementation (2026-12-08; local source only)
+
+**Status: implemented and offline-validated; not published or provider-qualified.** The
+source follows the owner-approved [final Scheduling demo](PRODUCT_DECISIONS.md#scheduling-demo-final-acceptance-owner-approved-2026-12-08)
+on the published Console 2.3 baseline. The single scheduling form orders TA, interview
+type and applicable room, date, then availability and time selection. It offers
+contiguous 15-minute start slots only when the full selected duration is verified Free,
+or Common Free Windows with directly editable minute-precision start/end times. The
+existing TA/Room detail remains unmerged; stale evidence is cleared and availability is
+automatically refreshed after TA, Room, or Date changes. Both modes use the existing
+exact-interval validation before the ATSugg schedule operation.
+
+The one active confirmation is labelled **Validate & Confirm** and records the ATSugg
+schedule only. Outlook event creation remains hidden and disabled, invitations are not
+sent, and the operational manual scheduling fallback is retained until live NORMAL
+availability and the replacement booking path are qualified. Unknown, incomplete, or
+non-Free evidence is never selectable. These are source/test results, not live calendar
+evidence. The local-only Console source manifest was refreshed to the actual HTML/JS
+hashes and remains `deploymentEligible: false`; historical release pins are unchanged.
+
+Focused validation passed:
+
+- `node --test --test-reporter=tap .\tests\CandidateConsoleScheduling.test.cjs .\tests\CandidateConsoleAvailability.test.cjs .\tests\AvailabilityFlowIntegrity.test.cjs` — **86 passed**.
+- `pwsh -NoLogo -NoProfile -File .\tests\CandidateConsole.Tests.ps1 -HistoricalPaginationArtifactPath <existing pinned Core 1.0.10 package>` — **109 passed**. The clean worktree lacks the historical package at its default build-output path; the existing cached package was hash-checked and supplied directly. No Core rebuild was performed.
+- `pwsh -NoLogo -NoProfile -File .\tests\AvailabilityFlowPreservation.Tests.ps1` — **385 passed**.
+- JavaScript syntax, local-source manifest SHA-256 reconciliation, and `git diff --check` passed.
+
+No Flow, connection, package, security, business data, or Production resource was changed.
+The [Production Flow discovery](#production-outlook-flow-discovery-2026-12-08-read-only)
+still reports `os_sr_avchk` as Draft/Draft with no Graph action; connection status does
+not verify credential usability or effective runtime identity. Real availability
+remains fail-closed.
+
+**Approval-ready Flow sequence, not authorization or an executable command:** first
+resolve the open provider decision between the proposed Graph `getSchedule` path and
+the approved Slice 2A Outlook `Find meeting times (V2)` direction. Under separate
+action-specific approval, capture a fresh exact-target Flow definition, OFF state,
+installation identity, owner, Solution membership, connection bindings, privacy
+settings, recoverable original definition, and ETag. The existing
+[Workflow concurrency proof](P0_SLICE_2A_WORKFLOW_CONCURRENCY_PROOF.md) supports an
+exact-ETag conditional update when the freshly read Workflow table capability remains
+enabled; it does not prove that the proposed definition preserves Flow state,
+bindings, membership, or privacy settings. The [Stage B assessment](P0_SLICE_2A_STAGE_B_FLOW_UPDATE_METHOD.md)
+defines the bounded `clientdata`-only request shape and readback gates. Do not use a
+wildcard precondition, whole-Solution import, automatic retry, or activation.
+
+After any separately approved single-Flow update, read back and compare the complete
+definition and protected metadata while the Flow remains OFF. Any timeout, `412`,
+unexpected normalization, or incomplete readback means stop and perform only separately
+permitted read-only reconciliation. A rollback requires separate authorization, the
+captured original definition, a newly verified target and ETag, a conditional
+definition-only restore, and the same readback checks. A controlled live read-only
+runtime test additionally requires its own bounded approval, verified existing
+connection identity/permission and mailbox prerequisites, synthetic test scope, and an
+explicit OFF-state restoration plan; no booking or business-data mutation is in scope.
+Until these gates pass, do not enable the provider or claim NORMAL availability.
+
 ## Production Outlook Flow discovery (2026-12-08; read-only)
 
 Fresh read-only Power Platform inspection distinguishes the local source from the

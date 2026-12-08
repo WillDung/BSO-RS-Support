@@ -198,12 +198,14 @@ Assert-Test ($html.Contains('id="scheduling-candidate"') -and
 $schedulingOrder = @(
     $html.IndexOf('id="scheduling-method-field"'),
     $html.IndexOf('id="scheduling-candidate"'),
+    $html.IndexOf('id="scheduling-ta"'),
     $html.IndexOf('id="scheduling-interview-type"'),
+    $html.IndexOf('id="scheduling-location-field"'),
     $html.IndexOf('id="scheduling-date"'),
     $html.IndexOf('id="scheduling-duration"'),
-    $html.IndexOf('id="scheduling-location-field"'),
-    $html.IndexOf('id="scheduling-ta"'),
     $html.IndexOf('id="scheduling-availability-status"'),
+    $html.IndexOf('id="scheduling-time-selection-mode-field"'),
+    $html.IndexOf('id="scheduling-slots-field"'),
     $html.IndexOf('id="scheduling-common-windows"'),
     $html.IndexOf('id="scheduling-calendar-details"'),
     $html.IndexOf('id="scheduling-time"'),
@@ -219,10 +221,13 @@ Assert-Test (($schedulingOrder | Where-Object { $_ -lt 0 }).Count -eq 0 -and
     $html.Contains('id="scheduling-time" type="time" step="60"') -and
     $html.Contains('id="scheduling-end-time" type="time" step="60"') -and
     $html.Contains('<select id="scheduling-ta" required>') -and
+    $html.Contains('id="scheduling-time-selection-mode"') -and
+    $html.Contains('Contiguous 15-minute Free slots') -and
+    $html.Contains('Common Free Windows') -and
     -not $html.Contains('id="scheduling-check-availability"') -and
     -not $html.Contains('Verify availability') -and
-    $html -match 'id="scheduling-booking-confirm"[^>]*disabled') `
-    'Keep minute-precision scheduling controls in order with read-only Candidate context and no fixed-grid Verify action'
+    $html -match '(?s)id="scheduling-booking-confirm"[^>]*disabled') `
+    'Keep dual-mode minute-precision scheduling controls in order without a separate Verify action'
 Assert-Test ($script.Contains('waitingForInputs: "WaitingForInputs"') -and
     $script.Contains('providerUnavailable: "ProviderUnavailable"') -and
     $script.Contains('ROUND1_AVAILABILITY_DEBOUNCE_MS = 300') -and

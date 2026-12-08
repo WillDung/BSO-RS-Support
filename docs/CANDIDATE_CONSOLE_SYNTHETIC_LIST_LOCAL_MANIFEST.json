@@ -5,7 +5,7 @@
   "files": [
     {
       "path": "solutions/CandidateConsole/WebResources/os_/bso/candidate-console.html",
-      "sha256": "989a6e075424c686d24d84f6776ec4251f3114664cfe27833f97c5498cb1b2cc"
+      "sha256": "dd9ba67876c3938329726eec077136f7db7ca5fd01fa9512caaa5edea9ce223a"
     },
     {
       "path": "solutions/CandidateConsole/WebResources/os_/bso/candidate-console.css",
@@ -13,7 +13,7 @@
     },
     {
       "path": "solutions/CandidateConsole/WebResources/os_/bso/candidate-console.js",
-      "sha256": "6947e6679d52d0b35c912f7b7d3c40b29659cfaba82c3e184cf912f540390f26"
+      "sha256": "809468b7453930f791dfa1f12cc8a58583e76b4a4830dc58f6127890ff82ed93"
     }
   ]
 }

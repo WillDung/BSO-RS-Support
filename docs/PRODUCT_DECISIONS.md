@@ -2,6 +2,12 @@
 
 This log separates explicit product rules from choices requiring confirmation. Dated entries identify the applicable decision and acceptance evidence; a design proposal is not approval.
 
+## Scheduling demo final acceptance (OWNER APPROVED, 2026-12-08)
+
+Owner explicitly approves the latest Scheduling demo described in the preceding selection-sequence decision (commit 2690582e8a1ebc306795afe8bdc425987e6f79f8). Freeze that UX as the implementation acceptance target: TA -> Meeting Room (where applicable) -> Interview Date -> automatically load real availability -> choose contiguous free 15-minute slots OR Common Free Windows with editable exact-minute start/end -> one Validate & Confirm action. Keep detailed unmerged TA/Room Busy/Free/Unknown evidence. Clear stale selection and refresh availability when inputs change. Remove the independent manual workflow only after the verified replacement is operational. Demo data is illustrative and must not be shipped as live availability.
+
+Implement the approved demo on top of the published 2.3 baseline. Do not confuse the already published 2.3 UI with acceptance of the final demo implementation. Prioritize actual provider integration rather than repeated unchanged-source builds. The Graph getSchedule route versus the historical Slice 2A Outlook Find meeting times (V2) decision remains a separate explicit architecture decision: propose reuse of the existing authorized Graph connection for exact scheduleItems evidence, subject to identity and permission verification and owner confirmation. No new permissions or infrastructure. This demo approval does not authorize Production Flow update/activation, package deployment, new UI publication or automatic booking. Prepare the exact bounded deployment and controlled read-only test plan.
+
 ## Scheduling selection sequence and dual time-selection modes (OWNER CORRECTION, 2026-12-08)
 
 Owner clarifies the required interaction sequence: select Talent Acquisition, select Meeting Room, select interview date, then select time slots. Common Free Windows is the alternative to selecting 15-minute slots: enter start and end times directly at minute precision. This supersedes earlier UX decisions excluding a 15-minute visual slot selector or treating Common Free Windows as the only selection method.

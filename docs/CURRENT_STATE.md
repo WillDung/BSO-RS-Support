@@ -1,5 +1,39 @@
 # Current State
 
+## Production Outlook Flow discovery (2026-12-08; read-only)
+
+Fresh read-only Power Platform inspection distinguishes the local source from the
+current Production definitions:
+
+- `os_sr_avchk` remains `Draft/Draft`. Its definition contains the guarded
+  `os_sr_avq_complete` terminal action, including `ProviderResponse`, but has no
+  Microsoft Graph/Outlook action. The local
+  [Flow source](../solutions/AvailabilityQuery/os_sr_avchk.clientdata.json) is not
+  deployed evidence.
+- The published legacy `ATSuggAvailabilityBridge` calls
+  `/v1.0/me/calendar/getSchedule` with a five-minute `availabilityViewInterval` and
+  parses `scheduleItems`, but returns a Power Apps text response rather than the
+  schema-v2 guarded handoff. The published `getSchedule` and `getSchedule-manual`
+  definitions use a 30-minute interval; they do not consume `scheduleItems`.
+- These legacy definitions declare an `invoker` connection source. The referenced
+  Entra-auth Graph connection is non-SSO and its recorded expiry date is
+  `2026-12-01`, although the connection listing still reports `Connected`. This
+  does not prove token usability or the effective runtime principal. The
+  `os_sr_avchk` embedded connection reference has no Graph action to execute.
+- The local source uses Graph `getSchedule` with 15-minute `availabilityView` only
+  as coverage evidence, passes the raw response to the guarded API, and validates
+  exact `scheduleItems` intervals before producing the schema-v2 result. Offline
+  source/tests do not establish that this path is deployed or operational.
+
+No Flow run, Graph request, connection change, activation, WebResource publication,
+booking, or business-data write was performed. Real NORMAL-mode availability and
+effective connector identity remain unverified; the provider remains fail-closed.
+The exact supported conditional Flow-definition update method is also unproven
+([Stage B assessment](P0_SLICE_2A_STAGE_B_FLOW_UPDATE_METHOD.md)). Do not patch or
+activate the Production Flow until the existing approved connection identity and
+supported deployment path are verified. The UI release remains subject to its
+recorded owner publication approval and exclusive publishing window.
+
 ## Scheduling source correction and release qualification (2026-12-07; source-only)
 
 The [minute-precise Candidate Console release manifest](CANDIDATE_CONSOLE_MINUTE_PRECISE_RELEASE_MANIFEST.json)

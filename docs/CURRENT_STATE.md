@@ -1,5 +1,24 @@
 # Current State
 
+## Scheduling executable source increment (2026-12-09; not deployed)
+
+The native page now has compact selectable gallery rows with keyboard targets
+and clears Common Free Window state on mode change/expiry. The
+[local Canvas builder](../scripts/Build-SchedulingCustomPageCandidate.ps1)
+produced a protected `.msapp` from the recovered metadata and verified all three
+source files through PAC pack/unpack. The
+[bridge candidate builder](../scripts/New-BsoRsSchedulingBridgeCandidate.ps1)
+also produced an actual recovered `clientdata` container with both approved BSO
+IDs from retained protected authorization evidence, the existing Graph
+reference set to shared `embedded` execution, and the existing Dataverse
+reference set to `invoker`. No new identity inventory or tenant call was made.
+The source and artifacts remain runtime-disabled. The two changed-component
+PowerShell suites pass; Studio compilation, existing saved bindings and
+both-user runtime execution are not claimed. In-page manual confirmation still
+requires the private-action discovery decision described below; the existing
+Console manual operation remains the supported path. No Core/AVQ rebuild,
+permission change, UI 2.4 publication or Production mutation occurred.
+
 ## Native Scheduling components (2026-12-09; source only; runtime disabled)
 
 The [native page source](../solutions/CandidateConsole/CustomPageSource/Src/Screen1.pa.yaml)

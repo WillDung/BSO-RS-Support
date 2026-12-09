@@ -99,7 +99,31 @@ Graph call. A final expiry check replaces stale output with non-selectable
 `Unknown`/`RESULT_EXPIRED`; the page also rejects expired evidence. The TTL
 remains a source default requiring Studio/runtime qualification.
 
-## Missing Studio evidence and stop conditions
+## Materialize the recovered Flow container locally
+
+[New-BsoRsSchedulingBridgeCandidate.ps1](../../scripts/New-BsoRsSchedulingBridgeCandidate.ps1)
+overlays the reviewed native definition onto the recovered bridge `clientdata`,
+preserving its container properties and actual Graph connection reference. It
+copies the existing Dataverse reference from the recovered availability Flow,
+sets Graph to the existing shared connection (`embedded`) and Dataverse to
+caller-supplied OAuth (`invoker`), and binds exactly two previously verified
+BSO system-user IDs. No IDs are committed. The runtime gate stays false.
+
+```powershell
+.\scripts\New-BsoRsSchedulingBridgeCandidate.ps1 `
+    -RecoveredBridgeClientDataPath <protected-bridge-clientdata.json> `
+    -ExistingDataverseFlowPath <protected-existing-availability-flow.json> `
+    -ApprovedBsoUserIds $verifiedBsoUserIds `
+    -OutputPath <new-protected-candidate.clientdata.json>
+```
+
+The script writes the actual Flow container and a hash/provenance receipt only
+outside Git worktrees, refuses overwrites, and makes no tenant calls. This is
+a local update input, not a Solution export or deployment authorization.
+The current protected candidate was produced with both approved actor IDs
+reused from retained authorization evidence, without another identity inventory.
+
+## Required operator actions
 
 Do not toggle the hard-false runtime gate or connect/deploy this candidate
 until all of the following are resolved through the authorized Flow owner:
@@ -152,5 +176,5 @@ The source contains the caller-authorization implementation, but it does not
 prove that implementation works in Studio or that the caller-scoped
 Dataverse/Graph bindings and permissions are available. No access is granted,
 no connection is bound, and no Production access, writes, activation,
-registration, export, package creation, or deployment was performed. ATSugg
+registration, export, or deployment was performed. ATSugg
 and existing manual scheduling remain unchanged.

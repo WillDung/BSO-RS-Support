@@ -28,6 +28,12 @@ rather than testing only a separate JavaScript reimplementation.
 These limited source/expression checks do not execute the Power Automate service or
 qualify saved connection bindings and effective caller identity.
 
+Run `pwsh -NoLogo -NoProfile -File .\tests\SchedulingBridgeCandidate.Tests.ps1`
+for recovered-container adaptation, both actor IDs, existing shared Graph and
+invoker Dataverse references, disabled runtime, source preservation, and
+rejection of duplicate IDs, wrong references, overwrites and Git output paths.
+These tests use synthetic local files only.
+
 ## NORMAL business authorization (corrective source)
 
 Run `dotnet run --project .\tests\CandidateCoreSdk\CandidateCoreSdk.Tests.csproj -- --business-authorization` for the two synthetic principals, NORMAL business actions, an elevated-access fixture using the same API policy and actor audit, explicit-policy and record-access denials, caller-native write simulation, authorization-version change, and receipt replay. The full SDK harness also tests an installed synthetic write guard rejecting an unscoped NORMAL Create for a profile-bound actor and retains synthetic isolation and scheduling regressions. These are in-memory SDK fixtures: they do not prove Dataverse security enforcement, transaction isolation, live guard registration or deployment readiness.

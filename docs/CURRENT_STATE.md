@@ -13,15 +13,23 @@ The existing scheduling panel remains the active path. The separate
 pins the changed resources; published UI 2.4 and its historical manifests are
 unchanged. This is not a deployable page or availability implementation.
 
-The existing Custom Page binary and complete bridge source are not in the
-repository or retained session artifacts. The installed PAC Canvas inventory did
-not list the Custom Page, and an exact-name `pac canvas download` returned
-`No canvas apps in the selected environment` with exit code 0; no file was
-downloaded. This does not establish that the existing page is absent. Its
-previously inspected source has free-form mailbox inputs and is not authorized
-for this handoff. The current caller-scoped Dataverse binding, both BSO users'
-effective Flow access, and Graph credential usability are unverified. No bridge,
-page, connector or tenant modification or Graph call occurred.
+**Source recovery:** the installed PAC Canvas inventory did not list the Custom
+Page, and exact-name `pac canvas download` returned no file despite exit code 0.
+A subsequent read-only unmanaged Solution export recovered the existing Custom
+Page binary; PAC unpacked it into source in restricted session storage. Its
+binary SHA-256 matches the previously recorded
+`eafb8df84c0adfeebac537119f57a3d932058948939d84161d75a514afb29d60`.
+PAC also packed the unchanged recovered source locally; it warns that a
+SourceCode-packed app must be validated by opening it for edit in Power Apps
+Studio. This is not a deployment or runtime validation.
+The export contains `os_sr_avchk`, not `ATSuggAvailabilityBridge`. A separate
+read-only PAC workflow query recovered the bridge's parseable `clientdata` and
+its action inventory into restricted session storage. The bridge is activated
+and its definition identifies the existing `new_sharedwebcontents_8b646`
+reference; this does not prove effective runtime identity or credential
+usability. Raw exports, page source, and Flow data are not checked into Git.
+The recovered legacy page and bridge still accept free-form mailbox inputs and
+are not authorized for this handoff.
 
 The focused Console Node regression run passed 121 tests, including synthetic
 handoff and stale-context negatives. The Console PowerShell suite passed the
@@ -29,14 +37,25 @@ updated local-source pin check but stopped at the missing historical
 `os_sr_cact_pkg.1.0.10.nupkg`; no package was rebuilt. These checks do not prove
 Custom Page, Flow, connection or BSO runtime behavior.
 
-To continue, an authorized page/Flow owner must supply the actual existing page
-source and complete bridge definition through an approved export or Studio
-workflow, including connection-reference and run-only binding details, in
-protected storage. Do not commit credentials, tenant configuration or real
-mailbox defaults. Implement and verify server-side caller authorization and
-reference resolution before Graph; do not activate the handoff merely because
-the local navigation tests pass. Verify the supported manual Core action and
-its Location requirement for each proposed mode. Both-BSO runtime, DLP,
+**Remaining source and access gates:** the Solution export and workflow
+`clientdata` do not establish the Flow's run-only users or connection selection.
+The installed PAC commands inspected here do not expose those settings, and
+the Power Apps Flow administration PowerShell module is not installed. An
+authorized Flow owner must inspect the existing bridge's **Run only users >
+Edit** panel without saving changes, and provide protected evidence of both BSO
+users' effective access and whether each connection is supplied by the
+run-only user or already defined in the Flow. Also identify the account behind
+the existing Graph connection and its authentication status, without disclosing
+credentials. Neither a reference name nor `runtimeSource=invoker` alone proves
+these settings.
+
+The page/Flow owner must also establish a supported caller-scoped Dataverse
+connection and server-side authorization/reference resolution for both BSO
+actors before Graph can be called safely. No implementation or tenant change
+was made from the recovered legacy sources. Do not commit credentials, tenant
+configuration or real mailbox defaults, and do not activate the handoff merely
+because local navigation tests pass. Verify the supported manual Core action
+and its Location requirement for each proposed mode. Both-BSO runtime, DLP,
 licensing, exact-minute and stale-response acceptance remain untested.
 
 Before any later release, separately approve the page, bridge and Console

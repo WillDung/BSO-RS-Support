@@ -95,6 +95,13 @@ but its authentication-expiration metadata is dated 2026-12-01; neither current
 credential usability nor effective runtime identity has been verified. No Flow
 mutation, activation, Graph request, or provider runtime acceptance occurred.
 
+The consolidated conditional approval scope, offline package/rollback pins, fresh
+baseline prerequisite, Flow update safeguards, connection verification, stop
+conditions, and synthetic read-only runtime test are in the
+[Production Graph availability approval request](PRODUCTION_GRAPH_AVAILABILITY_APPROVAL_REQUEST.md).
+It is a request only; it does not authorize or claim a Production read, package
+dispatch, Flow update, activation, or test.
+
 Remaining work is separate from the completed UI publication and requires its own
 authorization:
 

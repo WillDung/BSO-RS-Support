@@ -1,5 +1,18 @@
 # Current State
 
+## Production Graph availability approval request (2026-12-09)
+
+The bounded deployment and controlled read-only test request is documented in the
+[Production Graph availability approval request](PRODUCTION_GRAPH_AVAILABILITY_APPROVAL_REQUEST.md).
+The approved provider remains Microsoft Graph `getSchedule`; Scheduling UI 2.4
+remains frozen. This continuation did not make Production calls because the exact
+organization URL was unavailable for required target confirmation. Consequently,
+the complete Solution-membership/security baseline and target-bound Core 1.0.19 /
+AVQ 1.0.4 manifests remain outstanding. Core 1.0.19 still reports
+`providerOperational=false`; package deployment alone cannot enable selectable
+provider-backed windows. Manual scheduling remains available and automatic external
+booking remains disabled.
+
 ## Scheduling UI 2.4 UI-only publication (2026-12-08; published and verified)
 
 Owner approval commit `b45d815ca84e2416470427874b70cacf69ebf7c0` authorized only the

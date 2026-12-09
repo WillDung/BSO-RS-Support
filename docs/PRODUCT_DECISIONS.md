@@ -2,6 +2,16 @@
 
 This log separates explicit product rules from choices requiring confirmation. Dated entries identify the applicable decision and acceptance evidence; a design proposal is not approval.
 
+## Existing integration identity for Availability Result Writer (OWNER APPROVED, 2026-12-09)
+
+Owner selects reuse of an existing integration identity and authorizes identification of a suitable identity and preparation of assignment of the existing Availability Integration Role. This is preparation and read-only qualification only; no Production modification before separate approval of the exact identity and scope.
+
+- Preserve the strict independent result-writer boundary: writer distinct from both authorized BSO actors, exact writer validation, requester binding, freshness, guarded terminal handoff and fail-closed behavior. Distinguish Graph reader from Dataverse writer; verify actual connection bindings and effective identities, not merely display names.
+- Inventory existing authorized integration identities only. Prefer an eligible least-privilege identity. Do not use an elevated administrator connector as a shortcut, create an account or connection, grant Graph permissions, or modify any credentials under this authorization. If no suitable existing identity can be verified, report the concrete blocker.
+- Prepare the exact proposed assignment of the existing Availability Integration Role, whose recorded privileges are Global Read/Write on Availability Query and Global Read on Talent Acquisition and Meeting Location. Verify the actual role definition, effective privileges, target identity, existing connection suitability, and the minimum necessary assignment/rebinding scope. Keep sensitive identity evidence in protected operator storage. No actual role assignment or connection rebinding until explicitly approved.
+- Prepare strict v3 configuration with the qualified resultWriterUserId and providerOperational=false; no invented identities or relaxed trust gates. Prepare separate bounded execution approval for exact identity/role/binding changes and the package/Flow/runtime sequence. Keep automatic booking disabled and manual fallback available.
+- Freeze the qualified Core 1.0.20 V1-compatible and AVQ 1.0.4 availability-only packages and published Scheduling UI 2.4. No unnecessary rebuilds, new registrations or UI changes. Existing Graph connection authentication still requires actual verification by the authorized connection owner. No Production writes, Flow activation, package deployment or synthetic runtime test writes are authorized by this decision.
+
 ## Production Graph read-only qualification and NORMAL integration (OWNER APPROVED, 2026-12-09)
 
 Owner confirms the Production Dataverse URL https://org14938ec2.crm4.dynamics.com and explicitly authorizes all necessary read-only Production qualification, verification of the existing Graph connection, preparation of target-bound manifests, and completion of NORMAL provider integration in source.

@@ -1,0 +1,5 @@
+App:
+  Properties:
+    Formulas: |-
+      =SchedulingBindings = {contextEnabled: false, lookupEnabled: false, manualActionEnabled: false};
+    Theme: =PowerAppsTheme

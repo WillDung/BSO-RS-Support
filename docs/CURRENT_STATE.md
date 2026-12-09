@@ -1,6 +1,81 @@
 # Current State
 
-## Scheduling availability source candidate (2026-12-09; local only; not deployable)
+## Native Scheduling components (2026-12-09; source only; runtime disabled)
+
+The [native page source](../solutions/CandidateConsole/CustomPageSource/Src/Screen1.pa.yaml)
+now replaces the recovered page's mailbox controls and legacy lookup formulas
+with actual Power Apps controls and Power Fx: Candidate-context validation,
+ID-only requests, TA/Room/date and mode selection, automatic debounced loading,
+contiguous quarter-hour selection, Common Free Windows with exact-minute inputs,
+separate TA/Room detail and individual overlapping event boundaries, correlation
+and expiry rejection, input-change invalidation, notes and explicit
+loading/Unknown/error states. All context and lookup bindings remain false; the
+published Console handoff and UI 2.4 are unchanged.
+
+The reference oracle was corrected to accept normal Graph fractional
+`dateTimeTimeZone` timestamps and UTC values without a `Z`, reject invalid wall
+times and unsupported sub-millisecond precision, preserve individual event
+boundaries separately from merged display partitions, conservatively block
+contradictory coverage/status evidence, and measure expiry from before Graph
+dispatch rather than granting a new TTL after a slow response. No JavaScript
+runtime adapter was added.
+
+The [native bridge definition](../automation/SchedulingAvailabilityBridge/definition.json)
+and [binding instructions](../automation/SchedulingAvailabilityBridge/README.md)
+provide Power Apps V2 JSON-text invocation, ID-based Dataverse reads, the
+existing Graph `getSchedule` operation, minimized exact events, native partition
+and Common Free Window processing, and sanitized failures. This is authored WDL,
+not an exported/importable Flow or a claim of Studio compilation. Runtime and
+connection-qualification gates remain closed. The source does not require an
+independent result writer and never writes an availability result or schedule.
+
+**Manual invocation is a specific metadata blocker, not a missing screenshot:**
+the recovered `os_sr_cact` definition has `IsPrivate=true` and
+`WorkflowSdkStepEnabled=false`. The supported native Power Fx `Environment`
+action surface cannot be claimed to discover this private API. The complete
+[unattached manual-action binding candidate](../solutions/CandidateConsole/CustomPageSource/ManualConfirm.OnSelect.fx)
+preserves the existing action, caller, correlation, readback and ambiguous-write
+stop behavior, but is deliberately not attached to the disabled Confirm button.
+The working supported path remains **Back to the existing Console manual
+editor**, with no hidden handoff or automatic submission. No API visibility
+change, new connector, registration, permission or package rebuild was made.
+Online confirmation remains unavailable because the existing manual operation
+requires an active Location.
+
+The [Studio action list](../solutions/CandidateConsole/CustomPageSource/README.md)
+names the exact existing table bindings, Choice values, Flow input/output
+contract, disabled gates and private-action stop condition. The owner's Flow
+screenshots are accepted evidence of the stated owner, Graph connection,
+connection reference, On state and offered run-only selection; no repeat of that
+generic evidence request is needed. Actual saved caller-scoped Dataverse
+bindings, both-user runtime identity/authorization, Studio compilation and
+synthetic runtime acceptance remain unverified. No Production access or changes
+were performed for these deliverables.
+
+The local source-only
+[ATSuggAvailabilityBridge candidate](../automation/SchedulingAvailabilityBridge/README.md)
+now implements caller resolution with Dataverse `ListRecords` on
+`systemusers`, FetchXML `systemuserid eq-userid`, and an
+`approvedBsoUserIds` definition parameter defaulting to `[]`. It requires
+exactly two distinct nonempty configured GUIDs and exactly one enabled
+interactive caller matching that allowlist before Candidate/TA/Room reads.
+Every Power Apps response uses `resulttext` (schema title `resultText`). The
+runtime gate remains literal `false`; the existing Dataverse reference is
+named but its effective invoker binding and caller-supplied OAuth identity
+mapping are unverified. No real user IDs or permissions are added. Actual WDL
+expression checks caught and corrected partial-cell classification,
+contradictory coverage, GUID-generator misuse and final-response expiry
+handling. The synthetic response sample is contract illustration only, not
+observed Flow output or runtime acceptance.
+
+Focused validation passed **26 Node tests** (oracle, WDL source and limited
+native-expression evaluation), plus native YAML/property/delimiter checks for
+**23 controls**. Local PAC SourceCode pack/unpack both exited 0 with exact final
+App/Screen1 source-byte SHA-256 readback. This is not Studio type checking,
+connector execution, both-user acceptance or synchronous-runtime performance
+qualification; no deployable Solution is claimed.
+
+## Scheduling availability JavaScript-only checkpoint (baseline aeeb7b6; historical)
 
 Added [the ID-based availability contract](../solutions/CandidateConsole/CustomPageSource/availability-contract.js)
 and synthetic regression tests in
@@ -28,12 +103,12 @@ not safe to reuse. The source change is not connected to a deployable Custom
 Page, nor is the Candidate-context handoff enabled; published Scheduling UI
 2.4 and manual scheduling remain unchanged.
 
-**Exact remaining source/configuration dependencies:** bind a supported
-caller-scoped read path for Candidate, TA and Location records (logical tables
-`os_sr_cand`, `os_sr_ta` and `os_sr_loc`, with authorized reference resolution);
-provide an existing supported server-side Dataverse binding for the bridge to
-resolve the submitted IDs (the recovered bridge has only its Graph reference);
-change and qualify the existing Power Apps V2 contract as follows:
+**Exact remaining source/configuration dependencies:** qualify the existing
+caller-scoped Dataverse invoker binding and verify `eq-userid` resolves the
+actual run-only OAuth caller. The local Flow candidate references the existing
+`os_sr_avchk_dataverse_cr` logical connection reference; its effective binding
+is unverified. The approved BSO allowlist remains empty in source. The v1
+Power Apps V2 request contract expected by the native candidate is:
 
 ```json
 {
@@ -49,26 +124,26 @@ change and qualify the existing Power Apps V2 contract as follows:
 }
 ```
 
-The bridge must authorize the actual caller before resolving those IDs, request
-one TA calendar for Online or TA plus Room for Onsite, and return the module's
-minimized `contractVersion`, `requestId`, `correlationId`, `queriedAtUtc`,
-`expiresAtUtc`, `timeZone`, `state`, role-keyed `resources[].intervals[]`
-(`startUtc`, `endUtc`, `state`), and `commonFreeWindows[]` (`startUtc`,
-`endUtc`). The Graph action must retain exact `scheduleItems` timestamps and
-15-minute coverage; no raw mailbox address, subject, or calendar ID belongs in
-the response. Also establish the supported Custom Page invocation of the
-audited manual `RecordManualRound1Schedule` operation and qualify the connection
-runtime identity and both BSO authorization paths. Do not send user-supplied
-mailbox addresses, infer identity from client-side `User()`, fabricate
-connection bindings or add a new connection. The bridge and manual-operation
-adapters must remain unwired until their existing supported bindings and
-runtime behavior are verified. Next safe action is to bind and validate those
-sources in Power Apps Studio against synthetic records, then update the existing
-bridge only after confirming a suitable already-authorized Dataverse binding.
-No Production configuration, activation, registration, package rebuild or
-automatic booking is part of this source candidate.
+The source checks the actual Dataverse `systemusers` row resolved by
+`eq-userid`, configured-ID count/distinctness/format, enabled state, supported
+interactive access mode and nonempty Entra object ID before the requested
+Candidate/TA/Room reads. If the invoker cannot read its own systemuser row,
+execution returns sanitized `Unknown`; no permission grant is proposed. The
+Graph candidate requests one TA calendar for Online or TA plus Room for Onsite
+and emits minimized, exact-event evidence and common windows without mailbox
+addresses, subjects or calendar IDs. Partial-cell classification is corrected
+and covered by offline native-expression cases; runtime remains disabled.
+Qualify the existing Graph connection runtime identity, existing invoker
+binding and both BSO authorization paths. Do not send user-supplied mailbox
+addresses, infer identity from client-side `User()`, fabricate connection
+bindings or add a new connection. The bridge and manual-operation adapters
+remain unwired until their existing supported bindings and runtime behavior are
+verified. Next safe action is scoped Studio validation against synthetic
+records, including the synchronous Flow response-time limit; no repeat generic owner-screenshot
+request is needed. No Production configuration, activation, registration,
+package rebuild or automatic booking is part of this source candidate.
 
-## Scheduling Custom Page handoff (2026-12-09; local only; blocked)
+## Scheduling Custom Page handoff and recovery (historical before owner screenshots)
 
 Owner decision `5a74e0303c712082f614ed0da67c080f7b2e52f4` approves source
 implementation, not a Production replacement. Local Console source now contains

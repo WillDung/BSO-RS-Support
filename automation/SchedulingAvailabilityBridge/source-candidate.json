@@ -1,0 +1,41 @@
+{
+  "name": "ATSuggAvailabilityBridge",
+  "definitionFile": "definition.json",
+  "status": "SOURCE_CANDIDATE_ONLY_NOT_EXPORTED_OR_DEPLOYABLE",
+  "runtimeEnabled": false,
+  "callerAuthorization": "SOURCE_IMPLEMENTED_RUNTIME_UNVERIFIED_FAIL_CLOSED",
+  "approvedBsoUserIds": {
+    "definitionParameter": "approvedBsoUserIds",
+    "type": "Array",
+    "defaultValue": [],
+    "requiredCount": 2,
+    "distinctNonemptyGuidValuesRequired": true,
+    "realIdsIncluded": false
+  },
+  "callerIdentityResolution": {
+    "operation": "ListRecords",
+    "table": "systemusers",
+    "identityFilter": "FetchXML systemuserid eq-userid",
+    "requiredResult": "exactly one enabled interactive user matched to approvedBsoUserIds",
+    "permissionFailure": "SANITIZED_UNKNOWN",
+    "runtimeVerified": false
+  },
+  "response": {
+    "property": "resulttext",
+    "schemaTitle": "resultText",
+    "type": "JSON text"
+  },
+  "connections": {
+    "shared_webcontents": {
+      "connectionReferenceLogicalName": "new_sharedwebcontents_8b646",
+      "evidence": "Recovered definition reference only; effective identity and credential usability are unverified",
+      "newConnectionCreated": false
+    },
+    "shared_commondataserviceforapps": {
+      "connectionReferenceLogicalName": "os_sr_avchk_dataverse_cr",
+      "runtimeSource": "invoker",
+      "bindingState": "EXISTING_REFERENCE_NAMED_BUT_BINDING_UNVERIFIED_IN_THIS_BRIDGE",
+      "newConnectionCreated": false
+    }
+  }
+}

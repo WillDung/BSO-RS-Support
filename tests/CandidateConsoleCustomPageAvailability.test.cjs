@@ -115,7 +115,7 @@ test("Graph request resolves IDs server-side and returns minimized exact-minute 
       graphRequest = request;
       return {
         value: [
-          graphSchedule(TA_CALENDAR, [["10:07", "10:43"]], [4, 5]),
+          graphSchedule(TA_CALENDAR, [["10:07", "10:43"]], [4, 5, 6]),
           graphSchedule(ROOM_CALENDAR, [["10:20", "10:30"]], [5])
         ]
       };
@@ -208,8 +208,8 @@ test("slot selection is aligned to 15-minute boundaries and custom times retain 
     contractVersion: 1,
     requestId: REQUEST.requestId,
     correlationId: REQUEST.requestId,
-    queriedAtUtc: "2026-01-05T02:00:00Z",
-    expiresAtUtc: "2026-01-05T02:35:00Z",
+    queriedAtUtc: "2026-01-05T02:29:00Z",
+    expiresAtUtc: "2026-01-05T02:34:00Z",
     commonFreeWindows: [
       { startUtc: "2026-01-05T02:43:00Z", endUtc: "2026-01-05T04:00:00Z" }
     ]
@@ -229,6 +229,8 @@ test("slot selection is aligned to 15-minute boundaries and custom times retain 
   assert.equal(validateExactMinuteSelection(result,
     "2026-01-05T02:15:00Z", "2026-01-05T02:30:00Z", now), false);
   assert.equal(validateExactMinuteSelection({ ...result, expiresAtUtc: "2026-01-05T02:30:00Z" },
+    "2026-01-05T03:07:00Z", "2026-01-05T03:43:00Z", now), false);
+  assert.equal(validateExactMinuteSelection({ ...result, expiresAtUtc: "2026-01-05T02:34:00" },
     "2026-01-05T03:07:00Z", "2026-01-05T03:43:00Z", now), false);
   assert.equal(getAvailabilityPresentation(result, "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
     now).selectableSlots.length, 0);
@@ -252,4 +254,66 @@ test("adapter errors are returned as explicit non-selectable Unknown results", a
     assert.equal(result.reason, reason);
     assert.doesNotMatch(JSON.stringify(result), /sensitive/);
   }
+});
+
+test("Graph fractional timestamps and UTC without suffix preserve individual overlapping events", () => {
+  const ta = graphSchedule(TA_CALENDAR, [["10:07", "10:43"], ["10:20", "10:30"]], [4, 5, 6]);
+  ta.scheduleItems[0].start = { dateTime: "2026-01-05T03:07:00.0000000", timeZone: "UTC" };
+  ta.scheduleItems[0].end = { dateTime: "2026-01-05T03:43:00.0000000Z", timeZone: "UTC" };
+  const result = parseGraphResponse({ value: [ta, graphSchedule(ROOM_CALENDAR)] },
+    validateRequest(REQUEST, NOW), [
+      { id: REQUEST.taId, role: "TA", calendarId: TA_CALENDAR },
+      { id: REQUEST.locationId, role: "Room", calendarId: ROOM_CALENDAR }
+    ], "2025-12-01T00:00:00Z", "2025-12-01T00:05:00Z");
+  assert.deepEqual(result.resources[0].events, [
+    { startUtc: "2026-01-05T03:07:00Z", endUtc: "2026-01-05T03:43:00Z", state: "Busy" },
+    { startUtc: "2026-01-05T03:20:00Z", endUtc: "2026-01-05T03:30:00Z", state: "Busy" }
+  ]);
+});
+
+test("contradictory coverage cannot turn event gaps or free-view events into selectable time", () => {
+  const expected = [
+    { id: REQUEST.taId, role: "TA", calendarId: TA_CALENDAR },
+    { id: REQUEST.locationId, role: "Room", calendarId: ROOM_CALENDAR }
+  ];
+  for (const ta of [
+    graphSchedule(TA_CALENDAR, [["10:07", "10:43"]], []),
+    graphSchedule(TA_CALENDAR, [["10:07", "10:43", "tentative"]], [4, 5, 6])
+  ]) {
+    const result = parseGraphResponse({ value: [ta, graphSchedule(ROOM_CALENDAR)] },
+      validateRequest(REQUEST, NOW), expected,
+      "2025-12-01T00:00:00Z", "2025-12-01T00:05:00Z");
+    assert.ok(result.resources[0].intervals.some((interval) =>
+      interval.state === "Unknown" && interval.startUtc === "2026-01-05T03:00:00Z" &&
+      interval.endUtc === "2026-01-05T03:45:00Z"));
+    assert.equal(result.resources[0].events[0].startUtc, "2026-01-05T03:07:00Z");
+  }
+});
+
+test("invalid Graph wall times fail closed instead of rolling into another day", () => {
+  for (const dateTime of ["2026-01-05T24:07:00", "2026-01-05T10:60:00",
+    "2026-01-05T10:07:00.0000001", "2026-02-30T10:07:00"]) {
+    const ta = graphSchedule(TA_CALENDAR, [["10:07", "10:43"]], [4, 5, 6]);
+    ta.scheduleItems[0].start.dateTime = dateTime;
+    assert.throws(() => parseGraphResponse({ value: [ta, graphSchedule(ROOM_CALENDAR)] },
+      validateRequest(REQUEST, NOW), [
+        { id: REQUEST.taId, role: "TA", calendarId: TA_CALENDAR },
+        { id: REQUEST.locationId, role: "Room", calendarId: ROOM_CALENDAR }
+      ], "2025-12-01T00:00:00Z", "2025-12-01T00:05:00Z"),
+    { code: "PROVIDER_RESPONSE_INVALID" });
+  }
+});
+
+test("a slow Graph response cannot receive a newly extended expiry at completion", async () => {
+  let time = NOW;
+  const result = await createAvailabilityService({
+    authorizeCaller: async () => true,
+    resolveReferences: async () => resources(),
+    getSchedule: async () => {
+      time = new Date(NOW.getTime() + 300001);
+      return { value: [graphSchedule(TA_CALENDAR), graphSchedule(ROOM_CALENDAR)] };
+    }
+  }, { now: () => time, resultTtlMinutes: 5 })(REQUEST, {});
+  assert.equal(result.state, "Unknown");
+  assert.equal(result.reason, "RESULT_EXPIRED");
 });

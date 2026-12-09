@@ -1,0 +1,504 @@
+# Authored replacement for the recovered Screen1, not a tenant export.
+Screens:
+  Screen1:
+    Properties:
+      Fill: =RGBA(255, 255, 255, 1)
+      LoadingSpinnerColor: =RGBA(0, 120, 212, 1)
+      OnVisible: |-
+        =Set(varContextReady, false);
+        Set(varLoading, false);
+        Set(varSaving, false);
+        Set(varReconcileRequired, false);
+        Set(varDirty, false);
+        Set(varRequestId, Blank());
+        Set(varResult, Blank());
+        Set(varSelectedStart, Blank());
+        Set(varSelectedEnd, Blank());
+        Clear(colIntervals);
+        Clear(colEvents);
+        Clear(colWindows);
+        Clear(colSlots);
+        Clear(colSelectedSlots);
+        Set(varStatus, "Unavailable - runtime bindings are disabled.");
+        If(SchedulingBindings.contextEnabled, IfError(
+            If(
+                Lower(Param("entityName")) <> "os_sr_cand" || IsBlank(Param("recordId")),
+                Notify("Open Scheduling from a Candidate.", NotificationType.Error),
+                Set(varCandidateId, GUID(Param("recordId")));
+                Set(varCandidate, LookUp(Candidates, os_sr_candid = varCandidateId));
+                If(
+                    IsBlank(varCandidate) ||
+                    Value(varCandidate.os_sr_cand_stat) <> 100010002,
+                    Notify("Candidate is inaccessible or no longer waiting for manual scheduling.", NotificationType.Error),
+                    Set(varContextReady, true)
+                ))
+            ,
+            Set(varContextReady, false);
+            Notify("Candidate context could not be verified.", NotificationType.Error)
+        ))
+    Children:
+      - lblHeading:
+          Control: ModernText@1.0.0
+          Properties:
+            Text: ="Round 1 Scheduling - advisory Outlook availability"
+            Width: =1200
+            Height: =40
+            X: =24
+            Y: =16
+      - ddTA:
+          Control: ModernDropdown@1.0.3
+          Properties:
+            AccessibleLabel: ="Talent Acquisition"
+            Items: =If(SchedulingBindings.contextEnabled, Sort(Filter(TalentAcquisitions, statecode = 0), os_sr_ta_nm))
+            DisplayMode: =If(varContextReady && !varSaving, DisplayMode.Edit, DisplayMode.Disabled)
+            ItemDisplayText: =ThisItem.os_sr_ta_nm
+            OnChange: =Select(btnInvalidate)
+            Width: =300
+            X: =24
+            Y: =70
+      - ddInterviewMode:
+          Control: ModernDropdown@1.0.3
+          Properties:
+            AccessibleLabel: ="Interview mode"
+            Items: =Table({Value:"onsite"}, {Value:"online"})
+            DisplayMode: =If(varContextReady && !varSaving, DisplayMode.Edit, DisplayMode.Disabled)
+            ItemDisplayText: =ThisItem.Value
+            OnChange: =Reset(ddRoom); Select(btnInvalidate)
+            Width: =180
+            X: =340
+            Y: =70
+      - ddRoom:
+          Control: ModernDropdown@1.0.3
+          Properties:
+            AccessibleLabel: ="Meeting Room"
+            Items: =If(SchedulingBindings.contextEnabled, Sort(Filter(MeetingLocations, statecode = 0), os_sr_loc_nm))
+            DisplayMode: =If(varContextReady && !varSaving, DisplayMode.Edit, DisplayMode.Disabled)
+            ItemDisplayText: =ThisItem.os_sr_loc_nm
+            Visible: =ddInterviewMode.Selected.Value = "onsite"
+            OnChange: =Select(btnInvalidate)
+            Width: =300
+            X: =536
+            Y: =70
+      - dpInterviewDate:
+          Control: ModernDatePicker@1.0.2
+          Properties:
+            AccessibleLabel: ="Interview Date - Vietnam time"
+            DisplayMode: =If(varContextReady && !varSaving, DisplayMode.Edit, DisplayMode.Disabled)
+            OnChange: =Select(btnInvalidate)
+            Width: =260
+            X: =852
+            Y: =70
+      - lblStatus:
+          Control: ModernText@1.0.0
+          Properties:
+            Text: =varStatus
+            Width: =1200
+            Height: =52
+            X: =24
+            Y: =120
+      - ddSelectionMode:
+          Control: ModernDropdown@1.0.3
+          Properties:
+            AccessibleLabel: ="Time selection"
+            Items: =Table({Value:"15-minute slots"}, {Value:"Common Free Windows"})
+            ItemDisplayText: =ThisItem.Value
+            OnChange: =Clear(colSelectedSlots); Set(varSelectedStart, Blank()); Set(varSelectedEnd, Blank())
+            X: =24
+            Y: =180
+      - galAvailableSlots:
+          Control: Gallery@2.15.0
+          Variant: BrowseLayout_Vertical_TwoTextOneImageVariant_pcfCore
+          Properties:
+            Items: =Sort(colSlots, StartAt)
+            Visible: =ddSelectionMode.Selected.Value = "15-minute slots"
+            AccessibleLabel: ="Verified free 15-minute slots; select adjacent slots"
+            DisplayMode: =If(varLoading || IsBlank(varResult) || Now() >= varExpiresAt, DisplayMode.Disabled, DisplayMode.Edit)
+            OnSelect: |-
+              =If(
+                  IsBlank(varResult) || Now() >= varExpiresAt,
+                  Select(btnInvalidate),
+                  If(
+                      IsEmpty(colSelectedSlots),
+                      Collect(colSelectedSlots, ThisItem),
+                      If(
+                          ThisItem.EndAt = Min(colSelectedSlots, StartAt) ||
+                          ThisItem.StartAt = Max(colSelectedSlots, EndAt),
+                          Collect(colSelectedSlots, ThisItem),
+                          If(
+                              ThisItem.StartAt = Min(colSelectedSlots, StartAt) ||
+                              ThisItem.EndAt = Max(colSelectedSlots, EndAt),
+                              RemoveIf(colSelectedSlots, StartAt = ThisItem.StartAt),
+                              Notify("Select or remove only an end slot to keep the selection contiguous.", NotificationType.Warning)
+                          )
+                      )
+                  );
+                  Set(varSelectedStart, If(IsEmpty(colSelectedSlots), Blank(), Min(colSelectedSlots, StartAt)));
+                  Set(varSelectedEnd, If(IsEmpty(colSelectedSlots), Blank(), Max(colSelectedSlots, EndAt)))
+              )
+            Width: =350
+            Height: =290
+            X: =24
+            Y: =230
+          Children:
+            - lblSlot:
+                Control: ModernText@1.0.0
+                Properties:
+                  Text: =Text(DateAdd(ThisItem.StartAt, TimeZoneOffset(ThisItem.StartAt) + 420, TimeUnit.Minutes), "hh:mm") & " - " & Text(DateAdd(ThisItem.EndAt, TimeZoneOffset(ThisItem.EndAt) + 420, TimeUnit.Minutes), "hh:mm") & If(CountIf(colSelectedSlots, StartAt = ThisItem.StartAt) > 0, " selected", "")
+                  OnSelect: =Select(Parent)
+                  Width: =330
+                  Height: =40
+      - galCommonWindows:
+          Control: Gallery@2.15.0
+          Variant: BrowseLayout_Vertical_TwoTextOneImageVariant_pcfCore
+          Properties:
+            Items: =Sort(colWindows, StartAt)
+            Visible: =ddSelectionMode.Selected.Value = "Common Free Windows"
+            AccessibleLabel: ="Common Free Windows in Vietnam time"
+            OnSelect: |-
+              =Set(varWindowStart, ThisItem.StartAt);
+              Set(varWindowEnd, ThisItem.EndAt);
+              Set(varSelectedStart, Blank());
+              Set(varSelectedEnd, Blank());
+              Reset(txtCustomStart);
+              Reset(txtCustomEnd)
+            Width: =350
+            Height: =200
+            X: =24
+            Y: =230
+          Children:
+            - lblWindow:
+                Control: ModernText@1.0.0
+                Properties:
+                  Text: =Text(DateAdd(ThisItem.StartAt, TimeZoneOffset(ThisItem.StartAt) + 420, TimeUnit.Minutes), "hh:mm:ss") & " - " & Text(DateAdd(ThisItem.EndAt, TimeZoneOffset(ThisItem.EndAt) + 420, TimeUnit.Minutes), "hh:mm:ss")
+                  OnSelect: =Select(Parent)
+                  Width: =330
+                  Height: =40
+      - txtCustomStart:
+          Control: ModernTextInput@1.1.2
+          Properties:
+            AccessibleLabel: ="Exact start in Vietnam time, HH:mm"
+            Default: =""
+            Visible: =ddSelectionMode.Selected.Value = "Common Free Windows"
+            OnChange: =Set(varSelectedStart, Blank()); Set(varSelectedEnd, Blank())
+            X: =24
+            Y: =445
+            Width: =155
+      - txtCustomEnd:
+          Control: ModernTextInput@1.1.2
+          Properties:
+            AccessibleLabel: ="Exact end in Vietnam time, HH:mm"
+            Default: =""
+            Visible: =ddSelectionMode.Selected.Value = "Common Free Windows"
+            OnChange: =Set(varSelectedStart, Blank()); Set(varSelectedEnd, Blank())
+            X: =195
+            Y: =445
+            Width: =155
+      - btnValidateCustom:
+          Control: ModernButton@1.0.0
+          Properties:
+            Text: ="Validate exact time"
+            Visible: =ddSelectionMode.Selected.Value = "Common Free Windows"
+            OnSelect: |-
+              =Set(varSelectedStart, Blank());
+              Set(varSelectedEnd, Blank());
+              If(
+                  !IsMatch(txtCustomStart.Text, "([01][0-9]|2[0-3]):[0-5][0-9]") ||
+                  !IsMatch(txtCustomEnd.Text, "([01][0-9]|2[0-3]):[0-5][0-9]"),
+                  Notify("Enter HH:mm start and end.", NotificationType.Warning),
+                  With(
+                      {
+                          s: DateTimeValue(Text(dpInterviewDate.SelectedDate, "[$-en-US]yyyy-mm-dd") & "T" & txtCustomStart.Text & ":00+07:00", "en-US"),
+                          e: DateTimeValue(Text(dpInterviewDate.SelectedDate, "[$-en-US]yyyy-mm-dd") & "T" & txtCustomEnd.Text & ":00+07:00", "en-US")
+                      },
+                      If(
+                          !IsBlank(varResult) && Now() < varExpiresAt &&
+                          s > Now() && e > s && s >= varWindowStart && e <= varWindowEnd &&
+                          CountIf(colWindows, StartAt <= s && EndAt >= e) = 1,
+                          Set(varSelectedStart, s); Set(varSelectedEnd, e),
+                          Notify("The exact interval must be future, fresh and entirely inside the selected Common Free Window.", NotificationType.Warning)
+                      )
+                  )
+              )
+            X: =24
+            Y: =490
+            Width: =326
+      - galTA:
+          Control: Gallery@2.15.0
+          Variant: BrowseLayout_Vertical_TwoTextOneImageVariant_pcfCore
+          Properties:
+            AccessibleLabel: ="Detailed Talent Acquisition availability"
+            Items: =Sort(Filter(colIntervals, Role = "TA"), StartAt)
+            Width: =360
+            Height: =260
+            X: =400
+            Y: =230
+          Children:
+            - lblTAInterval:
+                Control: ModernText@1.0.0
+                Properties:
+                  Text: ="TA " & ThisItem.State & " " & Text(DateAdd(ThisItem.StartAt, TimeZoneOffset(ThisItem.StartAt) + 420, TimeUnit.Minutes), "hh:mm:ss") & " - " & Text(DateAdd(ThisItem.EndAt, TimeZoneOffset(ThisItem.EndAt) + 420, TimeUnit.Minutes), "hh:mm:ss")
+                  Width: =350
+                  Height: =44
+      - galRoom:
+          Control: Gallery@2.15.0
+          Variant: BrowseLayout_Vertical_TwoTextOneImageVariant_pcfCore
+          Properties:
+            AccessibleLabel: ="Detailed Meeting Room availability"
+            Items: =Sort(Filter(colIntervals, Role = "Room"), StartAt)
+            Visible: =ddInterviewMode.Selected.Value = "onsite"
+            Width: =360
+            Height: =260
+            X: =790
+            Y: =230
+          Children:
+            - lblRoomInterval:
+                Control: ModernText@1.0.0
+                Properties:
+                  Text: ="Room " & ThisItem.State & " " & Text(DateAdd(ThisItem.StartAt, TimeZoneOffset(ThisItem.StartAt) + 420, TimeUnit.Minutes), "hh:mm:ss") & " - " & Text(DateAdd(ThisItem.EndAt, TimeZoneOffset(ThisItem.EndAt) + 420, TimeUnit.Minutes), "hh:mm:ss")
+                  Width: =350
+                  Height: =44
+      - galEvents:
+          Control: Gallery@2.15.0
+          Variant: BrowseLayout_Vertical_TwoTextOneImageVariant_pcfCore
+          Properties:
+            AccessibleLabel: ="Individual event boundaries - no subjects or mailbox details"
+            Items: =Sort(colEvents, StartAt)
+            Width: =750
+            Height: =150
+            X: =400
+            Y: =510
+          Children:
+            - lblEvent:
+                Control: ModernText@1.0.0
+                Properties:
+                  Text: =ThisItem.Role & " " & ThisItem.State & " " & ThisItem.StartUtc & " - " & ThisItem.EndUtc & " (UTC, exact event boundaries)"
+                  Width: =730
+                  Height: =40
+      - txtNotes:
+          Control: ModernTextInput@1.1.2
+          Properties:
+            AccessibleLabel: ="Scheduling notes"
+            Default: =""
+            Width: =730
+            X: =24
+            Y: =680
+      - btnConfirm:
+          Control: ModernButton@1.0.0
+          Properties:
+            Text: ="Confirm ATSugg manual schedule"
+            DisplayMode: =DisplayMode.Disabled
+            OnSelect: =Notify("Direct manual-action binding is not qualified. Return to the existing Console manual scheduling path.", NotificationType.Warning)
+            Width: =350
+            X: =24
+            Y: =730
+      - btnReturn:
+          Control: ModernButton@1.0.0
+          Properties:
+            Text: ="Return to Console manual scheduling"
+            OnSelect: =Back()
+            Width: =350
+            X: =400
+            Y: =730
+      - tmrRefresh:
+          Control: Timer@2.1.0
+          Properties:
+            Duration: =350
+            Start: =varDirty && !varLoading && !varSaving
+            Reset: =!varDirty
+            Repeat: =false
+            Visible: =false
+            OnTimerEnd: =Set(varDirty, false); Select(btnLoad)
+      - tmrExpiry:
+          Control: Timer@2.1.0
+          Properties:
+            Duration: =1000
+            Start: =!IsBlank(varResult)
+            Repeat: =true
+            Visible: =false
+            OnTimerEnd: |-
+              =If(
+                  !IsBlank(varResult) && Now() >= varExpiresAt,
+                  Set(varResult, Blank());
+                  Clear(colIntervals); Clear(colEvents); Clear(colWindows); Clear(colSlots);
+                  Clear(colSelectedSlots);
+                  Set(varSelectedStart, Blank()); Set(varSelectedEnd, Blank());
+                  Set(varStatus, "Unknown - availability expired. Change a selection to reload.")
+              )
+      - btnInvalidate:
+          Control: ModernButton@1.0.0
+          Properties:
+            Visible: =false
+            Text: ="Invalidate availability"
+            OnSelect: |-
+              =Set(varRequestId, GUID());
+              Set(varResult, Blank());
+              Clear(colIntervals); Clear(colEvents); Clear(colWindows); Clear(colSlots);
+              Clear(colSelectedSlots);
+              Set(varWindowStart, Blank()); Set(varWindowEnd, Blank());
+              Set(varSelectedStart, Blank()); Set(varSelectedEnd, Blank());
+              Set(varStatus, "Waiting for complete selections.");
+              Set(varDirty, true)
+      - btnLoad:
+          Control: ModernButton@1.0.0
+          Properties:
+            Visible: =false
+            Text: ="Load availability"
+            OnSelect: |-
+              =If(
+                  !SchedulingBindings.lookupEnabled,
+                  Set(varStatus, "Unavailable - caller, reference and connection bindings are not qualified."),
+                  If(
+                      varContextReady && !varLoading &&
+                      !IsBlank(ddTA.Selected.os_sr_taid) &&
+                      (ddInterviewMode.Selected.Value = "online" || !IsBlank(ddRoom.Selected.os_sr_locid)) &&
+                      !IsBlank(dpInterviewDate.SelectedDate) &&
+                      Weekday(dpInterviewDate.SelectedDate, StartOfWeek.Monday) <= 5,
+                      Set(varLoading, true);
+                      Set(varStatus, "Loading Outlook availability...");
+                      Set(varRequestId, GUID());
+                      Set(varCoverageStart, DateTimeValue(Text(dpInterviewDate.SelectedDate, "[$-en-US]yyyy-mm-dd") & "T02:00:00Z", "en-US"));
+                      Set(varCoverageEnd, DateAdd(varCoverageStart, 8, TimeUnit.Hours));
+                      If(
+                          varCoverageEnd <= Now() || DateDiff(Now(), varCoverageEnd, TimeUnit.Seconds) > 5270400,
+                          Set(varStatus, "Select a future weekday within the next 61 days."),
+                      With(
+                          {sentId: varRequestId},
+                          IfError(
+                              With(
+                                  {response: ParseJSON(ATSuggAvailabilityBridge.Run(JSON({
+                                      contractVersion: 1,
+                                      requestId: Text(sentId),
+                                      candidateId: Text(varCandidateId),
+                                      taId: Text(ddTA.Selected.os_sr_taid),
+                                      locationId: If(ddInterviewMode.Selected.Value = "onsite", Text(ddRoom.Selected.os_sr_locid), Blank()),
+                                      interviewMode: ddInterviewMode.Selected.Value,
+                                      interviewDate: Text(dpInterviewDate.SelectedDate, "[$-en-US]yyyy-mm-dd"),
+                                      startUtc: Text(dpInterviewDate.SelectedDate, "[$-en-US]yyyy-mm-dd") & "T02:00:00Z",
+                                      endUtc: Text(dpInterviewDate.SelectedDate, "[$-en-US]yyyy-mm-dd") & "T10:00:00Z"
+                                  }, JSONFormat.Compact)).resulttext)},
+                                  If(
+                                      sentId = varRequestId,
+                                      Set(varResult, response);
+                                      Select(btnAcceptResponse)
+                                  )
+                              ),
+                              If(
+                                  sentId = varRequestId,
+                                  Set(varResult, Blank());
+                                  Set(varStatus, "Unknown - availability request failed.");
+                                  Notify("Outlook availability could not be verified.", NotificationType.Error)
+                              )
+                          )
+                      ));
+                      Set(varLoading, false),
+                      Set(varStatus, "Select Talent Acquisition, Room for Onsite, and a weekday Interview Date.")
+                  )
+              )
+      - btnAcceptResponse:
+          Control: ModernButton@1.0.0
+          Properties:
+            Visible: =false
+            Text: ="Validate response"
+            OnSelect: |-
+              =IfError(
+                  Clear(colResponseIssues);
+                  If(
+                      Value(varResult.contractVersion) <> 1 ||
+                      Text(varResult.requestId) <> Text(varRequestId) ||
+                      Text(varResult.correlationId) <> Text(varRequestId) ||
+                      !(Text(varResult.state) in ["Available", "NoCommonFreeWindow", "Unknown"]) ||
+                      Text(varResult.timeZone) <> "SE Asia Standard Time" ||
+                      !IsMatch(Text(varResult.queriedAtUtc), "[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,7})?Z") ||
+                      !IsMatch(Text(varResult.expiresAtUtc), "[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,7})?Z"),
+                      Collect(colResponseIssues, {Code: "Response contract invalid"})
+                  );
+                  Set(varQueriedAt, DateTimeValue(Text(varResult.queriedAtUtc), "en-US"));
+                  Set(varExpiresAt, DateTimeValue(Text(varResult.expiresAtUtc), "en-US"));
+                  If(varQueriedAt > Now() || varExpiresAt <= Now() || varExpiresAt <= varQueriedAt ||
+                      DateDiff(varQueriedAt, varExpiresAt, TimeUnit.Seconds) > 300,
+                      Collect(colResponseIssues, {Code: "Response expired"})
+                  );
+                  Clear(colIntervals); Clear(colEvents); Clear(colWindows); Clear(colSlots);
+                  ForAll(Table(varResult.resources) As r,
+                      ForAll(Table(r.Value.intervals) As i,
+                          Collect(colIntervals, {
+                              Role: Text(r.Value.role), State: Text(i.Value.state),
+                              StartAt: DateTimeValue(Text(i.Value.startUtc), "en-US"),
+                              EndAt: DateTimeValue(Text(i.Value.endUtc), "en-US")
+                          })
+                      );
+                      ForAll(Table(r.Value.events) As e,
+                          Collect(colEvents, {
+                              Role: Text(r.Value.role), State: Text(e.Value.state),
+                              StartUtc: Text(e.Value.startUtc), EndUtc: Text(e.Value.endUtc),
+                              StartAt: DateTimeValue(Text(e.Value.startUtc), "en-US"),
+                              EndAt: DateTimeValue(Text(e.Value.endUtc), "en-US")
+                          })
+                      )
+                  );
+                  If(
+                      CountRows(Table(varResult.resources)) <> If(ddInterviewMode.Selected.Value = "onsite", 2, 1) ||
+                      CountIf(Table(varResult.resources) As r, Text(r.Value.role) = "TA") <> 1 ||
+                      CountIf(Table(varResult.resources) As r, Text(r.Value.role) = "Room") <> If(ddInterviewMode.Selected.Value = "onsite", 1, 0) ||
+                      CountIf(colIntervals, IsBlank(StartAt) || IsBlank(EndAt) || EndAt <= StartAt || StartAt < varCoverageStart || EndAt > varCoverageEnd ||
+                          !(State in ["Free","Busy","Tentative","OutOfOffice","WorkingElsewhere","Unknown"])) > 0,
+                      Collect(colResponseIssues, {Code: "Resource intervals invalid"})
+                  );
+                  ForAll(Table(varResult.resources) As r,
+                      With({partition: Sort(Filter(colIntervals, Role = Text(r.Value.role)), StartAt)},
+                          If(IsEmpty(partition) || First(partition).StartAt <> varCoverageStart ||
+                              Last(partition).EndAt <> varCoverageEnd ||
+                              CountIf(Sequence(Max(0, CountRows(partition) - 1)) As n,
+                                  Index(partition, n.Value).EndAt <> Index(partition, n.Value + 1).StartAt) > 0,
+                              Collect(colResponseIssues, {Code: "Resource coverage is incomplete or overlapping"})
+                          )
+                      )
+                  );
+                  If(CountIf(colEvents,
+                      !(Role in ["TA", "Room"]) || !(State in ["Busy","Tentative","OutOfOffice","WorkingElsewhere","Unknown"]) ||
+                      IsBlank(StartAt) || IsBlank(EndAt) || EndAt <= StartAt ||
+                      StartAt < varCoverageStart || EndAt > varCoverageEnd) > 0,
+                      Collect(colResponseIssues, {Code: "Detailed event boundaries invalid"})
+                  );
+                  ForAll(Table(varResult.commonFreeWindows) As w,
+                      With(
+                          {s: DateTimeValue(Text(w.Value.startUtc), "en-US"), e: DateTimeValue(Text(w.Value.endUtc), "en-US")},
+                          If(
+                              e <= s || s < varCoverageStart || e > varCoverageEnd ||
+                              CountIf(colIntervals, Role = "TA" && State = "Free" && StartAt <= s && EndAt >= e) <> 1 ||
+                              (ddInterviewMode.Selected.Value = "onsite" && CountIf(colIntervals, Role = "Room" && State = "Free" && StartAt <= s && EndAt >= e) <> 1) ||
+                              CountIf(colIntervals, State <> "Free" && StartAt < e && EndAt > s) > 0 ||
+                              CountIf(colEvents, StartAt < e && EndAt > s) > 0,
+                              Collect(colResponseIssues, {Code: "Common window not verified"}),
+                              Collect(colWindows, {StartAt: s, EndAt: e})
+                          )
+                      )
+                  );
+                  If(
+                      (Text(varResult.state) = "Available" && IsEmpty(colWindows)) ||
+                      (Text(varResult.state) <> "Available" && !IsEmpty(colWindows)) ||
+                      CountIf(colWindows As w, CountIf(colWindows, StartAt < w.EndAt && EndAt > w.StartAt) <> 1) > 0,
+                      Collect(colResponseIssues, {Code: "Common window state or overlap invalid"})
+                  );
+                  ForAll(Sequence(32, 0) As n,
+                      With({s: DateAdd(varCoverageStart, n.Value * 15, TimeUnit.Minutes)},
+                          With({e: DateAdd(s, 15, TimeUnit.Minutes)},
+                              If(s > Now() && CountIf(colWindows, StartAt <= s && EndAt >= e) = 1,
+                                  Collect(colSlots, {StartAt:s, EndAt:e})
+                              )
+                          )
+                      )
+                  );
+                  If(
+                      IsEmpty(colResponseIssues),
+                      Set(varStatus, If(Text(varResult.state) = "Unknown", "Unknown - incomplete availability is not Free.", IsEmpty(colWindows), "No verified Common Free Window.", "Advisory lookup ready - no meeting or invitation will be created.")),
+                      Set(varResult, Blank());
+                      Clear(colIntervals); Clear(colEvents); Clear(colWindows); Clear(colSlots);
+                      Set(varStatus, "Unknown - response validation failed.");
+                      Notify("Availability evidence was rejected.", NotificationType.Error)
+                  ),
+                  Set(varResult, Blank());
+                  Clear(colIntervals); Clear(colEvents); Clear(colWindows); Clear(colSlots);
+                  Set(varStatus, "Unknown - response is incomplete, stale or invalid.");
+                  Notify("Availability evidence was rejected.", NotificationType.Error)
+              )

@@ -1,0 +1,335 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const test = require("node:test");
+
+const root = path.resolve(__dirname, "..");
+const sourceDir = path.join(root, "automation", "SchedulingAvailabilityBridge");
+const definition = JSON.parse(fs.readFileSync(path.join(sourceDir, "definition.json"), "utf8"));
+const candidate = JSON.parse(fs.readFileSync(path.join(sourceDir, "source-candidate.json"), "utf8"));
+const oracle = require(path.join(root, "solutions", "CandidateConsole", "CustomPageSource",
+  "availability-contract.js"));
+
+function collectActions(actions, found = new Map()) {
+  for (const [name, action] of Object.entries(actions || {})) {
+    found.set(name, action);
+    if (action.actions) collectActions(action.actions, found);
+    if (action.else?.actions) collectActions(action.else.actions, found);
+  }
+  return found;
+}
+
+function assertRunAfterReferences(actions) {
+  for (const [name, action] of Object.entries(actions || {})) {
+    for (const dependency of Object.keys(action.runAfter || {})) {
+      assert.ok(Object.hasOwn(actions, dependency),
+        `${name} refers to missing sibling action ${dependency}`);
+    }
+    if (action.actions) assertRunAfterReferences(action.actions);
+    if (action.else?.actions) assertRunAfterReferences(action.else.actions);
+  }
+}
+
+const actions = Object.fromEntries(collectActions(definition.actions));
+
+function syntheticRequest() {
+  return oracle.validateRequest({
+    contractVersion: 1,
+    requestId: "16cd3b3e-73a8-4a2d-b52d-3d3a6e5f91a1",
+    candidateId: "136d8045-cb4c-4a78-8e05-ef85c7a6e213",
+    taId: "1e080ca7-1108-4c7e-b25d-11e46674cc5b",
+    locationId: null,
+    interviewMode: "online",
+    interviewDate: "2026-01-12",
+    startUtc: "2026-01-12T02:00:00Z",
+    endUtc: "2026-01-12T10:00:00Z"
+  }, new Date("2026-01-01T00:00:00Z"));
+}
+
+function syntheticSchedule(availabilityView, startDateTime = "2026-01-12T03:07:00.0000000",
+  endDateTime = "2026-01-12T03:43:00.0000000") {
+  return {
+    value: [{
+      scheduleId: "ta-calendar-synthetic",
+      availabilityView,
+      scheduleItems: [{
+        status: "busy",
+        start: { dateTime: startDateTime, timeZone: "UTC" },
+        end: { dateTime: endDateTime, timeZone: "UTC" }
+      }],
+      workingHours: { timeZone: { name: "SE Asia Standard Time" } }
+    }]
+  };
+}
+
+function evaluateSynthetic(raw) {
+  const queriedAtUtc = "2026-01-01T00:00:00Z";
+  return oracle.parseGraphResponse(raw, syntheticRequest(),
+    [{ role: "TA", calendarId: "ta-calendar-synthetic" }],
+    queriedAtUtc, "2026-01-01T00:05:00Z");
+}
+
+test("Power Apps V2 accepts only JSON-text input matching the v1 oracle", () => {
+  const [triggerName, trigger] = Object.entries(definition.triggers)[0];
+  assert.equal(triggerName, "When_Power_App_calls_bridge");
+  assert.equal(trigger.type, "Request");
+  assert.equal(trigger.kind, "PowerAppV2");
+  assert.deepEqual(Object.keys(trigger.inputs.schema.properties), ["requestJson"]);
+  assert.deepEqual(trigger.inputs.schema.required, ["requestJson"]);
+  assert.equal(trigger.inputs.schema.properties.requestJson.type, "string");
+  assert.equal(trigger.inputs.schema.secureData, undefined);
+  assert.deepEqual(trigger.runtimeConfiguration.secureData.properties, ["inputs", "outputs"]);
+
+  const requestSchema = actions.Parse_request_json_text.inputs.schema;
+  const requestKeys = Object.keys(requestSchema.properties).sort();
+  assert.deepEqual(requestKeys, [
+    "candidateId", "contractVersion", "endUtc", "interviewDate", "interviewMode",
+    "locationId", "requestId", "startUtc", "taId"
+  ]);
+  assert.deepEqual(requestSchema.required.slice().sort(), requestKeys);
+  assert.equal(requestSchema.additionalProperties, false);
+
+  const request = {
+    contractVersion: 1,
+    requestId: "16cd3b3e-73a8-4a2d-b52d-3d3a6e5f91a1",
+    candidateId: "136d8045-cb4c-4a78-8e05-ef85c7a6e213",
+    taId: "1e080ca7-1108-4c7e-b25d-11e46674cc5b",
+    locationId: null,
+    interviewMode: "online",
+    interviewDate: "2026-01-12",
+    startUtc: "2026-01-12T02:00:00Z",
+    endUtc: "2026-01-12T10:00:00Z"
+  };
+  assert.equal(oracle.validateRequest(request, new Date("2026-01-01T00:00:00Z")).end -
+    oracle.validateRequest(request, new Date("2026-01-01T00:00:00Z")).start,
+  8 * 60 * 60 * 1000);
+  assert.throws(() => oracle.validateRequest({ ...request, extra: true },
+    new Date("2026-01-01T00:00:00Z")), /INVALID_REQUEST/);
+});
+
+test("oracle accepts UTC suffixless timestamps and preserves exact 10:07–10:43 boundaries", () => {
+  const busyView = `${"0".repeat(4)}${"2".repeat(3)}${"0".repeat(25)}`;
+  const result = evaluateSynthetic(syntheticSchedule(busyView));
+  assert.equal(result.state, "Available");
+  assert.deepEqual(result.resources[0].events, [{
+    startUtc: "2026-01-12T03:07:00Z",
+    endUtc: "2026-01-12T03:43:00Z",
+    state: "Busy"
+  }]);
+  assert.deepEqual(result.resources[0].intervals, [
+    { startUtc: "2026-01-12T02:00:00Z", endUtc: "2026-01-12T03:07:00Z", state: "Free" },
+    { startUtc: "2026-01-12T03:07:00Z", endUtc: "2026-01-12T03:43:00Z", state: "Busy" },
+    { startUtc: "2026-01-12T03:43:00Z", endUtc: "2026-01-12T10:00:00Z", state: "Free" }
+  ]);
+  assert.deepEqual(result.commonFreeWindows, [
+    { startUtc: "2026-01-12T02:00:00Z", endUtc: "2026-01-12T03:07:00Z" },
+    { startUtc: "2026-01-12T03:43:00Z", endUtc: "2026-01-12T10:00:00Z" }
+  ]);
+});
+
+test("oracle keeps free-view cells contradicted by a Busy event Unknown", () => {
+  const result = evaluateSynthetic(syntheticSchedule("0".repeat(32)));
+  const contradicted = result.resources[0].intervals.filter((interval) =>
+    interval.startUtc >= "2026-01-12T03:00:00Z" &&
+    interval.endUtc <= "2026-01-12T03:45:00Z");
+  assert.ok(contradicted.length > 0);
+  assert.ok(contradicted.every((interval) => interval.state === "Unknown"));
+  assert.equal(result.commonFreeWindows.some((window) =>
+    window.startUtc < "2026-01-12T03:45:00Z" &&
+    window.endUtc > "2026-01-12T03:00:00Z"), false);
+});
+
+test("oracle rejects nonzero sub-millisecond Graph timestamp precision", () => {
+  const raw = syntheticSchedule(`${"0".repeat(4)}${"2".repeat(3)}${"0".repeat(25)}`,
+    "2026-01-12T03:07:00.0000001", "2026-01-12T03:43:00.0000000");
+  assert.throws(() => evaluateSynthetic(raw), /PROVIDER_RESPONSE_INVALID/);
+});
+
+test("execution and caller gates fail closed before any record lookup", () => {
+  assert.equal(candidate.runtimeEnabled, false);
+  const runtimeGate = actions.Runtime_enabled_gate;
+  const callerGate = actions.Verified_platform_caller_gate;
+  assert.equal(runtimeGate.expression, "@equals(false, true)");
+  assert.match(callerGate.expression, /Parse_approved_BSO_allowlist/);
+  assert.equal(definition.parameters.approvedBsoUserIds.type, "Array");
+  assert.deepEqual(definition.parameters.approvedBsoUserIds.defaultValue, []);
+  assert.equal(candidate.connections.shared_commondataserviceforapps.bindingState,
+    "EXISTING_REFERENCE_NAMED_BUT_BINDING_UNVERIFIED_IN_THIS_BRIDGE");
+  assert.equal(runtimeGate.actions.Get_invoker_systemuser.inputs.host.operationId, "ListRecords");
+  assert.equal(runtimeGate.actions.Verified_platform_caller_gate.runAfter.Get_invoker_systemuser[0],
+    "Succeeded");
+  assert.ok(callerGate.actions.Get_Candidate_by_ID,
+    "Candidate lookup must be inside the successful caller authorization branch");
+  assert.ok(callerGate.actions.Get_TA_by_ID,
+    "TA lookup must be inside the successful caller authorization branch");
+  for (const name of ["Get_Candidate_by_ID", "Get_TA_by_ID", "Get_Room_by_ID",
+    "Invoke_getSchedule", "Get_invoker_systemuser"]) {
+    assert.ok(Object.hasOwn(actions, name));
+  }
+  assert.equal(actions.Get_Candidate_by_ID.inputs.host.connectionName,
+    "shared_commondataserviceforapps");
+  assert.equal(actions.Get_TA_by_ID.inputs.host.connectionName,
+    "shared_commondataserviceforapps");
+  assert.equal(actions.Get_Room_by_ID.inputs.host.connectionName,
+    "shared_commondataserviceforapps");
+  assert.equal(candidate.connections.shared_commondataserviceforapps.connectionReferenceLogicalName,
+    "os_sr_avchk_dataverse_cr");
+  assert.equal(candidate.connections.shared_commondataserviceforapps.runtimeSource, "invoker");
+  assert.equal(candidate.connections.shared_commondataserviceforapps.bindingState,
+    "EXISTING_REFERENCE_NAMED_BUT_BINDING_UNVERIFIED_IN_THIS_BRIDGE");
+  assert.equal(candidate.connections.shared_commondataserviceforapps.newConnectionCreated, false);
+  assert.doesNotMatch(JSON.stringify(definition), /x-ms-user-id|headers/i);
+});
+
+test("invoker authorization uses eq-userid and a two-ID allowlist before business reads", () => {
+  const lookup = actions.Get_invoker_systemuser;
+  assert.equal(lookup.inputs.parameters.entityName, "systemusers");
+  assert.equal(lookup.inputs.parameters["$select"],
+    "systemuserid,azureactivedirectoryobjectid,isdisabled,accessmode");
+  assert.equal(lookup.inputs.parameters["$top"], 2);
+  assert.match(lookup.inputs.parameters.fetchXml,
+    /<fetch top="2">.*<condition attribute="systemuserid" operator="eq-userid"\s*\/>/);
+  const allowlist = actions.Parse_approved_BSO_allowlist;
+  assert.equal(allowlist.inputs.content, "@parameters('approvedBsoUserIds')");
+  assert.equal(allowlist.inputs.schema.minItems, 2);
+  assert.equal(allowlist.inputs.schema.maxItems, 2);
+  assert.equal(allowlist.inputs.schema.uniqueItems, true);
+  assert.match(allowlist.inputs.schema.items.pattern, /\[0-9a-fA-F\]/);
+  assert.deepEqual(lookup.runAfter.Parse_approved_BSO_allowlist, ["Succeeded"]);
+  assert.match(actions.Verified_platform_caller_gate.expression,
+    /equals\(length\(body\('Get_invoker_systemuser'\)\?\['value'\]\), 1\)/);
+  assert.match(actions.Verified_platform_caller_gate.expression,
+    /equals\(first\(body\('Get_invoker_systemuser'\)\?\['value'\]\)\?\['isdisabled'\], false\)/);
+  assert.match(actions.Verified_platform_caller_gate.expression,
+    /contains\(createArray\(0, 2\), int\(first\(body\('Get_invoker_systemuser'\)/);
+  assert.match(actions.Respond_unknown_caller_unverified.inputs.body.resulttext,
+    /CALLER_NOT_AUTHORIZED/);
+  assert.equal(lookup.inputs.retryPolicy.type, "none");
+});
+
+test("Dataverse reads are ID-based and Graph uses the existing 15-minute connector operation", () => {
+  assert.deepEqual([
+    actions.Get_Candidate_by_ID.inputs.parameters.entityName,
+    actions.Get_TA_by_ID.inputs.parameters.entityName,
+    actions.Get_Room_by_ID.inputs.parameters.entityName
+  ], ["os_sr_cands", "os_sr_tas", "os_sr_locs"]);
+  assert.equal(actions.Get_Candidate_by_ID.inputs.parameters.recordId,
+    "@body('Parse_request_json_text')?['candidateId']");
+  assert.equal(actions.Get_TA_by_ID.inputs.parameters.recordId,
+    "@body('Parse_request_json_text')?['taId']");
+  assert.equal(actions.Get_Room_by_ID.inputs.parameters.recordId,
+    "@body('Parse_request_json_text')?['locationId']");
+  assert.equal(actions.Invoke_getSchedule.inputs.host.operationId, "InvokeHttp");
+  assert.equal(actions.Invoke_getSchedule.inputs.host.connectionName, "shared_webcontents");
+  assert.equal(actions.Invoke_getSchedule.inputs.parameters["request/method"], "POST");
+  assert.equal(actions.Invoke_getSchedule.inputs.parameters["request/url"],
+    "/v1.0/me/calendar/getSchedule");
+  assert.equal(actions.Invoke_getSchedule.inputs.parameters["request/body"].availabilityViewInterval, 15);
+  assert.match(actions.Invoke_getSchedule.inputs.parameters["request/body"].schedules, /createArray\(/);
+  assert.equal(actions.Invoke_getSchedule.inputs.retryPolicy.type, "none");
+  assert.equal(candidate.connections.shared_webcontents.connectionReferenceLogicalName,
+    "new_sharedwebcontents_8b646");
+  assert.equal(candidate.connections.shared_webcontents.newConnectionCreated, false);
+});
+
+test("provider response preserves exact events and computes conservative partitions and intersections", () => {
+  const schema = actions.Parse_getSchedule_response.inputs.schema;
+  assert.equal(schema.properties.value.items.properties.availabilityView.pattern, "^[0-4]{32}$");
+  assert.equal(schema.properties.value.items.properties.scheduleItems.maxItems, 256);
+  const graphDateTimePattern = schema.properties.value.items.properties.scheduleItems.items
+    .properties.start.properties.dateTime.pattern;
+  assert.match(graphDateTimePattern, /\\d\{1,3\}0\*/);
+  assert.ok(schema.properties.value.items.properties.scheduleItems.items.properties.start.oneOf);
+  assert.ok(schema.properties.value.items.properties.scheduleItems.items.properties.end.oneOf);
+
+  const select = actions.Select_minimized_exact_events.inputs.select;
+  assert.deepEqual(Object.keys(select).sort(), ["endUtc", "startUtc", "state"]);
+  assert.match(select.startUtc, /convertToUtc\(/);
+  assert.match(select.endUtc, /convertToUtc\(/);
+  assert.doesNotMatch(select.startUtc, /yyyy-MM-ddTHH:mm:ssZ/);
+  assert.match(select.state, /OutOfOffice/);
+  assert.match(select.state, /WorkingElsewhere/);
+
+  assert.deepEqual(Object.keys(actions.Append_minimized_resource.inputs.value).sort(),
+    ["availabilityView", "events", "intervals", "invalidEvidence", "role"]);
+  assert.equal(actions.Append_minimized_resource.inputs.value.events,
+    "@body('Select_minimized_exact_events')");
+  assert.equal(actions.For_each_availability_cell.foreach, "@range(0, 32)");
+  const cell = actions.Append_availability_cell_interval.inputs.value;
+  assert.match(cell.startUtc, /addMinutes\(.+mul\(item\(\), 15\)/);
+  assert.match(cell.endUtc, /addMinutes\(.+mul\(add\(item\(\), 1\), 15\)/);
+  assert.match(cell.state, /'Free'.*'Tentative'.*'Busy'.*'OutOfOffice'.*'WorkingElsewhere'/);
+
+  assert.equal(actions.Sort_partition_boundary_points_by_ticks.inputs,
+    "@sort(variables('boundaryPoints'), 'ticks')");
+  assert.equal(actions.For_each_partition_segment.foreach,
+    "@range(0, sub(length(variables('uniqueBoundaryPoints')), 1))");
+  assert.match(actions.Find_active_events_for_partition_segment.inputs.where, /ticks\(/);
+  assert.match(actions.Find_events_overlapping_coverage_cell.inputs.where, /cellIndex/);
+  assert.match(actions.Find_compatible_events_for_coverage_cell.inputs.where,
+    /equals\(item\(\)\?\['state'\], outputs\('Compose_expected_provider_state'\)\)/);
+  assert.equal(actions.Append_partitioned_resource.inputs.value.role,
+    "@items('For_each_partition_resource')?['role']");
+  assert.deepEqual(Object.keys(actions.Append_partitioned_resource.inputs.value).sort(),
+    ["events", "intervals", "role"]);
+  assert.equal(actions.Compute_common_free_windows.type, "Scope");
+  assert.equal(actions.For_each_common_intersection_segment.foreach,
+    "@range(0, sub(length(variables('uniqueCommonBoundaryPoints')), 1))");
+  assert.match(actions.Find_free_interval_covering_common_segment.inputs.where, /'Free'/);
+  assert.equal(actions.Compose_available_result.inputs.state, "Available");
+  assert.equal(actions.Compose_unknown_result.inputs.reason, "INCOMPLETE_AVAILABILITY");
+  assert.equal(actions.Compose_no_common_window_result.inputs.state, "NoCommonFreeWindow");
+  assert.equal(actions.Compose_available_result.inputs.queriedAtUtc,
+    "@outputs('Capture_query_timestamp_before_provider')");
+  assert.deepEqual(actions.Compose_available_result.inputs.commonFreeWindows,
+    "@variables('commonFreeWindows')");
+});
+
+test("WDL action references, run-history protection, and sanitized failures are structural", () => {
+  assertRunAfterReferences(definition.actions);
+  assert.equal(actions.Respond_unknown_sanitized_failure.inputs.statusCode, 200);
+  assert.match(actions.Respond_unknown_sanitized_failure.inputs.body.resulttext,
+    /REQUEST_OR_PROVIDER_FAILURE/);
+  assert.doesNotMatch(actions.Respond_unknown_sanitized_failure.inputs.body.resulttext,
+    /@body\(|@outputs\(|@triggerBody\(/);
+  assert.equal(actions.Respond_unknown_sanitized_failure.inputs.body.resultJson, undefined);
+  for (const [name, action] of Object.entries(actions)) {
+    if (action.type !== "Response") continue;
+    assert.equal(action.inputs.body.resultJson, undefined, `${name} must not expose resultJson`);
+    assert.equal(typeof action.inputs.body.resulttext, "string", `${name} exposes resulttext`);
+    assert.deepEqual(action.inputs.schema.required, ["resulttext"]);
+    assert.equal(action.inputs.schema.properties.resulttext.title, "resultText");
+  }
+
+  for (const [name, action] of Object.entries(actions)) {
+    assert.notEqual(action.type, "JavaScript", `${name} must be a native WDL action`);
+    if (["If", "Foreach", "Scope"].includes(action.type)) {
+      assert.equal(action.runtimeConfiguration?.secureData, undefined,
+        `${name} must not use unsupported secureData on a control`);
+    }
+  }
+  for (const name of [
+    "Parse_request_json_text", "Get_Candidate_by_ID", "Get_TA_by_ID", "Get_Room_by_ID",
+    "Get_invoker_systemuser", "Invoke_getSchedule", "Parse_getSchedule_response",
+    "Select_minimized_exact_events",
+    "Append_minimized_resource", "Append_partitioned_resource", "Compose_available_result",
+    "Compose_unknown_result"
+  ]) {
+    assert.deepEqual(actions[name].runtimeConfiguration.secureData.properties,
+      ["inputs", "outputs"], `${name} should mask its run-history inputs and outputs`);
+  }
+});
+
+test("source candidate contains no private mailbox, tenant, or connector URL values", () => {
+  const content = [
+    fs.readFileSync(path.join(sourceDir, "definition.json"), "utf8"),
+    fs.readFileSync(path.join(sourceDir, "source-candidate.json"), "utf8"),
+    fs.readFileSync(path.join(sourceDir, "README.md"), "utf8")
+  ].join("\n");
+  assert.doesNotMatch(content, /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i);
+  assert.doesNotMatch(content, /[a-z0-9-]+\.crm\d*\.dynamics\.com/i);
+  assert.doesNotMatch(content, /login\.microsoftonline\.com|clientSecret|accessToken/i);
+  assert.match(content, /SOURCE_CANDIDATE_ONLY_NOT_EXPORTED_OR_DEPLOYABLE/);
+});

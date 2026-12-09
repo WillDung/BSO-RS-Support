@@ -1,0 +1,156 @@
+# ATSuggAvailabilityBridge source candidate
+
+**Status:** local source candidate only. This is native WDL JSON, not an
+exported Flow, solution component, import package, or deployable resource.
+It has not been opened, repaired, saved, or run in Power Automate Studio.
+`source-candidate.json` records that `runtimeEnabled` is false. The runtime
+gate in `definition.json` remains a literal `false`; the authorization path
+behind it is implemented but unreachable until the existing invoker binding
+and caller-supplied OAuth identity are verified. No binding, connection, or
+permission is created here.
+
+## Input and response
+
+The Power Apps V2 trigger accepts exactly one text input, `requestJson`. The
+text must parse to the same nine-key v1 JSON request contract as
+[`availability-contract.js`](../../solutions/CandidateConsole/CustomPageSource/availability-contract.js):
+`contractVersion`, `requestId`, `candidateId`, `taId`, `locationId`,
+`interviewMode`, `interviewDate`, `startUtc`, and `endUtc`. IDs are GUIDs;
+Online requires a null Location and Onsite requires a Location. The request
+window is the weekday 09:00–17:00 Vietnam-local window, represented in UTC,
+with a 61-day maximum horizon.
+
+The response schema exposes the JSON text as `resulttext` (schema title
+`resultText`), which Power Fx reads as `.resulttext`. Once parsed, a qualified
+successful response has this shape; these values are synthetic examples and
+not observed Flow output:
+
+```json
+{
+  "contractVersion": 1,
+  "requestId": "16cd3b3e-73a8-4a2d-b52d-3d3a6e5f91a1",
+  "correlationId": "16cd3b3e-73a8-4a2d-b52d-3d3a6e5f91a1",
+  "queriedAtUtc": "2027-01-01T00:00:00Z",
+  "expiresAtUtc": "2027-01-01T00:05:00Z",
+  "timeZone": "SE Asia Standard Time",
+  "state": "Available",
+  "resources": [
+    {
+      "role": "TA",
+      "intervals": [
+        {
+          "startUtc": "2027-01-12T02:00:00Z",
+          "endUtc": "2027-01-12T03:07:00Z",
+          "state": "Free"
+        },
+        {
+          "startUtc": "2027-01-12T03:07:00Z",
+          "endUtc": "2027-01-12T03:43:00Z",
+          "state": "Busy"
+        },
+        {
+          "startUtc": "2027-01-12T03:43:00Z",
+          "endUtc": "2027-01-12T10:00:00Z",
+          "state": "Free"
+        }
+      ],
+      "events": [
+        {
+          "startUtc": "2027-01-12T03:07:00Z",
+          "endUtc": "2027-01-12T03:43:00Z",
+          "state": "Busy"
+        }
+      ]
+    }
+  ],
+  "commonFreeWindows": [
+    {
+      "startUtc": "2027-01-12T02:00:00Z",
+      "endUtc": "2027-01-12T03:07:00Z"
+    },
+    {
+      "startUtc": "2027-01-12T03:43:00Z",
+      "endUtc": "2027-01-12T10:00:00Z"
+    }
+  ]
+}
+```
+
+For Onsite, `resources` contains TA then Room. `events` preserves every
+non-free provider event, clipped only to the requested 09:00–17:00 window, at
+its exact supported UTC millisecond boundary; overlaps are not merged.
+`intervals` is the complete, sorted, non-overlapping partition refined at the
+union of 15-minute coverage edges and exact event boundaries. Consistency is
+checked over the entire coverage cell: a non-free cell needs an overlapping
+event with its reported status; a Free cell contradicted by any blocker becomes
+Unknown throughout that cell. Inside consistent cells, exact active event
+boundaries determine state, leaving event-free partial-cell gaps Free. Busy,
+Tentative, OutOfOffice and WorkingElsewhere precedence matches the reference
+oracle, and individual overlapping events are retained separately. Adjacent
+equal-state segments and common windows are merged. The response intentionally
+carries no schedule ID, mailbox, subject, attendee, or other event details.
+
+Provider response parsing is bounded at 256 schedule items per calendar;
+larger, malformed, incomplete, duplicate, mismatched, or unsupported
+sub-millisecond timestamps fail closed to a sanitized `Unknown`. Provider
+errors are not returned, and no connector retry is configured. The five-minute
+expiry is measured from the UTC timestamp captured immediately before the
+Graph call. A final expiry check replaces stale output with non-selectable
+`Unknown`/`RESULT_EXPIRED`; the page also rejects expired evidence. The TTL
+remains a source default requiring Studio/runtime qualification.
+
+## Missing Studio evidence and stop conditions
+
+Do not toggle the hard-false runtime gate or connect/deploy this candidate
+until all of the following are resolved through the authorized Flow owner:
+
+1. The source implements caller resolution with Dataverse `ListRecords` on
+   `systemusers`, using FetchXML `systemuserid eq-userid`, selecting
+   `systemuserid`, `azureactivedirectoryobjectid`, `isdisabled`, and
+   `accessmode` with `top=2`. It requires exactly one enabled interactive
+   caller, a nonempty Entra object ID, and a match to exactly two distinct,
+   nonempty GUIDs in `approvedBsoUserIds`. That definition parameter defaults
+   to `[]`; no real IDs are committed. Validate in authorized Studio/runtime
+   evidence that the caller-supplied OAuth identity reaches the existing
+   Dataverse invoker connection and that `eq-userid` resolves that same caller.
+   Never trust a trigger field or caller-supplied header.
+2. The owner's existing screenshots are accepted evidence of the stated
+   Flow owner, Graph connection/reference, On state, and offered run-only
+   selection; do not request those generic screenshots again. They do not prove
+   the Dataverse invoker binding or caller identity mapping. Verify those
+   specific facts without saving a binding change. The source references the
+   existing `os_sr_avchk_dataverse_cr` Dataverse reference with
+   `runtimeSource: invoker`; its effective identity and caller-scoped access
+   remain unverified. If self-user `ListRecords` is unavailable, return
+   sanitized `Unknown`; do not grant permissions.
+3. Confirm the recovered Graph reference `new_sharedwebcontents_8b646` is still
+   the intended reference; separately verify its effective runtime identity
+   and `getSchedule` permissions. The reference name alone proves neither.
+4. Open the source in Studio and validate Power Apps V2 trigger/response
+   serialization, connector operation schemas, entity-set names, expression
+   support, action-level secure input/output behavior, and run-history masking.
+   Controls are not marked with unsupported `secureData` flags.
+5. Only after those checks and the required approvals, conduct bounded
+   synthetic-only validation of Online (TA) and Onsite (TA plus Room), exact
+   UTC boundaries, 15-minute coverage, expiry, malformed/partial Graph
+   evidence, and sanitized failures. Verify both-calendar response time against
+   Power Apps' synchronous Flow response limit (120 seconds), including a
+   representative busy day; this sequential native processing has not been
+   performance-qualified. A timeout is Unknown, never Free or grounds for blind
+   retry. Keep runtime disabled until acceptance.
+
+## Offline validation
+
+The combined oracle, WDL source and limited expression suites passed 26 tests.
+The expression suite evaluates the checked-in request, authorization, partition
+and expiry expressions on synthetic data, including exact 10:07–10:43
+boundaries and contradictory coverage. It is not a Power Automate compiler or
+service execution. GUID syntax is validated by Parse JSON schemas, not the WDL
+`guid()` generator.
+
+The source contains the caller-authorization implementation, but it does not
+prove that implementation works in Studio or that the caller-scoped
+Dataverse/Graph bindings and permissions are available. No access is granted,
+no connection is bound, and no Production access, writes, activation,
+registration, export, package creation, or deployment was performed. ATSugg
+and existing manual scheduling remain unchanged.

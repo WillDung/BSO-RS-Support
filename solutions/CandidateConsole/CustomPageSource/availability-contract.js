@@ -2,11 +2,9 @@
 
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const UTC_MINUTE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:00Z$/;
-const LOCAL_MINUTE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):00$/;
+const GRAPH_TIMESTAMP = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,7}))?(Z)?$/;
 const VN_TIME_ZONE = "SE Asia Standard Time";
 const INTERVAL_MINUTES = 15;
-const BUSINESS_START_MINUTES = 9 * 60;
-const BUSINESS_END_MINUTES = 17 * 60;
 const MAX_HORIZON_DAYS = 61;
 const REQUEST_KEYS = [
   "candidateId",
@@ -39,6 +37,14 @@ function parseUtcMinute(value) {
   if (!Number.isFinite(timestamp) || new Date(timestamp).toISOString().replace(".000Z", "Z") !== value)
     return null;
   return timestamp;
+}
+
+function parseUtcBoundary(value) {
+  if (typeof value !== "string" ||
+      !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(value)) return null;
+  const timestamp = Date.parse(value);
+  return Number.isFinite(timestamp) &&
+    new Date(timestamp).toISOString().replace(".000Z", "Z") === value ? timestamp : null;
 }
 
 function parseLocalDate(value) {
@@ -104,18 +110,19 @@ function readGraphDateTime(value) {
   const zone = value.timeZone;
   if (zone !== "UTC" && zone !== VN_TIME_ZONE)
     throw failure("PROVIDER_TIMEZONE_UNSUPPORTED");
-  const isUtcSuffix = value.dateTime.endsWith("Z");
-  if (isUtcSuffix !== (zone === "UTC"))
-    throw failure("PROVIDER_RESPONSE_INVALID");
-  const match = LOCAL_MINUTE.exec(isUtcSuffix ? value.dateTime.slice(0, -1) : value.dateTime);
+  const match = GRAPH_TIMESTAMP.exec(value.dateTime);
   if (!match) throw failure("PROVIDER_RESPONSE_INVALID");
-  const [, year, month, day, hour, minute] = match;
+  const [, year, month, day, hour, minute, second, fraction = "", suffix] = match;
+  if (suffix && zone !== "UTC" || Number(hour) > 23 || Number(minute) > 59 ||
+      Number(second) > 59 || /[1-9]/.test(fraction.slice(3)))
+    throw failure("PROVIDER_RESPONSE_INVALID");
   const date = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day)));
   if (date.toISOString().slice(0, 10) !== `${year}-${month}-${day}`)
     throw failure("PROVIDER_RESPONSE_INVALID");
   const offsetMinutes = zone === "UTC" ? 0 : 7 * 60;
   return Date.UTC(Number(year), Number(month) - 1, Number(day),
-    Number(hour), Number(minute) - offsetMinutes, 0);
+    Number(hour), Number(minute) - offsetMinutes, Number(second),
+    Number(fraction.padEnd(3, "0").slice(0, 3)));
 }
 
 function exactInterval(start, end, state) {
@@ -162,8 +169,14 @@ function normalizeCalendar(schedule, expected, request) {
     const cellEnd = cellStart + cellDuration;
     boundaries.add(cellStart);
     boundaries.add(cellEnd);
-    if (schedule.availabilityView[index] !== "0" &&
-        !items.some((item) => item.state && item.start < cellEnd && item.end > cellStart))
+    const blockers = items.filter((item) => item.state &&
+      item.start < cellEnd && item.end > cellStart);
+    const code = schedule.availabilityView[index];
+    const compatible = {
+      "1": ["Tentative"], "2": ["Busy"], "3": ["OutOfOffice"], "4": ["WorkingElsewhere"]
+    };
+    if (code === "0" ? blockers.length > 0 :
+      !blockers.some((item) => compatible[code].includes(item.state)))
       unknownCells.add(index);
   }
   const ordered = [...boundaries].sort((a, b) => a - b);
@@ -174,17 +187,19 @@ function normalizeCalendar(schedule, expected, request) {
     if (start === end) continue;
     const active = items.filter((item) => item.start < end && item.end > start && item.state);
     const viewIndex = Math.floor((start - request.start) / cellDuration);
-    const state = active.length
+    const state = unknownCells.has(viewIndex) ? "Unknown" : active.length
       ? active.map((item) => item.state).sort((a, b) => stateRank(a) - stateRank(b))[0]
-      : unknownCells.has(viewIndex) ? "Unknown" : "Free";
+      : "Free";
     const previous = intervals[intervals.length - 1];
-    if (previous && previous.state === state && parseUtcMinute(previous.endUtc) === start) {
+    if (previous && previous.state === state && parseUtcBoundary(previous.endUtc) === start) {
       previous.endUtc = new Date(end).toISOString().replace(".000Z", "Z");
     } else {
       intervals.push(exactInterval(start, end, state));
     }
   }
-  return { role: expected.role, intervals };
+  return { role: expected.role, intervals,
+    events: items.filter((item) => item.state).map((item) =>
+      exactInterval(item.start, item.end, item.state)) };
 }
 
 function stateRank(state) {
@@ -196,8 +211,8 @@ function buildCommonFreeWindows(calendars, start, end) {
   const boundaries = new Set([start, end]);
   for (const calendar of calendars)
     for (const interval of calendar.intervals) {
-      boundaries.add(parseUtcMinute(interval.startUtc));
-      boundaries.add(parseUtcMinute(interval.endUtc));
+      boundaries.add(parseUtcBoundary(interval.startUtc));
+      boundaries.add(parseUtcBoundary(interval.endUtc));
     }
   const ordered = [...boundaries].sort((a, b) => a - b);
   const windows = [];
@@ -207,10 +222,10 @@ function buildCommonFreeWindows(calendars, start, end) {
     if (segmentStart >= segmentEnd || !calendars.every((calendar) =>
       calendar.intervals.some((interval) =>
         interval.state === "Free" &&
-        parseUtcMinute(interval.startUtc) <= segmentStart &&
-        parseUtcMinute(interval.endUtc) >= segmentEnd))) continue;
+        parseUtcBoundary(interval.startUtc) <= segmentStart &&
+        parseUtcBoundary(interval.endUtc) >= segmentEnd))) continue;
     const previous = windows[windows.length - 1];
-    if (previous && parseUtcMinute(previous.endUtc) === segmentStart)
+    if (previous && parseUtcBoundary(previous.endUtc) === segmentStart)
       previous.endUtc = new Date(segmentEnd).toISOString().replace(".000Z", "Z");
     else windows.push(exactInterval(segmentStart, segmentEnd, "Free"));
   }
@@ -225,6 +240,11 @@ function parseGraphResponse(raw, request, expectedResources, queriedAtUtc, expir
     throw failure("PROVIDER_RESPONSE_INVALID");
   }
   const expectedRoles = request.interviewMode === "onsite" ? ["TA", "Room"] : ["TA"];
+  const queried = parseUtcBoundary(queriedAtUtc);
+  const expiry = parseUtcBoundary(expiresAtUtc);
+  if (!Number.isFinite(queried) || !Number.isFinite(expiry) ||
+      expiry <= queried || expiry - queried > 300000)
+    throw failure("PROVIDER_RESPONSE_INVALID");
   const expectedByRole = new Map(expectedResources.map((resource) => [resource.role, resource]));
   if (expectedByRole.size !== expectedRoles.length ||
       expectedRoles.some((role) => !expectedByRole.has(role))) {
@@ -292,7 +312,7 @@ function createAvailabilityService(adapters, options = {}) {
     if (!expected)
       return unknownResult(request.requestId, "REFERENCE_RESOLUTION_INVALID", now());
     if (typeof adapters.getSchedule !== "function" ||
-        !Number.isInteger(ttlMinutes) || ttlMinutes < 1 || ttlMinutes > 1440)
+        !Number.isInteger(ttlMinutes) || ttlMinutes < 1 || ttlMinutes > 5)
       return unknownResult(request.requestId, "PROVIDER_UNAVAILABLE", now());
     const graphRequest = {
       schedules: expected.map((resource) => resource.calendarId),
@@ -300,14 +320,14 @@ function createAvailabilityService(adapters, options = {}) {
       endTime: { dateTime: `${request.interviewDate}T17:00:00`, timeZone: VN_TIME_ZONE },
       availabilityViewInterval: INTERVAL_MINUTES
     };
+    const queriedAt = now();
+    const expiresAt = new Date(queriedAt.getTime() + ttlMinutes * 60000);
     let raw;
     try {
       raw = await adapters.getSchedule(graphRequest, callerContext);
     } catch {
       return unknownResult(request.requestId, "PROVIDER_ERROR", now());
     }
-    const queriedAt = now();
-    const expiresAt = new Date(queriedAt.getTime() + ttlMinutes * 60000);
     if (expiresAt <= now())
       return unknownResult(request.requestId, "RESULT_EXPIRED", now());
     try {
@@ -362,12 +382,12 @@ function unknownResult(requestId, reason, now) {
 
 function isFreshAvailabilityResult(result, expectedRequestId, nowUtc) {
   const now = nowUtc instanceof Date ? nowUtc.getTime() : NaN;
-  const queried = Date.parse(result?.queriedAtUtc || "");
-  const expiry = Date.parse(result?.expiresAtUtc || "");
+  const queried = parseUtcBoundary(result?.queriedAtUtc);
+  const expiry = parseUtcBoundary(result?.expiresAtUtc);
   return result?.contractVersion === 1 && result.requestId === expectedRequestId &&
     result.correlationId === expectedRequestId && GUID.test(expectedRequestId || "") &&
     Number.isFinite(now) && Number.isFinite(queried) && Number.isFinite(expiry) &&
-    queried <= now && expiry > now && expiry > queried;
+    queried <= now && expiry > now && expiry > queried && expiry - queried <= 300000;
 }
 
 function getAvailabilityPresentation(result, expectedRequestId, nowUtc = new Date()) {
@@ -389,7 +409,8 @@ function getAvailabilityPresentation(result, expectedRequestId, nowUtc = new Dat
     reason: result.reason || null,
     resources: Array.isArray(result.resources) ? result.resources.map((resource) => ({
       role: resource.role,
-      intervals: Array.isArray(resource.intervals) ? resource.intervals : []
+      intervals: Array.isArray(resource.intervals) ? resource.intervals : [],
+      events: Array.isArray(resource.events) ? resource.events : []
     })) : [],
     commonFreeWindows: available && Array.isArray(result.commonFreeWindows)
       ? result.commonFreeWindows : [],
@@ -409,8 +430,8 @@ function getSelectableSlots(result, slotMinutes = INTERVAL_MINUTES, nowUtc = new
   const duration = slotMinutes * 60000;
   const now = nowUtc.getTime();
   for (const window of result.commonFreeWindows) {
-    const start = parseUtcMinute(window.startUtc);
-    const end = parseUtcMinute(window.endUtc);
+    const start = parseUtcBoundary(window.startUtc);
+    const end = parseUtcBoundary(window.endUtc);
     if (start === null || end === null || end <= start) continue;
     const firstAlignedStart = Math.ceil(start / duration) * duration;
     for (let slotStart = firstAlignedStart; slotStart + duration <= end; slotStart += duration) {
@@ -447,8 +468,8 @@ function validateExactMinuteSelection(result, startUtc, endUtc, nowUtc = new Dat
       !Array.isArray(result.commonFreeWindows) ||
       !isFreshAvailabilityResult(result, expectedRequestId, nowUtc)) return false;
   return result.commonFreeWindows.some((window) =>
-    parseUtcMinute(window.startUtc) !== null && parseUtcMinute(window.endUtc) !== null &&
-    parseUtcMinute(window.startUtc) <= start && parseUtcMinute(window.endUtc) >= end);
+    parseUtcBoundary(window.startUtc) !== null && parseUtcBoundary(window.endUtc) !== null &&
+    parseUtcBoundary(window.startUtc) <= start && parseUtcBoundary(window.endUtc) >= end);
 }
 
 module.exports = {

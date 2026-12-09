@@ -1,0 +1,2096 @@
+{
+  "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "$connections": {
+      "defaultValue": {},
+      "type": "Object"
+    },
+    "$authentication": {
+      "defaultValue": {},
+      "type": "SecureObject"
+    },
+    "approvedBsoUserIds": {
+      "defaultValue": [],
+      "type": "Array"
+    }
+  },
+  "triggers": {
+    "When_Power_App_calls_bridge": {
+      "type": "Request",
+      "kind": "PowerAppV2",
+      "inputs": {
+        "schema": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "requestJson"
+          ],
+          "properties": {
+            "requestJson": {
+              "title": "requestJson",
+              "type": "string",
+              "x-ms-content-hint": "TEXT",
+              "x-ms-dynamically-added": true
+            }
+          }
+        }
+      },
+      "runtimeConfiguration": {
+        "secureData": {
+          "properties": [
+            "inputs",
+            "outputs"
+          ]
+        }
+      }
+    }
+  },
+  "actions": {
+    "Initialize_resource_evidence": {
+      "type": "InitializeVariable",
+      "inputs": {
+        "variables": [
+          {
+            "name": "resourceEvidence",
+            "type": "array",
+            "value": []
+          },
+          {
+            "name": "partitionedResources",
+            "type": "array",
+            "value": []
+          },
+          {
+            "name": "boundaryPoints",
+            "type": "array",
+            "value": []
+          },
+          {
+            "name": "uniqueBoundaryPoints",
+            "type": "array",
+            "value": []
+          },
+          {
+            "name": "resourceIntervals",
+            "type": "array",
+            "value": []
+          },
+          {
+            "name": "currentState",
+            "type": "string",
+            "value": ""
+          },
+          {
+            "name": "currentStartUtc",
+            "type": "string",
+            "value": ""
+          },
+          {
+            "name": "currentEndUtc",
+            "type": "string",
+            "value": ""
+          },
+          {
+            "name": "currentCalendarInvalid",
+            "type": "boolean",
+            "value": false
+          },
+          {
+            "name": "hasUnknown",
+            "type": "boolean",
+            "value": false
+          },
+          {
+            "name": "commonBoundaryPoints",
+            "type": "array",
+            "value": []
+          },
+          {
+            "name": "uniqueCommonBoundaryPoints",
+            "type": "array",
+            "value": []
+          },
+          {
+            "name": "commonFreeWindows",
+            "type": "array",
+            "value": []
+          },
+          {
+            "name": "commonSegmentFree",
+            "type": "boolean",
+            "value": true
+          },
+          {
+            "name": "currentWindowStartUtc",
+            "type": "string",
+            "value": ""
+          },
+          {
+            "name": "currentWindowEndUtc",
+            "type": "string",
+            "value": ""
+          },
+          {
+            "name": "resultJson",
+            "type": "string",
+            "value": ""
+          }
+        ]
+      },
+      "runAfter": {}
+    },
+    "Try_request": {
+      "type": "Scope",
+      "runAfter": {
+        "Initialize_resource_evidence": [
+          "Succeeded"
+        ]
+      },
+      "actions": {
+        "Parse_request_json_text": {
+          "type": "ParseJson",
+          "inputs": {
+            "content": "@triggerBody()?['requestJson']",
+            "schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "contractVersion",
+                "requestId",
+                "candidateId",
+                "taId",
+                "locationId",
+                "interviewMode",
+                "interviewDate",
+                "startUtc",
+                "endUtc"
+              ],
+              "properties": {
+                "contractVersion": {
+                  "type": "integer",
+                  "enum": [
+                    1
+                  ]
+                },
+                "requestId": {
+                  "type": "string",
+                  "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                },
+                "candidateId": {
+                  "type": "string",
+                  "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                },
+                "taId": {
+                  "type": "string",
+                  "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                },
+                "locationId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                },
+                "interviewMode": {
+                  "type": "string",
+                  "enum": [
+                    "online",
+                    "onsite"
+                  ]
+                },
+                "interviewDate": {
+                  "type": "string",
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                },
+                "startUtc": {
+                  "type": "string",
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:00Z$"
+                },
+                "endUtc": {
+                  "type": "string",
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:00Z$"
+                }
+              }
+            }
+          },
+          "runtimeConfiguration": {
+            "secureData": {
+              "properties": [
+                "inputs",
+                "outputs"
+              ]
+            }
+          },
+          "runAfter": {}
+        },
+        "Validate_request": {
+          "type": "If",
+          "expression": "@and(equals(body('Parse_request_json_text')?['contractVersion'], 1), not(equals(body('Parse_request_json_text')?['requestId'], '00000000-0000-0000-0000-000000000000')), not(equals(body('Parse_request_json_text')?['candidateId'], '00000000-0000-0000-0000-000000000000')), not(equals(body('Parse_request_json_text')?['taId'], '00000000-0000-0000-0000-000000000000')), if(equals(body('Parse_request_json_text')?['interviewMode'], 'online'), equals(body('Parse_request_json_text')?['locationId'], null), and(equals(body('Parse_request_json_text')?['interviewMode'], 'onsite'), not(equals(body('Parse_request_json_text')?['locationId'], null)), not(equals(body('Parse_request_json_text')?['locationId'], '00000000-0000-0000-0000-000000000000')))), equals(body('Parse_request_json_text')?['startUtc'], convertToUtc(concat(body('Parse_request_json_text')?['interviewDate'], 'T09:00:00'), 'SE Asia Standard Time', 'yyyy-MM-ddTHH:mm:ssZ')), equals(body('Parse_request_json_text')?['endUtc'], convertToUtc(concat(body('Parse_request_json_text')?['interviewDate'], 'T17:00:00'), 'SE Asia Standard Time', 'yyyy-MM-ddTHH:mm:ssZ')), greater(ticks(body('Parse_request_json_text')?['endUtc']), ticks(utcNow())), lessOrEquals(ticks(body('Parse_request_json_text')?['endUtc']), ticks(addDays(utcNow(), 61))), not(or(equals(dayOfWeek(concat(body('Parse_request_json_text')?['interviewDate'], 'T09:00:00')), 0), equals(dayOfWeek(concat(body('Parse_request_json_text')?['interviewDate'], 'T09:00:00')), 6))))",
+          "actions": {
+            "Runtime_enabled_gate": {
+              "type": "If",
+              "expression": "@equals(false, true)",
+              "actions": {
+                "Parse_approved_BSO_allowlist": {
+                  "type": "ParseJson",
+                  "inputs": {
+                    "content": "@parameters('approvedBsoUserIds')",
+                    "schema": {
+                      "type": "array",
+                      "minItems": 2,
+                      "maxItems": 2,
+                      "uniqueItems": true,
+                      "items": {
+                        "type": "string",
+                        "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+                        "not": {
+                          "enum": ["00000000-0000-0000-0000-000000000000"]
+                        }
+                      }
+                    }
+                  },
+                  "runtimeConfiguration": {
+                    "secureData": {
+                      "properties": ["inputs", "outputs"]
+                    }
+                  },
+                  "runAfter": {}
+                },
+                "Get_invoker_systemuser": {
+                      "type": "OpenApiConnection",
+                      "inputs": {
+                        "host": {
+                          "connectionName": "shared_commondataserviceforapps",
+                          "operationId": "ListRecords",
+                          "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+                        },
+                        "parameters": {
+                          "entityName": "systemusers",
+                          "$select": "systemuserid,azureactivedirectoryobjectid,isdisabled,accessmode",
+                          "$top": 2,
+                          "fetchXml": "<fetch top=\"2\"><entity name=\"systemuser\"><attribute name=\"systemuserid\"/><attribute name=\"azureactivedirectoryobjectid\"/><attribute name=\"isdisabled\"/><attribute name=\"accessmode\"/><filter><condition attribute=\"systemuserid\" operator=\"eq-userid\" /></filter></entity></fetch>"
+                        },
+                        "authentication": "@parameters('$authentication')",
+                        "retryPolicy": {
+                          "type": "none"
+                        }
+                      },
+                      "runtimeConfiguration": {
+                        "secureData": {
+                          "properties": [
+                            "inputs",
+                            "outputs"
+                          ]
+                        }
+                      },
+                      "runAfter": {
+                        "Parse_approved_BSO_allowlist": ["Succeeded"]
+                      }
+                    },
+                    "Verified_platform_caller_gate": {
+                  "type": "If",
+                  "expression": "@and(not(equals(toLower(first(body('Parse_approved_BSO_allowlist'))), toLower(last(body('Parse_approved_BSO_allowlist'))))), equals(length(body('Get_invoker_systemuser')?['value']), 1), equals(first(body('Get_invoker_systemuser')?['value'])?['isdisabled'], false), contains(createArray(0, 2), int(first(body('Get_invoker_systemuser')?['value'])?['accessmode'])), not(empty(first(body('Get_invoker_systemuser')?['value'])?['azureactivedirectoryobjectid'])), or(equals(toLower(first(body('Get_invoker_systemuser')?['value'])?['systemuserid']), toLower(first(body('Parse_approved_BSO_allowlist')))), equals(toLower(first(body('Get_invoker_systemuser')?['value'])?['systemuserid']), toLower(last(body('Parse_approved_BSO_allowlist'))))))",
+                  "actions": {
+                    "Get_Candidate_by_ID": {
+                      "type": "OpenApiConnection",
+                      "inputs": {
+                        "host": {
+                          "connectionName": "shared_commondataserviceforapps",
+                          "operationId": "GetItem",
+                          "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+                        },
+                        "parameters": {
+                          "entityName": "os_sr_cands",
+                          "recordId": "@body('Parse_request_json_text')?['candidateId']",
+                          "$select": "os_sr_candid,statecode"
+                        },
+                        "authentication": "@parameters('$authentication')",
+                        "retryPolicy": {
+                          "type": "none"
+                        }
+                      },
+                      "runtimeConfiguration": {
+                        "secureData": {
+                          "properties": [
+                            "inputs",
+                            "outputs"
+                          ]
+                        }
+                      },
+                      "runAfter": {}
+                    },
+                    "Get_TA_by_ID": {
+                      "type": "OpenApiConnection",
+                      "inputs": {
+                        "host": {
+                          "connectionName": "shared_commondataserviceforapps",
+                          "operationId": "GetItem",
+                          "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+                        },
+                        "parameters": {
+                          "entityName": "os_sr_tas",
+                          "recordId": "@body('Parse_request_json_text')?['taId']",
+                          "$select": "os_sr_taid,statecode,os_sr_ta_eml"
+                        },
+                        "authentication": "@parameters('$authentication')",
+                        "retryPolicy": {
+                          "type": "none"
+                        }
+                      },
+                      "runtimeConfiguration": {
+                        "secureData": {
+                          "properties": [
+                            "inputs",
+                            "outputs"
+                          ]
+                        }
+                      },
+                      "runAfter": {
+                        "Get_Candidate_by_ID": [
+                          "Succeeded"
+                        ]
+                      }
+                    },
+                    "Get_Room_by_ID_when_onsite": {
+                      "type": "If",
+                      "expression": "@equals(body('Parse_request_json_text')?['interviewMode'], 'onsite')",
+                      "actions": {
+                        "Get_Room_by_ID": {
+                          "type": "OpenApiConnection",
+                          "inputs": {
+                            "host": {
+                              "connectionName": "shared_commondataserviceforapps",
+                              "operationId": "GetItem",
+                              "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+                            },
+                            "parameters": {
+                              "entityName": "os_sr_locs",
+                              "recordId": "@body('Parse_request_json_text')?['locationId']",
+                              "$select": "os_sr_locid,statecode,os_sr_loc_rmeml"
+                            },
+                            "authentication": "@parameters('$authentication')",
+                            "retryPolicy": {
+                              "type": "none"
+                            }
+                          },
+                          "runtimeConfiguration": {
+                            "secureData": {
+                              "properties": [
+                                "inputs",
+                                "outputs"
+                              ]
+                            }
+                          },
+                          "runAfter": {}
+                        }
+                      },
+                      "else": {
+                        "actions": {}
+                      },
+                      "runAfter": {
+                        "Get_TA_by_ID": [
+                          "Succeeded"
+                        ]
+                      }
+                    },
+                    "Validate_caller_scoped_references": {
+                      "type": "If",
+                      "expression": "@and(equals(body('Get_Candidate_by_ID')?['statecode'], 0), equals(body('Get_TA_by_ID')?['statecode'], 0), not(empty(body('Get_TA_by_ID')?['os_sr_ta_eml'])), if(equals(body('Parse_request_json_text')?['interviewMode'], 'onsite'), and(equals(body('Get_Room_by_ID')?['statecode'], 0), not(empty(body('Get_Room_by_ID')?['os_sr_loc_rmeml']))), true))",
+                      "actions": {
+                        "Capture_query_timestamp_before_provider": {
+                          "type": "Compose",
+                          "inputs": "@formatDateTime(utcNow(), 'yyyy-MM-ddTHH:mm:ssZ')",
+                          "runtimeConfiguration": {
+                            "secureData": {
+                              "properties": [
+                                "inputs",
+                                "outputs"
+                              ]
+                            }
+                          },
+                          "runAfter": {}
+                        },
+                        "Invoke_getSchedule": {
+                          "type": "OpenApiConnection",
+                          "inputs": {
+                            "host": {
+                              "connectionName": "shared_webcontents",
+                              "operationId": "InvokeHttp",
+                              "apiId": "/providers/Microsoft.PowerApps/apis/shared_webcontents"
+                            },
+                            "parameters": {
+                              "request/method": "POST",
+                              "request/url": "/v1.0/me/calendar/getSchedule",
+                              "request/body": {
+                                "schedules": "@if(equals(body('Parse_request_json_text')?['interviewMode'], 'onsite'), createArray(body('Get_TA_by_ID')?['os_sr_ta_eml'], body('Get_Room_by_ID')?['os_sr_loc_rmeml']), createArray(body('Get_TA_by_ID')?['os_sr_ta_eml']))",
+                                "startTime": {
+                                  "dateTime": "@concat(body('Parse_request_json_text')?['interviewDate'], 'T09:00:00')",
+                                  "timeZone": "SE Asia Standard Time"
+                                },
+                                "endTime": {
+                                  "dateTime": "@concat(body('Parse_request_json_text')?['interviewDate'], 'T17:00:00')",
+                                  "timeZone": "SE Asia Standard Time"
+                                },
+                                "availabilityViewInterval": 15
+                              }
+                            },
+                            "authentication": "@parameters('$authentication')",
+                            "retryPolicy": {
+                              "type": "none"
+                            }
+                          },
+                          "runtimeConfiguration": {
+                            "secureData": {
+                              "properties": [
+                                "inputs",
+                                "outputs"
+                              ]
+                            }
+                          },
+                          "runAfter": {
+                            "Capture_query_timestamp_before_provider": [
+                              "Succeeded"
+                            ]
+                          }
+                        },
+                        "Parse_getSchedule_response": {
+                          "type": "ParseJson",
+                          "inputs": {
+                            "content": "@body('Invoke_getSchedule')",
+                            "schema": {
+                              "type": "object",
+                              "required": [
+                                "value"
+                              ],
+                              "properties": {
+                                "value": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "required": [
+                                      "scheduleId",
+                                      "availabilityView",
+                                      "scheduleItems",
+                                      "workingHours"
+                                    ],
+                                    "properties": {
+                                      "scheduleId": {
+                                        "type": "string"
+                                      },
+                                      "availabilityView": {
+                                        "type": "string",
+                                        "pattern": "^[0-4]{32}$"
+                                      },
+                                      "scheduleItems": {
+                                        "type": "array",
+                                        "maxItems": 256,
+                                        "items": {
+                                          "type": "object",
+                                          "required": [
+                                            "status",
+                                            "start",
+                                            "end"
+                                          ],
+                                          "properties": {
+                                            "status": {
+                                              "type": "string",
+                                              "enum": [
+                                                "free",
+                                                "busy",
+                                                "tentative",
+                                                "oof",
+                                                "workingElsewhere",
+                                                "unknown"
+                                              ]
+                                            },
+                                            "start": {
+                                              "type": "object",
+                                              "required": [
+                                                "dateTime",
+                                                "timeZone"
+                                              ],
+                                              "properties": {
+                                                "dateTime": {
+                                                  "type": "string",
+                                                  "pattern": "^\\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])T([01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(\\.\\d{1,3}0*)?Z?$"
+                                                },
+                                                "timeZone": {
+                                                  "type": "string",
+                                                  "enum": [
+                                                    "UTC",
+                                                    "SE Asia Standard Time"
+                                                  ]
+                                                }
+                                              },
+                                              "oneOf": [
+                                                {
+                                                  "properties": {
+                                                    "dateTime": {
+                                                      "pattern": "Z$"
+                                                    },
+                                                    "timeZone": {
+                                                      "enum": [
+                                                        "UTC"
+                                                      ]
+                                                    }
+                                                  }
+                                                },
+                                                {
+                                                  "properties": {
+                                                    "dateTime": {
+                                                      "not": {
+                                                        "pattern": "Z$"
+                                                      }
+                                                    },
+                                                    "timeZone": {
+                                                      "enum": [
+                                                        "UTC",
+                                                        "SE Asia Standard Time"
+                                                      ]
+                                                    }
+                                                  }
+                                                }
+                                              ]
+                                            },
+                                            "end": {
+                                              "type": "object",
+                                              "required": [
+                                                "dateTime",
+                                                "timeZone"
+                                              ],
+                                              "properties": {
+                                                "dateTime": {
+                                                  "type": "string",
+                                                  "pattern": "^\\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])T([01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(\\.\\d{1,3}0*)?Z?$"
+                                                },
+                                                "timeZone": {
+                                                  "type": "string",
+                                                  "enum": [
+                                                    "UTC",
+                                                    "SE Asia Standard Time"
+                                                  ]
+                                                }
+                                              },
+                                              "oneOf": [
+                                                {
+                                                  "properties": {
+                                                    "dateTime": {
+                                                      "pattern": "Z$"
+                                                    },
+                                                    "timeZone": {
+                                                      "enum": [
+                                                        "UTC"
+                                                      ]
+                                                    }
+                                                  }
+                                                },
+                                                {
+                                                  "properties": {
+                                                    "dateTime": {
+                                                      "not": {
+                                                        "pattern": "Z$"
+                                                      }
+                                                    },
+                                                    "timeZone": {
+                                                      "enum": [
+                                                        "UTC",
+                                                        "SE Asia Standard Time"
+                                                      ]
+                                                    }
+                                                  }
+                                                }
+                                              ]
+                                            }
+                                          }
+                                        }
+                                      },
+                                      "workingHours": {
+                                        "type": "object",
+                                        "required": [
+                                          "timeZone"
+                                        ],
+                                        "properties": {
+                                          "timeZone": {
+                                            "type": "object",
+                                            "required": [
+                                              "name"
+                                            ],
+                                            "properties": {
+                                              "name": {
+                                                "type": "string"
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          },
+                          "runtimeConfiguration": {
+                            "secureData": {
+                              "properties": [
+                                "inputs",
+                                "outputs"
+                              ]
+                            }
+                          },
+                          "runAfter": {
+                            "Invoke_getSchedule": [
+                              "Succeeded"
+                            ]
+                          }
+                        },
+                        "Validate_provider_coverage_and_identity": {
+                          "type": "If",
+                          "expression": "@if(equals(body('Parse_request_json_text')?['interviewMode'], 'onsite'), and(equals(length(body('Parse_getSchedule_response')?['value']), 2), equals(toLower(trim(body('Parse_getSchedule_response')?['value'][0]?['scheduleId'])), toLower(trim(body('Get_TA_by_ID')?['os_sr_ta_eml']))), equals(toLower(trim(body('Parse_getSchedule_response')?['value'][1]?['scheduleId'])), toLower(trim(body('Get_Room_by_ID')?['os_sr_loc_rmeml']))), equals(body('Parse_getSchedule_response')?['value'][0]?['workingHours']?['timeZone']?['name'], 'SE Asia Standard Time'), equals(body('Parse_getSchedule_response')?['value'][1]?['workingHours']?['timeZone']?['name'], 'SE Asia Standard Time')), and(equals(length(body('Parse_getSchedule_response')?['value']), 1), equals(toLower(trim(body('Parse_getSchedule_response')?['value'][0]?['scheduleId'])), toLower(trim(body('Get_TA_by_ID')?['os_sr_ta_eml']))), equals(body('Parse_getSchedule_response')?['value'][0]?['workingHours']?['timeZone']?['name'], 'SE Asia Standard Time')))",
+                          "actions": {
+                            "For_each_calendar": {
+                              "type": "Foreach",
+                              "foreach": "@body('Parse_getSchedule_response')?['value']",
+                              "operationOptions": "Sequential",
+                              "actions": {
+                                "Find_invalid_schedule_items": {
+                                  "type": "Query",
+                                  "inputs": {
+                                    "from": "@items('For_each_calendar')?['scheduleItems']",
+                                    "where": "@or(not(greater(ticks(convertToUtc(item()?['end']?['dateTime'], item()?['end']?['timeZone'])), ticks(convertToUtc(item()?['start']?['dateTime'], item()?['start']?['timeZone'])))), not(less(ticks(convertToUtc(item()?['start']?['dateTime'], item()?['start']?['timeZone'])), ticks(body('Parse_request_json_text')?['endUtc']))), not(greater(ticks(convertToUtc(item()?['end']?['dateTime'], item()?['end']?['timeZone'])), ticks(body('Parse_request_json_text')?['startUtc']))))"
+                                  },
+                                  "runtimeConfiguration": {
+                                    "secureData": {
+                                      "properties": [
+                                        "inputs",
+                                        "outputs"
+                                      ]
+                                    }
+                                  },
+                                  "runAfter": {}
+                                },
+                                "Set_calendar_invalid_flag": {
+                                  "type": "SetVariable",
+                                  "inputs": {
+                                    "name": "currentCalendarInvalid",
+                                    "value": "@greater(length(body('Find_invalid_schedule_items')), 0)"
+                                  },
+                                  "runAfter": {
+                                    "Find_invalid_schedule_items": [
+                                      "Succeeded"
+                                    ]
+                                  }
+                                },
+                                "Filter_valid_blocking_schedule_items": {
+                                  "type": "Query",
+                                  "inputs": {
+                                    "from": "@items('For_each_calendar')?['scheduleItems']",
+                                    "where": "@and(not(equals(item()?['status'], 'free')), greater(ticks(convertToUtc(item()?['end']?['dateTime'], item()?['end']?['timeZone'])), ticks(convertToUtc(item()?['start']?['dateTime'], item()?['start']?['timeZone']))), less(ticks(convertToUtc(item()?['start']?['dateTime'], item()?['start']?['timeZone'])), ticks(body('Parse_request_json_text')?['endUtc'])), greater(ticks(convertToUtc(item()?['end']?['dateTime'], item()?['end']?['timeZone'])), ticks(body('Parse_request_json_text')?['startUtc'])))"
+                                  },
+                                  "runtimeConfiguration": {
+                                    "secureData": {
+                                      "properties": [
+                                        "inputs",
+                                        "outputs"
+                                      ]
+                                    }
+                                  },
+                                  "runAfter": {
+                                    "Set_calendar_invalid_flag": [
+                                      "Succeeded"
+                                    ]
+                                  }
+                                },
+                                "Select_minimized_exact_events": {
+                                  "type": "Select",
+                                  "inputs": {
+                                    "from": "@body('Filter_valid_blocking_schedule_items')",
+                                    "select": {
+                                      "startUtc": "@if(less(ticks(convertToUtc(item()?['start']?['dateTime'], item()?['start']?['timeZone'])), ticks(body('Parse_request_json_text')?['startUtc'])), body('Parse_request_json_text')?['startUtc'], convertToUtc(item()?['start']?['dateTime'], item()?['start']?['timeZone']))",
+                                      "endUtc": "@if(greater(ticks(convertToUtc(item()?['end']?['dateTime'], item()?['end']?['timeZone'])), ticks(body('Parse_request_json_text')?['endUtc'])), body('Parse_request_json_text')?['endUtc'], convertToUtc(item()?['end']?['dateTime'], item()?['end']?['timeZone']))",
+                                      "state": "@if(equals(item()?['status'], 'busy'), 'Busy', if(equals(item()?['status'], 'tentative'), 'Tentative', if(equals(item()?['status'], 'oof'), 'OutOfOffice', if(equals(item()?['status'], 'workingElsewhere'), 'WorkingElsewhere', 'Unknown'))))"
+                                    }
+                                  },
+                                  "runtimeConfiguration": {
+                                    "secureData": {
+                                      "properties": [
+                                        "inputs",
+                                        "outputs"
+                                      ]
+                                    }
+                                  },
+                                  "runAfter": {
+                                    "Filter_valid_blocking_schedule_items": [
+                                      "Succeeded"
+                                    ]
+                                  }
+                                },
+                                "Reset_cell_intervals": {
+                                  "type": "SetVariable",
+                                  "inputs": {
+                                    "name": "cellIntervals",
+                                    "value": []
+                                  },
+                                  "runAfter": {
+                                    "Select_minimized_exact_events": [
+                                      "Succeeded"
+                                    ]
+                                  }
+                                },
+                                "For_each_availability_cell": {
+                                  "type": "Foreach",
+                                  "foreach": "@range(0, 32)",
+                                  "operationOptions": "Sequential",
+                                  "actions": {
+                                    "Append_availability_cell_interval": {
+                                      "type": "AppendToArrayVariable",
+                                      "inputs": {
+                                        "name": "cellIntervals",
+                                        "value": {
+                                          "startUtc": "@formatDateTime(addMinutes(body('Parse_request_json_text')?['startUtc'], mul(item(), 15)), 'yyyy-MM-ddTHH:mm:ssZ')",
+                                          "endUtc": "@formatDateTime(addMinutes(body('Parse_request_json_text')?['startUtc'], mul(add(item(), 1), 15)), 'yyyy-MM-ddTHH:mm:ssZ')",
+                                          "state": "@if(equals(substring(items('For_each_calendar')?['availabilityView'], item(), 1), '0'), 'Free', if(equals(substring(items('For_each_calendar')?['availabilityView'], item(), 1), '1'), 'Tentative', if(equals(substring(items('For_each_calendar')?['availabilityView'], item(), 1), '2'), 'Busy', if(equals(substring(items('For_each_calendar')?['availabilityView'], item(), 1), '3'), 'OutOfOffice', 'WorkingElsewhere'))))"
+                                        }
+                                      },
+                                      "runtimeConfiguration": {
+                                        "secureData": {
+                                          "properties": [
+                                            "inputs",
+                                            "outputs"
+                                          ]
+                                        }
+                                      },
+                                      "runAfter": {}
+                                    }
+                                  },
+                                  "runAfter": {
+                                    "Reset_cell_intervals": [
+                                      "Succeeded"
+                                    ]
+                                  }
+                                },
+                                "Append_minimized_resource": {
+                                  "type": "AppendToArrayVariable",
+                                  "inputs": {
+                                    "name": "resourceEvidence",
+                                    "value": {
+                                      "role": "@if(equals(toLower(trim(items('For_each_calendar')?['scheduleId'])), toLower(trim(body('Get_TA_by_ID')?['os_sr_ta_eml']))), 'TA', 'Room')",
+                                      "availabilityView": "@items('For_each_calendar')?['availabilityView']",
+                                      "intervals": "@variables('cellIntervals')",
+                                      "events": "@body('Select_minimized_exact_events')",
+                                      "invalidEvidence": "@variables('currentCalendarInvalid')"
+                                    }
+                                  },
+                                  "runtimeConfiguration": {
+                                    "secureData": {
+                                      "properties": [
+                                        "inputs",
+                                        "outputs"
+                                      ]
+                                    }
+                                  },
+                                  "runAfter": {
+                                    "For_each_availability_cell": [
+                                      "Succeeded"
+                                    ]
+                                  }
+                                }
+                              },
+                              "runAfter": {}
+                            },
+                            "For_each_partition_resource": {
+                              "type": "Foreach",
+                              "foreach": "@variables('resourceEvidence')",
+                              "operationOptions": "Sequential",
+                              "actions": {
+                                "Reset_partition_boundaries": {
+                                  "type": "SetVariable",
+                                  "inputs": {
+                                    "name": "boundaryPoints",
+                                    "value": []
+                                  },
+                                  "runAfter": {}
+                                },
+                                "Reset_unique_partition_boundaries": {
+                                  "type": "SetVariable",
+                                  "inputs": {
+                                    "name": "uniqueBoundaryPoints",
+                                    "value": []
+                                  },
+                                  "runAfter": {
+                                    "Reset_partition_boundaries": [
+                                      "Succeeded"
+                                    ]
+                                  }
+                                },
+                                "Reset_resource_partition": {
+                                  "type": "SetVariable",
+                                  "inputs": {
+                                    "name": "resourceIntervals",
+                                    "value": []
+                                  },
+                                  "runAfter": {
+                                    "Reset_unique_partition_boundaries": [
+                                      "Succeeded"
+                                    ]
+                                  }
+                                },
+                                "Reset_partition_accumulator_state": {
+                                  "type": "SetVariable",
+                                  "inputs": {
+                                    "name": "currentState",
+                                    "value": ""
+                                  },
+                                  "runAfter": {
+                                    "Reset_resource_partition": [
+                                      "Succeeded"
+                                    ]
+                                  }
+                                },
+                                "Reset_partition_accumulator_start": {
+                                  "type": "SetVariable",
+                                  "inputs": {
+                                    "name": "currentStartUtc",
+                                    "value": ""
+                                  },
+                                  "runAfter": {
+                                    "Reset_partition_accumulator_state": [
+                                      "Succeeded"
+                                    ]
+                                  }
+                                },
+                                "Reset_partition_accumulator_end": {
+                                  "type": "SetVariable",
+                                  "inputs": {
+                                    "name": "currentEndUtc",
+                                    "value": ""
+                                  },
+                                  "runAfter": {
+                                    "Reset_partition_accumulator_start": [
+                                      "Succeeded"
+                                    ]
+                                  }
+                                },
+                                "For_each_coarse_cell_boundary": {
+                                  "type": "Foreach",
+                                  "foreach": "@items('For_each_partition_resource')?['intervals']",
+                                  "operationOptions": "Sequential",
+                                  "actions": {
+                                    "Append_cell_start_boundary": {
+                                      "type": "AppendToArrayVariable",
+                                      "inputs": {
+                                        "name": "boundaryPoints",
+                                        "value": {
+                                          "ticks": "@ticks(items('For_each_coarse_cell_boundary')?['startUtc'])",
+                                          "utc": "@items('For_each_coarse_cell_boundary')?['startUtc']"
+                                        }
+                                      },
+                                      "runtimeConfiguration": {
+                                        "secureData": {
+                                          "properties": [
+                                            "inputs",
+                                            "outputs"
+                                          ]
+                                        }
+                                      },
+                                      "runAfter": {}
+                                    },
+                                    "Append_cell_end_boundary": {
+                                      "type": "AppendToArrayVariable",
+                                      "inputs": {
+                                        "name": "boundaryPoints",
+                                        "value": {
+                                          "ticks": "@ticks(items('For_each_coarse_cell_boundary')?['endUtc'])",
+                                          "utc": "@items('For_each_coarse_cell_boundary')?['endUtc']"
+                                        }
+                                      },
+                                      "runtimeConfiguration": {
+                                        "secureData": {
+                                          "properties": [
+                                            "inputs",
+                                            "outputs"
+                                          ]
+                                        }
+                                      },
+                                      "runAfter": {
+                                        "Append_cell_start_boundary": [
+                                          "Succeeded"
+                                        ]
+                                      }
+                                    }
+                                  },
+                                  "runAfter": {
+                                    "Reset_partition_accumulator_end": [
+                                      "Succeeded"
+                                    ]
+                                  }
+                                },
+                                "For_each_event_boundary": {
+                                  "type": "Foreach",
+                                  "foreach": "@items('For_each_partition_resource')?['events']",
+                                  "operationOptions": "Sequential",
+                                  "actions": {
+                                    "Append_event_start_boundary": {
+                                      "type": "AppendToArrayVariable",
+                                      "inputs": {
+                                        "name": "boundaryPoints",
+                                        "value": {
+                                          "ticks": "@ticks(items('For_each_event_boundary')?['startUtc'])",
+                                          "utc": "@items('For_each_event_boundary')?['startUtc']"
+                                        }
+                                      },
+                                      "runtimeConfiguration": {
+                                        "secureData": {
+                                          "properties": [
+                                            "inputs",
+                                            "outputs"
+                                          ]
+                                        }
+                                      },
+                                      "runAfter": {}
+                                    },
+                                    "Append_event_end_boundary": {
+                                      "type": "AppendToArrayVariable",
+                                      "inputs": {
+                                        "name": "boundaryPoints",
+                                        "value": {
+                                          "ticks": "@ticks(items('For_each_event_boundary')?['endUtc'])",
+                                          "utc": "@items('For_each_event_boundary')?['endUtc']"
+                                        }
+                                      },
+                                      "runtimeConfiguration": {
+                                        "secureData": {
+                                          "properties": [
+                                            "inputs",
+                                            "outputs"
+                                          ]
+                                        }
+                                      },
+                                      "runAfter": {
+                                        "Append_event_start_boundary": [
+                                          "Succeeded"
+                                        ]
+                                      }
+                                    }
+                                  },
+                                  "runAfter": {
+                                    "For_each_coarse_cell_boundary": [
+                                      "Succeeded"
+                                    ]
+                                  }
+                                },
+                                "Sort_partition_boundary_points_by_ticks": {
+                                  "type": "Compose",
+                                  "inputs": "@sort(variables('boundaryPoints'), 'ticks')",
+                                  "runAfter": {
+                                    "For_each_event_boundary": [
+                                      "Succeeded"
+                                    ]
+                                  }
+                                },
+                                "For_each_sorted_partition_boundary": {
+                                  "type": "Foreach",
+                                  "foreach": "@outputs('Sort_partition_boundary_points_by_ticks')",
+                                  "operationOptions": "Sequential",
+                                  "actions": {
+                                    "Append_distinct_partition_boundary": {
+                                      "type": "If",
+                                      "expression": "@if(equals(length(variables('uniqueBoundaryPoints')), 0), true, not(equals(items('For_each_sorted_partition_boundary')?['ticks'], last(variables('uniqueBoundaryPoints'))?['ticks']))))",
+                                      "actions": {
+                                        "Append_unique_boundary_point": {
+                                          "type": "AppendToArrayVariable",
+                                          "inputs": {
+                                            "name": "uniqueBoundaryPoints",
+                                            "value": "@items('For_each_sorted_partition_boundary')"
+                                          },
+                                          "runtimeConfiguration": {
+                                            "secureData": {
+                                              "properties": [
+                                                "inputs",
+                                                "outputs"
+                                              ]
+                                            }
+                                          },
+                                          "runAfter": {}
+                                        }
+                                      },
+                                      "else": {
+                                        "actions": {}
+                                      },
+                                      "runAfter": {}
+                                    }
+                                  },
+                                  "runAfter": {
+                                    "Sort_partition_boundary_points_by_ticks": [
+                                      "Succeeded"
+                                    ]
+                                  }
+                                },
+                                "For_each_partition_segment": {
+                                  "type": "Foreach",
+                                  "foreach": "@range(0, sub(length(variables('uniqueBoundaryPoints')), 1))",
+                                  "operationOptions": "Sequential",
+                                  "actions": {
+                                    "Compose_partition_segment": {
+                                      "type": "Compose",
+                                      "inputs": {
+                                        "startTicks": "@variables('uniqueBoundaryPoints')[item()]?['ticks']",
+                                        "endTicks": "@variables('uniqueBoundaryPoints')[add(item(), 1)]?['ticks']",
+                                        "startUtc": "@variables('uniqueBoundaryPoints')[item()]?['utc']",
+                                        "endUtc": "@variables('uniqueBoundaryPoints')[add(item(), 1)]?['utc']",
+                                        "cellIndex": "@int(div(sub(variables('uniqueBoundaryPoints')[item()]?['ticks'], ticks(body('Parse_request_json_text')?['startUtc'])), 9000000000))"
+                                      },
+                                      "runAfter": {}
+                                    },
+                                    "Compose_expected_provider_state": {
+                                      "type": "Compose",
+                                      "inputs": "@if(equals(substring(items('For_each_partition_resource')?['availabilityView'], outputs('Compose_partition_segment')?['cellIndex'], 1), '0'), 'Free', if(equals(substring(items('For_each_partition_resource')?['availabilityView'], outputs('Compose_partition_segment')?['cellIndex'], 1), '1'), 'Tentative', if(equals(substring(items('For_each_partition_resource')?['availabilityView'], outputs('Compose_partition_segment')?['cellIndex'], 1), '2'), 'Busy', if(equals(substring(items('For_each_partition_resource')?['availabilityView'], outputs('Compose_partition_segment')?['cellIndex'], 1), '3'), 'OutOfOffice', 'WorkingElsewhere'))))",
+                                      "runAfter": {
+                                        "Compose_partition_segment": [
+                                          "Succeeded"
+                                        ]
+                                      }
+                                    },
+                                    "Find_events_overlapping_coverage_cell": {
+                                      "type": "Query",
+                                      "inputs": {
+                                        "from": "@items('For_each_partition_resource')?['events']",
+                                        "where": "@and(less(ticks(item()?['startUtc']), ticks(addMinutes(body('Parse_request_json_text')?['startUtc'], mul(add(outputs('Compose_partition_segment')?['cellIndex'], 1), 15)))), greater(ticks(item()?['endUtc']), ticks(addMinutes(body('Parse_request_json_text')?['startUtc'], mul(outputs('Compose_partition_segment')?['cellIndex'], 15)))))"
+                                      },
+                                      "runtimeConfiguration": {
+                                        "secureData": {
+                                          "properties": ["inputs", "outputs"]
+                                        }
+                                      },
+                                      "runAfter": {
+                                        "Compose_expected_provider_state": ["Succeeded"]
+                                      }
+                                    },
+                                    "Find_compatible_events_for_coverage_cell": {
+                                      "type": "Query",
+                                      "inputs": {
+                                        "from": "@body('Find_events_overlapping_coverage_cell')",
+                                        "where": "@equals(item()?['state'], outputs('Compose_expected_provider_state'))"
+                                      },
+                                      "runtimeConfiguration": {
+                                        "secureData": {
+                                          "properties": ["inputs", "outputs"]
+                                        }
+                                      },
+                                      "runAfter": {
+                                        "Find_events_overlapping_coverage_cell": ["Succeeded"]
+                                      }
+                                    },
+                                    "Find_active_events_for_partition_segment": {
+                                      "type": "Query",
+                                      "inputs": {
+                                        "from": "@items('For_each_partition_resource')?['events']",
+                                        "where": "@and(less(ticks(item()?['startUtc']), outputs('Compose_partition_segment')?['endTicks']), greater(ticks(item()?['endUtc']), outputs('Compose_partition_segment')?['startTicks']))"
+                                      },
+                                      "runtimeConfiguration": {
+                                        "secureData": {
+                                          "properties": [
+                                            "inputs",
+                                            "outputs"
+                                          ]
+                                        }
+                                      },
+                                      "runAfter": {
+                                        "Find_compatible_events_for_coverage_cell": [
+                                          "Succeeded"
+                                        ]
+                                      }
+                                    },
+                                    "Select_active_event_states": {
+                                      "type": "Select",
+                                      "inputs": {
+                                        "from": "@body('Find_active_events_for_partition_segment')",
+                                        "select": "@item()?['state']"
+                                      },
+                                      "runtimeConfiguration": {
+                                        "secureData": {
+                                          "properties": [
+                                            "inputs",
+                                            "outputs"
+                                          ]
+                                        }
+                                      },
+                                      "runAfter": {
+                                        "Find_active_events_for_partition_segment": [
+                                          "Succeeded"
+                                        ]
+                                      }
+                                    },
+                                    "Compose_partition_state": {
+                                      "type": "Compose",
+                                      "inputs": "@if(equals(items('For_each_partition_resource')?['invalidEvidence'], true), 'Unknown', if(or(and(equals(outputs('Compose_expected_provider_state'), 'Free'), greater(length(body('Find_events_overlapping_coverage_cell')), 0)), and(not(equals(outputs('Compose_expected_provider_state'), 'Free')), equals(length(body('Find_compatible_events_for_coverage_cell')), 0))), 'Unknown', if(contains(body('Select_active_event_states'), 'Busy'), 'Busy', if(contains(body('Select_active_event_states'), 'Tentative'), 'Tentative', if(contains(body('Select_active_event_states'), 'OutOfOffice'), 'OutOfOffice', if(contains(body('Select_active_event_states'), 'WorkingElsewhere'), 'WorkingElsewhere', if(greater(length(body('Select_active_event_states')), 0), 'Unknown', 'Free')))))))",
+                                      "runAfter": {
+                                        "Select_active_event_states": [
+                                          "Succeeded"
+                                        ]
+                                      }
+                                    },
+                                    "Accumulate_or_flush_partition": {
+                                      "type": "If",
+                                      "expression": "@or(equals(variables('currentState'), ''), and(equals(variables('currentState'), outputs('Compose_partition_state')), equals(variables('currentEndUtc'), outputs('Compose_partition_segment')?['startUtc'])))",
+                                      "actions": {
+                                        "Initialize_or_extend_partition": {
+                                          "type": "If",
+                                          "expression": "@equals(variables('currentState'), '')",
+                                          "actions": {
+                                            "Set_partition_start": {
+                                              "type": "SetVariable",
+                                              "inputs": {
+                                                "name": "currentStartUtc",
+                                                "value": "@outputs('Compose_partition_segment')?['startUtc']"
+                                              },
+                                              "runAfter": {}
+                                            },
+                                            "Set_partition_end": {
+                                              "type": "SetVariable",
+                                              "inputs": {
+                                                "name": "currentEndUtc",
+                                                "value": "@outputs('Compose_partition_segment')?['endUtc']"
+                                              },
+                                              "runAfter": {
+                                                "Set_partition_start": [
+                                                  "Succeeded"
+                                                ]
+                                              }
+                                            },
+                                            "Set_partition_state": {
+                                              "type": "SetVariable",
+                                              "inputs": {
+                                                "name": "currentState",
+                                                "value": "@outputs('Compose_partition_state')"
+                                              },
+                                              "runAfter": {
+                                                "Set_partition_end": [
+                                                  "Succeeded"
+                                                ]
+                                              }
+                                            }
+                                          },
+                                          "else": {
+                                            "actions": {
+                                              "Extend_partition_end": {
+                                                "type": "SetVariable",
+                                                "inputs": {
+                                                  "name": "currentEndUtc",
+                                                  "value": "@outputs('Compose_partition_segment')?['endUtc']"
+                                                },
+                                                "runAfter": {}
+                                              }
+                                            }
+                                          },
+                                          "runAfter": {}
+                                        }
+                                      },
+                                      "else": {
+                                        "actions": {
+                                          "Append_completed_partition": {
+                                            "type": "AppendToArrayVariable",
+                                            "inputs": {
+                                              "name": "resourceIntervals",
+                                              "value": {
+                                                "startUtc": "@variables('currentStartUtc')",
+                                                "endUtc": "@variables('currentEndUtc')",
+                                                "state": "@variables('currentState')"
+                                              }
+                                            },
+                                            "runtimeConfiguration": {
+                                              "secureData": {
+                                                "properties": [
+                                                  "inputs",
+                                                  "outputs"
+                                                ]
+                                              }
+                                            },
+                                            "runAfter": {}
+                                          },
+                                          "Set_next_partition_start": {
+                                            "type": "SetVariable",
+                                            "inputs": {
+                                              "name": "currentStartUtc",
+                                              "value": "@outputs('Compose_partition_segment')?['startUtc']"
+                                            },
+                                            "runAfter": {
+                                              "Append_completed_partition": [
+                                                "Succeeded"
+                                              ]
+                                            }
+                                          },
+                                          "Set_next_partition_end": {
+                                            "type": "SetVariable",
+                                            "inputs": {
+                                              "name": "currentEndUtc",
+                                              "value": "@outputs('Compose_partition_segment')?['endUtc']"
+                                            },
+                                            "runAfter": {
+                                              "Set_next_partition_start": [
+                                                "Succeeded"
+                                              ]
+                                            }
+                                          },
+                                          "Set_next_partition_state": {
+                                            "type": "SetVariable",
+                                            "inputs": {
+                                              "name": "currentState",
+                                              "value": "@outputs('Compose_partition_state')"
+                                            },
+                                            "runAfter": {
+                                              "Set_next_partition_end": [
+                                                "Succeeded"
+                                              ]
+                                            }
+                                          }
+                                        }
+                                      },
+                                      "runAfter": {
+                                        "Compose_partition_state": [
+                                          "Succeeded"
+                                        ]
+                                      }
+                                    }
+                                  },
+                                  "runAfter": {
+                                    "For_each_sorted_partition_boundary": [
+                                      "Succeeded"
+                                    ]
+                                  }
+                                },
+                                "Append_final_partition": {
+                                  "type": "If",
+                                  "expression": "@not(equals(variables('currentState'), ''))",
+                                  "actions": {
+                                    "Append_final_partition_interval": {
+                                      "type": "AppendToArrayVariable",
+                                      "inputs": {
+                                        "name": "resourceIntervals",
+                                        "value": {
+                                          "startUtc": "@variables('currentStartUtc')",
+                                          "endUtc": "@variables('currentEndUtc')",
+                                          "state": "@variables('currentState')"
+                                        }
+                                      },
+                                      "runtimeConfiguration": {
+                                        "secureData": {
+                                          "properties": [
+                                            "inputs",
+                                            "outputs"
+                                          ]
+                                        }
+                                      },
+                                      "runAfter": {}
+                                    }
+                                  },
+                                  "else": {
+                                    "actions": {}
+                                  },
+                                  "runAfter": {
+                                    "For_each_partition_segment": [
+                                      "Succeeded"
+                                    ]
+                                  }
+                                },
+                                "Find_unknown_resource_intervals": {
+                                  "type": "Query",
+                                  "inputs": {
+                                    "from": "@variables('resourceIntervals')",
+                                    "where": "@equals(item()?['state'], 'Unknown')"
+                                  },
+                                  "runAfter": {
+                                    "Append_final_partition": [
+                                      "Succeeded"
+                                    ]
+                                  }
+                                },
+                                "Set_global_unknown_if_resource_incomplete": {
+                                  "type": "If",
+                                  "expression": "@greater(length(body('Find_unknown_resource_intervals')), 0)",
+                                  "actions": {
+                                    "Set_global_unknown": {
+                                      "type": "SetVariable",
+                                      "inputs": {
+                                        "name": "hasUnknown",
+                                        "value": true
+                                      },
+                                      "runAfter": {}
+                                    }
+                                  },
+                                  "else": {
+                                    "actions": {}
+                                  },
+                                  "runAfter": {
+                                    "Find_unknown_resource_intervals": [
+                                      "Succeeded"
+                                    ]
+                                  }
+                                },
+                                "Append_partitioned_resource": {
+                                  "type": "AppendToArrayVariable",
+                                  "inputs": {
+                                    "name": "partitionedResources",
+                                    "value": {
+                                      "role": "@items('For_each_partition_resource')?['role']",
+                                      "intervals": "@variables('resourceIntervals')",
+                                      "events": "@items('For_each_partition_resource')?['events']"
+                                    }
+                                  },
+                                  "runtimeConfiguration": {
+                                    "secureData": {
+                                      "properties": [
+                                        "inputs",
+                                        "outputs"
+                                      ]
+                                    }
+                                  },
+                                  "runAfter": {
+                                    "Set_global_unknown_if_resource_incomplete": [
+                                      "Succeeded"
+                                    ]
+                                  }
+                                }
+                              },
+                              "runAfter": {
+                                "For_each_calendar": [
+                                  "Succeeded"
+                                ]
+                              }
+                            },
+                            "Compute_common_free_windows": {
+                              "type": "Scope",
+                              "actions": {
+                                "For_each_partitioned_resource_boundary": {
+                                  "type": "Foreach",
+                                  "foreach": "@variables('partitionedResources')",
+                                  "operationOptions": "Sequential",
+                                  "actions": {
+                                    "For_each_interval_for_common_boundary": {
+                                      "type": "Foreach",
+                                      "foreach": "@items('For_each_partitioned_resource_boundary')?['intervals']",
+                                      "operationOptions": "Sequential",
+                                      "actions": {
+                                        "Append_common_interval_start_boundary": {
+                                          "type": "AppendToArrayVariable",
+                                          "inputs": {
+                                            "name": "commonBoundaryPoints",
+                                            "value": {
+                                              "ticks": "@ticks(items('For_each_interval_for_common_boundary')?['startUtc'])",
+                                              "utc": "@items('For_each_interval_for_common_boundary')?['startUtc']"
+                                            }
+                                          },
+                                          "runtimeConfiguration": {
+                                            "secureData": {
+                                              "properties": [
+                                                "inputs",
+                                                "outputs"
+                                              ]
+                                            }
+                                          },
+                                          "runAfter": {}
+                                        },
+                                        "Append_common_interval_end_boundary": {
+                                          "type": "AppendToArrayVariable",
+                                          "inputs": {
+                                            "name": "commonBoundaryPoints",
+                                            "value": {
+                                              "ticks": "@ticks(items('For_each_interval_for_common_boundary')?['endUtc'])",
+                                              "utc": "@items('For_each_interval_for_common_boundary')?['endUtc']"
+                                            }
+                                          },
+                                          "runtimeConfiguration": {
+                                            "secureData": {
+                                              "properties": [
+                                                "inputs",
+                                                "outputs"
+                                              ]
+                                            }
+                                          },
+                                          "runAfter": {
+                                            "Append_common_interval_start_boundary": [
+                                              "Succeeded"
+                                            ]
+                                          }
+                                        }
+                                      },
+                                      "runAfter": {}
+                                    }
+                                  },
+                                  "runAfter": {}
+                                },
+                                "Sort_common_boundary_points_by_ticks": {
+                                  "type": "Compose",
+                                  "inputs": "@sort(variables('commonBoundaryPoints'), 'ticks')",
+                                  "runAfter": {
+                                    "For_each_partitioned_resource_boundary": [
+                                      "Succeeded"
+                                    ]
+                                  }
+                                },
+                                "For_each_sorted_common_boundary": {
+                                  "type": "Foreach",
+                                  "foreach": "@outputs('Sort_common_boundary_points_by_ticks')",
+                                  "operationOptions": "Sequential",
+                                  "actions": {
+                                    "Append_distinct_common_boundary": {
+                                      "type": "If",
+                                      "expression": "@if(equals(length(variables('uniqueCommonBoundaryPoints')), 0), true, not(equals(items('For_each_sorted_common_boundary')?['ticks'], last(variables('uniqueCommonBoundaryPoints'))?['ticks'])))",
+                                      "actions": {
+                                        "Append_unique_common_boundary_point": {
+                                          "type": "AppendToArrayVariable",
+                                          "inputs": {
+                                            "name": "uniqueCommonBoundaryPoints",
+                                            "value": "@items('For_each_sorted_common_boundary')"
+                                          },
+                                          "runtimeConfiguration": {
+                                            "secureData": {
+                                              "properties": [
+                                                "inputs",
+                                                "outputs"
+                                              ]
+                                            }
+                                          },
+                                          "runAfter": {}
+                                        }
+                                      },
+                                      "else": {
+                                        "actions": {}
+                                      },
+                                      "runAfter": {}
+                                    }
+                                  },
+                                  "runAfter": {
+                                    "Sort_common_boundary_points_by_ticks": [
+                                      "Succeeded"
+                                    ]
+                                  }
+                                },
+                                "For_each_common_intersection_segment": {
+                                  "type": "Foreach",
+                                  "foreach": "@range(0, sub(length(variables('uniqueCommonBoundaryPoints')), 1))",
+                                  "operationOptions": "Sequential",
+                                  "actions": {
+                                    "Compose_common_segment": {
+                                      "type": "Compose",
+                                      "inputs": {
+                                        "startTicks": "@variables('uniqueCommonBoundaryPoints')[item()]?['ticks']",
+                                        "endTicks": "@variables('uniqueCommonBoundaryPoints')[add(item(), 1)]?['ticks']",
+                                        "startUtc": "@variables('uniqueCommonBoundaryPoints')[item()]?['utc']",
+                                        "endUtc": "@variables('uniqueCommonBoundaryPoints')[add(item(), 1)]?['utc']"
+                                      },
+                                      "runAfter": {}
+                                    },
+                                    "Reset_common_segment_to_free": {
+                                      "type": "SetVariable",
+                                      "inputs": {
+                                        "name": "commonSegmentFree",
+                                        "value": true
+                                      },
+                                      "runAfter": {
+                                        "Compose_common_segment": [
+                                          "Succeeded"
+                                        ]
+                                      }
+                                    },
+                                    "For_each_resource_for_segment_intersection": {
+                                      "type": "Foreach",
+                                      "foreach": "@variables('partitionedResources')",
+                                      "operationOptions": "Sequential",
+                                      "actions": {
+                                        "Find_free_interval_covering_common_segment": {
+                                          "type": "Query",
+                                          "inputs": {
+                                            "from": "@items('For_each_resource_for_segment_intersection')?['intervals']",
+                                            "where": "@and(equals(item()?['state'], 'Free'), lessOrEquals(ticks(item()?['startUtc']), outputs('Compose_common_segment')?['startTicks']), greaterOrEquals(ticks(item()?['endUtc']), outputs('Compose_common_segment')?['endTicks']))"
+                                          },
+                                          "runAfter": {}
+                                        },
+                                        "Mark_common_segment_not_free": {
+                                          "type": "If",
+                                          "expression": "@equals(length(body('Find_free_interval_covering_common_segment')), 0)",
+                                          "actions": {
+                                            "Set_common_segment_not_free": {
+                                              "type": "SetVariable",
+                                              "inputs": {
+                                                "name": "commonSegmentFree",
+                                                "value": false
+                                              },
+                                              "runAfter": {}
+                                            }
+                                          },
+                                          "else": {
+                                            "actions": {}
+                                          },
+                                          "runAfter": {
+                                            "Find_free_interval_covering_common_segment": [
+                                              "Succeeded"
+                                            ]
+                                          }
+                                        }
+                                      },
+                                      "runAfter": {
+                                        "Reset_common_segment_to_free": [
+                                          "Succeeded"
+                                        ]
+                                      }
+                                    },
+                                    "Accumulate_or_flush_common_window": {
+                                      "type": "If",
+                                      "expression": "@equals(variables('commonSegmentFree'), true)",
+                                      "actions": {
+                                        "Initialize_or_extend_common_window": {
+                                          "type": "If",
+                                          "expression": "@equals(variables('currentWindowStartUtc'), '')",
+                                          "actions": {
+                                            "Set_common_window_start": {
+                                              "type": "SetVariable",
+                                              "inputs": {
+                                                "name": "currentWindowStartUtc",
+                                                "value": "@outputs('Compose_common_segment')?['startUtc']"
+                                              },
+                                              "runAfter": {}
+                                            },
+                                            "Set_common_window_end": {
+                                              "type": "SetVariable",
+                                              "inputs": {
+                                                "name": "currentWindowEndUtc",
+                                                "value": "@outputs('Compose_common_segment')?['endUtc']"
+                                              },
+                                              "runAfter": {
+                                                "Set_common_window_start": [
+                                                  "Succeeded"
+                                                ]
+                                              }
+                                            }
+                                          },
+                                          "else": {
+                                            "actions": {
+                                              "Extend_common_window_end": {
+                                                "type": "SetVariable",
+                                                "inputs": {
+                                                  "name": "currentWindowEndUtc",
+                                                  "value": "@outputs('Compose_common_segment')?['endUtc']"
+                                                },
+                                                "runAfter": {}
+                                              }
+                                            }
+                                          },
+                                          "runAfter": {}
+                                        }
+                                      },
+                                      "else": {
+                                        "actions": {
+                                          "Flush_common_window_if_open": {
+                                            "type": "If",
+                                            "expression": "@not(equals(variables('currentWindowStartUtc'), ''))",
+                                            "actions": {
+                                              "Append_completed_common_window": {
+                                                "type": "AppendToArrayVariable",
+                                                "inputs": {
+                                                  "name": "commonFreeWindows",
+                                                  "value": {
+                                                    "startUtc": "@variables('currentWindowStartUtc')",
+                                                    "endUtc": "@variables('currentWindowEndUtc')"
+                                                  }
+                                                },
+                                                "runAfter": {}
+                                              },
+                                              "Reset_common_window_start": {
+                                                "type": "SetVariable",
+                                                "inputs": {
+                                                  "name": "currentWindowStartUtc",
+                                                  "value": ""
+                                                },
+                                                "runAfter": {
+                                                  "Append_completed_common_window": [
+                                                    "Succeeded"
+                                                  ]
+                                                }
+                                              },
+                                              "Reset_common_window_end": {
+                                                "type": "SetVariable",
+                                                "inputs": {
+                                                  "name": "currentWindowEndUtc",
+                                                  "value": ""
+                                                },
+                                                "runAfter": {
+                                                  "Reset_common_window_start": [
+                                                    "Succeeded"
+                                                  ]
+                                                }
+                                              }
+                                            },
+                                            "else": {
+                                              "actions": {}
+                                            },
+                                            "runAfter": {}
+                                          }
+                                        }
+                                      },
+                                      "runAfter": {
+                                        "For_each_resource_for_segment_intersection": [
+                                          "Succeeded"
+                                        ]
+                                      }
+                                    }
+                                  },
+                                  "runAfter": {
+                                    "For_each_sorted_common_boundary": [
+                                      "Succeeded"
+                                    ]
+                                  }
+                                },
+                                "Append_final_common_window": {
+                                  "type": "If",
+                                  "expression": "@not(equals(variables('currentWindowStartUtc'), ''))",
+                                  "actions": {
+                                    "Append_final_common_free_window": {
+                                      "type": "AppendToArrayVariable",
+                                      "inputs": {
+                                        "name": "commonFreeWindows",
+                                        "value": {
+                                          "startUtc": "@variables('currentWindowStartUtc')",
+                                          "endUtc": "@variables('currentWindowEndUtc')"
+                                        }
+                                      },
+                                      "runAfter": {}
+                                    }
+                                  },
+                                  "else": {
+                                    "actions": {}
+                                  },
+                                  "runAfter": {
+                                    "For_each_common_intersection_segment": [
+                                      "Succeeded"
+                                    ]
+                                  }
+                                }
+                              },
+                              "runAfter": {
+                                "For_each_partition_resource": [
+                                  "Succeeded"
+                                ]
+                              }
+                            },
+                            "Choose_result_state": {
+                              "type": "If",
+                              "expression": "@greater(length(variables('commonFreeWindows')), 0)",
+                              "actions": {
+                                "Compose_available_result": {
+                                  "type": "Compose",
+                                  "inputs": {
+                                    "contractVersion": 1,
+                                    "requestId": "@toLower(body('Parse_request_json_text')?['requestId'])",
+                                    "correlationId": "@toLower(body('Parse_request_json_text')?['requestId'])",
+                                    "queriedAtUtc": "@outputs('Capture_query_timestamp_before_provider')",
+                                    "expiresAtUtc": "@formatDateTime(addMinutes(outputs('Capture_query_timestamp_before_provider'), 5), 'yyyy-MM-ddTHH:mm:ssZ')",
+                                    "timeZone": "SE Asia Standard Time",
+                                    "state": "Available",
+                                    "resources": "@variables('partitionedResources')",
+                                    "commonFreeWindows": "@variables('commonFreeWindows')"
+                                  },
+                                  "runtimeConfiguration": {
+                                    "secureData": {
+                                      "properties": [
+                                        "inputs",
+                                        "outputs"
+                                      ]
+                                    }
+                                  },
+                                  "runAfter": {}
+                                },
+                                "Set_available_result_json": {
+                                  "type": "SetVariable",
+                                  "inputs": {
+                                    "name": "resultJson",
+                                    "value": "@string(outputs('Compose_available_result'))"
+                                  },
+                                  "runAfter": {
+                                    "Compose_available_result": [
+                                      "Succeeded"
+                                    ]
+                                  }
+                                }
+                              },
+                              "else": {
+                                "actions": {
+                                  "Choose_unknown_or_no_common_window": {
+                                    "type": "If",
+                                    "expression": "@equals(variables('hasUnknown'), true)",
+                                    "actions": {
+                                      "Compose_unknown_result": {
+                                        "type": "Compose",
+                                        "inputs": {
+                                          "contractVersion": 1,
+                                          "requestId": "@toLower(body('Parse_request_json_text')?['requestId'])",
+                                          "correlationId": "@toLower(body('Parse_request_json_text')?['requestId'])",
+                                          "queriedAtUtc": "@outputs('Capture_query_timestamp_before_provider')",
+                                          "expiresAtUtc": "@formatDateTime(addMinutes(outputs('Capture_query_timestamp_before_provider'), 5), 'yyyy-MM-ddTHH:mm:ssZ')",
+                                          "timeZone": "SE Asia Standard Time",
+                                          "state": "Unknown",
+                                          "reason": "INCOMPLETE_AVAILABILITY",
+                                          "resources": "@variables('partitionedResources')",
+                                          "commonFreeWindows": "@variables('commonFreeWindows')"
+                                        },
+                                        "runtimeConfiguration": {
+                                          "secureData": {
+                                            "properties": [
+                                              "inputs",
+                                              "outputs"
+                                            ]
+                                          }
+                                        },
+                                        "runAfter": {}
+                                      },
+                                      "Set_unknown_result_json": {
+                                        "type": "SetVariable",
+                                        "inputs": {
+                                          "name": "resultJson",
+                                          "value": "@string(outputs('Compose_unknown_result'))"
+                                        },
+                                        "runAfter": {
+                                          "Compose_unknown_result": [
+                                            "Succeeded"
+                                          ]
+                                        }
+                                      }
+                                    },
+                                    "else": {
+                                      "actions": {
+                                        "Compose_no_common_window_result": {
+                                          "type": "Compose",
+                                          "inputs": {
+                                            "contractVersion": 1,
+                                            "requestId": "@toLower(body('Parse_request_json_text')?['requestId'])",
+                                            "correlationId": "@toLower(body('Parse_request_json_text')?['requestId'])",
+                                            "queriedAtUtc": "@outputs('Capture_query_timestamp_before_provider')",
+                                            "expiresAtUtc": "@formatDateTime(addMinutes(outputs('Capture_query_timestamp_before_provider'), 5), 'yyyy-MM-ddTHH:mm:ssZ')",
+                                            "timeZone": "SE Asia Standard Time",
+                                            "state": "NoCommonFreeWindow",
+                                            "resources": "@variables('partitionedResources')",
+                                            "commonFreeWindows": "@variables('commonFreeWindows')"
+                                          },
+                                          "runtimeConfiguration": {
+                                            "secureData": {
+                                              "properties": [
+                                                "inputs",
+                                                "outputs"
+                                              ]
+                                            }
+                                          },
+                                          "runAfter": {}
+                                        },
+                                        "Set_no_common_window_result_json": {
+                                          "type": "SetVariable",
+                                          "inputs": {
+                                            "name": "resultJson",
+                                            "value": "@string(outputs('Compose_no_common_window_result'))"
+                                          },
+                                          "runAfter": {
+                                            "Compose_no_common_window_result": [
+                                              "Succeeded"
+                                            ]
+                                          }
+                                        }
+                                      }
+                                    },
+                                    "runAfter": {}
+                                  }
+                                }
+                              },
+                              "runAfter": {
+                                "Compute_common_free_windows": [
+                                  "Succeeded"
+                                ]
+                              }
+                            },
+                            "Reject_expired_response": {
+                              "type": "If",
+                              "expression": "@greaterOrEquals(ticks(utcNow()), ticks(addMinutes(outputs('Capture_query_timestamp_before_provider'), 5)))",
+                              "actions": {
+                                "Compose_expired_result": {
+                                  "type": "Compose",
+                                  "inputs": {
+                                    "contractVersion": 1,
+                                    "requestId": "@toLower(body('Parse_request_json_text')?['requestId'])",
+                                    "correlationId": "@toLower(body('Parse_request_json_text')?['requestId'])",
+                                    "queriedAtUtc": "@outputs('Capture_query_timestamp_before_provider')",
+                                    "expiresAtUtc": "@formatDateTime(addMinutes(outputs('Capture_query_timestamp_before_provider'), 5), 'yyyy-MM-ddTHH:mm:ssZ')",
+                                    "timeZone": "SE Asia Standard Time",
+                                    "state": "Unknown",
+                                    "reason": "RESULT_EXPIRED",
+                                    "resources": [],
+                                    "commonFreeWindows": []
+                                  },
+                                  "runtimeConfiguration": {
+                                    "secureData": {
+                                      "properties": ["inputs", "outputs"]
+                                    }
+                                  },
+                                  "runAfter": {}
+                                },
+                                "Set_expired_result_json": {
+                                  "type": "SetVariable",
+                                  "inputs": {
+                                    "name": "resultJson",
+                                    "value": "@string(outputs('Compose_expired_result'))"
+                                  },
+                                  "runAfter": {
+                                    "Compose_expired_result": ["Succeeded"]
+                                  }
+                                }
+                              },
+                              "else": {
+                                "actions": {}
+                              },
+                              "runAfter": {
+                                "Choose_result_state": ["Succeeded"]
+                              }
+                            },
+                            "Respond_with_complete_result_json_text": {
+                              "type": "Response",
+                              "kind": "PowerApp",
+                              "inputs": {
+                                "statusCode": 200,
+                                "body": {
+                                    "resulttext": "@variables('resultJson')"
+                                  },
+                                  "schema": {
+                                    "type": "object",
+                                    "required": [
+                                      "resulttext"
+                                    ],
+                                    "properties": {
+                                      "resulttext": {
+                                        "title": "resultText",
+                                        "type": "string",
+                                        "x-ms-content-hint": "TEXT",
+                                        "x-ms-dynamically-added": true
+                                      }
+                                    }
+                                  }
+                              },
+                              "runAfter": {
+                                "Reject_expired_response": [
+                                  "Succeeded"
+                                ]
+                              }
+                            }
+                          },
+                          "else": {
+                            "actions": {
+                              "Respond_unknown_invalid_provider_evidence": {
+                                "type": "Response",
+                                "kind": "PowerApp",
+                                "inputs": {
+                                  "statusCode": 200,
+                                  "body": {
+                                    "resulttext": "{\"contractVersion\":1,\"requestId\":null,\"correlationId\":null,\"queriedAtUtc\":null,\"expiresAtUtc\":null,\"timeZone\":\"SE Asia Standard Time\",\"state\":\"Unknown\",\"reason\":\"PROVIDER_RESPONSE_INVALID\",\"resources\":[],\"commonFreeWindows\":[]}"
+                                  },
+                                  "schema": {
+                                    "type": "object",
+                                    "required": [
+                                      "resulttext"
+                                    ],
+                                    "properties": {
+                                      "resulttext": {
+                                        "title": "resultText",
+                                        "type": "string",
+                                        "x-ms-content-hint": "TEXT",
+                                        "x-ms-dynamically-added": true
+                                      }
+                                    }
+                                  }
+                                },
+                                "runAfter": {}
+                              }
+                            }
+                          },
+                          "runAfter": {
+                            "Parse_getSchedule_response": [
+                              "Succeeded"
+                            ]
+                          }
+                        }
+                      },
+                      "else": {
+                        "actions": {
+                          "Respond_unknown_unreadable_references": {
+                            "type": "Response",
+                            "kind": "PowerApp",
+                            "inputs": {
+                              "statusCode": 200,
+                              "body": {
+                                "resulttext": "{\"contractVersion\":1,\"requestId\":null,\"correlationId\":null,\"queriedAtUtc\":null,\"expiresAtUtc\":null,\"timeZone\":\"SE Asia Standard Time\",\"state\":\"Unknown\",\"reason\":\"REFERENCE_UNAVAILABLE\",\"resources\":[],\"commonFreeWindows\":[]}"
+                              },
+                              "schema": {
+                                "type": "object",
+                                "required": [
+                                  "resulttext"
+                                ],
+                                "properties": {
+                                  "resulttext": {
+                                    "title": "resultText",
+                                    "type": "string",
+                                    "x-ms-content-hint": "TEXT",
+                                    "x-ms-dynamically-added": true
+                                  }
+                                }
+                              }
+                            },
+                            "runAfter": {}
+                          }
+                        }
+                      },
+                      "runAfter": {
+                        "Get_Room_by_ID_when_onsite": [
+                          "Succeeded"
+                        ]
+                      }
+                    }
+                  },
+                  "else": {
+                    "actions": {
+                      "Respond_unknown_caller_unverified": {
+                        "type": "Response",
+                        "kind": "PowerApp",
+                        "inputs": {
+                          "statusCode": 200,
+                          "body": {
+                            "resulttext": "{\"contractVersion\":1,\"requestId\":null,\"correlationId\":null,\"queriedAtUtc\":null,\"expiresAtUtc\":null,\"timeZone\":\"SE Asia Standard Time\",\"state\":\"Unknown\",\"reason\":\"CALLER_NOT_AUTHORIZED\",\"resources\":[],\"commonFreeWindows\":[]}"
+                          },
+                          "schema": {
+                            "type": "object",
+                            "required": [
+                              "resulttext"
+                            ],
+                            "properties": {
+                              "resulttext": {
+                                "title": "resultText",
+                                "type": "string",
+                                "x-ms-content-hint": "TEXT",
+                                "x-ms-dynamically-added": true
+                              }
+                            }
+                          }
+                        },
+                        "runAfter": {}
+                      }
+                    }
+                  },
+                  "runAfter": {
+                    "Get_invoker_systemuser": [
+                      "Succeeded"
+                    ]
+                  }
+                }
+              },
+              "else": {
+                "actions": {
+                  "Respond_unknown_runtime_disabled": {
+                    "type": "Response",
+                    "kind": "PowerApp",
+                    "inputs": {
+                      "statusCode": 200,
+                      "body": {
+                        "resulttext": "{\"contractVersion\":1,\"requestId\":null,\"correlationId\":null,\"queriedAtUtc\":null,\"expiresAtUtc\":null,\"timeZone\":\"SE Asia Standard Time\",\"state\":\"Unknown\",\"reason\":\"RUNTIME_DISABLED\",\"resources\":[],\"commonFreeWindows\":[]}"
+                      },
+                      "schema": {
+                        "type": "object",
+                        "required": [
+                          "resulttext"
+                        ],
+                        "properties": {
+                          "resulttext": {
+                            "title": "resultText",
+                            "type": "string",
+                            "x-ms-content-hint": "TEXT",
+                            "x-ms-dynamically-added": true
+                          }
+                        }
+                      }
+                    },
+                    "runAfter": {}
+                  }
+                }
+              },
+              "runAfter": {}
+            }
+          },
+          "else": {
+            "actions": {
+              "Respond_unknown_invalid_request": {
+                "type": "Response",
+                "kind": "PowerApp",
+                "inputs": {
+                  "statusCode": 200,
+                  "body": {
+                  "resulttext": "{\"contractVersion\":1,\"requestId\":null,\"correlationId\":null,\"queriedAtUtc\":null,\"expiresAtUtc\":null,\"timeZone\":\"SE Asia Standard Time\",\"state\":\"Unknown\",\"reason\":\"INVALID_REQUEST\",\"resources\":[],\"commonFreeWindows\":[]}"
+                },
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "resulttext"
+                  ],
+                  "properties": {
+                    "resulttext": {
+                      "title": "resultText",
+                      "type": "string",
+                      "x-ms-content-hint": "TEXT",
+                      "x-ms-dynamically-added": true
+                    }
+                  }
+                }
+              },
+              "runAfter": {}
+            }
+          },
+          "runAfter": {
+            "Parse_request_json_text": [
+              "Succeeded"
+            ]
+          }
+        }
+      }
+    }
+  },
+    "Catch_request_or_provider_failure": {
+      "type": "Scope",
+      "actions": {
+        "Respond_unknown_sanitized_failure": {
+          "type": "Response",
+          "kind": "PowerApp",
+          "inputs": {
+            "statusCode": 200,
+            "body": {
+              "resulttext": "@string(json(concat('{\"contractVersion\":1,\"requestId\":null,\"correlationId\":null,\"queriedAtUtc\":\"', formatDateTime(utcNow(), 'yyyy-MM-ddTHH:mm:ssZ'), '\",\"expiresAtUtc\":null,\"timeZone\":\"SE Asia Standard Time\",\"state\":\"Unknown\",\"reason\":\"REQUEST_OR_PROVIDER_FAILURE\",\"resources\":[],\"commonFreeWindows\":[]}')))"
+            },
+            "schema": {
+              "type": "object",
+              "required": [
+                "resulttext"
+              ],
+              "properties": {
+                "resulttext": {
+                  "title": "resultText",
+                  "type": "string",
+                  "x-ms-content-hint": "TEXT",
+                  "x-ms-dynamically-added": true
+                }
+              }
+            }
+          },
+          "runAfter": {}
+        }
+      },
+      "runAfter": {
+        "Try_request": [
+          "Failed",
+          "TimedOut"
+        ]
+      }
+    }
+  },
+  "outputs": {}
+}

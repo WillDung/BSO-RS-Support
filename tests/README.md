@@ -6,9 +6,27 @@ Run `node --test .\tests\CandidateConsoleCustomPageAvailability.test.cjs` for
 synthetic coverage of ID-only request validation, authorization-before-lookup,
 Online/Onsite resource counts, exact `scheduleItems` boundaries, 15-minute
 coverage, Unknown/stale/mismatched responses, contiguous slot selection,
-custom-minute windows, and explicit adapter errors. The test does not invoke
+custom-minute windows, normal Graph fractional/suffixless UTC timestamps,
+individual overlapping event boundaries, conservative contradictory-coverage
+handling, slow-response expiry and explicit adapter errors. The test does not invoke
 Power Apps, Dataverse, Microsoft Graph, or the audited manual scheduling
 operation; it does not qualify a deployable page or runtime connection.
+
+Run `pwsh -NoLogo -NoProfile -File .\tests\SchedulingCustomPageSource.Tests.ps1`
+for native source YAML, formula delimiter/property wiring, input-change
+invalidation, stale-result/partition validation and the disabled/unattached
+private-action boundary. This uses the installed Python/PyYAML; it is not the
+Power Apps Studio compiler. Follow the
+[native source Studio actions](../solutions/CandidateConsole/CustomPageSource/README.md)
+before any runtime qualification or deployment.
+
+Run `node --test .\tests\SchedulingAvailabilityBridge.test.cjs .\tests\SchedulingAvailabilityExpressions.test.cjs` for offline
+validation of the [native bridge definition](../automation/SchedulingAvailabilityBridge/).
+The expression cases evaluate the checked-in partition expressions against
+synthetic exact-boundary, contradictory-coverage and overlapping-event inputs,
+rather than testing only a separate JavaScript reimplementation.
+These limited source/expression checks do not execute the Power Automate service or
+qualify saved connection bindings and effective caller identity.
 
 ## NORMAL business authorization (corrective source)
 

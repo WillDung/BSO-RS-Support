@@ -1,5 +1,15 @@
 # Tests
 
+## Scheduling Custom Page availability contract
+
+Run `node --test .\tests\CandidateConsoleCustomPageAvailability.test.cjs` for
+synthetic coverage of ID-only request validation, authorization-before-lookup,
+Online/Onsite resource counts, exact `scheduleItems` boundaries, 15-minute
+coverage, Unknown/stale/mismatched responses, contiguous slot selection,
+custom-minute windows, and explicit adapter errors. The test does not invoke
+Power Apps, Dataverse, Microsoft Graph, or the audited manual scheduling
+operation; it does not qualify a deployable page or runtime connection.
+
 ## NORMAL business authorization (corrective source)
 
 Run `dotnet run --project .\tests\CandidateCoreSdk\CandidateCoreSdk.Tests.csproj -- --business-authorization` for the two synthetic principals, NORMAL business actions, an elevated-access fixture using the same API policy and actor audit, explicit-policy and record-access denials, caller-native write simulation, authorization-version change, and receipt replay. The full SDK harness also tests an installed synthetic write guard rejecting an unscoped NORMAL Create for a profile-bound actor and retains synthetic isolation and scheduling regressions. These are in-memory SDK fixtures: they do not prove Dataverse security enforcement, transaction isolation, live guard registration or deployment readiness.

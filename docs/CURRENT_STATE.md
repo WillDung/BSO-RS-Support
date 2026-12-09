@@ -1,5 +1,73 @@
 # Current State
 
+## Scheduling availability source candidate (2026-12-09; local only; not deployable)
+
+Added [the ID-based availability contract](../solutions/CandidateConsole/CustomPageSource/availability-contract.js)
+and synthetic regression tests in
+[`CandidateConsoleCustomPageAvailability.test.cjs`](../tests/CandidateConsoleCustomPageAvailability.test.cjs).
+The module validates ID-shaped Candidate/TA/Location inputs and Online/Onsite/date
+rules, requires an injected caller-authorizer before reference resolution or
+Graph calls, limits onsite to TA plus Room and Online to TA, requests 15-minute
+coverage, validates returned
+calendar identity/timezone/coverage, preserves `scheduleItems` exact-minute
+boundaries, emits minimized Busy/Free/Unknown intervals and common windows,
+and binds selectable slots/custom-minute selections to a matching unexpired
+correlation. Its presentation model separates TA/Room detail and never marks
+manual confirmation ready while the audited-operation adapter is unbound.
+Adapter errors and incomplete evidence remain explicit
+non-selectable `Unknown`; no mailbox address or resolved record ID is returned.
+The adapters are interfaces only and fail closed when absent. Synthetic tests
+do not establish caller authorization, Dataverse resolution, Graph connection,
+Power Apps behavior or audited scheduling. The new focused Node suite passed
+all 6 cases; combined with the existing isolation, availability, references,
+record-call and scheduling suites, all 121 tests passed.
+
+The recovered page source has not been copied into the repository because its
+legacy request shape, mailbox defaults and 30-minute availability logic are
+not safe to reuse. The source change is not connected to a deployable Custom
+Page, nor is the Candidate-context handoff enabled; published Scheduling UI
+2.4 and manual scheduling remain unchanged.
+
+**Exact remaining source/configuration dependencies:** bind a supported
+caller-scoped read path for Candidate, TA and Location records (logical tables
+`os_sr_cand`, `os_sr_ta` and `os_sr_loc`, with authorized reference resolution);
+provide an existing supported server-side Dataverse binding for the bridge to
+resolve the submitted IDs (the recovered bridge has only its Graph reference);
+change and qualify the existing Power Apps V2 contract as follows:
+
+```json
+{
+  "contractVersion": 1,
+  "requestId": "<GUID>",
+  "candidateId": "<GUID>",
+  "taId": "<GUID>",
+  "locationId": "<GUID or null>",
+  "interviewMode": "online or onsite",
+  "interviewDate": "YYYY-MM-DD",
+  "startUtc": "<09:00 Vietnam time in UTC>",
+  "endUtc": "<17:00 Vietnam time in UTC>"
+}
+```
+
+The bridge must authorize the actual caller before resolving those IDs, request
+one TA calendar for Online or TA plus Room for Onsite, and return the module's
+minimized `contractVersion`, `requestId`, `correlationId`, `queriedAtUtc`,
+`expiresAtUtc`, `timeZone`, `state`, role-keyed `resources[].intervals[]`
+(`startUtc`, `endUtc`, `state`), and `commonFreeWindows[]` (`startUtc`,
+`endUtc`). The Graph action must retain exact `scheduleItems` timestamps and
+15-minute coverage; no raw mailbox address, subject, or calendar ID belongs in
+the response. Also establish the supported Custom Page invocation of the
+audited manual `RecordManualRound1Schedule` operation and qualify the connection
+runtime identity and both BSO authorization paths. Do not send user-supplied
+mailbox addresses, infer identity from client-side `User()`, fabricate
+connection bindings or add a new connection. The bridge and manual-operation
+adapters must remain unwired until their existing supported bindings and
+runtime behavior are verified. Next safe action is to bind and validate those
+sources in Power Apps Studio against synthetic records, then update the existing
+bridge only after confirming a suitable already-authorized Dataverse binding.
+No Production configuration, activation, registration, package rebuild or
+automatic booking is part of this source candidate.
+
 ## Scheduling Custom Page handoff (2026-12-09; local only; blocked)
 
 Owner decision `5a74e0303c712082f614ed0da67c080f7b2e52f4` approves source

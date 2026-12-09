@@ -157,13 +157,14 @@ test("execution and caller gates fail closed before any record lookup", () => {
   assert.deepEqual(definition.parameters.approvedBsoUserIds.defaultValue, []);
   assert.equal(candidate.connections.shared_commondataserviceforapps.bindingState,
     "EXISTING_REFERENCE_NAMED_BUT_BINDING_UNVERIFIED_IN_THIS_BRIDGE");
-  assert.equal(runtimeGate.actions.Get_invoker_systemuser.inputs.host.operationId, "ListRecords");
-  assert.equal(runtimeGate.actions.Verified_platform_caller_gate.runAfter.Get_invoker_systemuser[0],
+  assert.equal(actions.Get_invoker_systemuser.inputs.host.operationId, "ListRecords");
+  assert.equal(callerGate.runAfter.Get_invoker_systemuser[0],
     "Succeeded");
-  assert.ok(callerGate.actions.Get_Candidate_by_ID,
-    "Candidate lookup must be inside the successful caller authorization branch");
-  assert.ok(callerGate.actions.Get_TA_by_ID,
-    "TA lookup must be inside the successful caller authorization branch");
+  assert.deepEqual(actions.Parse_approved_BSO_allowlist.runAfter.Runtime_enabled_gate,
+    ["Succeeded"]);
+  assert.deepEqual(actions.Get_Candidate_by_ID.runAfter.Verified_platform_caller_gate,
+    ["Succeeded"]);
+  assert.deepEqual(actions.Get_TA_by_ID.runAfter.Get_Candidate_by_ID, ["Succeeded"]);
   for (const name of ["Get_Candidate_by_ID", "Get_TA_by_ID", "Get_Room_by_ID",
     "Invoke_getSchedule", "Get_invoker_systemuser"]) {
     assert.ok(Object.hasOwn(actions, name));
@@ -183,6 +184,79 @@ test("execution and caller gates fail closed before any record lookup", () => {
   assert.doesNotMatch(JSON.stringify(definition), /x-ms-user-id|headers/i);
 });
 
+test("native action graph respects nesting and single-variable initialization limits", () => {
+  function checkNesting(collection, depth = 1) {
+    for (const [name, action] of Object.entries(collection || {})) {
+      assert.ok(depth <= 8, `${name} exceeds eight native action levels`);
+      if (action.type === "InitializeVariable") {
+        assert.equal(action.inputs.variables.length, 1, `${name} must initialize one variable`);
+      }
+      checkNesting(action.actions, depth + 1);
+      checkNesting(action.else?.actions, depth + 1);
+    }
+  }
+  checkNesting(definition.actions);
+  const declared = new Set(Object.values(actions).filter((action) =>
+    action.type === "InitializeVariable").map((action) => action.inputs.variables[0].name));
+  for (const [name, action] of Object.entries(actions)) {
+    if (["SetVariable", "AppendToArrayVariable", "AppendToStringVariable",
+      "IncrementVariable", "DecrementVariable"].includes(action.type)) {
+      assert.ok(declared.has(action.inputs.name), `${name} uses an uninitialized variable`);
+    }
+  }
+  for (const [, name] of JSON.stringify(definition).matchAll(/variables\('([^']+)'\)/g)) {
+    assert.ok(declared.has(name), `${name} must be initialized before the request scope`);
+  }
+  assert.deepEqual(actions.Validate_request.runAfter.Parse_request_json_text, ["Succeeded"]);
+  assert.equal(actions.Validate_request.else.runAfter, undefined);
+});
+
+test("flattened request, runtime, caller, reference and provider guards terminate refusals", () => {
+  for (const [guardName, nextName] of [
+    ["Validate_request", "Runtime_enabled_gate"],
+    ["Runtime_enabled_gate", "Parse_approved_BSO_allowlist"],
+    ["Verified_platform_caller_gate", "Get_Candidate_by_ID"],
+    ["Validate_caller_scoped_references", "Capture_query_timestamp_before_provider"],
+    ["Validate_provider_coverage_and_identity", "For_each_calendar"]
+  ]) {
+    const guard = actions[guardName];
+    assert.deepEqual(guard.actions, {});
+    assert.deepEqual(actions[nextName].runAfter[guardName], ["Succeeded"]);
+    const refusal = Object.entries(guard.else.actions).find(([, action]) =>
+      action.type === "Response");
+    const stop = guard.else.actions[`Stop_after_${guardName}`];
+    assert.equal(stop.type, "Terminate");
+    assert.ok(stop.runAfter[refusal[0]].includes("Succeeded"));
+    assert.ok(stop.runAfter[refusal[0]].includes("Failed"));
+    assert.equal(JSON.parse(refusal[1].inputs.body.resulttext).state, "Unknown");
+  }
+});
+
+test("native expressions have balanced calls and quoted strings", () => {
+  function check(value, location = "definition") {
+    if (value && typeof value === "object") {
+      for (const [key, child] of Object.entries(value)) check(child, `${location}.${key}`);
+    } else if (typeof value === "string" && value.startsWith("@")) {
+      let quoted = false;
+      let depth = 0;
+      for (let index = 1; index < value.length; index += 1) {
+        const character = value[index];
+        if (character === "'") {
+          if (quoted && value[index + 1] === "'") index += 1;
+          else quoted = !quoted;
+        } else if (!quoted && character === "(") depth += 1;
+        else if (!quoted && character === ")") {
+          depth -= 1;
+          assert.ok(depth >= 0, `${location} has an extra closing parenthesis`);
+        }
+      }
+      assert.equal(quoted, false, `${location} has an unterminated string`);
+      assert.equal(depth, 0, `${location} has an unclosed call`);
+    }
+  }
+  check(definition);
+});
+
 test("invoker authorization uses eq-userid and a two-ID allowlist before business reads", () => {
   const lookup = actions.Get_invoker_systemuser;
   assert.equal(lookup.inputs.parameters.entityName, "systemusers");
@@ -196,7 +270,9 @@ test("invoker authorization uses eq-userid and a two-ID allowlist before busines
   assert.equal(allowlist.inputs.schema.minItems, 2);
   assert.equal(allowlist.inputs.schema.maxItems, 2);
   assert.equal(allowlist.inputs.schema.uniqueItems, true);
-  assert.match(allowlist.inputs.schema.items.pattern, /\[0-9a-fA-F\]/);
+  assert.equal(allowlist.inputs.schema.items.pattern, undefined);
+  assert.match(actions.Verified_platform_caller_gate.expression,
+    /equals\(length\(first\(body\('Parse_approved_BSO_allowlist'\)\)\), 36\)/);
   assert.deepEqual(lookup.runAfter.Parse_approved_BSO_allowlist, ["Succeeded"]);
   assert.match(actions.Verified_platform_caller_gate.expression,
     /equals\(length\(body\('Get_invoker_systemuser'\)\?\['value'\]\), 1\)/);
@@ -236,13 +312,18 @@ test("Dataverse reads are ID-based and Graph uses the existing 15-minute connect
 
 test("provider response preserves exact events and computes conservative partitions and intersections", () => {
   const schema = actions.Parse_getSchedule_response.inputs.schema;
-  assert.equal(schema.properties.value.items.properties.availabilityView.pattern, "^[0-4]{32}$");
+  assert.equal(schema.properties.value.items.properties.availabilityView.pattern, undefined);
+  assert.match(actions.Find_invalid_calendar_coverage.inputs.where,
+    /equals\(length\(item\(\)\?\['availabilityView'\]\), 32\)/);
+  assert.deepEqual(actions.Validate_provider_coverage_and_identity.runAfter,
+    { Find_invalid_calendar_coverage: ["Succeeded"] });
   assert.equal(schema.properties.value.items.properties.scheduleItems.maxItems, 256);
-  const graphDateTimePattern = schema.properties.value.items.properties.scheduleItems.items
-    .properties.start.properties.dateTime.pattern;
-  assert.match(graphDateTimePattern, /\\d\{1,3\}0\*/);
-  assert.ok(schema.properties.value.items.properties.scheduleItems.items.properties.start.oneOf);
-  assert.ok(schema.properties.value.items.properties.scheduleItems.items.properties.end.oneOf);
+  assert.equal(schema.properties.value.items.properties.scheduleItems.items
+    .properties.start.properties.dateTime.pattern, undefined);
+  assert.match(actions.Find_invalid_schedule_items.inputs.where,
+    /equals\(mod\(ticks\(item\(\)\?\['start'\]\?\['dateTime'\]\), 10000\), 0\)/);
+  assert.match(actions.Find_invalid_schedule_items.inputs.where, /endsWith/);
+  assert.doesNotMatch(JSON.stringify(definition), /"pattern(?:Properties)?"\s*:/);
 
   const select = actions.Select_minimized_exact_events.inputs.select;
   assert.deepEqual(Object.keys(select).sort(), ["endUtc", "startUtc", "state"]);
@@ -305,20 +386,22 @@ test("WDL action references, run-history protection, and sanitized failures are 
 
   for (const [name, action] of Object.entries(actions)) {
     assert.notEqual(action.type, "JavaScript", `${name} must be a native WDL action`);
-    if (["If", "Foreach", "Scope"].includes(action.type)) {
+    if (["If", "Foreach", "Scope", "InitializeVariable", "SetVariable",
+      "AppendToArrayVariable", "Terminate"].includes(action.type)) {
       assert.equal(action.runtimeConfiguration?.secureData, undefined,
-        `${name} must not use unsupported secureData on a control`);
+        `${name} must not use unsupported secureData`);
     }
   }
   for (const name of [
     "Parse_request_json_text", "Get_Candidate_by_ID", "Get_TA_by_ID", "Get_Room_by_ID",
     "Get_invoker_systemuser", "Invoke_getSchedule", "Parse_getSchedule_response",
-    "Select_minimized_exact_events",
-    "Append_minimized_resource", "Append_partitioned_resource", "Compose_available_result",
+    "Select_minimized_exact_events", "Compose_available_result",
     "Compose_unknown_result"
   ]) {
+    const expected = ["Compose", "ParseJson", "Response"].includes(actions[name].type)
+      ? ["inputs"] : ["inputs", "outputs"];
     assert.deepEqual(actions[name].runtimeConfiguration.secureData.properties,
-      ["inputs", "outputs"], `${name} should mask its run-history inputs and outputs`);
+      expected, `${name} should use supported run-history protection`);
   }
 });
 

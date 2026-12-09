@@ -75,7 +75,7 @@ try {
     Assert-True ($refs.shared_commondataserviceforapps.runtimeSource -ceq 'invoker') 'Dataverse must execute as invoker.'
     $ids = @($actual.properties.definition.parameters.approvedBsoUserIds.defaultValue)
     Assert-True ($ids.Count -eq 2 -and $ids[0] -ceq $bso1.ToString('D') -and $ids[1] -ceq $bso2.ToString('D')) 'Both approved IDs were not bound.'
-    $gate = $actual.properties.definition.actions.Try_request.actions.Validate_request.actions.Runtime_enabled_gate
+    $gate = $actual.properties.definition.actions.Try_request.actions.Runtime_enabled_gate
     Assert-True ($gate.expression -ceq '@equals(false, true)') 'Candidate enabled the runtime.'
     Assert-True (-not $result.RuntimeEnabled -and -not $result.BindingRuntimeVerified) 'Candidate claims runtime qualification.'
     Assert-True ($result.CandidateSha256 -ceq (Get-FileHash -LiteralPath $output).Hash.ToLowerInvariant()) 'Candidate hash mismatch.'

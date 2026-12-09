@@ -1,13 +1,36 @@
 # ATSuggAvailabilityBridge source candidate
 
-**Status:** local source candidate only. This is native WDL JSON, not an
-exported Flow, solution component, import package, or deployable resource.
-It has not been opened, repaired, saved, or run in Power Automate Studio.
-`source-candidate.json` records that `runtimeEnabled` is false. The runtime
-gate in `definition.json` remains a literal `false`; the authorization path
-behind it is implemented but unreachable until the existing invoker binding
-and caller-supplied OAuth identity are verified. No binding, connection, or
-permission is created here.
+**Status (2026-12-09):** the corrected native definition was saved to the
+existing Bridge under component-specific approval. The service accepted the
+conditional update with HTTP 204, and exact stored-container readback passed.
+This checked-in JSON is sanitized source, not a standalone Flow export or
+import package. The protected applied container preserves the existing Graph
+connection, uses Graph `embedded` and Dataverse `invoker`, and binds the two
+approved actors privately. No account, connection or permission was created.
+
+`source-candidate.json` still records `runtimeEnabled: false`. The native gate
+remains `@equals(false, true)`, and the existing Flow On state was preserved.
+Service validation and saved reference metadata do **not** prove run-only
+authorization, effective runtime identity, Graph execution or both-user
+acceptance. Those remain unverified; no live lookup was executed. See
+[Current State](../../docs/CURRENT_STATE.md) for the page consent and Console
+compatibility stop conditions.
+
+## Native service compatibility
+
+The actual service rejected excessive action nesting, multi-variable
+initialization, an undeclared variable, an unbalanced expression, unsupported
+secure-output settings and Parse JSON schema patterns. The corrected definition
+uses sequential refusal-terminating guards, individual variable initialization
+and native GUID/date/coverage/timestamp validation. Its deepest action nesting
+stays within the service's eight-level limit.
+
+Parse JSON supports secure inputs, not an independent secure-outputs setting;
+its outputs inherit protection. Unsupported masking was removed from variable
+and control actions, while raw request, Dataverse and Graph evidence retains
+supported protection. Variables carry minimized role/time/state values, not
+mailboxes or event subjects. See the supported
+[run-history protection rules](https://learn.microsoft.com/en-us/azure/logic-apps/set-up-security-permissions#secure-data-in-run-history).
 
 ## Input and response
 
@@ -125,8 +148,8 @@ reused from retained authorization evidence, without another identity inventory.
 
 ## Required operator actions
 
-Do not toggle the hard-false runtime gate or connect/deploy this candidate
-until all of the following are resolved through the authorized Flow owner:
+The definition update is complete, but do not toggle the hard-false runtime
+gate until the following are resolved through the authorized Flow owner:
 
 1. The source implements caller resolution with Dataverse `ListRecords` on
    `systemusers`, using FetchXML `systemuserid eq-userid`, selecting
@@ -142,7 +165,7 @@ until all of the following are resolved through the authorized Flow owner:
    Flow owner, Graph connection/reference, On state, and offered run-only
    selection; do not request those generic screenshots again. They do not prove
    the Dataverse invoker binding or caller identity mapping. Verify those
-   specific facts without saving a binding change. The source references the
+   specific facts against the saved configuration. The source references the
    existing `os_sr_avchk_dataverse_cr` Dataverse reference with
    `runtimeSource: invoker`; its effective identity and caller-scoped access
    remain unverified. If self-user `ListRecords` is unavailable, return
@@ -165,16 +188,26 @@ until all of the following are resolved through the authorized Flow owner:
 
 ## Offline validation
 
-The combined oracle, WDL source and limited expression suites passed 26 tests.
+The changed WDL source and limited expression suites passed 21 tests:
+
+```powershell
+node --test .\tests\SchedulingAvailabilityBridge.test.cjs .\tests\SchedulingAvailabilityExpressions.test.cjs
+pwsh -NoLogo -NoProfile -File .\tests\SchedulingBridgeCandidate.Tests.ps1
+```
+
+The protected-container builder suite also passed.
 The expression suite evaluates the checked-in request, authorization, partition
 and expiry expressions on synthetic data, including exact 10:07–10:43
 boundaries and contradictory coverage. It is not a Power Automate compiler or
-service execution. GUID syntax is validated by Parse JSON schemas, not the WDL
+service execution. Canonical GUID syntax, coverage and timestamp precision are
+validated by native expressions, not unsupported schema patterns or the WDL
 `guid()` generator.
 
 The source contains the caller-authorization implementation, but it does not
-prove that implementation works in Studio or that the caller-scoped
-Dataverse/Graph bindings and permissions are available. No access is granted,
-no connection is bound, and no Production access, writes, activation,
-registration, export, or deployment was performed. ATSugg
-and existing manual scheduling remain unchanged.
+prove that implementation works at runtime or that both callers' existing
+Dataverse/Graph bindings and permissions are available. Only the approved
+component definition/reference metadata was updated; there were no business
+record writes, Graph calls, activation-state changes, bookings or dispatches.
+The existing Console assets and Core/AVQ artifacts were not changed. Its
+read-only isolation verifier has an independently observed reference rejection;
+manual scheduling acceptance must not be claimed from these offline tests.

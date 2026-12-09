@@ -1,7 +1,12 @@
 # Scheduling Custom Page native source candidate
 
-Status: **authored offline; runtime disabled; not a Solution export or approved
-deployment**. Derived from the recovered `Screen1` control families and existing
+Status (2026-12-09): **source imported into the existing Custom Page under
+component-specific approval; Studio compilation and runtime acceptance blocked;
+all gates remain disabled**. A page-only unmanaged import succeeded, preserving
+the existing page identity/type. The actual subsequent Solution export contains
+all three tracked `Src` files unchanged. Studio reached the existing
+`getSchedule` consent prompt; it has not compiled or published the replacement.
+Derived from the recovered `Screen1` control families and existing
 `ATSuggAvailabilityBridge.Run(requestJson).resulttext` invocation. The recovered
 binary, Canvas metadata, mailbox defaults and connection configuration remain
 protected outside Git.
@@ -38,21 +43,24 @@ use compact rows and focusable selection targets; changing selection mode or
 expiry clears the chosen window. The recovered `ModernTextInput@1.1.2` family
 uses `Default` for the notes input.
 
-## Exact Studio configuration actions (not performed)
+## Remaining Studio configuration actions
 
-Do not edit/save the published Production page or Flow under this source-only
-authorization. Use an already authorized authoring copy; if none exists, stop
-before saving. No new environment, account, connection or permission is approved.
+Component-specific apply is authorized; the source import is complete. Resume
+the existing page's Studio session and explicitly accept its existing
+`getSchedule` connection consent before proceeding. No new environment, account,
+connection or Graph permission is approved. A missing consent is not evidence
+of a missing connector and must not be bypassed.
 
 1. Retain the protected recovered `.msapp` and complete bridge definition as
    rollback inputs. The local SourceCode pack was made by overlaying these
    sanitized `Src` files onto a **copy** of recovered metadata. That metadata is
    deliberately not reconstructed in Git. PAC pack validates container/source
    construction, not Power Fx type checking.
-2. Open the authoring copy of the recovered Custom Page in Power Apps Studio.
-   Apply these controls/properties in the existing `Screen1`; preserve the
-   installed control versions. SourceCode-loaded `.msapp` must be opened for edit
-   and validated in Studio before it is considered usable.
+2. Open the existing imported Custom Page in Power Apps Studio. Its SourceCode
+   container has `packed.json` `LoadConfiguration.LoadFromYaml: true`; the
+   retained old `Controls` cache is not proof of replacement compilation.
+   Load the imported `Src`, preserve installed control versions, and validate
+   it in Studio before considering it usable.
 3. Add existing native current-environment Dataverse table sources:
 
    | Formula identifier | Existing logical table | Required columns |
@@ -92,13 +100,24 @@ before saving. No new environment, account, connection or permission is approved
 
 ## Manual confirmation: concrete platform blocker
 
-The recovered Solution's existing `os_sr_cact` metadata has **IsPrivate=true**
-and **WorkflowSdkStepEnabled=false**. Private APIs are omitted from `$metadata`.
+The existing `os_sr_cact` metadata is again **IsPrivate=true**, with
+**WorkflowSdkStepEnabled=false** unchanged. The approved visibility change was
+actually applied and the action discovered in XML `$metadata`. However, the
+existing Console's read-only `VerifySingleUserDev` then returned HTTP 400
+`SYNTHETIC_API_CONTRACT_REJECTED`: the existing
+[server isolation contract](../../CandidateCore/SyntheticIsolation.cs)
+requires this API to remain private. Only our visibility change was
+conditionally rolled back. The next read-only verification advanced to
+`SYNTHETIC_REFERENCE_REJECTED`; it did not pass. No reference data or guard was
+changed, and existing Console manual scheduling has not been runtime-accepted.
+
+Private APIs are omitted from `$metadata`.
 Power Fx's supported direct action surface is the **Environment** language
 object, which depends on discoverable action metadata. Consequently it is not
 honest to claim that `Environment.os_sr_cact(...)` currently binds in this app.
-Changing API visibility is a metadata change, not a UI setting; it is **not**
-performed or authorized here.
+Repeating the visibility change without resolving its guard dependency is not
+a supported remedy. The current no-Core-rebuild boundary leaves in-page Confirm
+blocked; do not weaken that guard or introduce an owner-identity write Flow.
 
 The source provides the complete intended direct-action formula separately so it
 does not make the page depend on an undiscoverable action. Do not attach it or
@@ -115,21 +134,27 @@ Web API path. The native page's **Return to Console manual scheduling** calls
 transfer a forged availability proof or silently submit a schedule. The operator
 must re-enter/confirm the manual choice there. In-page Confirm is disabled.
 
-Minimum remaining decision if in-page Confirm is mandatory: authorize a supported
-way to expose the *existing* action to the Environment object (subject to ALM and
-compatibility review), or retain the existing Console manual confirmation. No
-metadata change, connector creation, permission expansion or package rebuild is
-implied by these source files.
+Retain the existing Console manual confirmation path while independently
+qualifying advisory lookup. Resolve the observed synthetic-reference rejection
+before claiming that fallback passes acceptance. If in-page Confirm becomes
+mandatory, a separately approved guard-compatible implementation is required;
+the completed visibility experiment is not a request for the same approval again.
 
 ## Deployment and rollback boundary
 
-This is not a deployable managed Solution. After Studio and runtime qualification,
-capture fresh exact page/Flow/WebResource backups and concurrency evidence, export
-the reviewed components through supported Solution ALM, and request component-
-specific deployment authorization. Preserve published Scheduling UI 2.4 and its
-disabled handoff until then. Roll back only to verified captured component bytes
-and saved connection bindings; do not use Publish All or overwrite unrelated
-Solution members. No Core/AVQ artifact changes are required by this candidate.
+The approved apply captured the actual pre-change Solution, page bytes, Bridge
+container, API metadata and connection references outside Git. Separate page-only
+candidate and rollback inputs contain exactly the existing page root component.
+The page source import succeeded without Publish All, force overwrite, plugin
+activation or unrelated components. A genuine post-import export differs from
+the baseline only in the page document and its metadata. Bridge rollback requires
+its separate raw container backup because it is outside this Solution.
+
+Finish Studio binding/compilation and both-user read-only acceptance before
+publishing or enabling the replacement. Published Scheduling UI 2.4 and the
+Console handoff remain unchanged. Restore only captured component bytes and
+bindings with fresh concurrency checks; never overwrite unrelated Solution
+members. No Core/AVQ artifact was rebuilt.
 
 ## Verification
 

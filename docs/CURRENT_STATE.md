@@ -1,5 +1,68 @@
 # Current State
 
+## Component-specific Scheduling apply (2026-12-09; applied source, runtime blocked)
+
+The approved `48cdc27` / `6bbbe85` page source was reconciled with the protected
+candidates. PAC and Dataverse WhoAmI agreed on the approved target and owner.
+Actual pre-change Solution, page, Bridge, API contracts and connection-reference
+backups remain protected outside Git.
+
+**Completed component changes:**
+
+- The existing Scheduling Custom Page received a page-only unmanaged source
+  import, exit `0`, without Publish All, force overwrite or activation flags.
+  Its identity and Custom Page type were preserved. A real post-import
+  Solution export differs only in the page document and page metadata; all
+  three imported `Src` files match the tracked source. Source import is not
+  Studio compilation or runtime acceptance.
+- The [native Bridge definition](../automation/SchedulingAvailabilityBridge/definition.json)
+  was corrected against actual service validation and conditionally saved,
+  HTTP `204`, with exact stored-container readback. The existing Graph
+  connection is preserved as `embedded`, Dataverse is recorded as `invoker`,
+  both approved actor IDs are privately bound, and the original On state is
+  unchanged. The runtime gate remains hard-false. Saved metadata is not proof
+  of run-only grants, effective caller identity or Graph success.
+- A final fresh component readback reconfirmed the accepted Bridge container,
+  disabled runtime, connection modes, restored private API with its original
+  handler/privilege, and existing page identity/type.
+- The changed Bridge/expression suites pass **21 Node tests, 0 failures**;
+  the protected Bridge candidate PowerShell suite also passes. No Core/AVQ
+  rebuild, business-record mutation, calendar event, email or booking occurred.
+
+**Exact stop conditions and remaining operator actions:**
+
+1. Studio reached **Allow ATSugg - Round 1 Availability to access your data?**
+   for the existing `getSchedule` connection. Consent remains outstanding;
+   no approval was recorded. Resume that existing consent, then bind the
+   existing Dataverse sources and refresh the existing Flow binding as listed
+   in the [page instructions](../solutions/CandidateConsole/CustomPageSource/README.md).
+   No replacement Studio compilation, save/publish or either-user Graph runtime
+   acceptance is claimed.
+2. The approved API visibility change really succeeded and exposed exactly one
+   `os_sr_cact` action in XML metadata. The existing Console's read-only
+   `VerifySingleUserDev` then failed with HTTP `400`,
+   `SYNTHETIC_API_CONTRACT_REJECTED`. Its existing
+   [isolation guard](../solutions/CandidateCore/SyntheticIsolation.cs)
+   requires the API to stay private. Only this visibility change was
+   conditionally rolled back, HTTP `204`; `IsPrivate=true` is restored without
+   handler, contract, privilege or registration changes. Subsequent read-only
+   verification returned `SYNTHETIC_REFERENCE_REJECTED`, not a pass. Diagnose
+   the approved synthetic-reference fixture without unauthorized data repairs.
+   In-page Confirm stays disabled under the no-Core-rebuild constraint.
+3. Verify saved run-only configuration and any required access for only the two
+   approved BSOs; independently execute both authenticated user paths. Keep
+   lookup gates and the Console handoff disabled until actual Online/Onsite,
+   exact-boundary, selection/expiry, authorization and safe-failure acceptance
+   succeeds. Existing Console assets/manual operation were not changed, but
+   its functional acceptance cannot be claimed while the verifier rejects.
+
+Rollback inputs include the actual original page and a page-only rollback
+package, plus the separate raw Bridge container and bindings. The Bridge is
+outside the custom Solution and is not covered by that Solution export alone.
+Published Scheduling UI 2.4, security, audit, registrations and historical release
+pins remain unchanged. Earlier entries below describe the preceding source-only
+increments, not the status of this authorized component apply.
+
 ## Scheduling executable source increment (2026-12-09; not deployed)
 
 The native page now has compact selectable gallery rows with keyboard targets

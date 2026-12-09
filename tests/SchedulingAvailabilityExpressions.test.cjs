@@ -20,7 +20,10 @@ function findAction(name, actions) {
 // This small synthetic expression subset is not a Power Automate runtime/compiler.
 function evaluateNative(expression, { item, resource, outputs = {}, bodies = {} } = {}) {
   if (typeof expression !== "string" || !expression.startsWith("@")) return expression;
-  const ticks = (value) => BigInt(Date.parse(value)) * 10000n;
+  const ticks = (value) => {
+    const fraction = value.match(/\.([0-9]{1,7})(?:Z)?$/)?.[1] || "";
+    return BigInt(Date.parse(value)) * 10000n + BigInt(fraction.padEnd(7, "0").slice(3));
+  };
   const code = expression.slice(1).replace(/\bif\(/g, "choose(").replace(/\?\[/g, "?.[");
   return vm.runInNewContext(`(${code})`, {
     choose: (condition, yes, no) => condition ? yes : no,
@@ -41,14 +44,26 @@ function evaluateNative(expression, { item, resource, outputs = {}, bodies = {} 
     int: (value) => Number(value),
     createArray: (...values) => values,
     concat: (...values) => values.join(""),
+    coalesce: (...values) => values.find((value) => value !== null && value !== undefined),
+    replace: (value, before, after) => value.split(before).join(after),
+    endsWith: (value, suffix) => value.endsWith(suffix),
+    mod: (value, divisor) => Number(BigInt(value) % BigInt(divisor)),
+    formatDateTime: (value, format) => {
+      const iso = new Date(value.endsWith("Z") ? value : `${value}Z`).toISOString();
+      assert.ok(["yyyy-MM-dd", "yyyy-MM-ddTHH:mm:ss"].includes(format));
+      return iso.slice(0, format === "yyyy-MM-dd" ? 10 : 19);
+    },
     convertToUtc: (value, zone) => {
-      assert.equal(zone, "SE Asia Standard Time");
-      return new Date(`${value}+07:00`).toISOString().replace(".000Z", "Z");
+      assert.ok(["UTC", "SE Asia Standard Time"].includes(zone));
+      const normalized = value.endsWith("Z") ? value :
+        `${value}${zone === "UTC" ? "Z" : "+07:00"}`;
+      return new Date(normalized).toISOString().replace(".000Z", "Z");
     },
     utcNow: () => "2026-01-01T00:00:00Z",
     addDays: (value, days) => new Date(Date.parse(value) + days * 86400000).toISOString(),
     dayOfWeek: (value) => new Date(`${value}Z`).getUTCDay(),
-    substring: (value, start, length) => value.slice(start, start + length),
+    substring: (value, start, length) =>
+      length === undefined ? value.slice(start) : value.slice(start, start + length),
     add: (a, b) => a + b,
     mul: (a, b) => a * b,
     ticks,
@@ -152,6 +167,12 @@ test("native request validation accepts ID-only Online input without GUID genera
   assert.equal(validate({ ...request, requestId: "00000000-0000-0000-0000-000000000000" }), false);
   assert.equal(validate({ ...request, interviewMode: "onsite" }), false);
   assert.equal(validate({ ...request, startUtc: "2026-01-12T02:15:00Z" }), false);
+  for (const key of ["requestId", "candidateId", "taId"]) {
+    for (const invalid of ["136d8045-cb4c-4a78-8e05-ef85c7a6e21g",
+      "136d8045_cb4c-4a78-8e05-ef85c7a6e213"]) {
+      assert.equal(validate({ ...request, [key]: invalid }), false);
+    }
+  }
   const schedules = findAction("Invoke_getSchedule", definition.actions)
     .inputs.parameters["request/body"].schedules;
   const bodies = {
@@ -164,6 +185,32 @@ test("native request validation accepts ID-only Online input without GUID genera
   bodies.Parse_request_json_text = { ...request, interviewMode: "onsite" };
   assert.deepEqual(Array.from(evaluateNative(schedules, { bodies })),
     ['synthetic-calendar-with-"quote"', "synthetic-room"]);
+});
+
+test("native coverage validation rejects incomplete and invalid cells without schema patterns", () => {
+  const expression = findAction("Find_invalid_calendar_coverage", definition.actions).inputs.where;
+  const invalid = (availabilityView) => evaluateNative(expression, { item: { availabilityView } });
+  assert.equal(invalid("01234".repeat(6) + "01"), false);
+  for (const value of ["0".repeat(31), "0".repeat(33), "0".repeat(31) + "9"]) {
+    assert.equal(invalid(value), true);
+  }
+});
+
+test("native timestamp validation preserves milliseconds and rejects precision loss or false UTC", () => {
+  const expression = findAction("Find_invalid_schedule_items", definition.actions).inputs.where;
+  const invalid = (start, timeZone = "UTC") => evaluateNative(expression, {
+    item: {
+      start: { dateTime: start, timeZone },
+      end: { dateTime: "2026-01-12T03:43:00.0000000Z", timeZone: "UTC" }
+    },
+    bodies: { Parse_request_json_text: {
+      startUtc: "2026-01-12T02:00:00Z", endUtc: "2026-01-12T10:00:00Z"
+    } }
+  });
+  assert.equal(invalid("2026-01-12T03:07:00.1230000Z"), false);
+  assert.equal(invalid("2026-01-12T03:07:00.1230000"), false);
+  assert.equal(invalid("2026-01-12T03:07:00.1230001Z"), true);
+  assert.equal(invalid("2026-01-12T03:07:00Z", "SE Asia Standard Time"), true);
 });
 
 test("native authorization accepts both allowlisted invokers and rejects other or disabled identities", () => {

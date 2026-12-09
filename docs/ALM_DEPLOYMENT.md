@@ -1,5 +1,16 @@
 # ALM and Deployment
 
+## AVQ 1.0.4 availability-only package qualification
+
+The [separate variant manifest](AVQ_1.0.4_AVAILABILITY_ONLY_RELEASE_MANIFEST.json)
+pins the rebuilt package and its actual source-input hashes, verified 1.0.3 rollback,
+and passing offline Plan/read-only Production Preflight. It replaces neither the
+historical manifest nor deployment approval. Use explicit protected package and
+rollback paths; rerun fresh gates before any separately approved one-shot Apply.
+No registration, Flow, security, UI, Core or booking change is included. Result
+writer and Graph authentication are still blocked as described in the
+[approval request](PRODUCTION_GRAPH_AVAILABILITY_APPROVAL_REQUEST.md).
+
 ## Phase 2.2C polish corrective release (published)
 
 The [polish release manifest](CANDIDATE_CONSOLE_PHASE_2_2C_POLISH_RELEASE_MANIFEST.json) descends from the verified Phase 2.2C publication. On 2026-11-30, three conditional PATCHes and one exact-three-ID scoped `PublishXml` each returned HTTP 204, with no retries. Independent current, published and served readbacks verified the pins and cache references. See [Current State](CURRENT_STATE.md#phase-22c-ui-polish-and-phase-22d-readiness) for hashes, backup limitations and pending owner browser acceptance.
@@ -64,7 +75,7 @@ OFF state, Solution membership, connection bindings, privacy settings, and the f
 definition. A fresh exact-record ETag is required immediately before any separately
 authorized update. No Flow mutation or runtime request is authorized by this candidate.
 
-The latest read-only Production qualification is recorded in
+The following pre-variant Production qualification is recorded in
 [Current State](CURRENT_STATE.md#final-scheduling-production-release-qualification-2026-12-08-read-only).
 Production remains at Core 1.0.16.0 and AVQ 1.0.3.0. Read-only downloads from the
 installed `pluginpackage` records recovered the exact rollback packages and matched
@@ -73,11 +84,12 @@ their retained source-pinned hashes: Core 1.0.16 package/DLL SHA-256
 `626c80b0c8d730dfd4ea47e7f39646b2308ff12ed79327733f8317efe060fa6b`, and AVQ 1.0.3
 `5b7a8b79e2331f766ffc9f6c49d0bdc29001803c04ae404e8d32c952dad6ebec` /
 `4916cb13e52cc98c5f9fa87dd3206852586cf32fe1c0ac45d22da95e68bdf8fa`. The current
-Core 1.0.20 V1-compatible candidate and AVQ 1.0.4 candidate were verified without
+Core 1.0.20 V1-compatible candidate and standard AVQ 1.0.4 candidate were verified without
 rebuilding. The current target-bound manifests record the 106-component Solution
 membership and fresh security fingerprint. Core Plan and read-only Preflight passed;
-AVQ Plan and read-only Preflight are blocked because the candidate contains the
-unregistered `BookingRuntime.CandidateBookingApiPlugin` type. No package was
+The standard AVQ Plan and read-only Preflight were blocked with the unregistered
+`BookingRuntime.CandidateBookingApiPlugin` type; the earlier Preflight output did not
+expose the separate timestamp mismatch described in Current State. No package was
 dispatched. See the [Core 1.0.20 manifest](CANDIDATE_CORE_1.0.20_RELEASE_MANIFEST.json)
 and [AVQ 1.0.4 manifest](AVQ_1.0.4_RELEASE_MANIFEST.json). Separate Production
 deployment authorization remains absent; the UI publication did not deploy backend

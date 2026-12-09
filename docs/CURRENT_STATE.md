@@ -1,6 +1,43 @@
 # Current State
 
-## NORMAL Graph provider candidate (2026-12-09; local source, not deployed)
+## AVQ availability-only qualification (2026-12-09; not deployed)
+
+The opt-in Release variant excludes only the disabled booking plugin type; normal
+builds and booking source remain intact. The separate
+[availability-only manifest](AVQ_1.0.4_AVAILABILITY_ONLY_RELEASE_MANIFEST.json)
+pins package SHA-256
+`51dce316a893dddba9995474fc4838a1d192fac1a08923e2d2fa696bd1b6d950`
+and embedded DLL SHA-256
+`68b153aa84fe73763616ac52406eb68b75c02cbaec89a02cc3f527ab18c9e411`.
+It records the base commit and modified source input hashes; the product version
+alone does not identify a clean commit. The artifact and 1.0.3 rollback bytes are
+retained outside Git. The original manifest and its failed type-set evidence remain
+historical, unchanged.
+
+The offline Plan returned `AVQ_PACKAGE_UPDATE_PLAN_READY_NOT_DISPATCHED`, and
+the target-bound read-only Preflight returned
+`PROD_AVQ_PACKAGE_PREFLIGHT_READY_NOT_DISPATCHED` after 38 Dataverse GETs. The
+two plugin identities, five registrations, API handler, 106 Solution memberships,
+security fingerprint, unassigned integration role, Flow OFF and rollback bytes
+matched. There were no dispatches, retries, or journal writes. An initial Preflight
+correctly blocked on the package timestamp: the historical SQL display was UTC+7,
+whereas the Web API confirmed the same instant as `2026-12-02T02:37:56Z`. Only the
+new manifest uses that observed UTC value; the timestamp gate was not relaxed.
+
+SDK 10.0.404 built the variant with zero warnings/errors; the normal build retained
+the disabled booking plugin. AVQ SDK checks passed 1,183 in both default and
+availability-only modes; the package updater and composition suite passed 17.
+SDK 11.0.100's initial package attempt failed on existing `NU5128`; no warning was
+suppressed. No Core rebuild, Production mutation or Graph call occurred. These
+results are package qualification, not deployment approval or live availability.
+
+No eligible non-admin result writer distinct from both actors is verified. The
+[owner-review decision](PRODUCTION_GRAPH_AVAILABILITY_APPROVAL_REQUEST.md#two-bso-result-handoff-decision)
+explains why the shared connector cannot authenticate Graph response provenance and
+what minimum trust/privilege change is needed if no eligible identity is found.
+Provider remains OFF; manual scheduling and the published UI are unchanged.
+
+## NORMAL Graph provider candidate (2026-12-09; pre-variant historical snapshot)
 
 The approved provider remains Microsoft Graph `getSchedule`; Scheduling UI 2.4
 remains frozen. A fresh read-only Production qualification matched the already
@@ -43,7 +80,7 @@ target-bound [Core 1.0.20 release manifest](CANDIDATE_CORE_1.0.20_RELEASE_MANIFE
 records this result. This qualifies the Core artifact for a separately authorized
 execution; it does not authorize or perform deployment.
 
-AVQ artifacts are unchanged and were not rebuilt:
+The following AVQ artifacts and qualification are the historical pre-variant snapshot:
 
 | Artifact | Package / assembly version | Package SHA-256 | Embedded DLL SHA-256 |
 |---|---|---|---|
@@ -59,10 +96,10 @@ with zero network operations, dispatches, retries, or journal writes. The
 read-only Production Preflight made 38 Dataverse requests and returned
 `PROD_AVQ_PACKAGE_PREFLIGHT_BLOCKED`; it verified installed package topology,
 registrations, API handler, Solution membership, the security fingerprint, the
-unassigned Availability Integration role, and Flow-off state. It blocked because
-the candidate contains the additional, unregistered
-`os_sr_avqg.BookingRuntime.CandidateBookingApiPlugin`. No registration was added,
-and package dispatch remains prohibited until the type-set discrepancy is resolved.
+unassigned Availability Integration role, and Flow-off state. The candidate contains
+the additional, unregistered `os_sr_avqg.BookingRuntime.CandidateBookingApiPlugin`;
+the earlier output did not expose the separate timestamp mismatch explained above.
+No registration was added, and the historical standard package remains blocked.
 
 The strict v3 policy requires `providerOperational=false` and a verified
 `resultWriterUserId` distinct from both authorized actors. The currently verified
@@ -73,7 +110,9 @@ elevated administrators rather than a verified least-privilege writer. No eligib
 distinct writer was verified, so strict v3 rejects the current configuration; no
 v3 configuration was created and no identity value is recorded here. The minimum
 identity action is to identify an already-existing, eligible writer distinct from
-both BSO actors without granting permissions or weakening validation.
+both BSO actors without granting permissions or weakening validation. If none exists,
+see the owner-review decision above; the existing rights have not established an
+equivalent secure server-side trust boundary.
 
 The last recorded `os_sr_avchk` state is Draft/Draft and OFF. The existing
 connection reference is `new_sharedwebcontents_8b646`; its effective runtime

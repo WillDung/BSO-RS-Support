@@ -13,6 +13,9 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <SignAssembly>false</SignAssembly>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(AvailabilityOnlyPackage)' == 'true' and '$(Configuration)' == 'Release'">
+    <DefineConstants>$(DefineConstants);AVAILABILITY_ONLY_PACKAGE</DefineConstants>
+  </PropertyGroup>
   <ItemGroup>
     <Compile Remove="BookingRuntime/ApiBookingComposition.cs" />
     <Compile Remove="BookingRuntime/ApiBookingStatusReader.cs" />

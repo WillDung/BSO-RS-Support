@@ -1,4 +1,10 @@
 #requires -Version 7.4
+[CmdletBinding()]
+param(
+    [string]$AvailabilityOnlyArtifactPath,
+    [string]$StandardArtifactPath
+)
+
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
@@ -28,6 +34,30 @@ Assert-Test (-not (Test-ExactPluginTypeSet -Expected $expectedTypes -Actual $act
     'Candidate-only unregistered booking type fails the exact type-set gate'
 Assert-Test (-not (Test-ExactPluginTypeSet -Expected $expectedTypes -Actual @($expectedTypes[0], $expectedTypes[0]))) `
     'Duplicate type names cannot satisfy the exact type-set gate'
+Assert-Test (Test-DateTimeEqual -Left '2026-12-02T09:37:56+07:00' -Right '2026-12-02T02:37:56Z') `
+    'Timestamp comparison recognizes equivalent explicit offsets'
+Assert-Test (-not (Test-DateTimeEqual -Left '2026-12-02T09:37:56Z' -Right '2026-12-02T02:37:56Z')) `
+    'Timestamp comparison does not ignore a real seven-hour change'
+
+if ($AvailabilityOnlyArtifactPath -or $StandardArtifactPath) {
+    if (-not $AvailabilityOnlyArtifactPath -or -not $StandardArtifactPath) {
+        throw 'Both the availability-only and standard package paths are required.'
+    }
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    function Get-PackagePluginTypes([string]$Path) {
+        $archive = [IO.Compression.ZipFile]::OpenRead([IO.Path]::GetFullPath($Path))
+        try {
+            $bytes = Read-ZipEntryBytes -Archive $archive -Name 'lib/net462/os_sr_avqg.dll'
+            @(Get-PluginTypeNamesFromAssembly -AssemblyBytes $bytes)
+        } finally { $archive.Dispose() }
+    }
+    $availabilityTypes = @(Get-PackagePluginTypes $AvailabilityOnlyArtifactPath)
+    $standardTypes = @(Get-PackagePluginTypes $StandardArtifactPath)
+    Assert-Test (Test-ExactPluginTypeSet -Expected $expectedTypes -Actual $availabilityTypes) `
+        'Availability-only package contains exactly the installed plugin types'
+    Assert-Test (Test-ExactPluginTypeSet -Expected $actualTypes -Actual $standardTypes) `
+        'Standard package retains the disabled booking plugin alongside the availability types'
+}
 
 $script:Manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
 $script:ReadRequestCount = 0
@@ -103,6 +133,20 @@ Assert-Test ($preflight.Result -ceq 'PROD_AVQ_PACKAGE_PREFLIGHT_BLOCKED_CANDIDAT
     $preflight.DispatchCount -eq 0 -and $preflight.RetryCount -eq 0 -and
     -not $preflight.JournalWritten) `
     'Preflight isolates the candidate type-set blocker after the other baseline gates pass'
+
+$candidateEvidence.PluginTypes = $expectedTypes
+$candidateEvidence.PluginTypeSetMatches = $true
+$candidateEvidence.ExtraPluginTypes = @()
+$readyPreflight = Get-PreflightResult -Artifacts $artifacts -PacIdentity $pacIdentity -Snapshot $snapshot
+Assert-Test ($readyPreflight.Result -ceq 'PROD_AVQ_PACKAGE_PREFLIGHT_READY_NOT_DISPATCHED' -and
+    $readyPreflight.PackageModifiedOnMatches -and $readyPreflight.AssemblyFileStore -and
+    $readyPreflight.AssemblyUnmanaged) 'Matching variant and baseline pass every preflight gate'
+$snapshot.PackageModifiedOn = '2000-01-01T00:00:00Z'
+$stalePreflight = Get-PreflightResult -Artifacts $artifacts -PacIdentity $pacIdentity -Snapshot $snapshot
+Assert-Test ($stalePreflight.Result -ceq 'PROD_AVQ_PACKAGE_PREFLIGHT_BLOCKED' -and
+    -not $stalePreflight.PackageModifiedOnMatches -and $stalePreflight.PackageVersionMatches) `
+    'Changed package timestamp blocks preflight and exposes the failing gate'
+$snapshot.PackageModifiedOn = [string]$script:Manifest.installed.package.modifiedOn
 
 $ExpectedEnvironmentId = '11111111-1111-4111-8111-111111111111'
 $ExpectedOrganizationId = '22222222-2222-4222-8222-222222222222'

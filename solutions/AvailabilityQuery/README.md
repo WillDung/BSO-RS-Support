@@ -1,5 +1,16 @@
 # Availability Query source and guarded result API
 
+## Availability-only release variant
+
+For the separately qualified Production-compatible 1.0.4 candidate, build Release
+with `-p:AvailabilityOnlyPackage=true` using SDK 10.0.404 and a fresh external
+package/output directory. This excludes only `CandidateBookingApiPlugin` from the
+assembly; default builds retain it and all Booking source is preserved. Use the
+[variant manifest](../../docs/AVQ_1.0.4_AVAILABILITY_ONLY_RELEASE_MANIFEST.json)
+and explicit artifact and rollback paths with the AVQ updater. Its hash pins the
+actual local artifact, not every future rebuild. Qualification is not deployment
+authorization or live provider acceptance.
+
 This is source and a reference contract for P0 Slice 2A in the existing `os_sr_bso_rs_support` Solution. Calendar 1.0.2, three security columns, the atomic result API, its configured handler, four Calendar table guards and the Designer-saved Flow handoff are installed. Genuine requester/restricted-writer and provider runtime acceptance remain incomplete; Calendar UI is disabled. The frozen managed solution is unchanged. See [Current State](../../docs/CURRENT_STATE.md#calendar-atomic-result-api-installed-live-identity-acceptance-blocked-2026-11-11).
 
 ## Offline calendar booking source (2026-12-03; not deployed)

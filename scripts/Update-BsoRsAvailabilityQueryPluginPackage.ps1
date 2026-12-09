@@ -774,10 +774,13 @@ function Get-PreflightResult {
     $securityMatches = $Snapshot.SecuritySha256 -ceq [string]$script:Manifest.security.baselineSha256
     $integrationRoleMatches = $Snapshot.AvailabilityIntegrationRole.ExactPrivilegeSet -and
         $Snapshot.AvailabilityIntegrationRole.Unassigned
-    $installedMatches = $Snapshot.PackageVersion -ceq [string]$installed.package.recordVersion -and
-        (Test-DateTimeEqual -Left $Snapshot.PackageModifiedOn -Right ([string]$installed.package.modifiedOn)) -and
-        $Snapshot.AssemblyVersion -ceq [string]$installed.assembly.version -and
-        $Snapshot.AssemblyName -ceq [string]$installed.assembly.name -and
+    $packageVersionMatches = $Snapshot.PackageVersion -ceq [string]$installed.package.recordVersion
+    $packageModifiedOnMatches = Test-DateTimeEqual -Left $Snapshot.PackageModifiedOn `
+        -Right ([string]$installed.package.modifiedOn)
+    $assemblyVersionMatches = $Snapshot.AssemblyVersion -ceq [string]$installed.assembly.version
+    $assemblyNameMatches = $Snapshot.AssemblyName -ceq [string]$installed.assembly.name
+    $installedMatches = $packageVersionMatches -and $packageModifiedOnMatches -and
+        $assemblyVersionMatches -and $assemblyNameMatches -and
         $Snapshot.AssemblyFileStore -and $Snapshot.AssemblyUnmanaged
     $allOtherGates = $identityMatches -and $typesMatch -and $typeIdentityMatches -and
         $registrationIdentitiesMatch -and $Snapshot.RegistrationsMatch -and
@@ -803,6 +806,12 @@ function Get-PreflightResult {
         SolutionMembershipSha256 = $Snapshot.SolutionMembershipSha256
         SecurityBaselineSha256 = $Snapshot.SecuritySha256
         PackageIdentityMatches = $identityMatches
+        PackageVersionMatches = $packageVersionMatches
+        PackageModifiedOnMatches = $packageModifiedOnMatches
+        AssemblyVersionMatches = $assemblyVersionMatches
+        AssemblyNameMatches = $assemblyNameMatches
+        AssemblyFileStore = $Snapshot.AssemblyFileStore
+        AssemblyUnmanaged = $Snapshot.AssemblyUnmanaged
         RegisteredPluginTypeSetMatches = $typesMatch
         RegisteredPluginTypeIdentitiesMatch = $typeIdentityMatches
         RegistrationSetMatches = $Snapshot.RegistrationsMatch

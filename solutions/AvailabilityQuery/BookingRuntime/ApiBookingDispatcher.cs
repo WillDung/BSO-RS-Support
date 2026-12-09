@@ -89,10 +89,12 @@ namespace os_sr_avqg.BookingRuntime
         }
     }
 
+#if !AVAILABILITY_ONLY_PACKAGE
     // Registration and a separately reviewed composition are deliberately absent.
     public sealed class CandidateBookingApiPlugin : IPlugin
     {
         public void Execute(IServiceProvider serviceProvider) =>
             throw new InvalidPluginExecutionException("BOOKING_API_DISABLED");
     }
+#endif
 }

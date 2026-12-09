@@ -52,17 +52,28 @@ AVQ artifacts are unchanged and were not rebuilt:
 
 The candidate and retained rollback package-file hashes were verified locally;
 their embedded DLL hashes match the previously qualified artifacts. The repository
-has no AVQ-specific updater or release-manifest contract. The Core updater is
-explicitly scoped to `os_sr_cact_pkg`; therefore no AVQ Plan, Preflight or complete
-target-bound release manifest is claimed. AVQ deployment remains blocked pending an
-approved supported update path.
+now has an AVQ-specific guarded updater and the
+[AVQ 1.0.4 target-bound release manifest](AVQ_1.0.4_RELEASE_MANIFEST.json). Its
+offline Plan returned `AVQ_PACKAGE_UPDATE_PLAN_BLOCKED_PLUGIN_TYPE_SET_MISMATCH`
+with zero network operations, dispatches, retries, or journal writes. The
+read-only Production Preflight made 38 Dataverse requests and returned
+`PROD_AVQ_PACKAGE_PREFLIGHT_BLOCKED`; it verified installed package topology,
+registrations, API handler, Solution membership, the security fingerprint, the
+unassigned Availability Integration role, and Flow-off state. It blocked because
+the candidate contains the additional, unregistered
+`os_sr_avqg.BookingRuntime.CandidateBookingApiPlugin`. No registration was added,
+and package dispatch remains prohibited until the type-set discrepancy is resolved.
 
 The strict v3 policy requires `providerOperational=false` and a verified
 `resultWriterUserId` distinct from both authorized actors. The currently verified
-writer identity overlaps one actor, so strict v3 rejects it; no v3 configuration
-was created and no identity value is recorded here. The minimum identity action is
-to verify and approve an already-existing distinct writer identity; do not create
-an account, grant permissions, or weaken validation.
+Dataverse writer identity overlaps one authorized BSO actor. The Graph reader and
+Dataverse connection resolve to that same actor; the exact Availability Integration
+role has no assigned user or team, and other existing connector identities are
+elevated administrators rather than a verified least-privilege writer. No eligible
+distinct writer was verified, so strict v3 rejects the current configuration; no
+v3 configuration was created and no identity value is recorded here. The minimum
+identity action is to identify an already-existing, eligible writer distinct from
+both BSO actors without granting permissions or weakening validation.
 
 The last recorded `os_sr_avchk` state is Draft/Draft and OFF. The existing
 connection reference is `new_sharedwebcontents_8b646`; its effective runtime

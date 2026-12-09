@@ -1,0 +1,245 @@
+{
+  "schemaVersion": 1,
+  "status": "BLOCKED_CANDIDATE_PLUGIN_TYPE_SET_MISMATCH",
+  "scope": "AVQ_1.0.4_EXISTING_PACKAGE_CONTENT_ONLY",
+  "target": {
+    "environmentName": "VN LMV IT",
+    "environmentIdentitySha256": "724d152cea43ea1cf19978494556677e6b381ef1b6f7cbffcdb964adc4ca0764",
+    "organizationIdentitySha256": "a83b798811cbe9943a16d9f01764b1464f28abc8196719eaf14865b0ffb2c171"
+  },
+  "releaseTooling": {
+    "pacCliVersion": "2.13.1+g251dee1"
+  },
+  "solution": {
+    "uniqueName": "os_sr_bso_rs_support",
+    "version": "1.0.0.4",
+    "membershipCount": 106,
+    "membershipSha256": "0a567003617988905efa88bce6601c26818aa90c73bafffe0130026e3fa88f44"
+  },
+  "security": {
+    "baselineKind": "CORE_UPDATER_CANONICAL_BSO_AND_REFERENCE_ADMIN_SNAPSHOT",
+    "baselineSha256": "9a2f749560123b0297c51f80e0890df1f591736a3e3778d39e9344d7308f240e",
+    "availabilityIntegrationRole": {
+      "expectedPrivileges": [
+        "prvReados_sr_avq|Global",
+        "prvReados_sr_loc|Global",
+        "prvReados_sr_ta|Global",
+        "prvWriteos_sr_avq|Global"
+      ],
+      "assignedUserCount": 0,
+      "assignedTeamCount": 0
+    },
+    "metadataWrites": 0,
+    "permissionChanges": 0
+  },
+  "installed": {
+    "package": {
+      "uniqueName": "os_sr_avqg_pkg",
+      "recordVersion": "1.0.0",
+      "modifiedOn": "2026-12-02T09:37:56",
+      "identitySha256": "83edab033e7ec655e79227c2e4a0a46b08cc2b42e0f5d0df04e074ebbc32b8dc"
+    },
+    "assembly": {
+      "name": "os_sr_avqg",
+      "version": "1.0.3.0",
+      "sourceType": "File Store",
+      "managed": false,
+      "identitySha256": "2eaef583d826a58879ededc115e308771487326f7f4e1c7a439130f528723f75"
+    },
+    "pluginTypes": [
+      {
+        "name": "os_sr_avqg.CompleteAvailabilityQuery",
+        "identitySha256": "7ebc8be073941605454a39842574dcef50c868b1bc3242234e1863d6bc7e9584"
+      },
+      {
+        "name": "os_sr_avqg.ProtectAvailabilityQuery",
+        "identitySha256": "97548c12f1ccd3f5529b3b2848ec1e2b2928e80e92a6c21d58af84367b7a8e1f"
+      }
+    ],
+    "registrations": [
+      {
+        "stepName": "os_sr_avqg_stp_complete",
+        "message": "os_sr_avq_complete",
+        "pluginType": "os_sr_avqg.CompleteAvailabilityQuery",
+        "stage": 20,
+        "mode": 0,
+        "rank": 1,
+        "state": 0,
+        "identitySha256": "2bee2b39c74ae75b0c3e99b694e7d335d041ee7e5eb98bd4782ffcc9b8d92246",
+        "messageIdentitySha256": "d71581c592e0f3a3cb98dc3ec13fa1bcbf6c851ce55ba6d18dd43485101e786b"
+      },
+      {
+        "stepName": "os_sr_avqg_stp_cre",
+        "message": "Create",
+        "pluginType": "os_sr_avqg.ProtectAvailabilityQuery",
+        "primaryEntity": "os_sr_avq",
+        "primaryObjectTypeCode": 11031,
+        "stage": 20,
+        "mode": 0,
+        "rank": 1,
+        "state": 0,
+        "identitySha256": "f5fb852a7c7087f3573382aec796e2fb5a23139299b1951b48b0f68019db0609"
+      },
+      {
+        "stepName": "os_sr_avqg_stp_upd",
+        "message": "Update",
+        "pluginType": "os_sr_avqg.ProtectAvailabilityQuery",
+        "primaryEntity": "os_sr_avq",
+        "primaryObjectTypeCode": 11031,
+        "stage": 20,
+        "mode": 0,
+        "rank": 1,
+        "state": 0,
+        "identitySha256": "18ee701fe1d84990248fb9e39e777cce9c3a1a906bde8610b26e1abd0674a050"
+      },
+      {
+        "stepName": "os_sr_avqg_stp_del",
+        "message": "Delete",
+        "pluginType": "os_sr_avqg.ProtectAvailabilityQuery",
+        "primaryEntity": "os_sr_avq",
+        "primaryObjectTypeCode": 11031,
+        "stage": 20,
+        "mode": 0,
+        "rank": 1,
+        "state": 0,
+        "identitySha256": "17e005de0430c4be56f9c01ac4ff21f5362ddc9e5b801a38e46f6cd4d843403f"
+      },
+      {
+        "stepName": "os_sr_avqg_stp_asg",
+        "message": "Assign",
+        "pluginType": "os_sr_avqg.ProtectAvailabilityQuery",
+        "primaryEntity": "os_sr_avq",
+        "primaryObjectTypeCode": 11031,
+        "stage": 20,
+        "mode": 0,
+        "rank": 1,
+        "state": 0,
+        "identitySha256": "bbe91c2d0641c2961fb34950548904bffe87bcd6398fd307d0002dac65acd1c6"
+      }
+    ],
+    "customApi": {
+      "uniqueName": "os_sr_avq_complete",
+      "message": "os_sr_avq_complete",
+      "identitySha256": "e38a3895d21f2df2b66957df91bbc928ff2c12568af068513ac5442299e028a3",
+      "componentState": 0,
+      "state": 0,
+      "messageIdentitySha256": "d71581c592e0f3a3cb98dc3ec13fa1bcbf6c851ce55ba6d18dd43485101e786b",
+      "handlerStepName": "os_sr_avqg_stp_complete",
+      "handlerType": "os_sr_avqg.CompleteAvailabilityQuery"
+    }
+  },
+  "candidate": {
+    "packageFile": "solutions\\AvailabilityQuery\\bin\\Release\\os_sr_avqg_pkg.1.0.4.nupkg",
+    "packageUniqueName": "os_sr_avqg_pkg",
+    "packageVersion": "1.0.4",
+    "packageSha256": "f761fa8f70c1e790c1d1408c26cc38b092182063d0450411d449fa965e6325b9",
+    "assemblyName": "os_sr_avqg",
+    "assemblyVersion": "1.0.4.0",
+    "fileVersion": "1.0.4.0",
+    "productVersion": "1.0.4+bb3f1b4a09215c6192ebbda0966bc86d9fca3d91",
+    "sourceCommit": "bb3f1b4a09215c6192ebbda0966bc86d9fca3d91",
+    "embeddedDllSha256": "33166dc091e587d971314fa38f6543c9f5283b061e9d570f3479ff4564448ca5",
+    "unsigned": true,
+    "nugetDependencies": [],
+    "pluginTypes": [
+      "os_sr_avqg.BookingRuntime.CandidateBookingApiPlugin",
+      "os_sr_avqg.CompleteAvailabilityQuery",
+      "os_sr_avqg.ProtectAvailabilityQuery"
+    ],
+    "expectedPluginTypes": [
+      "os_sr_avqg.CompleteAvailabilityQuery",
+      "os_sr_avqg.ProtectAvailabilityQuery"
+    ],
+    "typeSetMatchesInstalledRegistrations": false,
+    "unregisteredPluginTypes": [
+      "os_sr_avqg.BookingRuntime.CandidateBookingApiPlugin"
+    ],
+    "unregisteredPluginTypeBehavior": "Throws BOOKING_API_DISABLED; source states registration and composition are deliberately absent."
+  },
+  "rollbackArtifact": {
+    "fileName": "os_sr_avqg_pkg.production.1.0.3.nupkg",
+    "location": "Protected local session storage; pass explicitly to the updater.",
+    "packageVersion": "1.0.3",
+    "packageSha256": "5b7a8b79e2331f766ffc9f6c49d0bdc29001803c04ae404e8d32c952dad6ebec",
+    "assemblyName": "os_sr_avqg",
+    "assemblyVersion": "1.0.3.0",
+    "fileVersion": "1.0.3.0",
+    "productVersion": "1.0.3+8eeb9e48b51cb4954ac90a9eb4792c5139ee089e",
+    "embeddedDllSha256": "4916cb13e52cc98c5f9fa87dd3206852586cf32fe1c0ac45d22da95e68bdf8fa",
+    "unsigned": true,
+    "nugetDependencies": [],
+    "pluginTypes": [
+      "os_sr_avqg.CompleteAvailabilityQuery",
+      "os_sr_avqg.ProtectAvailabilityQuery"
+    ],
+    "matchesInstalledPluginTypes": true
+  },
+  "providerConfiguration": {
+    "requiredSchemaVersion": 3,
+    "providerOperational": false,
+    "strictV3ConfigurationStatus": "NOT_PREPARED_NO_ELIGIBLE_RESULT_WRITER",
+    "flowState": "Draft",
+    "flowEnabled": false,
+    "automaticBookingEnabled": false
+  },
+  "writerQualification": {
+    "status": "BLOCKED_NO_ELIGIBLE_EXISTING_RESULT_WRITER",
+    "graphReaderAndDataverseConnectionAreSameBsoActor": true,
+    "configuredWriterIsDistinctFromBothAuthorizedActors": false,
+    "availabilityIntegrationRoleAssignedUsers": 0,
+    "availabilityIntegrationRoleAssignedTeams": 0,
+    "availableAlternatives": "Other existing Dataverse connector identities are elevated administrators; no verified least-privilege distinct writer is available."
+  },
+  "execution": {
+    "applyAuthorization": "NOT_GRANTED",
+    "productionWritesAuthorized": false,
+    "maximumDispatchCount": 1,
+    "automaticRetries": 0,
+    "journalRequired": true,
+    "packageIdentityChanges": 0,
+    "customApiChanges": 0,
+    "registrationChanges": 0,
+    "securityChanges": 0,
+    "solutionMembershipChanges": 0,
+    "flowChanges": 0,
+    "providerActivation": false,
+    "automaticBookingActivation": false
+  },
+  "planEvidence": {
+    "result": "AVQ_PACKAGE_UPDATE_PLAN_BLOCKED_PLUGIN_TYPE_SET_MISMATCH",
+    "candidatePackageSha256": "f761fa8f70c1e790c1d1408c26cc38b092182063d0450411d449fa965e6325b9",
+    "candidateAssemblySha256": "33166dc091e587d971314fa38f6543c9f5283b061e9d570f3479ff4564448ca5",
+    "candidatePluginTypeSetMatches": false,
+    "unregisteredPluginTypes": [
+      "os_sr_avqg.BookingRuntime.CandidateBookingApiPlugin"
+    ],
+    "rollbackPackageSha256": "5b7a8b79e2331f766ffc9f6c49d0bdc29001803c04ae404e8d32c952dad6ebec",
+    "rollbackAssemblySha256": "4916cb13e52cc98c5f9fa87dd3206852586cf32fe1c0ac45d22da95e68bdf8fa",
+    "rollbackMatchesInstalledPluginTypes": true,
+    "networkOperations": 0,
+    "dispatchCount": 0,
+    "automaticRetries": 0,
+    "journalWritten": false
+  },
+  "preflightEvidence": {
+    "result": "PROD_AVQ_PACKAGE_PREFLIGHT_BLOCKED",
+    "readOnlyProductionRequests": 38,
+    "pacVersionCheckCount": 1,
+    "pacIdentityCheckCount": 1,
+    "registeredPluginTypeCount": 2,
+    "registrationCount": 5,
+    "registeredPluginTypeSetMatches": true,
+    "registrationSetMatches": true,
+    "apiHandlerVerified": true,
+    "solutionMembershipMatches": true,
+    "securityBaselineMatches": true,
+    "availabilityIntegrationRoleMatches": true,
+    "flowOff": true,
+    "candidatePluginTypeSetMatches": false,
+    "rollbackArtifactVerified": true,
+    "productionDispatchCount": 0,
+    "automaticRetries": 0,
+    "journalWritten": false,
+    "reason": "Read-only preflight verified installed package topology, registrations, API handler, Solution membership, security fingerprint, Availability Integration role, and Flow-off state; blocked because the candidate contains the unregistered BookingRuntime.CandidateBookingApiPlugin type."
+  }
+}

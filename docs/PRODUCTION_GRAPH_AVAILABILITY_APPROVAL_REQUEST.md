@@ -1,13 +1,14 @@
-# Production Graph Availability — bounded release approval request
+# Production Graph Availability — release gate and approval request
 
 **Prepared:** 2026-12-09
 
-**Source baseline:** `3ddfd28b369fc00ef544e18e0be65af0cb484620`
-**Status:** Core 1.0.20 implementation and offline package are ready; Production
-execution is **blocked** by the missing fresh security fingerprint, incomplete
-target-bound manifests, unresolved registered plug-in type difference, and
-unverified Graph connection identity/credential usability. Scheduling UI 2.4
-remains frozen.
+**Qualification baseline:** `66daea0cc1087be4881b749243591f382e07a307`
+**Status:** Scheduling UI 2.4 remains frozen. Core 1.0.20 V1-compatible Plan and
+read-only Production Preflight passed, but the Core provider remains OFF because no
+eligible distinct result writer was verified. AVQ 1.0.4 Plan is blocked by its extra
+unregistered plugin type, and its read-only Production Preflight is blocked on the
+same discrepancy. Production deployment and runtime testing are **not ready for
+execution**.
 
 ## What this approval covers
 
@@ -26,16 +27,18 @@ Dataverse query independently matched the Organization ID and the
 package dispatch, Flow update/activation, Graph call, or business-data write was
 made.
 
-The fresh Solution membership count is 106 and its fingerprint is
+The current Solution membership count is 106 and its fingerprint is
 `0a567003617988905efa88bce6601c26818aa90c73bafffe0130026e3fa88f44`. The complete
-security fingerprint was not refreshed in this continuation. The latest recorded
-fingerprint is
-`9a2f749560123b0297c51f80e0890df1f591736a3e3778d39e9344d7308f240e` from the
-2026-12-07 guarded Production Preflight. The managed read-only query surface does
-not expose the role ETags included in the existing updater's canonical fingerprint,
-and this PowerShell session lacks the protected baseline input required by that
-updater. Do not treat the earlier fingerprint as current or mark either package
-manifest deployment-ready.
+and the fresh security fingerprint is
+`9a2f749560123b0297c51f80e0890df1f591736a3e3778d39e9344d7308f240e`. The
+Core 1.0.20 and AVQ 1.0.4 manifests record these target-bound baselines. AVQ's
+offline Plan made zero network requests, dispatches, retries, or journal writes.
+Its read-only Production Preflight made 38 Dataverse requests and verified the
+installed package topology, registrations, API handler, Solution membership,
+security fingerprint, unassigned Availability Integration role, and Flow-off
+state. It returned `PROD_AVQ_PACKAGE_PREFLIGHT_BLOCKED`; candidate type-set
+mismatch is the recorded blocker. No package dispatch or other Production write
+occurred.
 
 ## Verified offline release inputs
 
@@ -44,23 +47,24 @@ artifacts, not target-bound manifests or deployment authorization.
 
 | Component | Candidate package / assembly | Package SHA-256 | Embedded DLL SHA-256 |
 |---|---|---|---|
-| Candidate Core | `os_sr_cact_pkg` 1.0.20 / `os_sr_cact` 1.0.20.0 | `ac11f34f2c4f3e1eca1490188c9d12d82795dc110766a96b9d0e03ccae4dacb5` | `f27afc36fb34f7f297258ebb6cb8bd7d41af6c6dda784b646a4a40c28a436043` |
+| Candidate Core | `os_sr_cact_pkg` 1.0.20 / `os_sr_cact` 1.0.20.0 | `232b0cb40fd991ac68ab138594a36599a60329033ba52bfd71f96c78ff5d0fca` | `9813cf198e378ebb94f78b479b691e6d9ee3f38ccf32cf84d98226472b87b536` |
 | Availability Query | `os_sr_avqg_pkg` 1.0.4 / `os_sr_avqg` 1.0.4.0 | `f761fa8f70c1e790c1d1408c26cc38b092182063d0450411d449fa965e6325b9` | `33166dc091e587d971314fa38f6543c9f5283b061e9d570f3479ff4564448ca5` |
 
-Core 1.0.20 was rebuilt from the committed source using the installed .NET SDK
-8.0.428. The package is unsigned, has no NuGet dependencies, and embeds five
-`IPlugin` types: `ApplyCandidateAction`, `ObservedRound1V2`,
-`ProtectCandidateCore`, `SyntheticIsolationGuard`, and
-`SyntheticIsolationReadGuard`. The current Production Core 1.0.16 assembly has
-only four registered types: `ApplyCandidateAction`, `ProtectCandidateCore`,
-`SyntheticIsolationGuard`, and `SyntheticIsolationReadGuard`. `ObservedRound1V2`
-is not currently registered. The existing package updater Plan must reconcile this
-difference before any dispatch; no API registration change is approved here.
-The Release rebuild with SDK 8.0.428 completed with zero warnings and errors.
-Offline validation passed: Candidate Core SDK reported 972 assertions, the
-synthetic isolation fixture reported 465 assertions, and
-`NormalCreateRelease.Tests.ps1` passed 20 checks. These offline results do not
-prove Production deployment or Graph runtime behavior.
+Core 1.0.20 is the preserved V1-compatible package artifact from source commit
+`7f84116df9c949e8dfcde6a31ed8b99a0b45e55d`; it is unsigned, has no NuGet
+dependencies, and contains exactly the four registered Production plugin types.
+The standard assembly's additional `ObservedRound1V2` type is excluded from this
+package. Its Plan returned `PACKAGE_UPDATE_PLAN_READY_NOT_DISPATCHED`, and its
+read-only Preflight returned
+`PROD_ASSEMBLY_PATCH_PREFLIGHT_READY_NOT_DISPATCHED`. See the
+[Core 1.0.20 manifest](CANDIDATE_CORE_1.0.20_RELEASE_MANIFEST.json). These results
+do not authorize deployment or prove Graph runtime behavior.
+
+The AVQ 1.0.4 candidate contains the two installed plugin types plus
+`os_sr_avqg.BookingRuntime.CandidateBookingApiPlugin`. The latter remains
+unregistered and deliberately disabled; its presence causes the exact type-set
+mismatch. Do not register it or dispatch the current package. The offline Plan
+returned `AVQ_PACKAGE_UPDATE_PLAN_BLOCKED_PLUGIN_TYPE_SET_MISMATCH`.
 
 Verified installed rollback bytes remain available outside the repository:
 
@@ -70,10 +74,9 @@ Verified installed rollback bytes remain available outside the repository:
 | Availability Query | `os_sr_avqg_pkg` 1.0.3 | `5b7a8b79e2331f766ffc9f6c49d0bdc29001803c04ae404e8d32c952dad6ebec` | `4916cb13e52cc98c5f9fa87dd3206852586cf32fe1c0ac45d22da95e68bdf8fa` |
 
 The installed versions and package-byte provenance above come from the recorded
-2026-12-08 read-only Production inspection. Reconfirm them in the fresh preflight.
-Neither package has a complete target-bound release manifest because the full
-security fingerprint is not refreshed and the Core package's exact registered
-plug-in type set has not passed the existing updater Plan.
+read-only Production inspection. The AVQ 1.0.4 manifest records its read-only
+Preflight blocker and verified rollback package. No package was dispatched; the
+blocked AVQ type set must be resolved before a deployment approval can be used.
 
 ## Provider and trust boundary
 
@@ -105,33 +108,39 @@ plug-in type set has not passed the existing updater Plan.
   identity equals the configured writer, in addition to the existing requester,
   chronology, row-version, freshness, and anti-impersonation checks. Keep the flag
   off by default; changing it is separate from package deployment and Flow
-  activation and requires the explicit conditional approval below. Manual
-  scheduling is preserved; automatic booking remains disabled.
+  activation and requires a separate conditional approval after trusted writer
+  qualification. Manual scheduling is preserved; automatic booking remains disabled.
+- The result-writer qualification found no eligible existing Dataverse writer
+  distinct from both authorized BSO actors. The Graph reader and Dataverse
+  connection resolve to the same BSO actor; the exact Availability Integration
+  role has zero assigned users and teams. Other existing connector identities are
+  elevated administrators, not verified least-privilege alternatives. No strict
+  v3 configuration was created; `providerOperational` remains false. Do not
+  substitute an actor or elevated administrator.
 - Identify and validate already-approved synthetic TA/Room references before the live
   test; stop if none are approved. Do not invent mailbox identities.
 
 ## Conditional execution sequence
 
-Execution is authorized only for the already-confirmed target, within a bounded
-window, after separate approval of the scopes below and passing current evidence
+The following is a proposed sequence only; this document does not authorize
+execution. Any later execution must use the already-confirmed target, a bounded
+window, separate approval of the requested scopes, and passing current evidence
 gates.
 
-1. **Target and read-only preflight.** The user-confirmed Production URL and active
-   PAC target were matched in this continuation. Refresh the complete security
-   fingerprint and verify
-   installed Core/AVQ versions, exact rollback package bytes, handler/guard
-   registrations and current Flow state. Capture the precise existing Graph
-   connection reference without exposing account identifiers. Reconcile the
-   candidate's five `IPlugin` types against the four currently registered Production
-   types. Generate version-specific manifests only from these observations. Run the
-   existing package updater's `Plan` and read-only `Preflight`; do not dispatch
-   unless every identity, topology, security, package and rollback gate passes.
-2. **Package deployment.** Under the same approved target and window, use only the
-   existing package updater and its exact Core 1.0.20 / AVQ 1.0.4 target-bound
-   manifests. Apply each package once, in the order required by the verified updater
-   plan. Reconcile package/assembly versions, handler identity, registrations,
-   Solution membership, security fingerprints and rollback readiness before
-   continuing. Stop without retry on any ambiguous result.
+1. **Resolve release blockers.** Resolve the AVQ candidate type set without adding
+   a plugin registration, then regenerate its exact package evidence and rerun
+   offline Plan and read-only Preflight. Identify an already-existing eligible
+   result writer distinct from both BSO actors, with verified least-privilege
+   binding; do not create an account, grant permissions, or use an elevated
+   administrator. If either blocker remains, stop before deployment or provider
+   activation.
+2. **Package deployment after fresh passing gates and separate approval.** The Core
+   1.0.20 V1-compatible artifact is already qualified and must not be rebuilt.
+   Apply each approved package once using the existing package updater and exact
+   target-bound manifests. AVQ 1.0.4 is not eligible for Apply until its type-set
+   blocker is resolved and Preflight passes. Reconcile package/assembly versions,
+   handler identity, registrations, Solution membership, security fingerprints and
+   rollback readiness before continuing. Stop without retry on any ambiguous result.
 3. **Flow update while OFF.** Capture a recoverable full `clientdata` pre-image and
    a fresh opaque ETag from the exact Workflow row. Compare the entire definition
    with the approved candidate using duplicate-key rejection. If the reviewed
@@ -142,7 +151,7 @@ gates.
    membership, connection bindings and privacy settings after the update. A rollback
    is a separate conditional write of the captured pre-image with a newly fetched
    ETag.
-4. **Connection and one controlled runtime test.** The authorized connection owner
+4. **Connection and one controlled runtime test after separate approval.** The authorized connection owner
    opens Power Apps > Solutions > `os_sr_bso_rs_support` > Connection references >
    `new_sharedwebcontents_8b646`, then verifies the linked existing connection is
    bound to the approved Microsoft 365 identity and currently authenticated;
@@ -171,32 +180,32 @@ synthetic mailbox, failed trust/configuration readback, unsupported timestamp sh
 timeout, lost response, ETag failure, or ambiguous state is a STOP. Reconcile only
 with separately permitted read-only reads; never replay a write blindly.
 
-## Approval requested
+## Required decision before a deployment authorization can be issued
 
-After the missing target-bound manifests and updater gates pass, provide the
-deployment authorization below. The target URL has already been confirmed; do not
-repeat that confirmation.
+No deployment or runtime execution approval is requested while the AVQ type set and
+eligible writer remain unresolved. The target URL has already been confirmed; do not
+repeat that confirmation. The owner/operator must first resolve these exact gates:
 
 ```text
-Approved operator:
-Exclusive start and end (GMT+7):
-
-[ ] One package update to Core 1.0.20, package SHA-256 ac11f34f2c4f3e1eca1490188c9d12d82795dc110766a96b9d0e03ccae4dacb5
-[ ] One package update to AVQ 1.0.4, package SHA-256 f761fa8f70c1e790c1d1408c26cc38b092182063d0450411d449fa965e6325b9
-[ ] One OFF-state, exact-ETag, clientdata-only update of os_sr_avchk to the reviewed 15-minute definition
-[ ] One temporary os_sr_avchk activation/deactivation for one synthetic read-only availability test
-[ ] Temporarily set os_sr_ncrcfg providerOperational=true for one approved read-only test; restore provider-off on failure
-[ ] Leave providerOperational=true after a successful test (explicit Production enablement)
-[ ] Conditional package rollback to the verified Core 1.0.16 / AVQ 1.0.3 artifacts if independently required
-[ ] Conditional Flow rollback to the captured pre-image if independently required
-[ ] Conditional provider configuration rollback to provider-off
-
-Explicit exclusions acknowledged:
-No UI 2.4 change, new permission/infrastructure/connection, role/security change,
-booking/event/invitation, Candidate or Interview Schedule write, PublishAll, or
-automatic retry.
+[ ] Resolve the AVQ package plugin-type mismatch without adding a registration.
+[ ] Identify an already-existing least-privilege result writer distinct from both BSO actors.
+[ ] Re-run AVQ offline Plan and authorized read-only Preflight; require all gates to pass.
 ```
 
-Approval does not waive the fresh target-bound manifests, current updater Plan and
-Preflight, exact ETags, verified pre-image, approved synthetic mailboxes, or stop
-conditions. If any gate fails, no Apply or Flow activation is permitted.
+For the writer gate, the only in-scope option is an already-existing eligible
+non-interactive Dataverse identity with a verified connection binding and least-
+privilege access, distinct from both BSO actors. The current inventory found none.
+If none exists, the two-user model cannot satisfy the strict writer invariant using
+current rights alone; any new identity/permission or change to that invariant needs
+a separate owner/security decision and is outside this request. Do not assign either
+BSO actor or an elevated administrator as a substitute.
+
+Only after these decisions and passing evidence exist should a separate deployment
+approval specify the final candidate hashes, operator, exclusive window, package
+scope, OFF-state conditional Flow update/rollback, exact test-only activation
+scope, synthetic TA/Room inputs, provider-off restoration, and stop conditions.
+That later authorization must exclude UI 2.4 changes, new permissions or
+infrastructure, role/security changes, booking/events/invitations, Candidate or
+Interview Schedule writes, PublishAll, and automatic retries. Approval cannot waive
+fresh target-bound evidence, exact ETags, the verified pre-image, trusted writer
+validation, or any fail-closed gate.

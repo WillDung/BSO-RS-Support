@@ -72,12 +72,16 @@ their retained source-pinned hashes: Core 1.0.16 package/DLL SHA-256
 `5067a2292132d64190749371db89e494c46ffcb59cfbf6fa97303f228c80521e` /
 `626c80b0c8d730dfd4ea47e7f39646b2308ff12ed79327733f8317efe060fa6b`, and AVQ 1.0.3
 `5b7a8b79e2331f766ffc9f6c49d0bdc29001803c04ae404e8d32c952dad6ebec` /
-`4916cb13e52cc98c5f9fa87dd3206852586cf32fe1c0ac45d22da95e68bdf8fa`. The candidate
-Core 1.0.19 and AVQ 1.0.4 package bytes and embedded assemblies were reverified
-without rebuilding and match the existing 2.4 candidate pins. Target-bound backend
-manifests remain incomplete because the full current Solution/security baseline has
-not been refreshed and separate Production deployment authorization is absent. The
-UI publication did not deploy the backend packages.
+`4916cb13e52cc98c5f9fa87dd3206852586cf32fe1c0ac45d22da95e68bdf8fa`. The current
+Core 1.0.20 V1-compatible candidate and AVQ 1.0.4 candidate were verified without
+rebuilding. The current target-bound manifests record the 106-component Solution
+membership and fresh security fingerprint. Core Plan and read-only Preflight passed;
+AVQ Plan and read-only Preflight are blocked because the candidate contains the
+unregistered `BookingRuntime.CandidateBookingApiPlugin` type. No package was
+dispatched. See the [Core 1.0.20 manifest](CANDIDATE_CORE_1.0.20_RELEASE_MANIFEST.json)
+and [AVQ 1.0.4 manifest](AVQ_1.0.4_RELEASE_MANIFEST.json). Separate Production
+deployment authorization remains absent; the UI publication did not deploy backend
+packages.
 
 The latest read-only `workflow.clientdata` inspection confirms `os_sr_avchk` remains
 `Draft/Draft` and OFF. Its Graph `Find_meeting_times` action is an `InvokeHttp` POST to
@@ -105,10 +109,11 @@ dispatch, Flow update, activation, or test.
 Remaining work is separate from the completed UI publication and requires its own
 authorization:
 
-1. Recompute the full current target Solution-membership/security baseline, complete
-   version-specific Core 1.0.19 and AVQ 1.0.4 manifests using the verified rollback
-   packages, then run the existing updater's `Plan` and read-only `Preflight`. Do not
-   dispatch packages until separately authorized; do not rebuild unchanged artifacts.
+1. Resolve the AVQ candidate's extra plugin-type discrepancy without adding a
+   registration. Keep the existing AVQ 1.0.4 candidate blocked until the package's
+   exact type set is reconciled and both its offline Plan and fresh read-only
+   Preflight pass. Core 1.0.20's qualified V1-compatible Plan and Preflight are
+   already recorded; do not rebuild it.
 2. Keep `os_sr_avchk` OFF. Capture its complete recoverable pre-image and fresh exact
    ETag, then prepare the reviewed 15-minute `clientdata` delta. Use only a
    clientdata-only conditional PATCH with that ETag; verify full definition, owner,

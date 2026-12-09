@@ -1133,8 +1133,9 @@ $phase22DMap = @{}
 foreach ($resource in $phase22DManifest.resources) { $phase22DMap[[string]$resource.name] = $resource }
 $combinedSource = Get-Content -LiteralPath (Join-Path $root 'docs\P0_RUNTIME_COMBINED_SOURCE_MANIFEST.json') -Raw | ConvertFrom-Json
 $localSource = Get-Content -LiteralPath (Join-Path $root 'docs\CANDIDATE_CONSOLE_SYNTHETIC_LIST_LOCAL_MANIFEST.json') -Raw | ConvertFrom-Json
-$localSourceMap = @{}
-foreach ($file in $localSource.files) { $localSourceMap[[string]$file.path] = $file.sha256 }
+$handoffSource = Get-Content -LiteralPath (Join-Path $root 'docs\CANDIDATE_CONSOLE_CUSTOM_PAGE_HANDOFF_LOCAL_MANIFEST.json') -Raw | ConvertFrom-Json
+$handoffSourceMap = @{}
+foreach ($resource in $handoffSource.resources) { $handoffSourceMap[[string]$resource.name] = $resource.sha256 }
 Assert-Test ($polishManifest.status -ceq 'LOCAL_ONLY_NOT_DEPLOYED' -and
     $polishManifest.deployment.eligible -eq $false -and
     $polishManifest.deployment.helperCompatibility -ceq 'SUPPORTED_PHASE_2_2C_POLISH_MANIFEST' -and
@@ -1166,9 +1167,11 @@ Assert-Test ($phase22DManifest.status -ceq 'LOCAL_ONLY_NOT_DEPLOYED' -and
     $combinedSource.deploymentEligible -eq $false -and
     $localSource.deploymentEligible -eq $false -and
     $localSource.ancestorManifest -ceq 'P0_RUNTIME_COMBINED_SOURCE_MANIFEST.json' -and
-    $localSourceMap['solutions/CandidateConsole/WebResources/os_/bso/candidate-console.html'] -ceq $currentHtmlHash -and
-    $localSourceMap['solutions/CandidateConsole/WebResources/os_/bso/candidate-console.css'] -ceq $currentStyleHash -and
-    $localSourceMap['solutions/CandidateConsole/WebResources/os_/bso/candidate-console.js'] -ceq $currentScriptHash -and
+    $handoffSource.deploymentEligible -eq $false -and
+    $handoffSource.ancestorManifest -ceq 'CANDIDATE_CONSOLE_SCHEDULING_2_4_RELEASE_MANIFEST.json' -and
+    $handoffSourceMap['os_/bso/candidate-console.html'] -ceq $currentHtmlHash -and
+    $handoffSourceMap['os_/bso/candidate-console.css'] -ceq $currentStyleHash -and
+    $handoffSourceMap['os_/bso/candidate-console.js'] -ceq $currentScriptHash -and
     $html.Contains("candidate-console.js?v=$($currentScriptHash.Substring(0, 12))")) `
     'Preserve historical Phase 2.2D pins and verify current source-only Console hashes'
 Assert-Test ($deployment.Contains('[string]$CandidateConsoleReleaseManifestPath') -and

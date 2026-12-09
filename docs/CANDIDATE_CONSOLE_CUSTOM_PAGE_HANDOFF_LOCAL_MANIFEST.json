@@ -1,0 +1,26 @@
+{
+  "manifestVersion": 1,
+  "scope": "SCHEDULING_CUSTOM_PAGE_HANDOFF_SOURCE_ONLY",
+  "status": "BLOCKED_NOT_DEPLOYED",
+  "deploymentEligible": false,
+  "baseCommit": "5a74e0303c712082f614ed0da67c080f7b2e52f4",
+  "ancestorManifest": "CANDIDATE_CONSOLE_SCHEDULING_2_4_RELEASE_MANIFEST.json",
+  "resources": [
+    {
+      "name": "os_/bso/candidate-console.html",
+      "sha256": "f07bee35cf6a8f12b750deb7a048e253d228bf518c9b6b9295b8fdaceb48d9ff",
+      "javascriptCacheReference": "candidate-console.js?v=bfb6865eff58"
+    },
+    {
+      "name": "os_/bso/candidate-console.css",
+      "sha256": "27cc97714eaf0e254891ecda227e132443d99f4839c6a5b873680d29d380ce93"
+    },
+    {
+      "name": "os_/bso/candidate-console.js",
+      "sha256": "bfb6865eff5870bb9aa2f464043b5f67ae4a18ba99212435f913a20ab68da6ee"
+    }
+  ],
+  "customPageHandoffEnabled": false,
+  "customPageSourceAvailable": false,
+  "bridgeCallerAuthorizationVerified": false
+}

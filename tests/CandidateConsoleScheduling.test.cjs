@@ -70,6 +70,7 @@ function harness(singleUserDev = false) {
   let correlationSequence = 0;
   const context = {
     busy: false, referencesReady: true, workspaceReady: true,
+    SCHEDULING_CUSTOM_PAGE_ENABLED: false,
     referenceMode: singleUserDev ? "CONFIGURED" : "NORMAL",
     environmentPolicy: { allowed: true, syntheticDataOnly: singleUserDev,
       candidateOperationMode: singleUserDev ? "SingleUserDev" : "BsoSynthetic" },

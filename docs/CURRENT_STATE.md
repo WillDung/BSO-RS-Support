@@ -1,5 +1,52 @@
 # Current State
 
+## Scheduling Custom Page handoff (2026-12-09; local only; blocked)
+
+Owner decision `5a74e0303c712082f614ed0da67c080f7b2e52f4` approves source
+implementation, not a Production replacement. Local Console source now contains
+a supported Candidate-context Custom Page handoff, but
+`SCHEDULING_CUSTOM_PAGE_ENABLED` is hard-disabled. It re-reads the Candidate and
+Round 1 schedules as the caller, rejects stale, inaccessible, conflicting or
+changed context, passes only the Candidate ID, and refreshes after the dialog.
+The existing scheduling panel remains the active path. The separate
+[local-only manifest](CANDIDATE_CONSOLE_CUSTOM_PAGE_HANDOFF_LOCAL_MANIFEST.json)
+pins the changed resources; published UI 2.4 and its historical manifests are
+unchanged. This is not a deployable page or availability implementation.
+
+The existing Custom Page binary and complete bridge source are not in the
+repository or retained session artifacts. The installed PAC Canvas inventory did
+not list the Custom Page, and an exact-name `pac canvas download` returned
+`No canvas apps in the selected environment` with exit code 0; no file was
+downloaded. This does not establish that the existing page is absent. Its
+previously inspected source has free-form mailbox inputs and is not authorized
+for this handoff. The current caller-scoped Dataverse binding, both BSO users'
+effective Flow access, and Graph credential usability are unverified. No bridge,
+page, connector or tenant modification or Graph call occurred.
+
+The focused Console Node regression run passed 121 tests, including synthetic
+handoff and stale-context negatives. The Console PowerShell suite passed the
+updated local-source pin check but stopped at the missing historical
+`os_sr_cact_pkg.1.0.10.nupkg`; no package was rebuilt. These checks do not prove
+Custom Page, Flow, connection or BSO runtime behavior.
+
+To continue, an authorized page/Flow owner must supply the actual existing page
+source and complete bridge definition through an approved export or Studio
+workflow, including connection-reference and run-only binding details, in
+protected storage. Do not commit credentials, tenant configuration or real
+mailbox defaults. Implement and verify server-side caller authorization and
+reference resolution before Graph; do not activate the handoff merely because
+the local navigation tests pass. Verify the supported manual Core action and
+its Location requirement for each proposed mode. Both-BSO runtime, DLP,
+licensing, exact-minute and stale-response acceptance remain untested.
+
+Before any later release, separately approve the page, bridge and Console
+deployment scope; capture and verify the actual page, Flow and WebResource
+rollback bytes, bindings and concurrency tokens. Qualify against authorized
+synthetic data, publish only approved components, and verify readback. On
+failure, stop and use the owner-verified component-specific rollback; keep the
+existing Console/manual path and trusted-result guards intact. No automatic
+booking or independent result-writer dependency is introduced.
+
 ## Integration writer qualification (2026-12-09; read-only; blocked)
 
 Owner decision `6a545a9d45133ab221cadc1059c912d62384b1c4` authorizes only

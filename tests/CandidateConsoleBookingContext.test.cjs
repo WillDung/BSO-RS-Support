@@ -1,5 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
@@ -109,4 +110,99 @@ test("stale Candidate selection cannot open booking context and confirmation sta
   assert.equal(stale.$("booking-context").open, false);
   assert.match(stale.notices[0], /could not be verified/);
   assert.match(html, /id="booking-confirm"[^>]+ disabled>/);
+});
+
+function schedulingPageHarness({ enabled = true, scenario = "valid" } = {}) {
+  const calls = [], notices = [], refreshes = [], failures = [], reads = [];
+  const candidate = { id: scenario === "zero-id" ? "00000000-0000-0000-0000-000000000000" : candidateId,
+    status: 1, statecode: 0 };
+  const context = vm.createContext({
+    SCHEDULING_CUSTOM_PAGE_ENABLED: enabled, busy: false, workspaceReady: true,
+    referencesReady: true, referenceMode: "NORMAL",
+    environmentPolicy: { syntheticDataOnly: false }, selectedCandidate: candidate,
+    TABLES: {
+      candidate: { logicalName: "os_sr_cand", id: "id", status: "status" },
+      interview: { logicalName: "os_sr_intv", id: "id", candidate: "candidate",
+        status: "status", round: "round", round1: 1 }
+    },
+    STATUS: { waitingManualScheduling: 1 }, SCHEDULE_STATUS: { proposed: 0 },
+    normalizeGuid: (id) => {
+      if (typeof id !== "string" || !/^[0-9a-f-]{36}$/.test(id)) throw new Error("INVALID_GUID");
+      return id;
+    },
+    isCandidateCoreEnabled: () => true, isCandidateAllowedByDataMode: () => true,
+    isKnownScheduleState: (row) => row.status >= 0 && row.status <= 3,
+    isActiveSchedule: (row) => row.status === 1,
+    relatedCandidateFilter: (_, id, tail) => `candidate eq ${id} and ${tail}`,
+    retrieveCandidateRecord: async () => {
+      reads.push("candidate");
+      if (scenario === "denied") throw new Error("ACCESS_DENIED");
+      if (scenario === "selection-changed") context.selectedCandidate = { ...candidate };
+      if (scenario === "policy-changed") context.referenceMode = "CONFIGURED";
+      return { ...candidate, id: scenario === "wrong-candidate" ? scheduleId : candidateId,
+        status: scenario === "stale-status" ? 2 : 1 };
+    },
+    retrieveAll: async () => {
+      reads.push("schedules");
+      if (scenario === "active") return [{ candidate: candidateId, status: 1 }];
+      if (scenario === "proposed") return [{ candidate: candidateId, status: 0 }];
+      if (scenario === "unknown") return [{ candidate: candidateId, status: 4 }];
+      if (scenario === "foreign") return [{ candidate: scheduleId, status: 2 }];
+      return [];
+    },
+    xrm: () => ({ Navigation: { navigateTo: async (...args) => { calls.push(args); } } }),
+    refreshCoreCandidate: async (id) => { refreshes.push(id); },
+    hideNotice() {}, showNotice: (...args) => notices.push(args),
+    logSafeFailure: (...args) => failures.push(args),
+    setBusy: (value) => { context.busy = value; }
+  });
+  const start = source.indexOf("  async function openSchedulingCustomPage()");
+  const end = source.indexOf("  function showSchedulingPanel(", start);
+  assert.ok(start >= 0 && end > start);
+  vm.runInContext(source.slice(start, end), context);
+  return { context, calls, notices, refreshes, failures, reads };
+}
+
+test("disabled Custom Page handoff cannot navigate; enabled handoff passes only revalidated Candidate context", async () => {
+  const disabled = schedulingPageHarness({ enabled: false });
+  await disabled.context.openSchedulingCustomPage();
+  assert.equal(disabled.calls.length, 0);
+  const ui = schedulingPageHarness();
+  await ui.context.openSchedulingCustomPage();
+  assert.equal(ui.calls.length, 1);
+  assert.deepEqual(JSON.parse(JSON.stringify(ui.calls[0][0])), {
+    pageType: "custom", name: "os_atsugground1availability_4d2f7",
+    entityName: "os_sr_cand", recordId: candidateId
+  });
+  assert.deepEqual(ui.refreshes, [candidateId]);
+  assert.equal(ui.context.busy, false);
+  assert.equal(ui.notices.length, 0);
+});
+
+test("Custom Page handoff rejects inaccessible, stale or conflicting Candidate context", async () => {
+  for (const scenario of ["denied", "selection-changed", "policy-changed", "wrong-candidate",
+    "stale-status", "active", "proposed", "unknown", "foreign", "zero-id"]) {
+    const ui = schedulingPageHarness({ scenario });
+    await ui.context.openSchedulingCustomPage();
+    assert.equal(ui.calls.length, 0, scenario);
+    assert.equal(ui.refreshes.length, 0, scenario);
+    assert.equal(ui.failures.length, 1, scenario);
+    assert.equal(ui.notices.length, 1, scenario);
+    assert.equal(ui.context.busy, false, scenario);
+    if (scenario === "zero-id") assert.equal(ui.reads.length, 0);
+  }
+});
+
+test("Custom Page handoff source stays disabled and is pinned separately from the published release", () => {
+  const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "docs",
+    "CANDIDATE_CONSOLE_CUSTOM_PAGE_HANDOFF_LOCAL_MANIFEST.json"), "utf8"));
+  assert.equal(manifest.deploymentEligible, false);
+  assert.equal(manifest.customPageHandoffEnabled, false);
+  assert.match(source, /const SCHEDULING_CUSTOM_PAGE_ENABLED = false;/);
+  for (const resource of manifest.resources) {
+    const bytes = fs.readFileSync(path.join(root, path.basename(resource.name)));
+    assert.equal(crypto.createHash("sha256").update(bytes).digest("hex"), resource.sha256);
+  }
+  const js = manifest.resources.find((resource) => resource.name.endsWith("candidate-console.js"));
+  assert.ok(html.includes(`candidate-console.js?v=${js.sha256.slice(0, 12)}`));
 });

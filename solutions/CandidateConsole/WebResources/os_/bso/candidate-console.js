@@ -26,6 +26,7 @@
   const AVAILABILITY_POLL_INTERVAL_MS = 2000;
   const AVAILABILITY_POLL_ATTEMPTS = 60;
   const OBSERVED_RESCHEDULE_OPERATIONAL = false;
+  const SCHEDULING_CUSTOM_PAGE_ENABLED = false;
   // Mirrors the Candidate Core RecordCall transition; the server remains authoritative.
   function canRecordCall(status) {
     return status === STATUS.needCall;
@@ -3077,6 +3078,55 @@
     round1SelectionChanged();
   }
 
+  async function openSchedulingCustomPage() {
+    if (!SCHEDULING_CUSTOM_PAGE_ENABLED || busy || !workspaceReady || !referencesReady ||
+        !isCandidateCoreEnabled() || referenceMode !== "NORMAL" ||
+        environmentPolicy.syntheticDataOnly || !selectedCandidate) return;
+    const selected = selectedCandidate;
+    const c = TABLES.candidate;
+    const i = TABLES.interview;
+    hideNotice();
+    setBusy(true);
+    try {
+      const id = normalizeGuid(selected[c.id]).toLowerCase();
+      if (id === "00000000-0000-0000-0000-000000000000") {
+        throw new Error("SCHEDULING_PAGE_CONTEXT_INVALID");
+      }
+      const [candidate, schedules] = await Promise.all([
+        retrieveCandidateRecord(id, `?$select=${[c.id, c.status, "statecode"].join(",")}`),
+        retrieveAll(i.logicalName,
+          `?$select=${[i.id, i.candidate, i.status].join(",")}` +
+          `&$filter=${encodeURIComponent(`${relatedCandidateFilter(i, id, `${i.round} eq ${i.round1}`)} and statecode eq 0`)}`)
+      ]);
+      if (selected !== selectedCandidate || !isCandidateCoreEnabled() ||
+          referenceMode !== "NORMAL" || environmentPolicy.syntheticDataOnly ||
+          !isCandidateAllowedByDataMode(candidate) ||
+          normalizeGuid(candidate[c.id]).toLowerCase() !== id || candidate.statecode !== 0 ||
+          candidate[c.status] !== STATUS.waitingManualScheduling ||
+          schedules.some((row) => normalizeGuid(row[i.candidate]).toLowerCase() !== id ||
+            !isKnownScheduleState(row) || isActiveSchedule(row) ||
+            row[i.status] === SCHEDULE_STATUS.proposed)) {
+        throw new Error("SCHEDULING_PAGE_CONTEXT_INVALID");
+      }
+      const navigation = xrm().Navigation;
+      if (!navigation || typeof navigation.navigateTo !== "function") {
+        throw new Error("SCHEDULING_PAGE_NAVIGATION_UNAVAILABLE");
+      }
+      await navigation.navigateTo({
+        pageType: "custom",
+        name: "os_atsugground1availability_4d2f7",
+        entityName: c.logicalName,
+        recordId: id
+      }, { target: 2, position: 1, width: { value: 80, unit: "%" } });
+      if (selected === selectedCandidate) await refreshCoreCandidate(id);
+    } catch (error) {
+      logSafeFailure("SCHEDULING_PAGE_OPEN_FAILED", error);
+      showNotice("Scheduling could not be opened or refreshed. Reload the Candidate details and verify the current schedule.", true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   function showSchedulingPanel(mode = "new") {
     if (busy || !selectedCandidate) return;
     if (mode === "reschedule" ? !canRescheduleSchedule() :
@@ -3090,6 +3140,11 @@
     }
     if (scheduleRetryBlockedCandidateId === selectedCandidate[TABLES.candidate.id]) {
       showNotice("A previous Round 1 schedule submission needs reconciliation. Refresh or reload before trying again.", true);
+      return;
+    }
+    if (SCHEDULING_CUSTOM_PAGE_ENABLED && mode === "new" && !proposedSchedule &&
+        referenceMode === "NORMAL" && !environmentPolicy.syntheticDataOnly) {
+      void openSchedulingCustomPage();
       return;
     }
     scheduleMode = mode === "reschedule"

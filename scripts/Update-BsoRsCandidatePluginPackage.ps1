@@ -380,6 +380,25 @@ function Read-ZipEntryBytes {
     }
 }
 
+function Test-PackageEntryContract {
+    param([Parameter(Mandatory)][string[]]$Entries)
+    $requiredEntries = @(
+        '[Content_Types].xml',
+        '_rels/.rels',
+        'lib/net462/os_sr_cact.dll',
+        'os_sr_cact_pkg.nuspec'
+    )
+    $corePropertiesEntries = @($Entries | Where-Object {
+        $_ -cmatch '^package/services/metadata/core-properties/(?:nuget|[0-9a-f]{32})\.psmdcp$'
+    })
+    $missingEntries = @($requiredEntries | Where-Object { $_ -cnotin $Entries })
+    $unexpectedEntries = @($Entries | Where-Object {
+        $_ -cnotin $requiredEntries -and $_ -cnotin $corePropertiesEntries
+    })
+    return $Entries.Count -eq 5 -and $missingEntries.Count -eq 0 -and
+        $corePropertiesEntries.Count -eq 1 -and $unexpectedEntries.Count -eq 0
+}
+
 function Get-PackageArtifactEvidence {
     param(
         [Parameter(Mandatory)][string]$Path,
@@ -429,15 +448,8 @@ function Get-PackageArtifactEvidence {
             $false
         )
         try {
-            $expectedEntries = @(
-                '[Content_Types].xml',
-                '_rels/.rels',
-                'lib/net462/os_sr_cact.dll',
-                'os_sr_cact_pkg.nuspec',
-                'package/services/metadata/core-properties/nuget.psmdcp'
-            ) | Sort-Object
             $actualEntries = @($archive.Entries | ForEach-Object FullName | Sort-Object)
-            if ([string]::Join('|', $actualEntries) -cne [string]::Join('|', $expectedEntries) -or
+            if (-not (Test-PackageEntryContract -Entries $actualEntries) -or
                 @($archive.Entries | Where-Object { $_.FullName -match '\.(pdb|snk|pfx|key)$' }).Count -gt 0) {
                 Stop-PackageUpdater 'PACKAGE_ARTIFACT_VALIDATION_FAILED'
             }
@@ -1249,6 +1261,17 @@ function Test-NormalBusinessConfiguration {
         $organization -ne [Guid]::Empty -and $firstActor -ne [Guid]::Empty -and
         $secondActor -ne [Guid]::Empty -and $firstActor -ne $secondActor -and
         $organization.ToString('D') -ceq (ConvertTo-CanonicalGuid -Value $ExpectedOrganizationId)
+}
+
+function Test-ExactBaselineNormalBusinessConfiguration {
+    param(
+        [Parameter(Mandatory)][string]$BaselineValue,
+        [Parameter(Mandatory)][string]$CurrentValue
+    )
+    if ($BaselineValue -cne $CurrentValue) { return $false }
+    $version = ($CurrentValue -split '\|', 2)[0]
+    if ($version -notin @('v1', 'v2')) { return $false }
+    Test-NormalBusinessConfiguration -Value $CurrentValue -Version $version
 }
 
 function Get-NormalBusinessPolicyEvidence {
@@ -2461,8 +2484,9 @@ function Assert-DevelopmentDeploymentBaseline {
     if ($TargetProfile -ceq 'PROD') {
         $configuration = Get-NormalBusinessConfiguration
         if (-not $baseline.PSObject.Properties['NormalCreateGate'] -or
-            [string]$baseline.NormalCreateGate -cne $configuration.Value -or
-            -not (Test-NormalBusinessConfiguration -Value $configuration.Value -Version 'v1')) {
+            -not (Test-ExactBaselineNormalBusinessConfiguration `
+                -BaselineValue ([string]$baseline.NormalCreateGate) `
+                -CurrentValue $configuration.Value)) {
             Stop-PackageUpdater 'PACKAGE_CONFIGURATION_PREFLIGHT_FAILED'
         }
         $PackageSnapshot | Add-Member -NotePropertyName NormalBusinessConfiguration -NotePropertyValue ([ordered]@{
@@ -2657,7 +2681,11 @@ function Assert-DevelopmentDeploymentBaseline {
         ApplicationUniqueName = [string]$apps[0].uniquename
         PackageModifiedOnMatchesBaseline = $modifiedOnMatches
         SolutionMembershipCount = $membership.Count
+        SolutionMembershipSha256 = $membership.Fingerprint
         SolutionMembershipMatchesApprovedPlan = $membershipMatchesApprovedPlan
+        SecurityBaselineSha256 = if ($PackageSnapshot.PSObject.Properties['SecurityBaselineSha256']) {
+            [string]$PackageSnapshot.SecurityBaselineSha256
+        } else { $null }
         ApiInputCount = $PackageSnapshot.ApiInputCount
         ProfileFieldMaskParameterReconciled = $maskPresent
         ApiOutputCount = $PackageSnapshot.ApiOutputCount

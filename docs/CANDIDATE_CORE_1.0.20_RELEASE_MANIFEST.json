@@ -1,0 +1,303 @@
+{
+  "manifestVersion": 1,
+  "status": "PROD_ASSEMBLY_PATCH_PREFLIGHT_READY_NOT_DISPATCHED",
+  "scope": "CORE_V1_COMPAT_1.0.20",
+  "securityBaselineStatus": "FRESH_PRODUCTION_SECURITY_PREFLIGHT_RECONCILED",
+  "businessPolicyStatus": "STRICT_V3_PROVIDER_OFF_BLOCKED_RESULT_WRITER_EQUALS_SECOND_ACTOR",
+  "release": {
+    "name": "Candidate Core V1-compatible provider-off package",
+    "artifactVersion": "1.0.20",
+    "assemblyVersion": "1.0.20.0",
+    "sourceCommit": "7f84116df9c949e8dfcde6a31ed8b99a0b45e55d",
+    "artifactProductVersion": "1.0.20+7f84116df9c949e8dfcde6a31ed8b99a0b45e55d",
+    "sourceProvenanceStatus": "PACKAGE_HASH_PINNED_FROM_SOURCE_COMMIT_WITH_CANDIDATE_V1_COMPAT_BUILD_VARIANT",
+    "buildVariant": "CandidateV1CompatPackage=true"
+  },
+  "solution": {
+    "uniqueName": "os_sr_bso_rs_support",
+    "version": "1.0.0.4",
+    "membershipCount": 106,
+    "membershipSha256": "0a567003617988905efa88bce6601c26818aa90c73bafffe0130026e3fa88f44"
+  },
+  "releaseTooling": {
+    "pacCliVersion": "2.13.1+g251dee1"
+  },
+  "releaseCandidate": {
+    "target": {
+      "environmentName": "VN LMV IT",
+      "environmentIdentitySha256": "724d152cea43ea1cf19978494556677e6b381ef1b6f7cbffcdb964adc4ca0764",
+      "organizationIdentitySha256": "a83b798811cbe9943a16d9f01764b1464f28abc8196719eaf14865b0ffb2c171"
+    },
+    "componentIdentityFingerprints": {
+      "packageRecord": "bb0e2fb654f6ead9ca6233a72cd3ed46f8f31c98775a60259813a844cd6506fd",
+      "assembly": "6eb30a44506ab5de2d616b476121e83ff8a8bf462f95d088472ec2128a17e9c9",
+      "handlerType": "f6a86990264829dd9f5f579d1e7f7ab7a51c2406e861bd7891b3495d9e0f76f1",
+      "customApi": "187aa3517409c21c159fdd230e40cc16683d988515513d21ad5a3e95789a9206"
+    }
+  },
+  "patchDeployment": {
+    "operation": "EXISTING_PLUGINPACKAGE_ASSEMBLY_REPLACEMENT",
+    "securityMetadataWrites": 0,
+    "allowedMutations": [
+      "EXISTING_PLUGINPACKAGE_CONTENT"
+    ],
+    "securityBaselineSha256": "9a2f749560123b0297c51f80e0890df1f591736a3e3778d39e9344d7308f240e"
+  },
+  "candidateCore": {
+    "packageFileName": "os_sr_cact_pkg.1.0.20.nupkg",
+    "packageUniqueName": "os_sr_cact_pkg",
+    "registeredPackageRecordVersion": "1.0.0",
+    "artifactPackageVersion": "1.0.20",
+    "packageSha256": "232b0cb40fd991ac68ab138594a36599a60329033ba52bfd71f96c78ff5d0fca",
+    "embeddedAssemblyTypeName": "os_sr_cact.ApplyCandidateAction",
+    "embeddedAssemblySha256": "9813cf198e378ebb94f78b479b691e6d9ee3f38ccf32cf84d98226472b87b536",
+    "assemblyVersion": "1.0.20.0",
+    "fileVersion": "1.0.20.0",
+    "productVersion": "1.0.20+7f84116df9c949e8dfcde6a31ed8b99a0b45e55d",
+    "preDeploymentAssemblyVersion": "1.0.16.0",
+    "preDeploymentDisabledGuardStepCount": 50,
+    "publicKeyToken": null,
+    "customApiHandlerTypeName": "os_sr_cact.ApplyCandidateAction",
+    "expectedPluginTypes": [
+      "os_sr_cact.ApplyCandidateAction",
+      "os_sr_cact.ProtectCandidateCore",
+      "os_sr_cact.SyntheticIsolationGuard",
+      "os_sr_cact.SyntheticIsolationReadGuard"
+    ],
+    "rollbackArtifact": {
+      "fileName": "os_sr_cact_pkg.production.1.0.16.nupkg",
+      "artifactPackageVersion": "1.0.16",
+      "assemblyVersion": "1.0.16.0",
+      "fileVersion": "1.0.16.0",
+      "productVersion": "1.0.16+7a378e1bc2a37efc653c39a7eaf23da13e1cf6fa",
+      "packageSha256": "5067a2292132d64190749371db89e494c46ffcb59cfbf6fa97303f228c80521e",
+      "embeddedAssemblySha256": "626c80b0c8d730dfd4ea47e7f39646b2308ff12ed79327733f8317efe060fa6b",
+      "sourceCommit": "7a378e1bc2a37efc653c39a7eaf23da13e1cf6fa"
+    },
+    "pluginTypeReconciliation": {
+      "productionRegisteredPluginTypes": [
+        "os_sr_cact.ApplyCandidateAction",
+        "os_sr_cact.ProtectCandidateCore",
+        "os_sr_cact.SyntheticIsolationGuard",
+        "os_sr_cact.SyntheticIsolationReadGuard"
+      ],
+      "v1CompatiblePackagePluginTypes": [
+        "os_sr_cact.ApplyCandidateAction",
+        "os_sr_cact.ProtectCandidateCore",
+        "os_sr_cact.SyntheticIsolationGuard",
+        "os_sr_cact.SyntheticIsolationReadGuard"
+      ],
+      "standardAssemblyAdditionalUnregisteredTypes": [
+        "os_sr_cact.ObservedRound1V2"
+      ],
+      "registrationChanges": 0,
+      "result": "PASS_V1_COMPAT_PACKAGE_MATCHES_FOUR_REGISTERED_TYPES"
+    }
+  },
+  "customApiChanges": 0,
+  "securityMetadataChanges": 0,
+  "environmentConfigurationChanges": 0,
+  "flowChanges": 0,
+  "customApi": {
+    "uniqueName": "os_sr_cact",
+    "metadataSha256": "1a941478d04b335e6eb4aa6ea89fac813e233225f847713cd99231661db23fc1",
+    "changeDecision": {
+      "action": "NO_CHANGE",
+      "metadataWrites": 0,
+      "reason": "The captured 25-input/11-output contract is unchanged. The package updater only replaces existing package content."
+    },
+    "requestParameters": [
+      {
+        "name": "ProfileFieldMask",
+        "type": 10,
+        "isOptional": true
+      },
+      {
+        "name": "CandidateSearchText",
+        "type": 10,
+        "isOptional": true
+      },
+      {
+        "name": "ActionType",
+        "type": 10,
+        "isOptional": false
+      },
+      {
+        "name": "ContactedAt",
+        "type": 1,
+        "isOptional": true
+      },
+      {
+        "name": "CandidateEmail",
+        "type": 10,
+        "isOptional": true
+      },
+      {
+        "name": "AssignedTaId",
+        "type": 12,
+        "isOptional": true
+      },
+      {
+        "name": "CandidatePhone",
+        "type": 10,
+        "isOptional": true
+      },
+      {
+        "name": "CorrelationId",
+        "type": 12,
+        "isOptional": false
+      },
+      {
+        "name": "CandidateCvUrl",
+        "type": 10,
+        "isOptional": true
+      },
+      {
+        "name": "EndAt",
+        "type": 1,
+        "isOptional": true
+      },
+      {
+        "name": "LocationId",
+        "type": 12,
+        "isOptional": true
+      },
+      {
+        "name": "CandidateStatusFilter",
+        "type": 10,
+        "isOptional": true
+      },
+      {
+        "name": "PositionId",
+        "type": 12,
+        "isOptional": true
+      },
+      {
+        "name": "CallOutcome",
+        "type": 7,
+        "isOptional": true
+      },
+      {
+        "name": "InterviewerId",
+        "type": 12,
+        "isOptional": true
+      },
+      {
+        "name": "Notes",
+        "type": 10,
+        "isOptional": true
+      },
+      {
+        "name": "SyntheticScopeId",
+        "type": 12,
+        "isOptional": true
+      },
+      {
+        "name": "ResultNotes",
+        "type": 10,
+        "isOptional": true
+      },
+      {
+        "name": "CandidateName",
+        "type": 10,
+        "isOptional": true
+      },
+      {
+        "name": "ExpectedStatus",
+        "type": 7,
+        "isOptional": true
+      },
+      {
+        "name": "CandidateSourceId",
+        "type": 12,
+        "isOptional": true
+      },
+      {
+        "name": "CandidateId",
+        "type": 12,
+        "isOptional": true
+      },
+      {
+        "name": "StartAt",
+        "type": 1,
+        "isOptional": true
+      },
+      {
+        "name": "Reason",
+        "type": 10,
+        "isOptional": true
+      },
+      {
+        "name": "CandidatePageNumber",
+        "type": 7,
+        "isOptional": true
+      }
+    ],
+    "responseProperties": [
+      {
+        "name": "IsolationContract",
+        "type": 10
+      },
+      {
+        "name": "PreviousStatus",
+        "type": 7
+      },
+      {
+        "name": "CallLogId",
+        "type": 12
+      },
+      {
+        "name": "CurrentStatus",
+        "type": 7
+      },
+      {
+        "name": "ResultCode",
+        "type": 10
+      },
+      {
+        "name": "StatusHistoryId",
+        "type": 12
+      },
+      {
+        "name": "ScopedData",
+        "type": 10
+      },
+      {
+        "name": "CandidateNumber",
+        "type": 10
+      },
+      {
+        "name": "CreatedCandidateId",
+        "type": 12
+      },
+      {
+        "name": "ScopedHasNextPage",
+        "type": 0
+      },
+      {
+        "name": "ScopedTotalCount",
+        "type": 7
+      }
+    ]
+  },
+  "preflightEvidence": {
+    "date": "2026-12-09",
+    "planResult": "PACKAGE_UPDATE_PLAN_READY_NOT_DISPATCHED",
+    "planNetworkOperations": 0,
+    "result": "PROD_ASSEMBLY_PATCH_PREFLIGHT_READY_NOT_DISPATCHED",
+    "classification": "PROD_ASSEMBLY_PATCH_PREFLIGHT_READY",
+    "packageModifiedOnUtc": "2026-12-07T06:34:45Z",
+    "packageModifiedOnMatchesBaseline": true,
+    "freshBaselineCopySha256": "78f2b4b29c4cca4da2824330bdfd576356c0e357848c0ecad30eac1a028dcb53",
+    "solutionMembershipCount": 106,
+    "solutionMembershipSha256": "0a567003617988905efa88bce6601c26818aa90c73bafffe0130026e3fa88f44",
+    "securityBaselineSha256": "9a2f749560123b0297c51f80e0890df1f591736a3e3778d39e9344d7308f240e",
+    "readOnlyRequestCount": 49,
+    "networkOperations": 50,
+    "dispatchCount": 0,
+    "retryCount": 0,
+    "journalWritten": false,
+    "securityBaselineUnchanged": true,
+    "apiMetadataWrites": 0
+  }
+}

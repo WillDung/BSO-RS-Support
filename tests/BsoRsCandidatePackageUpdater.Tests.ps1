@@ -49,6 +49,25 @@ Assert-Test ($plan.Result -ceq 'PACKAGE_UPDATE_PLAN_READY_NOT_DISPATCHED' -and
     $plan.MaximumDispatchCount -eq 1 -and $plan.AutomaticRetries -eq 0 -and
     -not $plan.JournalWritten -and -not (Test-Path -LiteralPath $planJournal)) `
     'Plan validates the real pinned package without network or journal writes'
+$fixedPackageEntries = @(
+    '[Content_Types].xml',
+    '_rels/.rels',
+    'lib/net462/os_sr_cact.dll',
+    'os_sr_cact_pkg.nuspec'
+)
+$legacyMetadataEntries = @($fixedPackageEntries + 'package/services/metadata/core-properties/nuget.psmdcp')
+$generatedMetadataEntries = @($fixedPackageEntries +
+    'package/services/metadata/core-properties/0123456789abcdef0123456789abcdef.psmdcp')
+$invalidMetadataEntries = @($fixedPackageEntries + 'package/services/metadata/core-properties/invalid.psmdcp')
+$duplicateMetadataEntries = @($fixedPackageEntries +
+    'package/services/metadata/core-properties/nuget.psmdcp',
+    'package/services/metadata/core-properties/0123456789abcdef0123456789abcdef.psmdcp')
+Assert-Test ((Test-PackageEntryContract -Entries $legacyMetadataEntries) -and
+    (Test-PackageEntryContract -Entries $generatedMetadataEntries)) `
+    'Package validation accepts the fixed and NuGet-generated metadata resource names'
+Assert-Test ((-not (Test-PackageEntryContract -Entries $invalidMetadataEntries)) -and
+    (-not (Test-PackageEntryContract -Entries $duplicateMetadataEntries))) `
+    'Package validation rejects malformed or duplicate core-properties metadata resources'
 
 $devPlan = & $updaterPath -Mode Plan -TargetProfile DEV `
     -DevelopmentSourceAheadOfFrozenRelease `
@@ -1126,6 +1145,12 @@ $script:Manifest = Get-Content -LiteralPath (Join-Path $root 'docs\CANDIDATE_COR
         -not (Test-NormalBusinessConfiguration -Value ($v2 -replace 'secondActor=[^|]+', 'secondActor=33333333-3333-4333-8333-333333333333') -Version 'v2') -and
         -not (Test-NormalBusinessConfiguration -Value ($v2 -replace 'organizationId=[^|]+', 'organizationId=aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa') -Version 'v2')) `
         'V2 configuration accepts only distinct actors and the exact target organization'
+    Assert-Test ((Test-ExactBaselineNormalBusinessConfiguration -BaselineValue $v1 -CurrentValue $v1) -and
+        (Test-ExactBaselineNormalBusinessConfiguration -BaselineValue $v2 -CurrentValue $v2) -and
+        -not (Test-ExactBaselineNormalBusinessConfiguration -BaselineValue $v1 -CurrentValue $v2) -and
+        -not (Test-ExactBaselineNormalBusinessConfiguration -BaselineValue $v2 `
+            -CurrentValue ($v2 -replace 'secondActor=[^|]+', 'secondActor=33333333-3333-4333-8333-333333333333'))) `
+        'Read-only Production baseline accepts only exact valid V1 or V2 configuration values'
 
     $sealedV1 = Protect-LocalConfigurationValue -Value $v1
     Assert-Test ((Unprotect-LocalConfigurationValue -ProtectedValue $sealedV1) -ceq $v1 -and

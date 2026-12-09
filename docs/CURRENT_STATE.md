@@ -3,64 +3,76 @@
 ## NORMAL Graph provider candidate (2026-12-09; local source, not deployed)
 
 The approved provider remains Microsoft Graph `getSchedule`; Scheduling UI 2.4
-remains frozen. The user-confirmed Production target was matched by `pac org who`,
-and a read-only Dataverse query confirmed the organization and
-`os_sr_bso_rs_support` Solution (version `1.0.0.4`). No Production writes,
-package dispatch, Flow update/activation, Graph request, or business-data mutation
-occurred.
+remains frozen. A fresh read-only Production qualification matched the already
+confirmed target and `os_sr_bso_rs_support` Solution (version `1.0.0.4`). No
+Production writes, package dispatch, Flow update/activation, Graph request, or
+business-data mutation occurred.
 
-The refreshed Solution membership contains **106** components with fingerprint
-`0a567003617988905efa88bce6601c26818aa90c73bafffe0130026e3fa88f44`. The installed
-assemblies remain Candidate Core `1.0.16.0` and Availability Query `1.0.3.0`.
-Production has four registered Core plug-in types: `ApplyCandidateAction`,
-`ProtectCandidateCore`, `SyntheticIsolationGuard`, and
-`SyntheticIsolationReadGuard`; the registered `ApplyCandidateAction` handlers are
-enabled and the `ProtectCandidateCore` guard steps are disabled. The candidate
-assembly also contains `ObservedRound1V2`, which is not among those four registered
-types. Reconcile this type-set difference through the existing updater Plan before
-any package dispatch. A fresh complete security fingerprint is still missing: the
-latest recorded fingerprint is
-`9a2f749560123b0297c51f80e0890df1f591736a3e3778d39e9344d7308f240e` from the
-2026-12-07 guarded Production Preflight, not a refresh from this continuation. The
-managed read-only query surface did not expose the role ETags used by the existing
-updater's canonical fingerprint, and the current PowerShell session lacks the
-protected baseline input required by that updater. Do not treat the older security
-fingerprint as current or call the package manifests deployment-ready; see the
-[historical Core 1.0.16 release manifest](CANDIDATE_CORE_1.0.16_RELEASE_MANIFEST.json).
+The current Solution membership contains **106** components with fingerprint
+`0a567003617988905efa88bce6601c26818aa90c73bafffe0130026e3fa88f44`; the fresh
+security fingerprint is
+`9a2f749560123b0297c51f80e0890df1f591736a3e3778d39e9344d7308f240e` and matches
+the approved baseline. Production remains on Candidate Core `1.0.16.0` and
+Availability Query `1.0.3.0`.
 
-Candidate Core 1.0.20 was built from source commit
-`3ddfd28b369fc00ef544e18e0be65af0cb484620`. The ignored local package is
-`solutions/CandidateCorePackage/bin/Release/os_sr_cact_pkg.1.0.20.nupkg`, SHA-256
-`ac11f34f2c4f3e1eca1490188c9d12d82795dc110766a96b9d0e03ccae4dacb5`; its embedded
-`os_sr_cact.dll` SHA-256 is
-`f27afc36fb34f7f297258ebb6cb8bd7d41af6c6dda784b646a4a40c28a436043`. The assembly
-and file versions are `1.0.20.0`; it is unsigned and has no NuGet dependencies.
-The Release rebuild with SDK 8.0.428 completed with zero warnings and errors.
-Offline validation passed: Candidate Core SDK reported 972 assertions, the
-synthetic isolation fixture reported 465 assertions, and
-`NormalCreateRelease.Tests.ps1` passed 20 checks. These tests do not establish
-Production deployment, Graph authentication, or live availability.
+The Core 1.0.20 V1-compatible package is
+`os_sr_cact_pkg.1.0.20.nupkg` (package SHA-256
+`232b0cb40fd991ac68ab138594a36599a60329033ba52bfd71f96c78ff5d0fca`; embedded
+`os_sr_cact.dll` SHA-256
+`9813cf198e378ebb94f78b479b691e6d9ee3f38ccf32cf84d98226472b87b536`). Package,
+assembly and file versions are `1.0.20`, `1.0.20.0` and `1.0.20.0`; it is
+unsigned and has no NuGet dependencies. The exact Core 1.0.16 rollback package is
+retained outside Git and matches package SHA-256
+`5067a2292132d64190749371db89e494c46ffcb59cfbf6fa97303f228c80521e`.
 
-The local provider control remains fail-closed. Legacy v2 authorization
-configuration cannot enable NORMAL availability. The strict v3 configuration must
-explicitly provide `providerOperational` and a distinct `resultWriterUserId`;
-provider-off NORMAL requests fail before creating an AVQ row, and terminal
-availability evidence must be written by that configured identity. Keep the flag
-false through package/Flow preparation; it may be set true only for an explicitly
-approved controlled test. Restore it to false on failure and do not leave it enabled
-unless Production enablement is explicitly approved. Manual scheduling remains
-available and automatic booking remains disabled.
+The standard candidate assembly includes the unregistered
+`os_sr_cact.ObservedRound1V2` type. The V1-compatible package used for this
+candidate contains the four registered Production types only:
+`ApplyCandidateAction`, `ProtectCandidateCore`, `SyntheticIsolationGuard`, and
+`SyntheticIsolationReadGuard`. The updater Plan and Preflight reconciled that exact
+four-type set; no plug-in registration is required or included.
 
-The last recorded `os_sr_avchk` state is Draft/Draft. The existing connection
-reference is `new_sharedwebcontents_8b646`, but its effective runtime identity and
-current credential usability remain unverified. The authorized connection owner
-must open Power Apps > Solutions > `os_sr_bso_rs_support` > Connection references >
-`new_sharedwebcontents_8b646`, inspect the linked existing connection's identity
-and authentication state, and reauthenticate that connection in place only if
-required. The target-bound Core/AVQ release
-manifests remain blocked on the fresh security fingerprint and exact registered
-plug-in type reconciliation. See the [Production Graph availability approval
-request](PRODUCTION_GRAPH_AVAILABILITY_APPROVAL_REQUEST.md).
+The offline updater Plan returned `PACKAGE_UPDATE_PLAN_READY_NOT_DISPATCHED` with
+zero network operations, zero dispatches and no journal write. The guarded
+read-only Production Preflight returned
+`PROD_ASSEMBLY_PATCH_PREFLIGHT_READY_NOT_DISPATCHED`; it verified the fresh
+membership/security fingerprints, package timestamp, API contract, inactive guard
+steps and rollback package. It made 49 read-only Dataverse requests plus PAC
+version/identity checks, with zero dispatches, retries or journal writes. The
+target-bound [Core 1.0.20 release manifest](CANDIDATE_CORE_1.0.20_RELEASE_MANIFEST.json)
+records this result. This qualifies the Core artifact for a separately authorized
+execution; it does not authorize or perform deployment.
+
+AVQ artifacts are unchanged and were not rebuilt:
+
+| Artifact | Package / assembly version | Package SHA-256 | Embedded DLL SHA-256 |
+|---|---|---|---|
+| Candidate `os_sr_avqg_pkg` | `1.0.4` / `1.0.4.0` | `f761fa8f70c1e790c1d1408c26cc38b092182063d0450411d449fa965e6325b9` | `33166dc091e587d971314fa38f6543c9f5283b061e9d570f3479ff4564448ca5` |
+| Production rollback `os_sr_avqg_pkg` | `1.0.3` / `1.0.3.0` | `5b7a8b79e2331f766ffc9f6c49d0bdc29001803c04ae404e8d32c952dad6ebec` | `4916cb13e52cc98c5f9fa87dd3206852586cf32fe1c0ac45d22da95e68bdf8fa` |
+
+The candidate and retained rollback package-file hashes were verified locally;
+their embedded DLL hashes match the previously qualified artifacts. The repository
+has no AVQ-specific updater or release-manifest contract. The Core updater is
+explicitly scoped to `os_sr_cact_pkg`; therefore no AVQ Plan, Preflight or complete
+target-bound release manifest is claimed. AVQ deployment remains blocked pending an
+approved supported update path.
+
+The strict v3 policy requires `providerOperational=false` and a verified
+`resultWriterUserId` distinct from both authorized actors. The currently verified
+writer identity overlaps one actor, so strict v3 rejects it; no v3 configuration
+was created and no identity value is recorded here. The minimum identity action is
+to verify and approve an already-existing distinct writer identity; do not create
+an account, grant permissions, or weaken validation.
+
+The last recorded `os_sr_avchk` state is Draft/Draft and OFF. The existing
+connection reference is `new_sharedwebcontents_8b646`; its effective runtime
+identity and current credential usability remain unverified. The authorized
+connection owner must inspect that existing reference in Power Apps > Solutions >
+`os_sr_bso_rs_support` > Connection references and reauthenticate the linked
+connection in place only if required. A separate deployment authorization and
+controlled runtime-test approval are still required. Manual scheduling remains
+available and automatic booking remains disabled. See the [Production Graph
+availability approval request](PRODUCTION_GRAPH_AVAILABILITY_APPROVAL_REQUEST.md).
 
 ## Scheduling UI 2.4 UI-only publication (2026-12-08; published and verified)
 

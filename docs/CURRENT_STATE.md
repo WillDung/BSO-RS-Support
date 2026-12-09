@@ -1,17 +1,66 @@
 # Current State
 
-## Production Graph availability approval request (2026-12-09)
+## NORMAL Graph provider candidate (2026-12-09; local source, not deployed)
 
-The bounded deployment and controlled read-only test request is documented in the
-[Production Graph availability approval request](PRODUCTION_GRAPH_AVAILABILITY_APPROVAL_REQUEST.md).
 The approved provider remains Microsoft Graph `getSchedule`; Scheduling UI 2.4
-remains frozen. This continuation did not make Production calls because the exact
-organization URL was unavailable for required target confirmation. Consequently,
-the complete Solution-membership/security baseline and target-bound Core 1.0.19 /
-AVQ 1.0.4 manifests remain outstanding. Core 1.0.19 still reports
-`providerOperational=false`; package deployment alone cannot enable selectable
-provider-backed windows. Manual scheduling remains available and automatic external
-booking remains disabled.
+remains frozen. The user-confirmed Production target was matched by `pac org who`,
+and a read-only Dataverse query confirmed the organization and
+`os_sr_bso_rs_support` Solution (version `1.0.0.4`). No Production writes,
+package dispatch, Flow update/activation, Graph request, or business-data mutation
+occurred.
+
+The refreshed Solution membership contains **106** components with fingerprint
+`0a567003617988905efa88bce6601c26818aa90c73bafffe0130026e3fa88f44`. The installed
+assemblies remain Candidate Core `1.0.16.0` and Availability Query `1.0.3.0`.
+Production has four registered Core plug-in types: `ApplyCandidateAction`,
+`ProtectCandidateCore`, `SyntheticIsolationGuard`, and
+`SyntheticIsolationReadGuard`; the registered `ApplyCandidateAction` handlers are
+enabled and the `ProtectCandidateCore` guard steps are disabled. The candidate
+assembly also contains `ObservedRound1V2`, which is not among those four registered
+types. Reconcile this type-set difference through the existing updater Plan before
+any package dispatch. A fresh complete security fingerprint is still missing: the
+latest recorded fingerprint is
+`9a2f749560123b0297c51f80e0890df1f591736a3e3778d39e9344d7308f240e` from the
+2026-12-07 guarded Production Preflight, not a refresh from this continuation. The
+managed read-only query surface did not expose the role ETags used by the existing
+updater's canonical fingerprint, and the current PowerShell session lacks the
+protected baseline input required by that updater. Do not treat the older security
+fingerprint as current or call the package manifests deployment-ready; see the
+[historical Core 1.0.16 release manifest](CANDIDATE_CORE_1.0.16_RELEASE_MANIFEST.json).
+
+Candidate Core 1.0.20 was built from source commit
+`3ddfd28b369fc00ef544e18e0be65af0cb484620`. The ignored local package is
+`solutions/CandidateCorePackage/bin/Release/os_sr_cact_pkg.1.0.20.nupkg`, SHA-256
+`ac11f34f2c4f3e1eca1490188c9d12d82795dc110766a96b9d0e03ccae4dacb5`; its embedded
+`os_sr_cact.dll` SHA-256 is
+`f27afc36fb34f7f297258ebb6cb8bd7d41af6c6dda784b646a4a40c28a436043`. The assembly
+and file versions are `1.0.20.0`; it is unsigned and has no NuGet dependencies.
+The Release rebuild with SDK 8.0.428 completed with zero warnings and errors.
+Offline validation passed: Candidate Core SDK reported 972 assertions, the
+synthetic isolation fixture reported 465 assertions, and
+`NormalCreateRelease.Tests.ps1` passed 20 checks. These tests do not establish
+Production deployment, Graph authentication, or live availability.
+
+The local provider control remains fail-closed. Legacy v2 authorization
+configuration cannot enable NORMAL availability. The strict v3 configuration must
+explicitly provide `providerOperational` and a distinct `resultWriterUserId`;
+provider-off NORMAL requests fail before creating an AVQ row, and terminal
+availability evidence must be written by that configured identity. Keep the flag
+false through package/Flow preparation; it may be set true only for an explicitly
+approved controlled test. Restore it to false on failure and do not leave it enabled
+unless Production enablement is explicitly approved. Manual scheduling remains
+available and automatic booking remains disabled.
+
+The last recorded `os_sr_avchk` state is Draft/Draft. The existing connection
+reference is `new_sharedwebcontents_8b646`, but its effective runtime identity and
+current credential usability remain unverified. The authorized connection owner
+must open Power Apps > Solutions > `os_sr_bso_rs_support` > Connection references >
+`new_sharedwebcontents_8b646`, inspect the linked existing connection's identity
+and authentication state, and reauthenticate that connection in place only if
+required. The target-bound Core/AVQ release
+manifests remain blocked on the fresh security fingerprint and exact registered
+plug-in type reconciliation. See the [Production Graph availability approval
+request](PRODUCTION_GRAPH_AVAILABILITY_APPROVAL_REQUEST.md).
 
 ## Scheduling UI 2.4 UI-only publication (2026-12-08; published and verified)
 
@@ -1177,7 +1226,7 @@ Offline validation: `CandidateConsole.Tests.ps1` passed **102** checks, focused 
 
 At this 2026-11-25 local-implementation checkpoint, the HTML pinned JS `998badeab4e5` and CSS `b222deb57a2e`. Local source SHA-256 values were HTML `1a35008a974c42e68ac80afedcb53f33dfc3fbf33a641ebea94a384921af1432`, JS `998badeab4e53c0e12bae99a221cf277d9022dc56325190bca33a51303e56709`, and CSS `b222deb57a2eab7d461b8baf2901091fc278a5921de54f198f2e5e0cc009abb3`. The approved [Phase 2.2A release manifest](CANDIDATE_CONSOLE_PHASE_2_2A_RELEASE_MANIFEST.json) remains unchanged and records its then-deployed baseline; the separate [Phase 2.2B release manifest](CANDIDATE_CONSOLE_PHASE_2_2B_RELEASE_MANIFEST.json) later advanced from preparation to `PUBLISHED` after the independently verified 2026-11-30 deployment above. No deployment, publication, Flow edit, provider call, business write, or invitation occurred during the 2026-11-25 local-only checkpoint.
 
-**Why Verify Availability remains unavailable:** `AsyncRound1AvailabilityProvider.IsOperational` is guarded by `TrustedResultHandoffVerified()`, which currently returns `false` in source. The server therefore advertises `providerOperational=false` and fails closed before it creates an availability request. This explains the UI message “Authenticated Outlook transport is unavailable”; it does not by itself diagnose whether an Outlook connection or mailbox is broken.
+**Historical provider blocker at this 2026-11-25 checkpoint:** `AsyncRound1AvailabilityProvider.IsOperational` was guarded by `TrustedResultHandoffVerified()`, which returned `false` in that source version. The server therefore advertised `providerOperational=false` and failed closed before creating an availability request. Core 1.0.20's later local-source control and current deployment blockers are recorded at the top of this document; this historical observation does not describe the current source.
 
 **Backend contract gaps (proposal only; no backend changes):** `GetRound1Availability` currently requires `LocationId`; `Round1Selection` requires a non-empty Room; request creation always writes `os_sr_avq_loc` and Onsite mode; the provider adapter constructs both Room and TA evidence; and `Round1Availability.Calculate` requires both resources. These paths cannot represent Online TA-only availability even though the reviewed Flow definition describes TA as `RequiredAttendees` and an empty `ResourceAttendees` list for Online. A separately reviewed mode-aware contract must make Room conditional only for Online, preserve strict active-reference validation for Offline TA+Room, carry mode/reference snapshots through the request and result correlation, and make the result validator prove the required participants' entire 30-minute interval. Unknown or absent coverage must remain nonselectable. The legacy `ATSuggAvailabilityBridge` contract still requires both Room and TA addresses and has no mode or correlation field; it is not a safe fallback.
 

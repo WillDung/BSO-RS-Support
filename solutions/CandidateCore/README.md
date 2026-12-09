@@ -1,25 +1,27 @@
 # Candidate Core server operations
 
-## NORMAL read-only availability requests (1.0.19 source; not deployed)
+## NORMAL availability requests and provider control (1.0.20 source; not deployed)
 
-The 1.0.19 source allows `GetRound1Availability` for an unscoped NORMAL request
-only outside the pinned Development organization and only after the existing
-exact-organization/two-actor policy and Candidate Read authorization pass. It
-creates the correlated `os_sr_avq` request through the initiating caller's
-service; Candidate Write is not required. It does not create an Interview
-Schedule, update a Candidate, or write an Operation Receipt.
+The 1.0.20 source preserves correlated read-only `os_sr_avq` request creation; it
+does not create an Interview Schedule, update a Candidate, or write an Operation
+Receipt. A provider-off NORMAL request fails before AVQ row creation. Synthetic
+availability requests remain restricted to the existing isolated synthetic path
+and do not establish an operational provider.
 
-Development availability remains synthetic-scope-only. `availabilityRequestEnabled`
-is true for this authorized read path, while `providerOperational` remains false.
-Automatic scheduling writes therefore continue to require a separately verified
-trusted provider result handoff and remain fail-closed. The existing AVQ
-requester/result-writer boundary is unchanged; this source does not route
-additional requesters or establish Flow, Graph, identity, permission, deployment,
-or runtime acceptance.
+The legacy `v2` `os_sr_ncrcfg` policy always leaves NORMAL availability provider-off.
+Strict `v3` appends `providerOperational=true|false` and
+`resultWriterUserId=<systemuser-guid>`; the configured writer must differ from both
+authorized actors. When provider-off, NORMAL requests remain unavailable. When
+enabled, terminal Available/NoSlots evidence is consumed only if its direct
+Dataverse `modifiedby` identity matches the configured writer and the row passes
+the existing requester ownership/creation, chronology, row-version, freshness, and
+anti-impersonation checks. This source does not establish a usable Graph connection,
+Flow deployment, identity, permission, or runtime acceptance. Keep the provider
+off until separately authorized qualification; automatic booking remains disabled.
 
-## NORMAL business authorization (1.0.16 corrective source; not deployed)
+## NORMAL business authorization (1.0.20 source; retains 1.0.16 authorization rules; not deployed)
 
-The existing `os_sr_cact` handler uses an explicitly enabled, exact-organization server policy for NORMAL business actions. Its existing `os_sr_ncrcfg` value must use the strict format `v2|enabled=true|organizationId=<organization-guid>|firstActor=<systemuser-guid>|secondActor=<systemuser-guid>`; the two nonempty actor IDs must differ. Missing, disabled, malformed, duplicate or legacy v1 values fail closed. These placeholders are not tenant configuration. Only an authorized administrator may control the value; secure configuration and the exact two identities require separate organizational verification and approval.
+The existing `os_sr_cact` handler uses an explicitly enabled, exact-organization server policy for NORMAL business actions. The legacy `os_sr_ncrcfg` format is `v2|enabled=true|organizationId=<organization-guid>|firstActor=<systemuser-guid>|secondActor=<systemuser-guid>`; the strict `v3` format appends `|providerOperational=<true-or-false>|resultWriterUserId=<systemuser-guid>`. The two nonempty actor IDs must differ, and the result writer must be distinct from both. Missing, disabled, malformed, duplicate or legacy v1 values fail closed. These placeholders are not tenant configuration. Only an authorized administrator may control the value; secure configuration and the exact identities require separate organizational verification and approval.
 
 The authenticated initiating actor must match the policy for Create, Edit, Call, Proceed, manual or automatic scheduling, results, reschedule and cancellation. Existing records additionally require effective Candidate Read and either direct system-user ownership or existing effective record Write. Read alone does not grant business mutation; without effective Write, one actor cannot change the other actor's Candidate. The authorization read's row version is checked against the subsequent business read; existing optimistic updates and receipt fingerprints remain in force. This does not establish Dataverse transaction isolation against concurrent ownership or access changes.
 

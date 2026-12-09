@@ -101,21 +101,31 @@ namespace os_sr_cact
             "os_sr_avq_dead");
         private readonly IOrganizationService service;
         private readonly Guid actor;
+        private readonly AvailabilityProviderControl providerControl;
+        private readonly bool allowSyntheticRequests;
 
         public AsyncRound1AvailabilityProvider(IOrganizationService service, Guid actor)
+            : this(service, actor, AvailabilityProviderControl.Disabled, false) { }
+
+        internal AsyncRound1AvailabilityProvider(IOrganizationService service, Guid actor,
+            AvailabilityProviderControl providerControl, bool allowSyntheticRequests = false)
         {
             this.service = service ?? throw new ArgumentNullException(nameof(service));
             if (actor == Guid.Empty) throw new OperationError("INVALID_ACTOR");
             this.actor = actor;
+            this.providerControl = providerControl ?? throw new ArgumentNullException(nameof(providerControl));
+            this.allowSyntheticRequests = allowSyntheticRequests;
         }
 
         // Read-only AVQ evidence does not authorize schedule mutations.
-        public bool IsOperational => false;
+        public bool IsOperational => providerControl.IsOperational;
 
         public AsyncAvailabilityResponse StartOrRead(Round1Selection selection, DateTime nowUtc)
         {
             if (selection == null || selection.Actor != actor || nowUtc.Kind != DateTimeKind.Utc)
                 throw new OperationError("AVAILABILITY_REQUEST_INVALID");
+            if (!IsOperational && !allowSyntheticRequests)
+                return AsyncAvailabilityResponse.Failed(selection, "AVAILABILITY_PROVIDER_UNAVAILABLE");
             var row = Find(selection.Correlation);
             if (row == null)
             {
@@ -150,7 +160,7 @@ namespace os_sr_cact
                 expiresAt - queriedAt > Round1Availability.MaximumEvidenceAge)
                 return AsyncAvailabilityResponse.Expired(selection);
 
-            if (!TrustedResultHandoffVerified(row, actor, nowUtc))
+            if (!TrustedResultHandoffVerified(row, actor, providerControl.ResultWriterUserId, nowUtc))
                 return AsyncAvailabilityResponse.Failed(selection, "AVAILABILITY_RESULT_UNTRUSTED");
             var evidence = ParseEvidence(row.GetAttributeValue<string>("os_sr_avq_slts"),
                 selection, row.Id, queriedAt, expiresAt);
@@ -179,7 +189,7 @@ namespace os_sr_cact
                 throw new OperationError("AVAILABILITY_EVIDENCE_STALE");
             if (row.GetAttributeValue<OptionSetValue>("os_sr_avq_stat")?.Value != Available)
                 throw new OperationError("AVAILABILITY_SLOT_UNAVAILABLE");
-            if (!TrustedResultHandoffVerified(row, actor, nowUtc))
+            if (!TrustedResultHandoffVerified(row, actor, providerControl.ResultWriterUserId, nowUtc))
                 throw new OperationError("AVAILABILITY_RESULT_UNTRUSTED");
             return ParseEvidence(row.GetAttributeValue<string>("os_sr_avq_slts"),
                 selection, row.Id, queriedAt, expiresAt);
@@ -368,9 +378,11 @@ namespace os_sr_cact
             value.All(character => character >= 'A' && character <= 'Z' ||
                 character >= '0' && character <= '9' || character == '_');
 
-        internal static bool TrustedResultHandoffVerified(Entity row, Guid requester, DateTime nowUtc)
+        internal static bool TrustedResultHandoffVerified(Entity row, Guid requester, Guid expectedResultWriter,
+            DateTime nowUtc)
         {
-            if (row.LogicalName != QueryTable || requester == Guid.Empty || nowUtc.Kind != DateTimeKind.Utc)
+            if (row.LogicalName != QueryTable || requester == Guid.Empty ||
+                expectedResultWriter == Guid.Empty || nowUtc.Kind != DateTimeKind.Utc)
                 return false;
             var status = row.GetAttributeValue<OptionSetValue>("os_sr_avq_stat")?.Value;
             var owner = row.GetAttributeValue<EntityReference>("ownerid");
@@ -382,7 +394,8 @@ namespace os_sr_cact
             return (status == Available || status == NoSlots) &&
                 owner != null && owner.LogicalName == "systemuser" && owner.Id == requester &&
                 creator != null && creator.LogicalName == "systemuser" && creator.Id == requester &&
-                writer != null && writer.LogicalName == "systemuser" && writer.Id != requester &&
+                writer != null && writer.LogicalName == "systemuser" &&
+                writer.Id == expectedResultWriter && writer.Id != requester &&
                 row.GetAttributeValue<EntityReference>("createdonbehalfby") == null &&
                 row.GetAttributeValue<EntityReference>("modifiedonbehalfby") == null &&
                 createdAt.Kind == DateTimeKind.Utc && queriedAt.Kind == DateTimeKind.Utc &&

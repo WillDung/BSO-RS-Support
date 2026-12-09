@@ -411,13 +411,20 @@ namespace os_sr_cact
                     if (action == "CreateCandidate") createCandidateStage = "AUTHORIZATION";
                     authorizedCandidateVersion = NormalBusinessAuthorization.Require(service: factory.CreateOrganizationService(null),
                         organizationId: context.OrganizationId, actorId: context.InitiatingUserId,
-                        action: request.Action, candidateId: request.CandidateId);
+                        action: request.Action, candidateId: request.CandidateId,
+                        availabilityProvider: out var providerControl);
+                    availabilityProvider = new AsyncRound1AvailabilityProvider(
+                        callerService, context.InitiatingUserId, providerControl);
                 }
                 if (Round1Availability.IsReadAction(request.Action))
                 {
                     var syntheticRead = controlledAvailabilityRead && isolation != null;
                     if (!normalBusiness && !syntheticRead)
                         throw new OperationError("AVAILABILITY_NORMAL_CONTEXT_REQUIRED");
+                    if (syntheticRead)
+                        availabilityProvider = new AsyncRound1AvailabilityProvider(
+                            callerService, context.InitiatingUserId, AvailabilityProviderControl.Disabled,
+                            allowSyntheticRequests: true);
                     var candidate = callerService.Retrieve("os_sr_cand", request.CandidateId!.Value,
                         new ColumnSet("os_sr_cand_stat"));
                     if (request.ExpectedStatus != ActionRequest.Waiting ||
@@ -427,7 +434,8 @@ namespace os_sr_cact
                         context.OutputParameters["ScopedData"] = "{\"schemaVersion\":1,\"providerOperational\":" +
                             (availabilityProvider.IsOperational ? "true" : "false") +
                             ",\"manualSchedulingOperational\":true,\"availabilityRequestEnabled\":" +
-                            (normalBusiness || syntheticRead ? "true" : "false") + "}";
+                            ((normalBusiness && availabilityProvider.IsOperational) || syntheticRead
+                                ? "true" : "false") + "}";
                     else
                     {
                         var selection = Round1Availability.FromRequest(request);

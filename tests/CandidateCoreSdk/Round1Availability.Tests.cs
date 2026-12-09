@@ -90,19 +90,44 @@ internal static partial class Program
             "os_sr_cact.AsyncRound1AvailabilityProvider", throwOnError: true)!;
         var handoffVerifier = handoffType.GetMethod("TrustedResultHandoffVerified",
             BindingFlags.Static | BindingFlags.NonPublic)!;
-        bool Trusted(Entity row) => (bool)handoffVerifier.Invoke(null, new object[] { row, Actor, now })!;
+        var authorizationType = typeof(Round1Availability).Assembly.GetType(
+            "os_sr_cact.NormalBusinessAuthorization", throwOnError: true)!;
+        var policyParser = authorizationType.GetMethod("ParsePolicyValue",
+            BindingFlags.Static | BindingFlags.NonPublic)!;
+        var resultWriter = Guid.NewGuid();
+        var v2Policy = policyParser.Invoke(null, new object[]
+        {
+            "v2|enabled=true|organizationId=" + Organization.ToString("D") +
+            "|firstActor=" + Actor.ToString("D") + "|secondActor=" + SecondBusinessActor.ToString("D")
+        })!;
+        var v3Policy = policyParser.Invoke(null, new object[]
+        {
+            "v3|enabled=true|organizationId=" + Organization.ToString("D") +
+            "|firstActor=" + Actor.ToString("D") + "|secondActor=" + SecondBusinessActor.ToString("D") +
+            "|providerOperational=true|resultWriterUserId=" + resultWriter.ToString("D")
+        })!;
+        var v2Provider = v2Policy.GetType().GetProperty("AvailabilityProvider")!.GetValue(v2Policy)!;
+        var v3Provider = v3Policy.GetType().GetProperty("AvailabilityProvider")!.GetValue(v3Policy)!;
+        Check(!(bool)v2Provider.GetType().GetProperty("IsOperational")!.GetValue(v2Provider)! &&
+            (bool)v3Provider.GetType().GetProperty("IsOperational")!.GetValue(v3Provider)! &&
+            (Guid)v3Provider.GetType().GetProperty("ResultWriterUserId")!.GetValue(v3Provider)! == resultWriter,
+            "Legacy NORMAL configuration stays provider-off; v3 requires an explicit operational flag and writer");
+        bool Trusted(Entity row) => (bool)handoffVerifier.Invoke(null,
+            new object[] { row, Actor, resultWriter, now })!;
         var trustedResult = new Entity("os_sr_avq", Guid.NewGuid())
         {
             ["ownerid"] = new EntityReference("systemuser", Actor),
             ["createdby"] = new EntityReference("systemuser", Actor),
-            ["modifiedby"] = new EntityReference("systemuser", Guid.NewGuid()),
+            ["modifiedby"] = new EntityReference("systemuser", resultWriter),
             ["createdon"] = now.AddMinutes(-2),
             ["os_sr_avq_qat"] = now.AddMinutes(-1),
             ["modifiedon"] = now,
             ["versionnumber"] = 2L,
             ["os_sr_avq_stat"] = new OptionSetValue(100000001)
         };
-        Check(Trusted(trustedResult), "Direct authorized writer after requester creation proves terminal handoff.");
+        Check(Trusted(trustedResult), "Only the configured result writer after requester creation proves terminal handoff.");
+        trustedResult["modifiedby"] = new EntityReference("systemuser", Guid.NewGuid());
+        Check(!Trusted(trustedResult), "A different non-requester cannot impersonate the configured result writer.");
         trustedResult["modifiedby"] = new EntityReference("systemuser", Actor);
         Check(!Trusted(trustedResult), "Requester cannot be the result writer.");
         trustedResult["modifiedby"] = new EntityReference("systemuser", Guid.NewGuid());
@@ -228,25 +253,31 @@ internal static partial class Program
                 action == Round1Availability.QueryAction ? 0 : 30);
             return host;
         }
+        string OperationalPolicy(Guid resultWriter) =>
+            "v3|enabled=true|organizationId=" + Organization.ToString("D") +
+            "|firstActor=" + Actor.ToString("D") + "|secondActor=" + SecondBusinessActor.ToString("D") +
+            "|providerOperational=true|resultWriterUserId=" + resultWriter.ToString("D");
         var capability = SchedulingHost(Round1Availability.CapabilitiesAction);
         new ApplyCandidateAction().Execute(capability);
         Check((string)capability.Output["ResultCode"] == "AvailabilityRead" &&
             (string)capability.Output["ScopedData"] ==
-                "{\"schemaVersion\":1,\"providerOperational\":false,\"manualSchedulingOperational\":true,\"availabilityRequestEnabled\":true}" &&
+                "{\"schemaVersion\":1,\"providerOperational\":false,\"manualSchedulingOperational\":true,\"availabilityRequestEnabled\":false}" &&
             capability.Updates == 0 && capability.Receipt == null,
-            "NORMAL capability enables only the read-only request path while provider-backed writes remain disabled");
+            "Provider-off NORMAL capability preserves manual scheduling and disables availability requests");
         var query = SchedulingHost(Round1Availability.QueryAction);
         query.CandidateWriteAccess = false;
         query.CandidateOwnerId = Guid.NewGuid();
         new ApplyCandidateAction().Execute(query);
         Check((string)query.Output["ResultCode"] == "AvailabilityRead" &&
-            ((string)query.Output["ScopedData"]).Contains("\"state\":\"Pending\"") &&
-            query.AvailabilityQueryCreates == 1 && query.Updates == 0 &&
+            ((string)query.Output["ScopedData"]).Contains("\"state\":\"Failed\"") &&
+            ((string)query.Output["ScopedData"]).Contains("\"errorCode\":\"AVAILABILITY_PROVIDER_UNAVAILABLE\"") &&
+            query.AvailabilityQueryCreates == 0 && query.Updates == 0 &&
             query.ScheduleCreates == 0 && query.ScheduleUpdates == 0 && query.Receipt == null,
-            "NORMAL availability creates one caller-scoped AVQ request with Candidate Read and no Candidate Write");
+            "Provider-off NORMAL availability fails closed without creating an AVQ request");
         var onlineQuery = SchedulingHost(Round1Availability.QueryAction);
         onlineQuery.Input["LocationId"] = Guid.Empty;
         onlineQuery.Input.Remove("Notes");
+        onlineQuery.NormalPolicyValue = OperationalPolicy(Guid.NewGuid());
         var onlineRequest = new ActionRequest(Actor,
             onlineQuery.Input.ToDictionary(pair => pair.Key, pair => (object?)pair.Value), DateTime.UtcNow);
         Check(Round1Availability.FromRequest(onlineRequest).Mode == Round1InterviewMode.Online,

@@ -1,18 +1,55 @@
 using System;
+using System.Linq;
 using Microsoft.Crm.Sdk.Messages;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 
 namespace os_sr_cact
 {
+    internal sealed class AvailabilityProviderControl
+    {
+        public static AvailabilityProviderControl Disabled { get; } =
+            new AvailabilityProviderControl(false, Guid.Empty);
+
+        public AvailabilityProviderControl(bool providerOperational, Guid resultWriterUserId)
+        {
+            ProviderOperational = providerOperational;
+            ResultWriterUserId = resultWriterUserId;
+        }
+
+        public bool ProviderOperational { get; }
+        public Guid ResultWriterUserId { get; }
+        public bool IsOperational => ProviderOperational && ResultWriterUserId != Guid.Empty;
+    }
+
+    internal sealed class NormalBusinessPolicy
+    {
+        public bool Enabled { get; }
+        public Guid OrganizationId { get; }
+        public Guid FirstActor { get; }
+        public Guid SecondActor { get; }
+        public AvailabilityProviderControl AvailabilityProvider { get; }
+
+        public NormalBusinessPolicy(bool enabled, Guid organizationId, Guid firstActor, Guid secondActor,
+            AvailabilityProviderControl availabilityProvider)
+        {
+            Enabled = enabled;
+            OrganizationId = organizationId;
+            FirstActor = firstActor;
+            SecondActor = secondActor;
+            AvailabilityProvider = availabilityProvider;
+        }
+    }
+
     internal static class NormalBusinessAuthorization
     {
         private const string ConfigurationName = "os_sr_ncrcfg";
 
         public static string? Require(IOrganizationService service, Guid organizationId, Guid actorId,
-            string action, Guid? candidateId)
+            string action, Guid? candidateId, out AvailabilityProviderControl availabilityProvider)
         {
             var policy = ReadPolicy(service);
+            availabilityProvider = policy.AvailabilityProvider;
             if (policy.OrganizationId != organizationId || organizationId == Guid.Empty)
                 throw new OperationError("NORMAL_CREATE_ORGANIZATION_REJECTED");
             if (!policy.Enabled)
@@ -47,8 +84,46 @@ namespace os_sr_cact
             return candidate.RowVersion;
         }
 
-        private static (bool Enabled, Guid OrganizationId, Guid FirstActor, Guid SecondActor) ReadPolicy(
-            IOrganizationService service)
+        internal static NormalBusinessPolicy ParsePolicyValue(string? raw)
+        {
+            var fields = raw?.Split('|');
+            var version = fields?.FirstOrDefault();
+            if (fields == null || version != "v2" && version != "v3" ||
+                fields.Length != (version == "v2" ? 5 : 7) ||
+                !fields[1].StartsWith("enabled=", StringComparison.Ordinal) ||
+                !fields[2].StartsWith("organizationId=", StringComparison.Ordinal) ||
+                !fields[3].StartsWith("firstActor=", StringComparison.Ordinal) ||
+                !fields[4].StartsWith("secondActor=", StringComparison.Ordinal))
+                throw new OperationError("NORMAL_CREATE_CONFIGURATION_REJECTED");
+            var enabled = fields[1].Substring("enabled=".Length);
+            if (enabled != "true" && enabled != "false")
+                throw new OperationError("NORMAL_CREATE_CONFIGURATION_REJECTED");
+            var organization = ParseGuid(fields[2].Substring("organizationId=".Length));
+            var firstActor = ParseGuid(fields[3].Substring("firstActor=".Length));
+            var secondActor = ParseGuid(fields[4].Substring("secondActor=".Length));
+            if (firstActor == secondActor)
+                throw new OperationError("NORMAL_CREATE_CONFIGURATION_REJECTED");
+
+            var provider = AvailabilityProviderControl.Disabled;
+            if (version == "v3")
+            {
+                if (!fields[5].StartsWith("providerOperational=", StringComparison.Ordinal) ||
+                    !fields[6].StartsWith("resultWriterUserId=", StringComparison.Ordinal))
+                    throw new OperationError("NORMAL_CREATE_CONFIGURATION_REJECTED");
+                var providerOperational = fields[5].Substring("providerOperational=".Length);
+                if (providerOperational != "true" && providerOperational != "false")
+                    throw new OperationError("NORMAL_CREATE_CONFIGURATION_REJECTED");
+                var resultWriter = ParseGuid(fields[6].Substring("resultWriterUserId=".Length));
+                if (resultWriter == firstActor || resultWriter == secondActor ||
+                    providerOperational == "true" && enabled != "true")
+                    throw new OperationError("NORMAL_CREATE_CONFIGURATION_REJECTED");
+                provider = new AvailabilityProviderControl(providerOperational == "true", resultWriter);
+            }
+
+            return new NormalBusinessPolicy(enabled == "true", organization, firstActor, secondActor, provider);
+        }
+
+        private static NormalBusinessPolicy ReadPolicy(IOrganizationService service)
         {
             var definitions = new QueryExpression("environmentvariabledefinition")
             {
@@ -74,22 +149,7 @@ namespace os_sr_cact
                 throw new OperationError("NORMAL_CREATE_CONFIGURATION_REJECTED");
 
             var raw = valueResult.Entities[0].GetAttributeValue<string>("value");
-            var fields = raw?.Split('|');
-            if (fields == null || fields.Length != 5 || fields[0] != "v2" ||
-                !fields[1].StartsWith("enabled=", StringComparison.Ordinal) ||
-                !fields[2].StartsWith("organizationId=", StringComparison.Ordinal) ||
-                !fields[3].StartsWith("firstActor=", StringComparison.Ordinal) ||
-                !fields[4].StartsWith("secondActor=", StringComparison.Ordinal))
-                throw new OperationError("NORMAL_CREATE_CONFIGURATION_REJECTED");
-            var enabled = fields[1].Substring("enabled=".Length);
-            if (enabled != "true" && enabled != "false")
-                throw new OperationError("NORMAL_CREATE_CONFIGURATION_REJECTED");
-            var organization = ParseGuid(fields[2].Substring("organizationId=".Length));
-            var firstActor = ParseGuid(fields[3].Substring("firstActor=".Length));
-            var secondActor = ParseGuid(fields[4].Substring("secondActor=".Length));
-            if (firstActor == secondActor)
-                throw new OperationError("NORMAL_CREATE_CONFIGURATION_REJECTED");
-            return (enabled == "true", organization, firstActor, secondActor);
+            return ParsePolicyValue(raw);
         }
 
         private static Guid ParseGuid(string value)

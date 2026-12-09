@@ -2,6 +2,17 @@
 
 This log separates explicit product rules from choices requiring confirmation. Dated entries identify the applicable decision and acceptance evidence; a design proposal is not approval.
 
+## Production Graph read-only qualification and NORMAL integration (OWNER APPROVED, 2026-12-09)
+
+Owner confirms the Production Dataverse URL https://org14938ec2.crm4.dynamics.com and explicitly authorizes all necessary read-only Production qualification, verification of the existing Graph connection, preparation of target-bound manifests, and completion of NORMAL provider integration in source.
+
+- Target VN LMV IT, expected environment ID 92e44afb-6c3a-eb1a-8154-4ed51e1e6e42, organization ID 0706072c-54ea-f011-872b-000d3ab60060; independently verify against active PAC context and Dataverse WhoAmI before target resource reads.
+- Refresh complete Solution membership, security, installed package topology, exact rollback provenance, API handler/guard registrations, Flow definition/state and existing connection binding/identity evidence. Prepare target-bound manifests with real observations, never fabricated values.
+- Complete the controlled NORMAL provider operational-state mechanism in source, preserving fail-closed behavior and independently verified trusted result-writer identity, runtime handoff and fresh exact-minute availability evidence. Do not simply flip IsOperational or bypass trust checks. Provide a versioned candidate if source changes require it; avoid intermediate deployments and unnecessary rebuilds. Preserve published Scheduling UI 2.4 and manual fallback.
+- Existing connection verification is read-only under existing permissions; no new connection, credential mutation, reauthorization, consent, new permission, or Flow execution is authorized by this read-only decision. If interactive authentication is required, identify the precise operator action. Do not execute a test that creates or modifies a Dataverse request row under this authorization.
+- No Production changes, package dispatch, Flow update/activation, UI publication, role/security changes, event/invitation, business-data mutation or automatic booking. Prepare one consolidated bounded deployment and runtime test plan for separate authorization.
+- This resolves the target URL and read-only approval gates in PRODUCTION_GRAPH_AVAILABILITY_APPROVAL_REQUEST.md (commit 6f596bcbf0e9e7f792d48bc70b72d10bdb981e8f). It does not authorize the remaining write/test scopes.
+
 ## Publisher coordination simplification and live freeze confirmation (OWNER APPROVED, 2026-12-08)
 
 Owner explicitly confirms that the exclusive publisher freeze is active and there are no conflicting deployment activities. Owner approves actual confirmation by the Owner or an authorized operator as sufficient publisher-coordination evidence, replacing the requirement for a separate independent observation. This decision supersedes the independent-evidence clause in the Scheduling UI 2.4 publication authorization b45d815ca84e2416470427874b70cacf69ebf7c0 and applies to future ATSSug publications unless superseded.

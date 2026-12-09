@@ -1,5 +1,34 @@
 # Current State
 
+## Integration writer qualification (2026-12-09; read-only; blocked)
+
+Owner decision `6a545a9d45133ab221cadc1059c912d62384b1c4` authorizes only
+qualification and preparation. PAC matched the previously confirmed Production
+target. The existing `BSO-RS Support - Availability Integration` role has exactly
+Global Read/Write on `os_sr_avq` and Global Read on `os_sr_ta` and `os_sr_loc`;
+it has no direct user or team assignments. No assignment was made.
+
+The live `os_sr_avchk` definition still names `os_sr_avchk_dataverse_cr` and
+`new_sharedwebcontents_8b646`. The former's existing Dataverse connection metadata
+identifies an authorized BSO actor, who is enabled and inherits System
+Administrator through a team; that actor is not an eligible independent writer.
+The Graph connection metadata identifies the same actor, but metadata and
+`Connected` do not prove current credentials or the Flow's effective runtime
+identity. The two other human owners of inspected bound Dataverse references have
+System Administrator directly or through a team; reference ownership alone does
+not prove connection identity. A non-interactive source-control integration
+application was found, but BSO authorization, a suitable existing connection and
+runtime binding were not demonstrated. Other connection metadata visible to this
+session lacks enough account information to establish a qualified writer.
+
+**No writer selected:** no existing, non-admin, BSO-authorized identity with a
+verified independent Dataverse connection was established. No strict v3 value
+was created; provider-off and manual fallback remain required. The exact conditional
+role assignment, configuration shape, operator qualification and bounded release
+approval are in the [consolidated request](PRODUCTION_GRAPH_AVAILABILITY_APPROVAL_REQUEST.md#integration-identity-qualification-and-conditional-approval).
+No Graph call, Production mutation, package rebuild, Flow activation, UI change or
+booking occurred.
+
 ## AVQ availability-only qualification (2026-12-09; not deployed)
 
 The opt-in Release variant excludes only the disabled booking plugin type; normal

@@ -33,7 +33,10 @@ results. It clears selection immediately on input change. Individual event
 boundaries remain separate even if partition states are merged. Selection and
 partition times use Vietnam time independently of the browser's timezone; the
 event list additionally exposes explicitly labelled exact UTC timestamps,
-without rounding fractional event boundaries for display.
+without rounding fractional event boundaries for display. Selection galleries
+use compact rows and focusable selection targets; changing selection mode or
+expiry clears the chosen window. The recovered `ModernTextInput@1.1.2` family
+uses `Default` for the notes input.
 
 ## Exact Studio configuration actions (not performed)
 
@@ -137,9 +140,23 @@ pwsh -NoLogo -NoProfile -File .\tests\SchedulingCustomPageSource.Tests.ps1
 
 The source checks use installed Python/PyYAML. They validate YAML/property wiring
 and offline oracle behavior, **not** Studio compilation or tenant execution.
-Local PAC SourceCode pack and unpack both exited 0; final `App` and `Screen1`
-source bytes matched their readback SHA-256 values exactly. The resulting local
-container remains in protected recovery storage, not Git or a qualified release.
+For a reproducible offline candidate, supply the existing protected recovered
+SourceCode directory and a **new** `.msapp` path outside Git:
+
+```powershell
+pwsh -NoLogo -NoProfile -File .\scripts\Build-SchedulingCustomPageCandidate.ps1 `
+  -RecoveredSource '<protected-recovered-page-source>' `
+  -OutputMsapp '<protected-existing-directory>\scheduling-candidate.msapp'
+```
+
+The script copies metadata into a uniquely named staging directory, overlays
+only `Src`, packs and unpacks locally, compares all three source-file hashes, and
+removes its own staging directory. It refuses to overwrite an existing output or
+write staging into the repository or recovered source. Keep metadata and the
+resulting candidate protected: they are not a qualified release.
+
+Local PAC SourceCode pack and unpack both exited 0; `App`, `Screen1`, and
+`_EditorState` source bytes matched their readback SHA-256 values exactly.
 
 Platform references:
 [Dataverse actions in Power Fx](https://learn.microsoft.com/en-us/power-apps/maker/canvas-apps/connections/connection-common-data-service#call-dataverse-actions-directly-in-power-fx),

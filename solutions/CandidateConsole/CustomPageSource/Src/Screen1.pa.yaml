@@ -12,6 +12,8 @@ Screens:
         Set(varDirty, false);
         Set(varRequestId, Blank());
         Set(varResult, Blank());
+        Set(varWindowStart, Blank());
+        Set(varWindowEnd, Blank());
         Set(varSelectedStart, Blank());
         Set(varSelectedEnd, Blank());
         Clear(colIntervals);
@@ -102,7 +104,7 @@ Screens:
             AccessibleLabel: ="Time selection"
             Items: =Table({Value:"15-minute slots"}, {Value:"Common Free Windows"})
             ItemDisplayText: =ThisItem.Value
-            OnChange: =Clear(colSelectedSlots); Set(varSelectedStart, Blank()); Set(varSelectedEnd, Blank())
+            OnChange: =Clear(colSelectedSlots); Set(varWindowStart, Blank()); Set(varWindowEnd, Blank()); Set(varSelectedStart, Blank()); Set(varSelectedEnd, Blank()); Reset(txtCustomStart); Reset(txtCustomEnd)
             X: =24
             Y: =180
       - galAvailableSlots:
@@ -113,6 +115,7 @@ Screens:
             Visible: =ddSelectionMode.Selected.Value = "15-minute slots"
             AccessibleLabel: ="Verified free 15-minute slots; select adjacent slots"
             DisplayMode: =If(varLoading || IsBlank(varResult) || Now() >= varExpiresAt, DisplayMode.Disabled, DisplayMode.Edit)
+            TemplateSize: =44
             OnSelect: |-
               =If(
                   IsBlank(varResult) || Now() >= varExpiresAt,
@@ -140,6 +143,17 @@ Screens:
             X: =24
             Y: =230
           Children:
+            - rectSlotSelect:
+                Control: Rectangle@2.3.0
+                Properties:
+                  Fill: =RGBA(0, 0, 0, 0)
+                  HoverFill: =RGBA(0, 0, 0, 0)
+                  PressedFill: =RGBA(0, 0, 0, 0)
+                  TabIndex: =0
+                  AccessibleLabel: =lblSlot.Text
+                  OnSelect: =Select(Parent)
+                  Width: =Parent.TemplateWidth
+                  Height: =Parent.TemplateHeight
             - lblSlot:
                 Control: ModernText@1.0.0
                 Properties:
@@ -154,6 +168,8 @@ Screens:
             Items: =Sort(colWindows, StartAt)
             Visible: =ddSelectionMode.Selected.Value = "Common Free Windows"
             AccessibleLabel: ="Common Free Windows in Vietnam time"
+            DisplayMode: =If(varLoading || IsBlank(varResult) || Now() >= varExpiresAt, DisplayMode.Disabled, DisplayMode.Edit)
+            TemplateSize: =44
             OnSelect: |-
               =Set(varWindowStart, ThisItem.StartAt);
               Set(varWindowEnd, ThisItem.EndAt);
@@ -166,6 +182,17 @@ Screens:
             X: =24
             Y: =230
           Children:
+            - rectWindowSelect:
+                Control: Rectangle@2.3.0
+                Properties:
+                  Fill: =RGBA(0, 0, 0, 0)
+                  HoverFill: =RGBA(0, 0, 0, 0)
+                  PressedFill: =RGBA(0, 0, 0, 0)
+                  TabIndex: =0
+                  AccessibleLabel: =lblWindow.Text
+                  OnSelect: =Select(Parent)
+                  Width: =Parent.TemplateWidth
+                  Height: =Parent.TemplateHeight
             - lblWindow:
                 Control: ModernText@1.0.0
                 Properties:
@@ -212,6 +239,7 @@ Screens:
                       },
                       If(
                           !IsBlank(varResult) && Now() < varExpiresAt &&
+                          !IsBlank(varWindowStart) && !IsBlank(varWindowEnd) &&
                           s > Now() && e > s && s >= varWindowStart && e <= varWindowEnd &&
                           CountIf(colWindows, StartAt <= s && EndAt >= e) = 1,
                           Set(varSelectedStart, s); Set(varSelectedEnd, e),
@@ -228,6 +256,7 @@ Screens:
           Properties:
             AccessibleLabel: ="Detailed Talent Acquisition availability"
             Items: =Sort(Filter(colIntervals, Role = "TA"), StartAt)
+            TemplateSize: =48
             Width: =360
             Height: =260
             X: =400
@@ -245,6 +274,7 @@ Screens:
           Properties:
             AccessibleLabel: ="Detailed Meeting Room availability"
             Items: =Sort(Filter(colIntervals, Role = "Room"), StartAt)
+            TemplateSize: =48
             Visible: =ddInterviewMode.Selected.Value = "onsite"
             Width: =360
             Height: =260
@@ -263,6 +293,7 @@ Screens:
           Properties:
             AccessibleLabel: ="Individual event boundaries - no subjects or mailbox details"
             Items: =Sort(colEvents, StartAt)
+            TemplateSize: =44
             Width: =750
             Height: =150
             X: =400
@@ -321,6 +352,7 @@ Screens:
                   Set(varResult, Blank());
                   Clear(colIntervals); Clear(colEvents); Clear(colWindows); Clear(colSlots);
                   Clear(colSelectedSlots);
+                  Set(varWindowStart, Blank()); Set(varWindowEnd, Blank());
                   Set(varSelectedStart, Blank()); Set(varSelectedEnd, Blank());
                   Set(varStatus, "Unknown - availability expired. Change a selection to reload.")
               )

@@ -54,10 +54,56 @@ def formulas(node):
 formulas(screen)
 formulas(app)
 delimiters((root / "ManualConfirm.OnSelect.fx").read_text())
+
+def argument_count(formula, marker):
+    start = formula.index(marker) + len(marker)
+    depth, quoted, count, i = 1, False, 1, start
+    while i < len(formula):
+        c = formula[i]
+        if c == '"':
+            if quoted and formula[i:i+2] == '""':
+                i += 2
+                continue
+            quoted = not quoted
+        elif not quoted:
+            if c in "([{":
+                depth += 1
+            elif c in ")]}":
+                depth -= 1
+                if depth == 0:
+                    return count
+            elif c == "," and depth == 1:
+                count += 1
+        i += 1
+    raise AssertionError(f"Unclosed call: {marker}")
+
+on_visible = screen["Properties"]["OnVisible"]
+assert argument_count(on_visible[on_visible.index("If(SchedulingBindings.contextEnabled,"):], "If(") == 2
+assert argument_count(on_visible, "IfError(") == 2
+assert argument_count(on_visible[re.search(r"If\(\s*Lower\(Param\(", on_visible).start():], "If(") == 3
 for target in re.findall(r"Select\((\w+)\)", text):
     assert target == "Parent" or target in controls, f"Unresolved Select target: {target}"
 for event in ("ddTA", "ddRoom", "ddInterviewMode", "dpInterviewDate"):
     assert "Select(btnInvalidate)" in controls[event]["Properties"]["OnChange"], event
+for gallery, child_name, label_name in (
+    ("galAvailableSlots", "rectSlotSelect", "lblSlot"),
+    ("galCommonWindows", "rectWindowSelect", "lblWindow"),
+):
+    control = controls[gallery]
+    assert control["Properties"]["TemplateSize"] == "=44"
+    assert "Now() >= varExpiresAt" in control["Properties"]["DisplayMode"]
+    children = {name: child for item in control["Children"] for name, child in item.items()}
+    assert children[child_name]["Control"] == "Rectangle@2.3.0"
+    assert children[child_name]["Properties"]["TabIndex"] == "=0"
+    assert children[child_name]["Properties"]["OnSelect"] == "=Select(Parent)"
+    assert children[child_name]["Properties"]["AccessibleLabel"] == f"={label_name}.Text"
+    assert children[label_name]["Properties"]["OnSelect"] == "=Select(Parent)"
+mode_change = controls["ddSelectionMode"]["Properties"]["OnChange"]
+assert "Set(varWindowStart, Blank())" in mode_change and "Set(varWindowEnd, Blank())" in mode_change
+assert "!IsBlank(varWindowStart) && !IsBlank(varWindowEnd)" in controls["btnValidateCustom"]["Properties"]["OnSelect"]
+assert "Set(varWindowStart, Blank())" in controls["tmrExpiry"]["Properties"]["OnTimerEnd"]
+assert controls["txtNotes"]["Control"] == "ModernTextInput@1.1.2"
+assert controls["txtNotes"]["Properties"]["Default"] == '=""'
 invalidate = controls["btnInvalidate"]["Properties"]["OnSelect"]
 assert "Set(varRequestId, GUID())" in invalidate
 assert "Clear(colSelectedSlots)" in invalidate

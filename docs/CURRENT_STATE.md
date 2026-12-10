@@ -37,10 +37,11 @@ backups remain protected outside Git.
    `TA Directories`, and `Locations`; App Checker marked the latter two
    unused. The tracked formulas now use the visible `TA Directories` and
    `Locations` aliases, and focused offline checks pass, but this correction
-   has not been loaded or compiled in Studio. The `Candidates` source remains
-   unverified because `bso_candidate` and `os_sr_cand` share the Candidate
-   display name. Resolve that exact mapping, load the corrected source, and
-   refresh the existing Flow binding as listed in the [page instructions](../solutions/CandidateConsole/CustomPageSource/README.md).
+   has not been loaded or compiled in Studio. Resumed Studio data-source
+   details identify `Candidates` as table `os_sr_cand`; its binding is verified.
+   The underlying logical tables for `TA Directories` and `Locations` remain
+   unverified. Load the corrected source and refresh the existing Flow binding
+   as listed in the [page instructions](../solutions/CandidateConsole/CustomPageSource/README.md).
    No replacement Studio compilation, save/publish or either-user Graph runtime
    acceptance is claimed.
 2. The approved API visibility change really succeeded and exposed exactly one

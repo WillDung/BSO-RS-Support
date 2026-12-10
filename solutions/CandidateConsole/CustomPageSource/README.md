@@ -55,9 +55,10 @@ of a missing connector and must not be bypassed.
 `TA Directories`, and `Locations`. App Checker marks `TA Directories` and
 `Locations` unused because the tracked formulas previously referenced different
 aliases. The tracked formulas now use the visible aliases, but this correction
-has not yet been loaded, saved, or compiled in Studio. The `Candidates` source
-is still unverified: both `bso_candidate` and `os_sr_cand` have the display
-name Candidate, so the picker selection does not prove which table is bound.
+has not yet been loaded, saved, or compiled in Studio. Resumed Studio
+data-source details identify `Candidates` as table `os_sr_cand`; no binding
+change was needed. The underlying logical tables for `TA Directories` and
+`Locations` remain unverified.
 
 1. Retain the protected recovered `.msapp` and complete bridge definition as
    rollback inputs. The local SourceCode pack was made by overlaying these

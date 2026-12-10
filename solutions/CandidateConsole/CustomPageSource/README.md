@@ -51,6 +51,14 @@ the existing page's Studio session and explicitly accept its existing
 connection or Graph permission is approved. A missing consent is not evidence
 of a missing connector and must not be bypassed.
 
+**Studio readback (2026-12-10):** the Data pane shows `Candidates`,
+`TA Directories`, and `Locations`. App Checker marks `TA Directories` and
+`Locations` unused because the tracked formulas previously referenced different
+aliases. The tracked formulas now use the visible aliases, but this correction
+has not yet been loaded, saved, or compiled in Studio. The `Candidates` source
+is still unverified: both `bso_candidate` and `os_sr_cand` have the display
+name Candidate, so the picker selection does not prove which table is bound.
+
 1. Retain the protected recovered `.msapp` and complete bridge definition as
    rollback inputs. The local SourceCode pack was made by overlaying these
    sanitized `Src` files onto a **copy** of recovered metadata. That metadata is
@@ -61,21 +69,21 @@ of a missing connector and must not be bypassed.
    retained old `Controls` cache is not proof of replacement compilation.
    Load the imported `Src`, preserve installed control versions, and validate
    it in Studio before considering it usable.
-3. Add existing native current-environment Dataverse table sources:
+3. Verify the existing native current-environment Dataverse table bindings:
 
-   | Formula identifier | Existing logical table | Required columns |
-   | --- | --- | --- |
-   | `Candidates` | `os_sr_cand` | `os_sr_candid`, `os_sr_cand_stat` |
-   | `TalentAcquisitions` | `os_sr_ta` | `os_sr_taid`, `os_sr_ta_nm`, `statecode` |
-   | `MeetingLocations` | `os_sr_loc` | `os_sr_locid`, `os_sr_loc_nm`, `statecode` |
-   | `InterviewSchedules` (manual candidate only) | `os_sr_intv` | Candidate, TA, Location lookups, round, status, Start, End, Notes |
+   | Studio formula identifier | Intended logical table | Required columns | Binding status |
+   | --- | --- | --- | --- |
+   | `Candidates` | `os_sr_cand` | `os_sr_candid`, `os_sr_cand_stat` | Exact source table unverified; explicitly bind `os_sr_cand`. |
+   | `'TA Directories'` | `os_sr_ta` | `os_sr_taid`, `os_sr_ta_nm`, `statecode` | Alias visible; verify the underlying table. |
+   | `Locations` | `os_sr_loc` | `os_sr_locid`, `os_sr_loc_nm`, `statecode` | Alias visible; verify the underlying table. |
+   | `InterviewSchedules` (manual candidate only) | `os_sr_intv` | Candidate, TA, Location lookups, round, status, Start, End, Notes | Outside this milestone. |
 
-   The recovered page has **empty DatabaseReferences**. These identifiers are
-   source binding names, not claims that aliases are already registered. Use the
-   Studio-resolved table/column display identifiers if Studio substitutes them.
-   Resolve Choice comparisons to their actual typed values without changing
-   semantics: Active `0`, Candidate Waiting `100010002`, Scheduled `100010003`,
-   Round 1 `100000000`, active Schedule `100000001`. Do not create/rename tables.
+   The recovered page originally had **empty DatabaseReferences**. These
+   identifiers are source binding names, not proof of the current data-source
+   mapping. Resolve Choice comparisons to their actual typed values without
+   changing semantics: Active `0`, Candidate Waiting `100010002`, Scheduled
+   `100010003`, Round 1 `100000000`, active Schedule `100000001`. Do not
+   create/rename tables.
    Native reads must execute as the signed-in user, never an owner Flow identity.
 4. Bind the existing `ATSuggAvailabilityBridge` Power Apps V2 action through the
    Power Automate pane, retaining its one text argument and `resulttext` output.

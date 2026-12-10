@@ -85,6 +85,8 @@ for target in re.findall(r"Select\((\w+)\)", text):
     assert target == "Parent" or target in controls, f"Unresolved Select target: {target}"
 for event in ("ddTA", "ddRoom", "ddInterviewMode", "dpInterviewDate"):
     assert "Select(btnInvalidate)" in controls[event]["Properties"]["OnChange"], event
+assert "Filter('TA Directories', statecode = 0)" in controls["ddTA"]["Properties"]["Items"]
+assert "Filter(Locations, statecode = 0)" in controls["ddRoom"]["Properties"]["Items"]
 for gallery, child_name, label_name in (
     ("galAvailableSlots", "rectSlotSelect", "lblSlot"),
     ("galCommonWindows", "rectWindowSelect", "lblWindow"),

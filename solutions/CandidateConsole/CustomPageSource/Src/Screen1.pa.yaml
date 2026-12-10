@@ -157,7 +157,7 @@ Screens:
             - lblSlot:
                 Control: ModernText@1.0.0
                 Properties:
-                  Text: =Text(DateAdd(ThisItem.StartAt, TimeZoneOffset(ThisItem.StartAt) + 420, TimeUnit.Minutes), "hh:mm") & " - " & Text(DateAdd(ThisItem.EndAt, TimeZoneOffset(ThisItem.EndAt) + 420, TimeUnit.Minutes), "hh:mm") & If(CountIf(colSelectedSlots, StartAt = ThisItem.StartAt) > 0, " selected", "")
+                  Text: =If(IsBlank(ThisItem.StartAt) || IsBlank(ThisItem.EndAt), "", Text(DateAdd(ThisItem.StartAt, TimeZoneOffset(ThisItem.StartAt) + 420, TimeUnit.Minutes), "hh:mm") & " - " & Text(DateAdd(ThisItem.EndAt, TimeZoneOffset(ThisItem.EndAt) + 420, TimeUnit.Minutes), "hh:mm") & If(CountIf(colSelectedSlots, StartAt = ThisItem.StartAt) > 0, " selected", ""))
                   OnSelect: =Select(Parent)
                   Width: =330
                   Height: =40
@@ -196,7 +196,7 @@ Screens:
             - lblWindow:
                 Control: ModernText@1.0.0
                 Properties:
-                  Text: =Text(DateAdd(ThisItem.StartAt, TimeZoneOffset(ThisItem.StartAt) + 420, TimeUnit.Minutes), "hh:mm:ss") & " - " & Text(DateAdd(ThisItem.EndAt, TimeZoneOffset(ThisItem.EndAt) + 420, TimeUnit.Minutes), "hh:mm:ss")
+                  Text: =If(IsBlank(ThisItem.StartAt) || IsBlank(ThisItem.EndAt), "", Text(DateAdd(ThisItem.StartAt, TimeZoneOffset(ThisItem.StartAt) + 420, TimeUnit.Minutes), "hh:mm:ss") & " - " & Text(DateAdd(ThisItem.EndAt, TimeZoneOffset(ThisItem.EndAt) + 420, TimeUnit.Minutes), "hh:mm:ss"))
                   OnSelect: =Select(Parent)
                   Width: =330
                   Height: =40
@@ -265,7 +265,7 @@ Screens:
             - lblTAInterval:
                 Control: ModernText@1.0.0
                 Properties:
-                  Text: ="TA " & ThisItem.State & " " & Text(DateAdd(ThisItem.StartAt, TimeZoneOffset(ThisItem.StartAt) + 420, TimeUnit.Minutes), "hh:mm:ss") & " - " & Text(DateAdd(ThisItem.EndAt, TimeZoneOffset(ThisItem.EndAt) + 420, TimeUnit.Minutes), "hh:mm:ss")
+                  Text: =If(IsBlank(ThisItem.StartAt) || IsBlank(ThisItem.EndAt), "", "TA " & ThisItem.State & " " & Text(DateAdd(ThisItem.StartAt, TimeZoneOffset(ThisItem.StartAt) + 420, TimeUnit.Minutes), "hh:mm:ss") & " - " & Text(DateAdd(ThisItem.EndAt, TimeZoneOffset(ThisItem.EndAt) + 420, TimeUnit.Minutes), "hh:mm:ss"))
                   Width: =350
                   Height: =44
       - galRoom:
@@ -284,7 +284,7 @@ Screens:
             - lblRoomInterval:
                 Control: ModernText@1.0.0
                 Properties:
-                  Text: ="Room " & ThisItem.State & " " & Text(DateAdd(ThisItem.StartAt, TimeZoneOffset(ThisItem.StartAt) + 420, TimeUnit.Minutes), "hh:mm:ss") & " - " & Text(DateAdd(ThisItem.EndAt, TimeZoneOffset(ThisItem.EndAt) + 420, TimeUnit.Minutes), "hh:mm:ss")
+                  Text: =If(IsBlank(ThisItem.StartAt) || IsBlank(ThisItem.EndAt), "", "Room " & ThisItem.State & " " & Text(DateAdd(ThisItem.StartAt, TimeZoneOffset(ThisItem.StartAt) + 420, TimeUnit.Minutes), "hh:mm:ss") & " - " & Text(DateAdd(ThisItem.EndAt, TimeZoneOffset(ThisItem.EndAt) + 420, TimeUnit.Minutes), "hh:mm:ss"))
                   Width: =350
                   Height: =44
       - galEvents:

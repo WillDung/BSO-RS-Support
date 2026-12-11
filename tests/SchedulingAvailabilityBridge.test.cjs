@@ -76,11 +76,38 @@ test("Power Apps V2 accepts only JSON-text input matching the v1 oracle", () => 
   assert.equal(triggerName, "When_Power_App_calls_bridge");
   assert.equal(trigger.type, "Request");
   assert.equal(trigger.kind, "PowerAppV2");
-  assert.deepEqual(Object.keys(trigger.inputs.schema.properties), ["requestJson"]);
-  assert.deepEqual(trigger.inputs.schema.required, ["requestJson"]);
-  assert.equal(trigger.inputs.schema.properties.requestJson.type, "string");
+  assert.deepEqual(trigger.inputs.schema, {
+    type: "object",
+    required: ["requestJson"],
+    properties: {
+      requestJson: {
+        title: "requestJson",
+        type: "string",
+        "x-ms-content-hint": "TEXT",
+        "x-ms-dynamically-added": true
+      }
+    }
+  });
   assert.equal(trigger.inputs.schema.secureData, undefined);
   assert.deepEqual(trigger.runtimeConfiguration.secureData.properties, ["inputs", "outputs"]);
+
+  const responseActions = Object.values(actions).filter((action) => action.type === "Response");
+  assert.equal(responseActions.length, 7);
+  const responseSchema = {
+    type: "object",
+    required: ["resulttext"],
+    properties: {
+      resulttext: {
+        title: "resultText",
+        type: "string",
+        "x-ms-content-hint": "TEXT",
+        "x-ms-dynamically-added": true
+      }
+    }
+  };
+  for (const response of responseActions) {
+    assert.deepEqual(response.inputs.schema, responseSchema);
+  }
 
   const requestSchema = actions.Parse_request_json_text.inputs.schema;
   const requestKeys = Object.keys(requestSchema.properties).sort();

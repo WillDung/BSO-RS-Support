@@ -48,6 +48,17 @@ The response schema exposes the JSON text as `resulttext` (schema title
 successful response has this shape; these values are synthetic examples and
 not observed Flow output:
 
+The checked-in source candidate omits `additionalProperties` from the outer
+Power Apps V2 trigger wrapper while retaining strict unknown-key rejection in
+the inner nine-key JSON Parse JSON schema. All seven Power Apps Response
+branches retain the same required `resulttext` string schema. This is a
+targeted WADL-compatibility change. The owner reported that the existing saved
+Flow accepted the one-field patch and its readback was verified. Studio
+remove/re-add and successful binding still require direct verification; this
+local contract test does not prove WADL conversion or resolve connection
+reference authorization. Do not weaken request validation or change
+connection references as a workaround.
+
 ```json
 {
   "contractVersion": 1,

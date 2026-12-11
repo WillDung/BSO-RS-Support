@@ -22,7 +22,6 @@
       "inputs": {
         "schema": {
           "type": "object",
-          "additionalProperties": false,
           "required": [
             "requestJson"
           ],

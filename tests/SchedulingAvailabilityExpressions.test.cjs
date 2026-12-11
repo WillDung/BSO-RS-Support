@@ -160,7 +160,9 @@ test("native request validation accepts ID-only Online input without GUID genera
     locationId: null, interviewMode: "online", interviewDate: "2026-01-12",
     startUtc: "2026-01-12T02:00:00Z", endUtc: "2026-01-12T10:00:00Z"
   };
-  const expression = findAction("Validate_request", definition.actions).expression;
+  const validationAction = findAction("Validate_request", definition.actions);
+  assert.equal(validationAction.type, "Compose");
+  const expression = validationAction.inputs;
   const validate = (value) =>
     evaluateNative(expression, { bodies: { Parse_request_json_text: value } });
   assert.equal(validate(request), true);
@@ -173,6 +175,17 @@ test("native request validation accepts ID-only Online input without GUID genera
       assert.equal(validate({ ...request, [key]: invalid }), false);
     }
   }
+  const runtimeGate = findAction("Runtime_enabled_gate", definition.actions);
+  const refusal = runtimeGate.else.actions.Set_request_or_runtime_refusal_result_override;
+  const classifyRequest = (isValid) => {
+    assert.equal(evaluateNative(runtimeGate.expression,
+      { outputs: { Validate_request: isValid } }), false);
+    return JSON.parse(evaluateNative(refusal.inputs.value,
+      { outputs: { Validate_request: isValid } }));
+  };
+  assert.equal(classifyRequest(true).reason, "RUNTIME_DISABLED");
+  assert.equal(classifyRequest(false).reason, "INVALID_REQUEST");
+
   const schedules = findAction("Invoke_getSchedule", definition.actions)
     .inputs.parameters["request/body"].schedules;
   const bodies = {

@@ -8,11 +8,15 @@ import package. The protected applied container preserves the existing Graph
 connection, uses Graph `embedded` and Dataverse `invoker`, and binds the two
 approved actors privately. No account, connection or permission was created.
 
-`source-candidate.json` still records `runtimeEnabled: false`. The native gate
-remains `@equals(false, true)`, and the existing Flow On state was preserved.
-Service validation and saved reference metadata do **not** prove run-only
-authorization, effective runtime identity, Graph execution or both-user
-acceptance. Those remain unverified; no live lookup was executed. See
+That saved-container status predates the local single-response experiment
+below; the experiment has not been applied to the saved Flow. The
+`source-candidate.json` still records `runtimeEnabled: false`, and the local
+candidate predicate retains a hard-false clause:
+`@and(outputs('Validate_request'), equals(false, true))`. The existing Flow On
+state was preserved in the saved container. Service validation and saved
+reference metadata do **not** prove run-only authorization, effective runtime
+identity, Graph execution or both-user acceptance. Those remain unverified; no
+live lookup was executed. See
 [Current State](../../docs/CURRENT_STATE.md) for the page consent and Console
 compatibility stop conditions.
 
@@ -21,9 +25,9 @@ compatibility stop conditions.
 The actual service rejected excessive action nesting, multi-variable
 initialization, an undeclared variable, an unbalanced expression, unsupported
 secure-output settings and Parse JSON schema patterns. The corrected definition
-uses sequential refusal-terminating guards, individual variable initialization
-and native GUID/date/coverage/timestamp validation. Its deepest action nesting
-stays within the service's eight-level limit.
+uses individual variable initialization and native GUID/date/coverage/timestamp
+validation. Its deepest action nesting stays within the service's eight-level
+limit.
 
 Parse JSON supports secure inputs, not an independent secure-outputs setting;
 its outputs inherit protection. Unsupported masking was removed from variable
@@ -50,14 +54,20 @@ not observed Flow output:
 
 The checked-in source candidate omits `additionalProperties` from the outer
 Power Apps V2 trigger wrapper while retaining strict unknown-key rejection in
-the inner nine-key JSON Parse JSON schema. All seven Power Apps Response
-branches retain the same required `resulttext` string schema. This is a
-targeted WADL-compatibility change. The owner reported that the existing saved
-Flow accepted the one-field patch and its readback was verified. Studio
-remove/re-add and successful binding still require direct verification; this
-local contract test does not prove WADL conversion or resolve connection
-reference authorization. Do not weaken request validation or change
-connection references as a workaround.
+the inner nine-key JSON Parse JSON schema. The owner reported that the saved
+Flow accepted that one-field trigger patch and its readback was verified.
+
+**Single-response compatibility experiment (local candidate only):** the seven
+Power Apps Response actions have been replaced in this source with one root
+response. Request/runtime, caller, reference, and provider refusals set a
+sanitized result override; the final response prefers that override over a
+completed result and waits for both the Try and Catch scopes. The request
+contract, caller authorization, connection bindings, Graph operation, and
+hard-false runtime gate are unchanged. This tests the hypothesis that multiple
+Response actions caused Studio's WADL conversion failure; it is not evidence
+that the saved Flow or Studio accepts the change. The candidate has not been
+deployed. Do not weaken request validation or change connection references as
+a workaround.
 
 ```json
 {

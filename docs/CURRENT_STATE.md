@@ -25,6 +25,15 @@ backups remain protected outside Git.
 - A final fresh component readback reconfirmed the accepted Bridge container,
   disabled runtime, connection modes, restored private API with its original
   handler/privilege, and existing page identity/type.
+- The checked-in Bridge source now has a **local-only single-response
+  compatibility experiment**: refusal branches set sanitized result overrides
+  and one root response waits for the Try/Catch scopes. The request contract,
+  caller authorization, connections, Graph operation and hard-false runtime
+  predicate are preserved. The candidate passes the focused Node and protected
+  container-builder suites, but it has not been applied to the saved Flow;
+  Studio conversion/binding, compilation and live Graph acceptance remain
+  unverified. The saved container and its prior `FlowWadlConversionNotSupported`
+  result are not changed by this experiment. See the [Bridge details](../automation/SchedulingAvailabilityBridge/README.md).
 - The changed Bridge/expression suites pass **21 Node tests, 0 failures**;
   the protected Bridge candidate PowerShell suite also passes. No Core/AVQ
   rebuild, business-record mutation, calendar event, email or booking occurred.

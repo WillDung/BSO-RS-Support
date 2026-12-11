@@ -92,7 +92,7 @@ test("Power Apps V2 accepts only JSON-text input matching the v1 oracle", () => 
   assert.deepEqual(trigger.runtimeConfiguration.secureData.properties, ["inputs", "outputs"]);
 
   const responseActions = Object.values(actions).filter((action) => action.type === "Response");
-  assert.equal(responseActions.length, 7);
+  assert.equal(responseActions.length, 1);
   const responseSchema = {
     type: "object",
     required: ["resulttext"],
@@ -178,7 +178,9 @@ test("execution and caller gates fail closed before any record lookup", () => {
   assert.equal(candidate.runtimeEnabled, false);
   const runtimeGate = actions.Runtime_enabled_gate;
   const callerGate = actions.Verified_platform_caller_gate;
-  assert.equal(runtimeGate.expression, "@equals(false, true)");
+  assert.equal(actions.Validate_request.type, "Compose");
+  assert.match(runtimeGate.expression, /outputs\('Validate_request'\)/);
+  assert.match(runtimeGate.expression, /equals\(false, true\)/);
   assert.match(callerGate.expression, /Parse_approved_BSO_allowlist/);
   assert.equal(definition.parameters.approvedBsoUserIds.type, "Array");
   assert.deepEqual(definition.parameters.approvedBsoUserIds.defaultValue, []);
@@ -187,10 +189,16 @@ test("execution and caller gates fail closed before any record lookup", () => {
   assert.equal(actions.Get_invoker_systemuser.inputs.host.operationId, "ListRecords");
   assert.equal(callerGate.runAfter.Get_invoker_systemuser[0],
     "Succeeded");
-  assert.deepEqual(actions.Parse_approved_BSO_allowlist.runAfter.Runtime_enabled_gate,
+  assert.deepEqual(runtimeGate.actions.Parse_approved_BSO_allowlist.runAfter, {});
+  assert.deepEqual(actions.Get_Candidate_by_ID.runAfter, {});
+  assert.deepEqual(actions.Process_if_no_refusal.runAfter.Verified_platform_caller_gate,
     ["Succeeded"]);
-  assert.deepEqual(actions.Get_Candidate_by_ID.runAfter.Verified_platform_caller_gate,
-    ["Succeeded"]);
+  assert.match(actions.Process_if_no_refusal.expression,
+    /empty\(variables\('resultOverrideJson'\)\)/);
+  assert.ok(Object.hasOwn(callerGate.actions, "Get_Candidate_by_ID"));
+  assert.ok(Object.hasOwn(callerGate.actions, "Get_TA_by_ID"));
+  assert.ok(Object.hasOwn(callerGate.actions, "Validate_caller_scoped_references"));
+  assert.ok(Object.hasOwn(actions.Process_if_no_refusal.actions, "Invoke_getSchedule"));
   assert.deepEqual(actions.Get_TA_by_ID.runAfter.Get_Candidate_by_ID, ["Succeeded"]);
   for (const name of ["Get_Candidate_by_ID", "Get_TA_by_ID", "Get_Room_by_ID",
     "Invoke_getSchedule", "Get_invoker_systemuser"]) {
@@ -235,28 +243,41 @@ test("native action graph respects nesting and single-variable initialization li
     assert.ok(declared.has(name), `${name} must be initialized before the request scope`);
   }
   assert.deepEqual(actions.Validate_request.runAfter.Parse_request_json_text, ["Succeeded"]);
-  assert.equal(actions.Validate_request.else.runAfter, undefined);
+  assert.equal(actions.Validate_request.else, undefined);
+  assert.equal(actions.Initialize_resultOverrideJson.inputs.variables[0].value, "");
 });
 
-test("flattened request, runtime, caller, reference and provider guards terminate refusals", () => {
-  for (const [guardName, nextName] of [
-    ["Validate_request", "Runtime_enabled_gate"],
-    ["Runtime_enabled_gate", "Parse_approved_BSO_allowlist"],
-    ["Verified_platform_caller_gate", "Get_Candidate_by_ID"],
-    ["Validate_caller_scoped_references", "Capture_query_timestamp_before_provider"],
-    ["Validate_provider_coverage_and_identity", "For_each_calendar"]
-  ]) {
-    const guard = actions[guardName];
-    assert.deepEqual(guard.actions, {});
-    assert.deepEqual(actions[nextName].runAfter[guardName], ["Succeeded"]);
-    const refusal = Object.entries(guard.else.actions).find(([, action]) =>
-      action.type === "Response");
-    const stop = guard.else.actions[`Stop_after_${guardName}`];
-    assert.equal(stop.type, "Terminate");
-    assert.ok(stop.runAfter[refusal[0]].includes("Succeeded"));
-    assert.ok(stop.runAfter[refusal[0]].includes("Failed"));
-    assert.equal(JSON.parse(refusal[1].inputs.body.resulttext).state, "Unknown");
-  }
+test("refusal gates preserve fail-closed results and permit only one final response", () => {
+  const runtimeRefusal =
+    actions.Runtime_enabled_gate.else.actions.Set_request_or_runtime_refusal_result_override;
+  assert.equal(runtimeRefusal.type, "SetVariable");
+  assert.equal(runtimeRefusal.inputs.name, "resultOverrideJson");
+  assert.match(runtimeRefusal.inputs.value, /outputs\('Validate_request'\)/);
+  assert.match(runtimeRefusal.inputs.value, /INVALID_REQUEST/);
+  assert.match(runtimeRefusal.inputs.value, /RUNTIME_DISABLED/);
+
+  const callerRefusal =
+    actions.Verified_platform_caller_gate.else.actions.Set_caller_unauthorized_result_override;
+  assert.equal(JSON.parse(callerRefusal.inputs.value).reason, "CALLER_NOT_AUTHORIZED");
+  const referenceRefusal = actions.Validate_caller_scoped_references.else.actions
+    .Set_unreadable_references_result_override;
+  assert.equal(JSON.parse(referenceRefusal.inputs.value).reason, "REFERENCE_UNAVAILABLE");
+  const providerRefusal = actions.Validate_provider_coverage_and_identity.else.actions
+    .Set_invalid_provider_result_override;
+  assert.equal(JSON.parse(providerRefusal.inputs.value).reason, "PROVIDER_RESPONSE_INVALID");
+
+  assert.equal(actions.Validate_request.actions, undefined);
+  assert.deepEqual(actions.Validate_provider_coverage_and_identity.actions, {});
+  assert.deepEqual(actions.Process_if_no_refusal.actions.Respond_with_complete_result_json_text,
+    undefined);
+  assert.deepEqual(actions.Process_if_no_refusal.actions.For_each_calendar.runAfter
+    .Validate_provider_coverage_and_identity, ["Succeeded"]);
+  assert.equal(Object.values(actions).filter((action) => action.type === "Terminate").length, 0);
+  assert.ok(Object.hasOwn(definition.actions, "Respond_with_complete_result_json_text"));
+  assert.deepEqual(definition.actions.Respond_with_complete_result_json_text.runAfter, {
+    Try_request: ["Succeeded", "Failed", "TimedOut", "Skipped"],
+    Catch_request_or_provider_failure: ["Succeeded", "Failed", "TimedOut", "Skipped"]
+  });
 });
 
 test("native expressions have balanced calls and quoted strings", () => {
@@ -307,8 +328,8 @@ test("invoker authorization uses eq-userid and a two-ID allowlist before busines
     /equals\(first\(body\('Get_invoker_systemuser'\)\?\['value'\]\)\?\['isdisabled'\], false\)/);
   assert.match(actions.Verified_platform_caller_gate.expression,
     /contains\(createArray\(0, 2\), int\(first\(body\('Get_invoker_systemuser'\)/);
-  assert.match(actions.Respond_unknown_caller_unverified.inputs.body.resulttext,
-    /CALLER_NOT_AUTHORIZED/);
+  assert.equal(JSON.parse(actions.Verified_platform_caller_gate.else.actions
+    .Set_caller_unauthorized_result_override.inputs.value).reason, "CALLER_NOT_AUTHORIZED");
   assert.equal(lookup.inputs.retryPolicy.type, "none");
 });
 
@@ -397,12 +418,15 @@ test("provider response preserves exact events and computes conservative partiti
 
 test("WDL action references, run-history protection, and sanitized failures are structural", () => {
   assertRunAfterReferences(definition.actions);
-  assert.equal(actions.Respond_unknown_sanitized_failure.inputs.statusCode, 200);
-  assert.match(actions.Respond_unknown_sanitized_failure.inputs.body.resulttext,
+  assert.equal(actions.Set_unknown_sanitized_failure_result.type, "SetVariable");
+  assert.equal(actions.Set_unknown_sanitized_failure_result.inputs.name, "resultJson");
+  assert.match(actions.Set_unknown_sanitized_failure_result.inputs.value,
     /REQUEST_OR_PROVIDER_FAILURE/);
-  assert.doesNotMatch(actions.Respond_unknown_sanitized_failure.inputs.body.resulttext,
+  assert.doesNotMatch(actions.Set_unknown_sanitized_failure_result.inputs.value,
     /@body\(|@outputs\(|@triggerBody\(/);
-  assert.equal(actions.Respond_unknown_sanitized_failure.inputs.body.resultJson, undefined);
+  assert.equal(actions.Respond_with_complete_result_json_text.inputs.body.resultJson, undefined);
+  assert.match(actions.Respond_with_complete_result_json_text.inputs.body.resulttext,
+    /resultOverrideJson/);
   for (const [name, action] of Object.entries(actions)) {
     if (action.type !== "Response") continue;
     assert.equal(action.inputs.body.resultJson, undefined, `${name} must not expose resultJson`);

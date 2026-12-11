@@ -94,7 +94,8 @@ if ($null -eq $dataverseReference -or
 $runtimeGate = Find-BridgeAction -Actions $definition.actions -Name 'Runtime_enabled_gate'
 $providerAction = Find-BridgeAction -Actions $definition.actions -Name 'Invoke_getSchedule'
 $callerAction = Find-BridgeAction -Actions $definition.actions -Name 'Get_invoker_systemuser'
-if ($null -eq $runtimeGate -or $runtimeGate.expression -cne '@equals(false, true)' -or
+$expectedRuntimeGate = "@and(outputs('Validate_request'), equals(false, true))"
+if ($null -eq $runtimeGate -or $runtimeGate.expression -cne $expectedRuntimeGate -or
     $null -eq $providerAction -or
     $providerAction.inputs.host.operationId -cne $originalGraphAction.inputs.host.operationId -or
     $providerAction.inputs.host.apiId -cne $originalGraphAction.inputs.host.apiId -or

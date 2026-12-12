@@ -2,6 +2,25 @@
 
 This log separates explicit product rules from choices requiring confirmation. Dated entries identify the applicable decision and acceptance evidence; a design proposal is not approval.
 
+## NORMAL advisory Free/Busy test-data decision (OWNER APPROVED, 2026-12-12)
+
+The owner removes the ATSSug project-specific synthetic-only data requirement
+for the bounded NORMAL read-only advisory Free/Busy test. This explicitly
+supersedes D4 below for that test only; D4 remains historical and applies to
+synthetic DEV and booking tests within their approved scopes. Use one previously
+identified authorized TA and one authorized Room, existing connections, approved
+test Candidate and bounded Online/Onsite window. No business or calendar writes,
+meeting content disclosure, additional permissions, or publication.
+
+The D4 entry is a project architecture decision, not independent evidence of an
+organization-wide policy. Recent execution reports describe a remaining external
+synthetic-only restriction; its independent source has not been verified by the
+Technical Lead. This decision does not lift an actual external restriction or
+authorize bypassing execution-environment controls. If such a restriction
+applies, keep the affected test blocked until valid authorization or approved
+synthetic fixtures exist. Record the distinction accurately; do not treat
+repeated project comments as independent proof of external policy.
+
 ## Scheduling-only Custom Page advisory availability (OWNER APPROVED, 2026-12-09)
 
 Owner approves research and source implementation of a Scheduling-only Custom Page, preserving the existing Candidate Console and the approved Scheduling UI 2.4 interaction. Reuse ATSuggAvailabilityBridge and the existing authorized Microsoft Graph getSchedule connection. This is the preferred feasibility and implementation direction for advisory Busy/Free lookup, not approval of a live replacement or a proven runtime architecture.

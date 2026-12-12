@@ -26,6 +26,15 @@ It is not evidence of runtime acceptance or a grant of new production privileges
   No new accounts, permission grants, connectors or automatic booking as shortcuts.
 
 ## P0 advisory Free/Busy
+- Owner decision (2026-12-12): remove any ATSSug-specific blanket synthetic-only
+  test-data requirement for NORMAL advisory read-only acceptance. Existing
+  authorized real TA/Room calendars may be used for a bounded Free/Busy test;
+  synthetic fixtures remain optional for NORMAL and required only where an
+  applicable separate test-mode or organizational rule requires them. This
+  change does not revoke an external data-use restriction. The last execution
+  report states such a restriction still applies; do not treat project approval
+  as evidence of its removal. If it is an external requirement, use approved
+  synthetic resources or obtain authorization from the responsible authority.
 - Provider feasibility is already demonstrated; do not repeat provider research.
 - Execute the already approved disabled-only v3 schema trial using the current
   reviewed connection metadata and fresh ETag. Do not require runtime identity

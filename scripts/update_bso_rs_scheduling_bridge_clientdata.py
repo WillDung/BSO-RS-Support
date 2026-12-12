@@ -194,6 +194,7 @@ def validate_candidate(
     candidate: dict[str, object],
     baseline: dict[str, object],
     source_definition: dict[str, object],
+    disabled_schema_trial: bool = False,
 ) -> None:
     require(isinstance(candidate.get("properties"), dict), "CANDIDATE_PROPERTIES_MISSING")
     require(isinstance(baseline.get("properties"), dict), "BASELINE_PROPERTIES_MISSING")
@@ -228,7 +229,12 @@ def validate_candidate(
         dataverse_reference["api"]["name"] == DATAVERSE_REFERENCE
         and dataverse_reference["connection"]["connectionReferenceLogicalName"]
         == DATAVERSE_LOGICAL_NAME
-        and dataverse_reference["runtimeSource"] == "invoker",
+        and (
+            dataverse_reference["runtimeSource"] == "invoker"
+            if not disabled_schema_trial
+            else dataverse_reference["runtimeSource"] == "embedded"
+            and dataverse_reference.get("impersonation") == {"source": "invoker"}
+        ),
         "DATAVERSE_CONNECTION_CHANGED",
     )
 
@@ -549,6 +555,127 @@ def check_target_identity(api: API, before: dict[str, object]) -> None:
     )
 
 
+def disabled_trial_candidate(
+    protected: dict[str, object],
+    current: dict[str, object],
+    source_definition: dict[str, object],
+) -> dict[str, object]:
+    expected_current = copy.deepcopy(protected)
+    reference = expected_current["properties"]["connectionReferences"][DATAVERSE_REFERENCE]
+    require(
+        reference.get("runtimeSource") == "invoker" and "impersonation" not in reference,
+        "PROTECTED_DATAVERSE_REFERENCE_NOT_V2",
+    )
+    reference["runtimeSource"] = "embedded"
+    reference["impersonation"] = {"source": "invoker"}
+    require(canonical(current) == canonical(expected_current), "UNAPPROVED_CONTAINER_DRIFT")
+
+    candidate = copy.deepcopy(current)
+    definition = candidate["properties"]["definition"]
+    triggers = definition["triggers"]
+    old_name = "When_Power_App_calls_bridge"
+    require(set(triggers) == {old_name}, "PROTECTED_TRIGGER_NOT_V2")
+    trigger = triggers.pop(old_name)
+    schema = trigger["inputs"]["schema"]
+    require(
+        schema.get("required") == ["requestJson"]
+        and set(schema.get("properties", {})) == {"requestJson"}
+        and schema["properties"]["requestJson"].get("title") == "requestJson",
+        "PROTECTED_TRIGGER_SCHEMA_NOT_V2",
+    )
+    schema["required"] = ["text"]
+    schema["properties"]["text"] = schema["properties"].pop("requestJson")
+    triggers["manual"] = trigger
+    parser = definition["actions"]["Try_request"]["actions"]["Parse_request_json_text"]["inputs"]
+    require(parser.get("content") == "@triggerBody()?['requestJson']", "PROTECTED_PARSER_NOT_V2")
+    parser["content"] = "@triggerBody()?['text']"
+    validate_candidate(candidate, current, source_definition, disabled_schema_trial=True)
+    return candidate
+
+
+def verify_v2_candidate_receipt(
+    baseline_dir: Path, candidate_path: Path, protected: dict[str, object]
+) -> None:
+    assert_outside_git(candidate_path)
+    receipt = load_json(baseline_dir / "candidate.receipt.json")
+    candidate_bytes = candidate_path.read_bytes()
+    require(
+        isinstance(receipt, dict)
+        and receipt.get("candidateSha256") == sha256_bytes(candidate_bytes)
+        and receipt.get("runtimeEnabled") is False
+        and canonical(json.loads(candidate_bytes)) == canonical(protected),
+        "PROTECTED_V2_RECEIPT_MISMATCH",
+    )
+
+
+def run_disabled_schema_trial(args: argparse.Namespace) -> None:
+    target = target_url(args.target)
+    baseline_dir = args.baseline_dir.resolve()
+    assert_outside_git(baseline_dir)
+    before, baseline_row, protected, _, flow = read_protected_baseline(baseline_dir, target)
+    verify_v2_candidate_receipt(baseline_dir, args.protected_v2_candidate.resolve(), protected)
+    after = load_json(baseline_dir / "after.json")
+    require(after.get("status") == "SAVED_AND_VERIFIED", "PROTECTED_V2_NOT_VERIFIED")
+    source_path = Path(__file__).resolve().parents[1] / "automation/SchedulingAvailabilityBridge/definition.json"
+    source_definition = load_json(source_path)
+    require(isinstance(source_definition, dict), "SOURCE_DEFINITION_INVALID")
+
+    api = API(target)
+    check_target_identity(api, before)
+    current = api.read(flow)
+    assert_flow_identity(current, flow)
+    assert_flow_metadata_preserved(baseline_row, current)
+    require(
+        current.get("statecode") == baseline_row.get("statecode")
+        and current.get("statuscode") == baseline_row.get("statuscode"),
+        "FLOW_STATE_DRIFT_STOP",
+    )
+    current_container = clientdata_container(current)
+    candidate = disabled_trial_candidate(protected, current_container, source_definition)
+    api.require_write_access(flow)
+    if not args.apply:
+        print("READY: disabled schema trial verified; no tenant write.")
+        return
+
+    backup_dir = protected_backup_root() / f"apply-{uuid.uuid4().hex}"
+    backup_dir.mkdir()
+    save_new(
+        backup_dir / "before.json",
+        {
+            "target": target,
+            "organization": api.organization,
+            "flow": flow,
+            "row": current,
+            "expectedEtag": current["@odata.etag"],
+            "mode": "disabled-schema-trial",
+        },
+    )
+    save_new(backup_dir / "candidate.json", candidate)
+    print(f"PRIVATE_RECOVERY_FOLDER: {backup_dir}", flush=True)
+
+    latest = api.read(flow)
+    require(canonical(latest) == canonical(current), "PRETRIAL_ROW_DRIFT_STOP")
+    api.require_write_access(flow)
+    status = api.patch_clientdata(
+        flow,
+        json.dumps(candidate, ensure_ascii=False, separators=(",", ":")),
+        current["@odata.etag"],
+    )
+    require(status == 204, "EXPECTED_HTTP_204_NO_RETRY")
+    print("PATCH_ACCEPTED: HTTP 204", flush=True)
+    saved = api.read(flow)
+    assert_flow_identity(saved, flow)
+    require(canonical(clientdata_container(saved)) == canonical(candidate), "READBACK_MISMATCH_STOP_NO_AUTOMATIC_RETRY")
+    ignored = {"@odata.etag", "versionnumber", "modifiedon", "clientdata"}
+    require(
+        canonical({k: v for k, v in saved.items() if k not in ignored})
+        == canonical({k: v for k, v in current.items() if k not in ignored}),
+        "READBACK_ROW_METADATA_MISMATCH",
+    )
+    save_new(backup_dir / "after.json", {"etag": saved["@odata.etag"], "status": "SAVED_AND_VERIFIED"})
+    print("SAVED_AND_VERIFIED: disabled schema trial; Studio binding not yet verified.")
+
+
 def run_update(args: argparse.Namespace) -> None:
     target = target_url(args.target)
     baseline_dir = args.baseline_dir.resolve()
@@ -680,7 +807,7 @@ def run_rollback(args: argparse.Namespace) -> None:
         backup_dir / "rollback.json",
         {"etag": restored["@odata.etag"], "status": "ROLLBACK_VERIFIED"},
     )
-    print("ROLLBACK_VERIFIED: WADL-v1 clientdata restored; no automatic retry.")
+    print("ROLLBACK_VERIFIED: immediate pre-update clientdata restored; no automatic retry.")
 
 
 def main() -> int:
@@ -689,6 +816,8 @@ def main() -> int:
     parser.add_argument("--baseline-dir", type=Path)
     parser.add_argument("--candidate-path", type=Path)
     parser.add_argument("--receipt-path", type=Path)
+    parser.add_argument("--disabled-schema-trial", action="store_true")
+    parser.add_argument("--protected-v2-candidate", type=Path)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--apply", action="store_true")
     mode.add_argument("--rollback-dir", type=Path)
@@ -696,7 +825,13 @@ def main() -> int:
     try:
         if args.rollback_dir:
             run_rollback(args)
+        elif args.disabled_schema_trial:
+            require(args.baseline_dir is not None, "BASELINE_DIRECTORY_REQUIRED")
+            require(args.protected_v2_candidate is not None, "PROTECTED_V2_CANDIDATE_REQUIRED")
+            require(args.candidate_path is None and args.receipt_path is None, "UNEXPECTED_CANDIDATE_ARGUMENT")
+            run_disabled_schema_trial(args)
         else:
+            require(args.protected_v2_candidate is None, "UNEXPECTED_V2_CANDIDATE_ARGUMENT")
             require(args.baseline_dir is not None, "BASELINE_DIRECTORY_REQUIRED")
             require(args.candidate_path is not None, "CANDIDATE_PATH_REQUIRED")
             run_update(args)

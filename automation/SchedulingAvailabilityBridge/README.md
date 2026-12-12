@@ -1,5 +1,17 @@
 # ATSuggAvailabilityBridge source candidate
 
+**Disabled v3 binding trial (2026-12-12):** the guarded conditional update
+returned HTTP `204` and exact saved-container readback passed. It preserved
+the current connection references and hard-false runtime gate, using the
+fresh saved row and ETag as the private rollback baseline. Studio added
+`ATSuggAvailabilityBridge` under "In your app"; its Formula checker showed
+"No errors found", and the page was saved unpublished. No Flow was invoked
+or published. Runtime caller identity, run-only authorization and real Graph
+availability remain unverified and are separate activation prerequisites.
+
+The following trial stop is historical and was superseded only for this
+disabled binding test.
+
 **2026-12-12 trial stop:** a fresh read found the v2 definition and hard-false
 runtime gate unchanged, but the Dataverse reference's `runtimeSource` changed
 from `invoker` to `embedded` and it now records `impersonation.source: invoker`

@@ -202,6 +202,217 @@ class UpdateResponseTests(unittest.TestCase):
             self.assertFalse((recovery_dirs[0] / "after.json").exists())
 
 
+class DisabledSchemaTrialTests(unittest.TestCase):
+    def setUp(self):
+        helper = CandidateValidationTests()
+        helper.source = json.loads(
+            (ROOT / "automation" / "SchedulingAvailabilityBridge" / "definition.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        candidate, _, self.source = helper.make_candidate()
+        self.protected = copy.deepcopy(candidate)
+        properties = self.protected["properties"]
+        properties["connectionReferences"][updater.DATAVERSE_REFERENCE]["runtimeSource"] = "invoker"
+        definition = properties["definition"]
+        trigger = definition["triggers"].pop("manual")
+        schema = trigger["inputs"]["schema"]
+        schema["required"] = ["requestJson"]
+        schema["properties"]["requestJson"] = schema["properties"].pop("text")
+        definition["triggers"]["When_Power_App_calls_bridge"] = trigger
+        definition["actions"]["Try_request"]["actions"]["Parse_request_json_text"]["inputs"][
+            "content"
+        ] = "@triggerBody()?['requestJson']"
+        self.current = copy.deepcopy(self.protected)
+        reference = self.current["properties"]["connectionReferences"][updater.DATAVERSE_REFERENCE]
+        reference["runtimeSource"] = "embedded"
+        reference["impersonation"] = {"source": "invoker"}
+
+    def test_builds_only_native_trigger_changes_preserving_current_references(self):
+        candidate = updater.disabled_trial_candidate(self.protected, self.current, self.source)
+        self.assertEqual(
+            candidate["properties"]["connectionReferences"],
+            self.current["properties"]["connectionReferences"],
+        )
+        self.assertEqual(
+            candidate["properties"]["definition"]["actions"]["Try_request"]["actions"][
+                "Runtime_enabled_gate"
+            ]["expression"],
+            updater.RUNTIME_GATE,
+        )
+        self.assertIn("manual", candidate["properties"]["definition"]["triggers"])
+
+    def test_rejects_unapproved_current_drift(self):
+        for change in ("reference", "impersonation", "actor", "definition", "gate"):
+            with self.subTest(change=change):
+                current = copy.deepcopy(self.current)
+                props = current["properties"]
+                if change == "reference":
+                    props["connectionReferences"][updater.GRAPH_REFERENCE]["runtimeSource"] = "invoker"
+                elif change == "impersonation":
+                    props["connectionReferences"][updater.DATAVERSE_REFERENCE]["impersonation"]["extra"] = True
+                elif change == "actor":
+                    props["definition"]["parameters"]["approvedBsoUserIds"]["defaultValue"].reverse()
+                elif change == "definition":
+                    props["definition"]["outputs"]["unexpected"] = True
+                else:
+                    props["definition"]["actions"]["Try_request"]["actions"]["Runtime_enabled_gate"][
+                        "expression"
+                    ] = "@equals(true, true)"
+                with self.assertRaises(updater.Stop):
+                    updater.disabled_trial_candidate(self.protected, current, self.source)
+
+    def test_rejects_unreviewed_source_and_disabled_gate_changes(self):
+        source = copy.deepcopy(self.source)
+        source["outputs"]["unexpected"] = True
+        with self.assertRaises(updater.Stop):
+            updater.disabled_trial_candidate(self.protected, self.current, source)
+        protected = copy.deepcopy(self.protected)
+        current = copy.deepcopy(self.current)
+        for container in (protected, current):
+            container["properties"]["definition"]["actions"]["Try_request"]["actions"][
+                "Runtime_enabled_gate"
+            ]["expression"] = "@equals(true, true)"
+        source = copy.deepcopy(self.source)
+        source["actions"]["Try_request"]["actions"]["Runtime_enabled_gate"][
+            "expression"
+        ] = "@equals(true, true)"
+        with self.assertRaises(updater.Stop):
+            updater.disabled_trial_candidate(protected, current, source)
+
+    def test_requires_matching_v2_receipt_and_semantic_baseline(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            path = root / "original.json"
+            original = json.dumps(self.protected).encode("utf-8")
+            path.write_bytes(original)
+            (root / "candidate.receipt.json").write_text(
+                json.dumps({"candidateSha256": updater.sha256_bytes(original), "runtimeEnabled": False}),
+                encoding="utf-8",
+            )
+            with mock.patch.object(updater, "assert_outside_git"):
+                updater.verify_v2_candidate_receipt(root, path, self.protected)
+                path.write_bytes(original + b" ")
+                with self.assertRaisesRegex(updater.Stop, "PROTECTED_V2_RECEIPT_MISMATCH"):
+                    updater.verify_v2_candidate_receipt(root, path, self.protected)
+
+    def test_stale_pretrial_row_never_patches(self):
+        class FakeAPI:
+            organization = IdentityTests.organization
+            pac_user = IdentityTests.user
+
+            def __init__(self, row):
+                self.row = row
+                self.read_count = 0
+                self.patch_count = 0
+
+            def read(self, flow):
+                self.read_count += 1
+                row = dict(self.row)
+                if self.read_count > 1:
+                    row["@odata.etag"] = 'W/"9"'
+                return row
+
+            def require_write_access(self, flow):
+                pass
+
+            def patch_clientdata(self, flow, clientdata, etag):
+                self.patch_count += 1
+                return 204
+
+        flow = IdentityTests.flow
+        row = {
+            "workflowid": flow,
+            "name": updater.FLOW_NAME,
+            "_ownerid_value": IdentityTests.user,
+            "statecode": 1,
+            "statuscode": 2,
+            "@odata.etag": 'W/"8"',
+            "clientdata": json.dumps(self.current),
+        }
+        before = {"organization": IdentityTests.organization, "row": row}
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "after.json").write_text('{"status":"SAVED_AND_VERIFIED"}', encoding="utf-8")
+            api = FakeAPI(row)
+            args = SimpleNamespace(
+                target=IdentityTests.target, baseline_dir=root, protected_v2_candidate=root / "candidate.json", apply=True
+            )
+            with (
+                mock.patch.object(updater, "assert_outside_git"),
+                mock.patch.object(updater, "read_protected_baseline", return_value=(before, row, self.protected, 'W/"1"', flow)),
+                mock.patch.object(updater, "verify_v2_candidate_receipt"),
+                mock.patch.object(updater, "API", return_value=api),
+                mock.patch.object(updater, "protected_backup_root", return_value=root),
+            ):
+                with self.assertRaisesRegex(updater.Stop, "PRETRIAL_ROW_DRIFT_STOP"):
+                    updater.run_disabled_schema_trial(args)
+            self.assertEqual(api.patch_count, 0)
+
+    def test_trial_saves_verified_candidate_with_pretrial_recovery(self):
+        class FakeAPI:
+            organization = IdentityTests.organization
+            pac_user = IdentityTests.user
+
+            def __init__(self, row):
+                self.row = row
+                self.patch_count = 0
+
+            def read(self, flow):
+                return copy.deepcopy(self.row)
+
+            def require_write_access(self, flow):
+                pass
+
+            def patch_clientdata(self, flow, clientdata, etag):
+                if etag != self.row["@odata.etag"]:
+                    raise updater.Stop("ETAG_DRIFT_STOP")
+                self.patch_count += 1
+                self.row["clientdata"] = clientdata
+                self.row["@odata.etag"] = 'W/"9"'
+                return 204
+
+        flow = IdentityTests.flow
+        row = {
+            "workflowid": flow,
+            "name": updater.FLOW_NAME,
+            "_ownerid_value": IdentityTests.user,
+            "statecode": 1,
+            "statuscode": 2,
+            "@odata.etag": 'W/"8"',
+            "clientdata": json.dumps(self.current),
+        }
+        before = {"organization": IdentityTests.organization, "row": copy.deepcopy(row)}
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "after.json").write_text('{"status":"SAVED_AND_VERIFIED"}', encoding="utf-8")
+            api = FakeAPI(copy.deepcopy(row))
+            args = SimpleNamespace(
+                target=IdentityTests.target,
+                baseline_dir=root,
+                protected_v2_candidate=root / "candidate.json",
+                apply=True,
+            )
+            with (
+                mock.patch.object(updater, "assert_outside_git"),
+                mock.patch.object(updater, "read_protected_baseline", return_value=(before, row, self.protected, 'W/"1"', flow)),
+                mock.patch.object(updater, "verify_v2_candidate_receipt"),
+                mock.patch.object(updater, "API", return_value=api),
+                mock.patch.object(updater, "protected_backup_root", return_value=root),
+            ):
+                updater.run_disabled_schema_trial(args)
+            self.assertEqual(api.patch_count, 1)
+            recovery = next(path for path in root.iterdir() if path.is_dir())
+            self.assertEqual(updater.load_json(recovery / "before.json")["row"], row)
+            self.assertEqual(
+                updater.load_json(recovery / "after.json"),
+                {"etag": 'W/"9"', "status": "SAVED_AND_VERIFIED"},
+            )
+            self.assertEqual(
+                updater.clientdata_container(api.row), updater.load_json(recovery / "candidate.json")
+            )
+
+
 class ConcurrencyTests(unittest.TestCase):
     def test_windows_command_scripts_use_cmd_wrapper(self):
         with mock.patch.dict(updater.os.environ, {"COMSPEC": "cmd.exe"}):

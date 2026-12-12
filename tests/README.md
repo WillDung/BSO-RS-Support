@@ -37,8 +37,8 @@ These tests use synthetic local files only.
 Run `python -m unittest discover -s .\tests -p test_scheduling_bridge_clientdata_update.py`
 for protected-candidate/source equivalence, connection and runtime-gate
 invariants, response count, exact ETag matching, active-subscription identity,
-and Flow write-access checks. These tests use synthetic fixtures and do not
-call Dataverse or write a Flow.
+Flow write-access checks, and the narrowly scoped disabled schema trial.
+These tests use synthetic fixtures and do not call Dataverse or write a Flow.
 
 ## NORMAL business authorization (corrective source)
 

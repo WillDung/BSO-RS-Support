@@ -1,6 +1,28 @@
 # Current State
 
+## Disabled Bridge v3 binding trial (2026-12-12)
+
+The Technical Lead authorized using the fresh saved row and ETag as the
+immediate pretrial baseline, without reconstructing the historical v2 row.
+The guarded updater verified the protected v2 container and the two approved
+Dataverse reference changes, preserved both current references and actor
+bindings, and applied only the four native trigger/parser changes. The
+conditional update returned HTTP `204` and exact saved-container readback
+passed. The immediate pretrial row and recovery receipt remain private.
+
+Studio's Add flow added `ATSuggAvailabilityBridge` under "In your app";
+the Formula checker displayed "No errors found". The page was saved as
+unpublished. The page continues to display that runtime bindings are
+disabled, and the Bridge's hard-false gate remains unchanged. This establishes
+disabled binding qualification only: no Flow invocation, Graph availability,
+publication, or effective caller-identity test occurred. The previously noted
+run-only sharing and identity requirements remain mandatory before runtime
+activation.
+
 ## Bridge v3 trial stopped on connection drift (2026-12-12)
+
+The following describes the earlier hold, superseded only for the disabled
+trial above; it did not approve the metadata as a runtime identity guarantee.
 
 A fresh read of the existing Bridge found that its definition still matches
 the protected v2 candidate and its runtime gate remains hard-false. The ETag

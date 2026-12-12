@@ -1,5 +1,16 @@
 # Current State
 
+## Bridge Run-only sharing (2026-12-12)
+
+The approved non-owner BSO was added through the native Run-only editor and
+appeared in its saved readback. The other approved BSO is the Flow owner;
+the editor reported "Cannot add flow owner as a run-only user". Readback
+retained the existing shared getSchedule connection and Dataverse provided
+by the run-only user. This sharing result does not prove the Flow's effective
+caller identity or resource authorization. No runtime gate was changed and
+no Flow or Graph request was made; Online and Onsite availability remain
+unverified.
+
 ## Controlled Free/Busy acceptance attempt (2026-12-12)
 
 The existing authenticated Dataverse user matched one approved BSO, but that

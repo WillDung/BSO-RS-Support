@@ -16,17 +16,17 @@
     }
   },
   "triggers": {
-    "When_Power_App_calls_bridge": {
+    "manual": {
       "type": "Request",
       "kind": "PowerAppV2",
       "inputs": {
         "schema": {
           "type": "object",
           "required": [
-            "requestJson"
+            "text"
           ],
           "properties": {
-            "requestJson": {
+            "text": {
               "title": "requestJson",
               "type": "string",
               "x-ms-content-hint": "TEXT",
@@ -376,7 +376,7 @@
         "Parse_request_json_text": {
           "type": "ParseJson",
           "inputs": {
-            "content": "@triggerBody()?['requestJson']",
+            "content": "@triggerBody()?['text']",
             "schema": {
               "type": "object",
               "additionalProperties": false,
@@ -893,7 +893,7 @@
                 },
                 "For_each_calendar": {
                   "type": "Foreach",
-                  "foreach": "@body('Parse_getSchedule_response')?['value']",
+                  "foreach": "@if(empty(variables('resultOverrideJson')), body('Parse_getSchedule_response')?['value'], json('[]'))",
                   "operationOptions": "Sequential",
                   "actions": {
                     "Find_invalid_schedule_items": {
@@ -1536,7 +1536,8 @@
                   }
                 },
                 "Compute_common_free_windows": {
-                  "type": "Scope",
+                  "type": "If",
+                  "expression": "@empty(variables('resultOverrideJson'))",
                   "actions": {
                     "For_each_partitioned_resource_boundary": {
                       "type": "Foreach",
@@ -1820,6 +1821,9 @@
                       }
                     }
                   },
+                  "else": {
+                    "actions": {}
+                  },
                   "runAfter": {
                     "For_each_partition_resource": [
                       "Succeeded"
@@ -2060,7 +2064,7 @@
       "inputs": {
         "statusCode": 200,
         "body": {
-          "resulttext": "@if(not(empty(variables('resultOverrideJson'))), variables('resultOverrideJson'), if(empty(variables('resultJson')), '{\"contractVersion\":1,\"requestId\":null,\"correlationId\":null,\"queriedAtUtc\":null,\"expiresAtUtc\":null,\"timeZone\":\"SE Asia Standard Time\",\"state\":\"Unknown\",\"reason\":\"REQUEST_OR_PROVIDER_FAILURE\",\"resources\":[],\"commonFreeWindows\":[]}', variables('resultJson')))"
+          "resulttext": "@if(and(equals(actions('Try_request')?['status'], 'Succeeded'), equals(actions('Catch_request_or_provider_failure')?['status'], 'Skipped')), if(not(empty(variables('resultOverrideJson'))), variables('resultOverrideJson'), if(empty(variables('resultJson')), '{\"contractVersion\":1,\"requestId\":null,\"correlationId\":null,\"queriedAtUtc\":null,\"expiresAtUtc\":null,\"timeZone\":\"SE Asia Standard Time\",\"state\":\"Unknown\",\"reason\":\"REQUEST_OR_PROVIDER_FAILURE\",\"resources\":[],\"commonFreeWindows\":[]}', variables('resultJson'))), '{\"contractVersion\":1,\"requestId\":null,\"correlationId\":null,\"queriedAtUtc\":null,\"expiresAtUtc\":null,\"timeZone\":\"SE Asia Standard Time\",\"state\":\"Unknown\",\"reason\":\"REQUEST_OR_PROVIDER_FAILURE\",\"resources\":[],\"commonFreeWindows\":[]}')"
         },
         "schema": {
           "type": "object",

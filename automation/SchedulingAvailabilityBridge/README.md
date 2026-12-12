@@ -1,22 +1,81 @@
 # ATSuggAvailabilityBridge source candidate
 
-**Status (2026-12-09):** the corrected native definition was saved to the
+**2026-12-12 trial stop:** a fresh read found the v2 definition and hard-false
+runtime gate unchanged, but the Dataverse reference's `runtimeSource` changed
+from `invoker` to `embedded` and it now records `impersonation.source: invoker`
+where that field was absent in the protected v2 receipt; the ETag also changed.
+Its connection and API payloads, the Graph reference, and the approved actor
+parameter remain equal to that baseline. Power Automate's run-only editor
+shows Graph as "Use this connection (getSchedule)" and Dataverse as "Provided
+by run-only user", so no connection setting was changed. This does not resolve
+the metadata discrepancy or verify effective caller identity. A fresh
+readback and ETag were retained privately as unapproved drift evidence, not a
+replacement baseline. The updater now checks the selected active subscription
+against PAC authentication and the protected owner and organization, and
+requires exact-Flow WriteAccess before a write; a live read-only check passed.
+No v3 PATCH, rollback, Studio binding test, or runtime call occurred. Preserve
+the current reference and resolve the discrepancy before proceeding.
+
+**Current execution status (2026-12-11):** the reviewed single-response
+definition was applied to the existing Bridge through a conditional Dataverse
+update (HTTP `204`); exact stored-definition and connection-reference readback
+were verified. The existing Flow remains On, while its internal runtime gate
+remains hard-false. This update does not establish that Studio accepts the
+definition or confirm the cause of the earlier WADL conversion error. A
+subsequent Studio Add Flow attempt against this update still failed with
+`FlowWadlConversionNotSupported`; no binding was added.
+
+The updated definition preserves the existing Graph `embedded` reference,
+Dataverse `invoker` reference, approved actor bindings, request validation,
+caller authorization, and runtime gate. Provider refusals stop
+calendar/partition processing while preserving the sanitized result, and the
+final response cannot return a stale Available result when Try/Catch execution
+is unsuccessful. Focused offline validation passed 23 Node/expression tests,
+the protected-container builder suite, and 12 updater tests; these results do
+not prove Studio binding or service execution.
+
+The authenticated Power Automate details view showed the Flow has not been
+shared with anyone. Neither approved BSO is currently configured as a run-only
+user; the saved `invoker` reference does not prove effective runtime caller
+identity. The existing Custom Page was editable in Studio, but Add Flow failed
+with the conversion error above. The Bridge is not bound to the page;
+the canvas still reports `ATSuggAvailabilityBridge` as an unknown namespace
+for `Run`. Studio displayed "All changes are saved", but a browser reload
+warning was canceled to preserve the draft, so the page was not refreshed.
+App Checker and Flow Checker against the updated definition remain NOT RUN.
+No runtime Graph call or availability result was obtained. The local trigger-contract candidate has
+conditional Technical Lead approval, but the baseline discrepancy blocks the
+trial; further compatibility changes require separate review and approval.
+
+**Local native-trigger correction (2026-12-11; not deployed):** comparison with
+the protected pre-change Bridge found trigger name
+`When_Power_App_calls_bridge`, input key `requestJson`, and parser expression
+`@triggerBody()?['requestJson']`. The input display title was already
+`requestJson`. The local candidate now uses the specified native Power Apps V2
+contract: trigger `manual`, input key `text`, display title `requestJson`, and
+parser expression `@triggerBody()?['text']`. The strict inner request schema,
+single-response safeguards, caller authorization, connections, and hard-false
+runtime gate are unchanged. The conditionally approved trial remains blocked
+by the saved connection-reference discrepancy.
+
+**Earlier saved-container status (2026-12-09):** the corrected native definition was saved to the
 existing Bridge under component-specific approval. The service accepted the
 conditional update with HTTP 204, and exact stored-container readback passed.
 This checked-in JSON is sanitized source, not a standalone Flow export or
 import package. The protected applied container preserves the existing Graph
 connection, uses Graph `embedded` and Dataverse `invoker`, and binds the two
-approved actors privately. No account, connection or permission was created.
+approved actor IDs in its caller-authorization configuration. These IDs do not
+grant Flow run-only access; the current details view shows no run-only users.
+No account, connection or permission was created.
 
-That saved-container status predates the local single-response experiment
-below; the experiment has not been applied to the saved Flow. The
-`source-candidate.json` still records `runtimeEnabled: false`, and the local
-candidate predicate retains a hard-false clause:
+That saved-container status predates the 2026-12-11 single-response update
+described below. The saved definition still records `runtimeEnabled: false`,
+and its predicate retains a hard-false clause:
 `@and(outputs('Validate_request'), equals(false, true))`. The existing Flow On
 state was preserved in the saved container. Service validation and saved
 reference metadata do **not** prove run-only authorization, effective runtime
 identity, Graph execution or both-user acceptance. Those remain unverified; no
-live lookup was executed. See
+availability runtime call was executed. See
 [Current State](../../docs/CURRENT_STATE.md) for the page consent and Console
 compatibility stop conditions.
 
@@ -38,8 +97,10 @@ mailboxes or event subjects. See the supported
 
 ## Input and response
 
-The Power Apps V2 trigger accepts exactly one text input, `requestJson`. The
-text must parse to the same nine-key v1 JSON request contract as
+The Power Apps V2 trigger is internally named `manual`. It exposes one text
+input with internal key `text` and display title `requestJson`; the parser reads
+`triggerBody()?['text']`. The value must parse to the same nine-key v1 JSON
+request contract as
 [`availability-contract.js`](../../solutions/CandidateConsole/CustomPageSource/availability-contract.js):
 `contractVersion`, `requestId`, `candidateId`, `taId`, `locationId`,
 `interviewMode`, `interviewDate`, `startUtc`, and `endUtc`. IDs are GUIDs;
@@ -57,17 +118,16 @@ Power Apps V2 trigger wrapper while retaining strict unknown-key rejection in
 the inner nine-key JSON Parse JSON schema. The owner reported that the saved
 Flow accepted that one-field trigger patch and its readback was verified.
 
-**Single-response compatibility experiment (local candidate only):** the seven
-Power Apps Response actions have been replaced in this source with one root
-response. Request/runtime, caller, reference, and provider refusals set a
-sanitized result override; the final response prefers that override over a
+**Single-response compatibility correction (saved 2026-12-11; Studio
+validation pending):** the saved definition contains one root Power Apps
+Response action. Request/runtime, caller, reference, and provider refusals set
+a sanitized result override; the final response prefers that override over a
 completed result and waits for both the Try and Catch scopes. The request
 contract, caller authorization, connection bindings, Graph operation, and
-hard-false runtime gate are unchanged. This tests the hypothesis that multiple
-Response actions caused Studio's WADL conversion failure; it is not evidence
-that the saved Flow or Studio accepts the change. The candidate has not been
-deployed. Do not weaken request validation or change connection references as
-a workaround.
+hard-false runtime gate are unchanged. This is a compatibility correction, not
+confirmation that multiple Response actions caused or that this change
+resolved Studio's WADL conversion failure. Do not weaken request validation or
+change connection references as a workaround.
 
 ```json
 {
@@ -167,6 +227,17 @@ a local update input, not a Solution export or deployment authorization.
 The current protected candidate was produced with both approved actor IDs
 reused from retained authorization evidence, without another identity inventory.
 
+[`update_bso_rs_scheduling_bridge_clientdata.py`](../../scripts/update_bso_rs_scheduling_bridge_clientdata.py)
+is the scoped conditional update path. Its default mode is read-only; it
+requires exact protected baseline, ETag, candidate/source hashes, connection
+references and runtime-gate checks. `--apply` takes a private pre-write backup,
+re-reads immediately before dispatch and uses `If-Match`, with no retry. A
+readback must exactly match the candidate. A conditional `--rollback-dir`
+mode is limited to the exact candidate and ETag from that private backup.
+The 2026-12-11 conditional update returned HTTP `204`; exact stored-definition
+and connection-reference readback were verified. This confirms the saved
+definition only, not Studio binding or runtime acceptance.
+
 ## Required operator actions
 
 The definition update is complete, but do not toggle the hard-false runtime
@@ -209,7 +280,7 @@ gate until the following are resolved through the authorized Flow owner:
 
 ## Offline validation
 
-The changed WDL source and limited expression suites passed 21 tests:
+The changed WDL source and limited expression suites passed 23 tests:
 
 ```powershell
 node --test .\tests\SchedulingAvailabilityBridge.test.cjs .\tests\SchedulingAvailabilityExpressions.test.cjs
@@ -217,6 +288,8 @@ pwsh -NoLogo -NoProfile -File .\tests\SchedulingBridgeCandidate.Tests.ps1
 ```
 
 The protected-container builder suite also passed.
+The conditional-update validator's 11 synthetic tests passed; they do not
+perform tenant writes or qualify a Flow connection.
 The expression suite evaluates the checked-in request, authorization, partition
 and expiry expressions on synthetic data, including exact 10:07–10:43
 boundaries and contradictory coverage. It is not a Power Automate compiler or

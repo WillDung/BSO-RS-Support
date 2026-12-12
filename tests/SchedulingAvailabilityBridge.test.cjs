@@ -4,6 +4,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
+const { runFlow } = require("./helpers/AvailabilityFlowHarness.cjs");
 
 const root = path.resolve(__dirname, "..");
 const sourceDir = path.join(root, "automation", "SchedulingAvailabilityBridge");
@@ -71,16 +72,159 @@ function evaluateSynthetic(raw) {
     queriedAtUtc, "2026-01-01T00:05:00Z");
 }
 
+async function runProviderGateModel(providerValid) {
+  const providerLoop = actions.For_each_calendar;
+  const partitionLoop = actions.For_each_partition_resource;
+  const commonWindows = actions.Compute_common_free_windows;
+  const providerRefusal = actions.Validate_provider_coverage_and_identity.else.actions
+    .Set_invalid_provider_result_override;
+  const response = definition.actions.Respond_with_complete_result_json_text;
+  const availableResult = JSON.stringify({ contractVersion: 1, state: "Available" });
+  const initialize = (name, type, value, previous) => ({
+    type: "InitializeVariable",
+    inputs: { variables: [{ name, type, value }] },
+    runAfter: previous ? { [previous]: ["Succeeded"] } : {}
+  });
+  const record = (name, value, previous) => ({
+    type: "AppendToArrayVariable",
+    inputs: { name, value },
+    runAfter: previous ? { [previous]: ["Succeeded"] } : {}
+  });
+
+  return runFlow({
+    definition: {
+      actions: {
+        Initialize_resultJson: initialize("resultJson", "string", availableResult),
+        Initialize_resultOverrideJson: initialize("resultOverrideJson", "string", "",
+          "Initialize_resultJson"),
+        Initialize_processedCalendars: initialize("processedCalendars", "array", [],
+          "Initialize_resultOverrideJson"),
+        Initialize_resourceEvidence: initialize("resourceEvidence", "array", [],
+          "Initialize_processedCalendars"),
+        Initialize_partitionWork: initialize("partitionWork", "array", [],
+          "Initialize_resourceEvidence"),
+        Initialize_commonWork: initialize("commonWork", "array", [],
+          "Initialize_partitionWork"),
+        Try_request: {
+          type: "Scope",
+          runAfter: { Initialize_commonWork: ["Succeeded"] },
+          actions: {
+            Parse_getSchedule_response: {
+              type: "ParseJson",
+              inputs: {
+                content: { value: [{ scheduleId: "ta-synthetic" }, { scheduleId: "room-synthetic" }] },
+                schema: { type: "object" }
+              },
+              runAfter: {}
+            },
+            Validate_provider_coverage_and_identity: {
+              type: "If",
+              expression: "@parameters('providerValid')",
+              actions: {},
+              else: { actions: { Set_invalid_provider_result_override: providerRefusal } },
+              runAfter: { Parse_getSchedule_response: ["Succeeded"] }
+            },
+            For_each_calendar: {
+              type: "Foreach",
+              foreach: providerLoop.foreach,
+              operationOptions: "Sequential",
+              actions: {
+                Record_calendar: record("processedCalendars",
+                  "@items('For_each_calendar')?['scheduleId']"),
+                Add_resource_evidence: record("resourceEvidence",
+                  "@items('For_each_calendar')?['scheduleId']", "Record_calendar")
+              },
+              runAfter: providerLoop.runAfter
+            },
+            For_each_partition_resource: {
+              type: "Foreach",
+              foreach: partitionLoop.foreach,
+              operationOptions: "Sequential",
+              actions: {
+                Record_partition_work: record("partitionWork",
+                  "@items('For_each_partition_resource')")
+              },
+              runAfter: partitionLoop.runAfter
+            },
+            Compute_common_free_windows: {
+              type: commonWindows.type,
+              expression: commonWindows.expression,
+              actions: { Record_common_work: record("commonWork", "computed") },
+              else: { actions: {} },
+              runAfter: commonWindows.runAfter
+            }
+          }
+        },
+        Catch_request_or_provider_failure: {
+          type: "Scope",
+          actions: {},
+          runAfter: definition.actions.Catch_request_or_provider_failure.runAfter
+        },
+        Response_probe: {
+          type: "Compose",
+          inputs: response.inputs.body.resulttext,
+          runAfter: response.runAfter
+        }
+      }
+    },
+    query: {},
+    parameters: { providerValid },
+    now: "2026-01-01T00:00:00Z"
+  });
+}
+
+async function runFinalResponseModel({
+  resultOverrideJson = "",
+  resultJson = JSON.stringify({ contractVersion: 1, state: "Available" }),
+  tryAction = { type: "Compose", inputs: "completed" },
+  catchAction = { type: "Compose", inputs: "handled" },
+  graph
+} = {}) {
+  const response = definition.actions.Respond_with_complete_result_json_text;
+  const initialize = (name, value, previous) => ({
+    type: "InitializeVariable",
+    inputs: { variables: [{ name, type: "string", value }] },
+    runAfter: previous ? { [previous]: ["Succeeded"] } : {}
+  });
+  return runFlow({
+    definition: {
+      actions: {
+        Initialize_resultJson: initialize("resultJson", resultJson),
+        Initialize_resultOverrideJson: initialize("resultOverrideJson", resultOverrideJson,
+          "Initialize_resultJson"),
+        Try_request: {
+          ...tryAction,
+          runAfter: { Initialize_resultOverrideJson: ["Succeeded"] }
+        },
+        Catch_request_or_provider_failure: {
+          ...catchAction,
+          runAfter: catchAction.runAfter ??
+            definition.actions.Catch_request_or_provider_failure.runAfter
+        },
+        Response_probe: {
+          type: "Compose",
+          inputs: response.inputs.body.resulttext,
+          runAfter: response.runAfter
+        }
+      }
+    },
+    query: {},
+    parameters: {},
+    now: "2026-01-01T00:00:00Z",
+    ...(graph ? { graph } : {})
+  });
+}
+
 test("Power Apps V2 accepts only JSON-text input matching the v1 oracle", () => {
   const [triggerName, trigger] = Object.entries(definition.triggers)[0];
-  assert.equal(triggerName, "When_Power_App_calls_bridge");
+  assert.equal(triggerName, "manual");
   assert.equal(trigger.type, "Request");
   assert.equal(trigger.kind, "PowerAppV2");
   assert.deepEqual(trigger.inputs.schema, {
     type: "object",
-    required: ["requestJson"],
+    required: ["text"],
     properties: {
-      requestJson: {
+      text: {
         title: "requestJson",
         type: "string",
         "x-ms-content-hint": "TEXT",
@@ -90,6 +234,7 @@ test("Power Apps V2 accepts only JSON-text input matching the v1 oracle", () => 
   });
   assert.equal(trigger.inputs.schema.secureData, undefined);
   assert.deepEqual(trigger.runtimeConfiguration.secureData.properties, ["inputs", "outputs"]);
+  assert.equal(actions.Parse_request_json_text.inputs.content, "@triggerBody()?['text']");
 
   const responseActions = Object.values(actions).filter((action) => action.type === "Response");
   assert.equal(responseActions.length, 1);
@@ -272,12 +417,87 @@ test("refusal gates preserve fail-closed results and permit only one final respo
     undefined);
   assert.deepEqual(actions.Process_if_no_refusal.actions.For_each_calendar.runAfter
     .Validate_provider_coverage_and_identity, ["Succeeded"]);
+  assert.match(actions.For_each_calendar.foreach,
+    /if\(empty\(variables\('resultOverrideJson'\)\)/);
+  assert.match(actions.For_each_calendar.foreach, /json\('\[\]'\)/);
+  assert.equal(actions.Compute_common_free_windows.type, "If");
+  assert.equal(actions.Compute_common_free_windows.expression,
+    "@empty(variables('resultOverrideJson'))");
+  assert.deepEqual(actions.Compute_common_free_windows.else.actions, {});
   assert.equal(Object.values(actions).filter((action) => action.type === "Terminate").length, 0);
   assert.ok(Object.hasOwn(definition.actions, "Respond_with_complete_result_json_text"));
   assert.deepEqual(definition.actions.Respond_with_complete_result_json_text.runAfter, {
     Try_request: ["Succeeded", "Failed", "TimedOut", "Skipped"],
     Catch_request_or_provider_failure: ["Succeeded", "Failed", "TimedOut", "Skipped"]
   });
+});
+
+test("provider refusal skips calendar and partition work while preserving its sanitized result", async () => {
+  const refused = await runProviderGateModel(false);
+  assert.equal(refused.statuses.Try_request, "Succeeded");
+  assert.equal(refused.statuses.Catch_request_or_provider_failure, "Skipped");
+  assert.deepEqual(refused.variables.processedCalendars, []);
+  assert.deepEqual(refused.variables.partitionWork, []);
+  assert.deepEqual(refused.variables.commonWork, []);
+  assert.equal(refused.statuses.Record_common_work, "Skipped");
+  assert.equal(JSON.parse(refused.outputs.Response_probe).reason,
+    "PROVIDER_RESPONSE_INVALID");
+
+  const valid = await runProviderGateModel(true);
+  assert.equal(valid.statuses.Try_request, "Succeeded");
+  assert.deepEqual(valid.variables.processedCalendars,
+    ["ta-synthetic", "room-synthetic"]);
+  assert.deepEqual(valid.variables.partitionWork,
+    ["ta-synthetic", "room-synthetic"]);
+  assert.deepEqual(valid.variables.commonWork, ["computed"]);
+  assert.equal(JSON.parse(valid.outputs.Response_probe).state, "Available");
+});
+
+test("final response rejects stale results when Try or Catch fails, times out, or is skipped", async () => {
+  const successful = await runFinalResponseModel();
+  assert.equal(successful.statuses.Try_request, "Succeeded");
+  assert.equal(successful.statuses.Catch_request_or_provider_failure, "Skipped");
+  assert.equal(JSON.parse(successful.outputs.Response_probe).state, "Available");
+
+  const failedCatch = await runFinalResponseModel({
+    tryAction: { type: "Compose", inputs: "@int('invalid')" },
+    catchAction: { type: "Compose", inputs: "@int('also-invalid')" }
+  });
+  assert.equal(failedCatch.statuses.Try_request, "Failed");
+  assert.equal(failedCatch.statuses.Catch_request_or_provider_failure, "Failed");
+  assert.equal(JSON.parse(failedCatch.outputs.Response_probe).reason,
+    "REQUEST_OR_PROVIDER_FAILURE");
+
+  const skippedCatch = await runFinalResponseModel({
+    tryAction: { type: "Compose", inputs: "@int('invalid')" },
+    catchAction: {
+      type: "Compose",
+      inputs: "not run",
+      runAfter: { Try_request: ["Succeeded"] }
+    }
+  });
+  assert.equal(skippedCatch.statuses.Try_request, "Failed");
+  assert.equal(skippedCatch.statuses.Catch_request_or_provider_failure, "Skipped");
+  assert.equal(JSON.parse(skippedCatch.outputs.Response_probe).reason,
+    "REQUEST_OR_PROVIDER_FAILURE");
+
+  const timeout = new Error("synthetic timeout");
+  timeout.status = "TimedOut";
+  const timedOut = await runFinalResponseModel({
+    tryAction: {
+      type: "OpenApiConnection",
+      inputs: {
+        host: { operationId: "InvokeHttp" },
+        parameters: {},
+        retryPolicy: { type: "none" }
+      }
+    },
+    graph: async () => { throw timeout; }
+  });
+  assert.equal(timedOut.statuses.Try_request, "TimedOut");
+  assert.equal(timedOut.statuses.Catch_request_or_provider_failure, "Succeeded");
+  assert.equal(JSON.parse(timedOut.outputs.Response_probe).reason,
+    "REQUEST_OR_PROVIDER_FAILURE");
 });
 
 test("native expressions have balanced calls and quoted strings", () => {
@@ -403,7 +623,7 @@ test("provider response preserves exact events and computes conservative partiti
     "@items('For_each_partition_resource')?['role']");
   assert.deepEqual(Object.keys(actions.Append_partitioned_resource.inputs.value).sort(),
     ["events", "intervals", "role"]);
-  assert.equal(actions.Compute_common_free_windows.type, "Scope");
+  assert.equal(actions.Compute_common_free_windows.type, "If");
   assert.equal(actions.For_each_common_intersection_segment.foreach,
     "@range(0, sub(length(variables('uniqueCommonBoundaryPoints')), 1))");
   assert.match(actions.Find_free_interval_covering_common_segment.inputs.where, /'Free'/);

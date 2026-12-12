@@ -66,30 +66,46 @@ function Find-BridgeAction {
 }
 
 if (-not $bridge.Contains('properties') -or
-    -not $bridge.properties.Contains('connectionReferences') -or
-    @($bridge.properties.connectionReferences.Keys).Count -ne 1 -or
-    -not $bridge.properties.connectionReferences.Contains('shared_webcontents')) {
-    throw 'Recovered bridge must contain exactly the existing Graph connection reference.'
+    -not $bridge.properties.Contains('connectionReferences')) {
+    throw 'Recovered bridge connection references are missing.'
+}
+$bridgeReferenceNames = @($bridge.properties.connectionReferences.Keys | Sort-Object -CaseSensitive)
+$bridgeReferenceSet = [string]::Join('|', $bridgeReferenceNames)
+if ($bridgeReferenceSet -cne 'shared_webcontents' -and
+    $bridgeReferenceSet -cne 'shared_commondataserviceforapps|shared_webcontents') {
+    throw 'Recovered bridge must contain only the existing Graph reference and optional existing Dataverse reference.'
 }
 $graphReference = $bridge.properties.connectionReferences.shared_webcontents
 if ($graphReference.api.name -cne 'shared_webcontents' -or
-    $graphReference.connection.connectionReferenceLogicalName -cne 'new_sharedwebcontents_8b646') {
-    throw 'Recovered Graph reference does not match the approved existing getSchedule reference.'
+    $graphReference.connection.connectionReferenceLogicalName -cne 'new_sharedwebcontents_8b646' -or
+    $graphReference.runtimeSource -cne 'embedded') {
+    throw 'Recovered Graph reference does not match the approved existing getSchedule connection mode.'
 }
 $originalGraphAction = Find-BridgeAction -Actions $bridge.properties.definition.actions `
-    -Name 'Invoke_an_HTTP_request'
+    -Name 'Invoke_getSchedule'
 if ($null -eq $originalGraphAction -or
     $originalGraphAction.inputs.host.operationId -cne 'InvokeHttp' -or
     $originalGraphAction.inputs.host.connectionName -cne 'shared_webcontents' -or
     $originalGraphAction.inputs.parameters['request/method'] -cne 'POST' -or
     $originalGraphAction.inputs.parameters['request/url'] -cne '/v1.0/me/calendar/getSchedule') {
-    throw 'Recovered bridge does not contain the expected existing Graph getSchedule action.'
+    throw 'Recovered bridge does not contain the expected existing Invoke_getSchedule action.'
 }
-$dataverseReference = $existingDataverseFlow.properties.connectionReferences.shared_commondataserviceforapps
-if ($null -eq $dataverseReference -or
-    $dataverseReference.api.name -cne 'shared_commondataserviceforapps' -or
-    $dataverseReference.connection.connectionReferenceLogicalName -cne 'os_sr_avchk_dataverse_cr') {
+$existingDataverseReference =
+    $existingDataverseFlow.properties.connectionReferences.shared_commondataserviceforapps
+if ($null -eq $existingDataverseReference -or
+    $existingDataverseReference.api.name -cne 'shared_commondataserviceforapps' -or
+    $existingDataverseReference.connection.connectionReferenceLogicalName -cne 'os_sr_avchk_dataverse_cr') {
     throw 'The existing Dataverse connection reference was not recovered from the supplied Flow.'
+}
+if ($bridge.properties.connectionReferences.Contains('shared_commondataserviceforapps')) {
+    $dataverseReference = $bridge.properties.connectionReferences.shared_commondataserviceforapps
+    if ($dataverseReference.api.name -cne 'shared_commondataserviceforapps' -or
+        $dataverseReference.connection.connectionReferenceLogicalName -cne 'os_sr_avchk_dataverse_cr' -or
+        $dataverseReference.runtimeSource -cne 'invoker') {
+        throw 'Recovered Dataverse reference does not match the existing invoker connection mode.'
+    }
+} else {
+    $dataverseReference = $existingDataverseReference
 }
 $runtimeGate = Find-BridgeAction -Actions $definition.actions -Name 'Runtime_enabled_gate'
 $providerAction = Find-BridgeAction -Actions $definition.actions -Name 'Invoke_getSchedule'

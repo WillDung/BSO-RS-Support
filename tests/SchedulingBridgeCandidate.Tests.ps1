@@ -23,7 +23,7 @@ try {
     $graphReference = @{
         api = @{ name = 'shared_webcontents' }
         connection = @{ connectionReferenceLogicalName = 'new_sharedwebcontents_8b646' }
-        runtimeSource = 'invoker'
+        runtimeSource = 'embedded'
     }
     $bridge = @{
         schemaVersion = '1.0.0.0'
@@ -31,7 +31,7 @@ try {
             retainedProperty = 'synthetic-existing-property'
             connectionReferences = @{ shared_webcontents = $graphReference }
             definition = @{ actions = @{
-                Invoke_an_HTTP_request = @{
+                Invoke_getSchedule = @{
                     type = 'OpenApiConnection'
                     inputs = @{
                         host = @{
@@ -80,6 +80,33 @@ try {
     Assert-True (-not $result.RuntimeEnabled -and -not $result.BindingRuntimeVerified) 'Candidate claims runtime qualification.'
     Assert-True ($result.CandidateSha256 -ceq (Get-FileHash -LiteralPath $output).Hash.ToLowerInvariant()) 'Candidate hash mismatch.'
     Assert-True ((Get-FileHash -LiteralPath $bridgePath).Hash -ceq $before) 'Recovered source was mutated.'
+
+    $bridgeWithDataversePath = Join-Path $work 'recovered-bridge-with-dataverse.json'
+    $candidateWithDataversePath = Join-Path $work 'candidate-with-dataverse.json'
+    $bridgeDataverseReference = [ordered]@{
+        api = @{ name = 'shared_commondataserviceforapps' }
+        connection = @{ connectionReferenceLogicalName = 'os_sr_avchk_dataverse_cr' }
+        runtimeSource = 'invoker'
+        preservedMetadata = 'synthetic-existing-reference-metadata'
+    }
+    $bridgeWithDataverse = $bridge | ConvertTo-Json -Depth 20 |
+        ConvertFrom-Json -AsHashtable -Depth 20
+    $bridgeWithDataverse.properties.connectionReferences.shared_commondataserviceforapps =
+        $bridgeDataverseReference
+    $bridgeWithDataverse | ConvertTo-Json -Depth 20 |
+        Set-Content -LiteralPath $bridgeWithDataversePath
+    $twoReferenceArguments = $arguments.Clone()
+    $twoReferenceArguments.RecoveredBridgeClientDataPath = $bridgeWithDataversePath
+    $twoReferenceArguments.OutputPath = $candidateWithDataversePath
+    $null = & $builder @twoReferenceArguments
+    $candidateWithDataverse = Get-Content -LiteralPath $candidateWithDataversePath -Raw |
+        ConvertFrom-Json -AsHashtable -Depth 100
+    $retainedDataverseReference =
+        $candidateWithDataverse.properties.connectionReferences.shared_commondataserviceforapps
+    Assert-True ($retainedDataverseReference.runtimeSource -ceq 'invoker' -and
+        $retainedDataverseReference.preservedMetadata -ceq
+            'synthetic-existing-reference-metadata') 'Existing Dataverse reference was replaced.'
+
     Assert-Rejected { & $builder @arguments } 'Existing outputs must not be overwritten.'
     $arguments.OutputPath = Join-Path $work 'duplicate-actor.json'
     $arguments.ApprovedBsoUserIds = @($bso1, $bso1)
@@ -93,7 +120,7 @@ try {
     $bridge | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $bridgePath
     Assert-Rejected { & $builder @arguments } 'An unapproved Graph reference was accepted.'
     Assert-True (-not (Test-Path -LiteralPath $arguments.OutputPath)) 'Rejected candidate was written.'
-    Write-Output 'Scheduling bridge candidate tests passed: actual container, two actors, reused references, gates and rejection cases.'
+    Write-Output 'Scheduling bridge candidate tests passed: container variants, preserved references, two actors, gates and rejection cases.'
 } finally {
     Remove-Item -LiteralPath $work -Recurse
 }

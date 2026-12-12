@@ -1,5 +1,70 @@
 # Current State
 
+## Bridge v3 trial stopped on connection drift (2026-12-12)
+
+A fresh read of the existing Bridge found that its definition still matches
+the protected v2 candidate and its runtime gate remains hard-false. The ETag
+and Dataverse connection reference changed since the v2 receipt: its
+`runtimeSource` is now `embedded`, rather than the protected baseline's
+`invoker`, and it now has `impersonation.source: invoker`, which was absent
+from the protected baseline. Its connection and API payloads, the Graph
+reference, and the approved actor parameter match the protected baseline.
+These metadata values do not prove effective authorization or caller identity.
+
+The Power Automate run-only editor shows Graph "Use this connection
+(getSchedule)" and Dataverse "Provided by run-only user". No setting was
+changed: those displayed selections do not reconcile the saved metadata or
+prove effective caller identity. Fresh saved readback, ETag and a private
+backup were retained as unapproved drift evidence, not a new baseline.
+
+The local v3 definition has the conditionally approved four-field trigger
+delta relative to the protected v2 definition. The guarded updater now uses
+the selected active Azure subscription, checks PAC tenant, environment,
+organization and user against the target, protected owner and Dataverse
+WhoAmI, and requires exact-Flow WriteAccess before a write. A live read-only
+identity and access check passed. No v3 PATCH, rollback, binding test, or
+runtime call occurred. Resolve the reference discrepancy before any trial;
+do not overwrite either connection based on the old backup.
+
+## Bridge compatibility follow-up (2026-12-11; Studio binding blocked)
+
+- The reviewed single-response definition was conditionally applied to the
+  existing Bridge with HTTP `204`; exact stored-definition and connection
+  reference readback were verified. It preserves the existing Graph
+  `embedded` reference, Dataverse `invoker` reference, approved actor bindings,
+  request validation, caller authorization, and hard-false runtime gate. The
+  Flow's platform status remains On; this is not runtime activation.
+- Focused offline validation passed 23 Node/expression tests, the
+  container-builder suite, and 12 synthetic conditional-updater tests. These
+  results do not establish Studio or provider acceptance.
+- The authenticated Power Automate details view showed no run-only sharing
+  ("Your flow hasn't been shared with anyone"). Neither approved BSO is
+  configured as a run-only user. The saved `invoker` reference does not prove
+  effective runtime caller identity.
+- In the existing Studio editing session, Add Flow was attempted against the
+  updated Bridge and failed with `FlowWadlConversionNotSupported`. The Bridge
+  was not added. The canvas still reports `ATSuggAvailabilityBridge` as an
+  unknown namespace for `Run`. Studio displayed "All changes are saved", but
+  the browser warned that changes might not be saved on refresh; the warning
+  was canceled to preserve the draft. The page was not refreshed or published.
+  App Checker and Flow Checker against the updated definition remain NOT RUN.
+  No runtime Graph request or availability result was obtained.
+- The single-response update did not resolve WADL conversion. Further
+  compatibility work is still required. Comparing the protected pre-change
+  Bridge with the specified native contract found the original trigger name
+  `When_Power_App_calls_bridge`, input key `requestJson`, and parser expression
+  `@triggerBody()?['requestJson']`; the display title was already
+  `requestJson`. A local-only candidate now uses trigger `manual`, input key
+  `text`, title `requestJson`, and parser expression `@triggerBody()?['text']`.
+  It preserves the strict inner request schema, response safeguards, caller
+  authorization, connection references, and hard-false runtime gate. This
+  candidate has not been deployed; subsequent conditional approval is
+  blocked by the reference discrepancy described above. Keep the
+  runtime gate disabled. The Flow owner must configure exactly the two
+  approved run-only users and verify the existing Dataverse caller mode before
+  any controlled runtime test. Any runtime activation still requires separate
+  explicit approval.
+
 ## Component-specific Scheduling apply (2026-12-09; applied source, runtime blocked)
 
 The approved `48cdc27` / `6bbbe85` page source was reconciled with the protected
@@ -25,33 +90,34 @@ backups remain protected outside Git.
 - A final fresh component readback reconfirmed the accepted Bridge container,
   disabled runtime, connection modes, restored private API with its original
   handler/privilege, and existing page identity/type.
-- The checked-in Bridge source now has a **local-only single-response
-  compatibility experiment**: refusal branches set sanitized result overrides
-  and one root response waits for the Try/Catch scopes. The request contract,
-  caller authorization, connections, Graph operation and hard-false runtime
-  predicate are preserved. The candidate passes the focused Node and protected
-  container-builder suites, but it has not been applied to the saved Flow;
-  Studio conversion/binding, compilation and live Graph acceptance remain
-  unverified. The saved container and its prior `FlowWadlConversionNotSupported`
-  result are not changed by this experiment. See the [Bridge details](../automation/SchedulingAvailabilityBridge/README.md).
-- The changed Bridge/expression suites pass **21 Node tests, 0 failures**;
-  the protected Bridge candidate PowerShell suite also passes. No Core/AVQ
-  rebuild, business-record mutation, calendar event, email or booking occurred.
+- The single-response compatibility correction was applied to the saved Flow
+  on 2026-12-11 and verified by exact readback; see the current status above.
+  Refusal branches set sanitized result overrides and one root response waits
+  for the Try/Catch scopes. This preserves the request contract, caller
+  authorization, connections, Graph operation, and hard-false runtime gate.
+  It does not establish that Studio WADL conversion succeeds or identify the
+  root cause of the earlier conversion error. See the
+  [Bridge details](../automation/SchedulingAvailabilityBridge/README.md).
+- The changed Bridge/expression suites pass **23 Node tests, 0 failures**;
+  the protected Bridge candidate PowerShell suite and 11 synthetic
+  conditional-updater tests also pass. No Core/AVQ rebuild, business-record
+  mutation, calendar event, email or booking occurred.
 
 **Exact stop conditions and remaining operator actions:**
 
-1. Studio reached **Allow ATSugg - Round 1 Availability to access your data?**
-   for the existing `getSchedule` connection. Consent remains outstanding;
-   no approval was recorded. On 2026-12-10, the Data pane showed `Candidates`,
-   `TA Directories`, and `Locations`; App Checker marked the latter two
-   unused. The tracked formulas now use the visible `TA Directories` and
-   `Locations` aliases, and focused offline checks pass, but this correction
-   has not been loaded or compiled in Studio. Resumed Studio data-source
-   details identify `Candidates` as table `os_sr_cand`; its binding is verified.
-   The underlying logical tables for `TA Directories` and `Locations` remain
-   unverified. Load the corrected source and refresh the existing Flow binding
-   as listed in the [page instructions](../solutions/CandidateConsole/CustomPageSource/README.md).
-   No replacement Studio compilation, save/publish or either-user Graph runtime
+1. On 2026-12-11, Studio opened the existing page read-only and reported that
+   another user has editing control. No edit, refresh, re-add, save, or
+   override was attempted. The earlier `getSchedule` consent prompt was
+   observed, but current consent state is unverified. On 2026-12-10, the Data
+   pane showed `Candidates`, `TA Directories`, and `Locations`; App Checker
+   marked the latter two unused. The tracked formulas now use those visible
+   aliases, but the correction has not been loaded or compiled in Studio.
+   `Candidates` was identified as `os_sr_cand`; the underlying logical tables
+   for `TA Directories` and `Locations` remain unverified. After the editor
+   releases control, load the corrected source and refresh the existing Flow
+   binding as listed in the
+   [page instructions](../solutions/CandidateConsole/CustomPageSource/README.md).
+   No replacement Studio compilation, save/publish, or either-user runtime
    acceptance is claimed.
 2. The approved API visibility change really succeeded and exposed exactly one
    `os_sr_cact` action in XML metadata. The existing Console's read-only
@@ -64,12 +130,15 @@ backups remain protected outside Git.
    verification returned `SYNTHETIC_REFERENCE_REJECTED`, not a pass. Diagnose
    the approved synthetic-reference fixture without unauthorized data repairs.
    In-page Confirm stays disabled under the no-Core-rebuild constraint.
-3. Verify saved run-only configuration and any required access for only the two
-   approved BSOs; independently execute both authenticated user paths. Keep
-   lookup gates and the Console handoff disabled until actual Online/Onsite,
-   exact-boundary, selection/expiry, authorization and safe-failure acceptance
-   succeeds. Existing Console assets/manual operation were not changed, but
-   its functional acceptance cannot be claimed while the verifier rejects.
+3. The current Power Automate details view says the Flow has not been shared
+   with anyone; neither approved BSO is configured as a run-only user. The Flow
+   owner must configure exactly those two users, not owners, using the existing
+   approved connections. Effective Dataverse caller identity and both
+   authenticated runtime paths remain unverified. Keep lookup gates and the
+   Console handoff disabled until actual Online/Onsite, exact-boundary,
+   selection/expiry, authorization, and safe-failure acceptance succeeds.
+   Existing Console assets/manual operation were not changed, but its
+   functional acceptance cannot be claimed while the verifier rejects.
 
 Rollback inputs include the actual original page and a page-only rollback
 package, plus the separate raw Bridge container and bindings. The Bridge is

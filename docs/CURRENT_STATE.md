@@ -1,5 +1,16 @@
 # Current State
 
+## Controlled Free/Busy acceptance attempt (2026-12-12)
+
+The existing authenticated Dataverse user matched one approved BSO, but that
+does not establish the Flow's effective caller identity. The supported
+run-only configuration could not be completed during this attempt: the
+Power Automate window was actively in use, and the requested confirmation
+for the two run-only grants was unavailable. No grant or connection was
+changed. The Bridge runtime gate was verified hard-false; no runtime flags
+were changed, no Flow or Graph request was made, and Online/Onsite acceptance
+remains unverified. Manual confirmation remains disabled.
+
 ## Disabled Bridge v3 binding trial (2026-12-12)
 
 The Technical Lead authorized using the fresh saved row and ETag as the

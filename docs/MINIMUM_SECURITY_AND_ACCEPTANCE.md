@@ -31,15 +31,25 @@ It is not evidence of runtime acceptance or a grant of new production privileges
   authorized real TA/Room calendars may be used for a bounded Free/Busy test;
   synthetic fixtures remain optional for NORMAL and required only where an
   applicable separate test-mode or organizational rule requires them. This
-  change does not revoke an external data-use restriction. The last execution
-  report states such a restriction still applies; do not treat project approval
-  as evidence of its removal. If it is an external requirement, use approved
-  synthetic resources or obtain authorization from the responsible authority.
+  change does not revoke an external data-use restriction. The execution agent
+  reported that it cannot test the supplied real calendars in its environment;
+  the underlying restriction has not been independently identified. Do not
+  infer a tenant-wide prohibition or Graph failure from that report. Do not
+  retry a refused operation in the same context or circumvent its restrictions.
+  In VN LMV IT, continue independent permitted work: identify eligible existing
+  test resources without exposing private data, or prepare an authorized human
+  operator's bounded read-only acceptance. If a permitted test context and
+  resources are established, resume the already approved test without another
+  project approval. A blocked action is not a stop on every other action.
 - Provider feasibility is already demonstrated; do not repeat provider research.
-- Execute the already approved disabled-only v3 schema trial using the current
-  reviewed connection metadata and fresh ETag. Do not require runtime identity
-  qualification to test Studio binding. Preserve both references and hard-false
-  runtime; rollback only the scoped trial on failure with concurrency protection.
+- The disabled-only v3 trial, Studio binding and formula compile milestones
+  are complete according to saved evidence and operator reports. Do not repeat
+  them unless a concrete changed dependency or runtime defect requires it.
+  For a permitted controlled acceptance, retain the current connections and
+  native caller/resource authorization; temporarily enable only the required
+  read-only path, leave manual confirmation disabled, and restore the disabled
+  state immediately after testing or on failure. No production publication is
+  implied.
 - Prefer native run-only sharing for approved BSO actors, and a single existing
   shared Graph connection. Do not hard-code redundant actor counts or require
   Candidate context merely to view advisory availability if equivalent trusted

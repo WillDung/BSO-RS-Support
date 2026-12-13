@@ -33,7 +33,8 @@ Screens:
                     IsBlank(varCandidate) ||
                     varCandidate.os_sr_cand_stat <> 'Candidate Workflow Status'.'Waiting Manual Scheduling',
                     Notify("Candidate is inaccessible or no longer waiting for manual scheduling.", NotificationType.Error),
-                    Set(varContextReady, true)
+                    Set(varContextReady, true);
+                    Set(varStatus, "Select Talent Acquisition, Room for Onsite, and a weekday Interview Date.")
                 ))
             ,
             Set(varContextReady, false);

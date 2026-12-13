@@ -81,6 +81,7 @@ on_visible = screen["Properties"]["OnVisible"]
 assert argument_count(on_visible[on_visible.index("If(SchedulingBindings.contextEnabled,"):], "If(") == 2
 assert argument_count(on_visible, "IfError(") == 2
 assert argument_count(on_visible[re.search(r"If\(\s*Lower\(Param\(", on_visible).start():], "If(") == 3
+assert re.search(r"Set\(varContextReady, true\);\s*Set\(varStatus, \"Select Talent Acquisition", on_visible)
 for target in re.findall(r"Select\((\w+)\)", text):
     assert target == "Parent" or target in controls, f"Unresolved Select target: {target}"
 for event in ("ddTA", "ddRoom", "ddInterviewMode", "dpInterviewDate"):

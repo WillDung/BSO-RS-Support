@@ -1,5 +1,44 @@
 # Current State
 
+## VN LMV IT Free/Busy remaining acceptance — owner checks passed, second BSO pending (2026-12-13)
+
+Continues from released baseline `bb53ef3` (Technical Lead review, Issue #64 comment
+7670241798). No release component other than the Custom Page `OnVisible` status text changed.
+
+- **Passed in the owner approved BSO's Console session (Console → Schedule Round 1 → Custom
+  Page):**
+  - Weekend dates (Saturday and Sunday): no lookup; the page stays at "Select ... weekday
+    Interview Date" with no results.
+  - Past date: no lookup; "Select a future weekday within the next 61 days."
+  - Stale result: the 5-minute `expiresAtUtc` passed with 2 slots selected; results,
+    intervals, windows and the selection were cleared and the status changed to "Unknown -
+    availability expired. Change a selection to reload."
+  - Selection invalidation: selecting slots and then changing the Interview Date cleared the
+    selection, showed "Loading Outlook availability..." and loaded fresh results with nothing
+    pre-selected.
+  - Flow evidence: the rejected weekend/past inputs produced **no** Flow run; each valid load
+    produced one successful run (5.9–17 s; the 17 s run was a cold start). In the latest run
+    `Validate_request`, `Runtime_enabled_gate`, `Get_invoker_systemuser`,
+    `Verified_platform_caller_gate`, Candidate/TA/Room scoping and the response all Succeeded.
+    `manualActionEnabled` stayed false and Confirm stayed disabled. No booking, Candidate
+    write, new permission or connection occurred.
+- **Defect found and fixed:** after a successful Candidate context check the page still showed
+  the initial "Unavailable - runtime bindings are disabled." until the first selection, which
+  wrongly suggested the release was off. `OnVisible` now sets the "Select Talent Acquisition,
+  Room for Onsite, and a weekday Interview Date." status when context is verified. Saved and
+  published in Studio; the published export contains the change and a live Console retest
+  showed the corrected text and a successful lookup. Source and the page-source test were
+  updated.
+- **Second approved BSO identity: still NOT verified (dependency, not a failure).** It needs
+  that user's own signed-in Console session, which this agent cannot obtain without
+  impersonation. A read-only observation also suggests the Custom Page may require canvas app
+  access for that user (the Power Apps API reports "no access to the app" for the second
+  user's CLI identity); granting access would be a new permission and was not done. Action for
+  the owner: have that BSO open Candidate → Schedule Round 1 and run one Online and one Onsite
+  lookup. If the page is inaccessible or the Flow refuses, decide on the canvas app share (an
+  owner permission decision) or restore the hard-false gate.
+- **Issue #64 stays open** until the second BSO evidence exists.
+
 ## VN LMV IT Free/Busy released and accepted end to end for one approved BSO (2026-12-13)
 
 **Result: advisory Free/Busy works from the actual Candidate Console in VN LMV IT** (app

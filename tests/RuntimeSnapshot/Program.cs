@@ -115,43 +115,70 @@ internal static partial class Program
         var selection = new Round1Selection(Guid.NewGuid(), Guid.NewGuid(), Guid.Empty,
             Guid.NewGuid(), date, TimeSpan.FromHours(9), TimeSpan.FromHours(17),
             Guid.NewGuid(), Round1InterviewMode.Online);
-        var type = typeof(AsyncRound1AvailabilityProvider);
-        var parse = type.GetMethod("ParseSlots", BindingFlags.NonPublic | BindingFlags.Static)!;
-        var create = type.GetMethod("CreateEvidence", BindingFlags.NonPublic | BindingFlags.Static)!;
-        const string json = "[{\"startUtc\":\"2030-01-07T02:00:00Z\",\"endUtc\":\"2030-01-07T02:30:00Z\"}," +
-            "{\"startUtc\":\"2030-01-07T02:30:00Z\",\"endUtc\":\"2030-01-07T03:00:00Z\"}," +
-            "{\"startUtc\":\"2030-01-07T02:45:00Z\",\"endUtc\":\"2030-01-07T03:15:00Z\"}]";
-        var parsed = parse.Invoke(null, new object[] { json, selection })!;
-        var evidence = (Round1ProviderEvidence)create.Invoke(null,
-            new[] { (object)selection, Guid.NewGuid(), now.AddSeconds(-1), now.AddMinutes(1), parsed })!;
+        var parse = typeof(AsyncRound1AvailabilityProvider).GetMethod("ParseEvidence",
+            BindingFlags.NonPublic | BindingFlags.Static)!;
+        var evidenceId = Guid.NewGuid();
+        // Schema v2 requires complete calendar coverage and exact reported common-free
+        // windows. Adjacent free segments merge; unknown coverage never becomes free.
+        const string json = """
+            {"schemaVersion":2,"windows":[
+              {"startUtc":"2030-01-07T02:00:00.0000000Z","endUtc":"2030-01-07T02:30:00.0000000Z"},
+              {"startUtc":"2030-01-07T02:45:00.0000000Z","endUtc":"2030-01-07T03:17:00.0000000Z"}
+            ],"calendars":[{"role":"TA","intervals":[
+              {"startUtc":"2030-01-07T02:00:00.0000000Z","endUtc":"2030-01-07T02:15:00.0000000Z","state":"Free"},
+              {"startUtc":"2030-01-07T02:15:00.0000000Z","endUtc":"2030-01-07T02:30:00.0000000Z","state":"Free"},
+              {"startUtc":"2030-01-07T02:30:00.0000000Z","endUtc":"2030-01-07T02:45:00.0000000Z","state":"Unknown"},
+              {"startUtc":"2030-01-07T02:45:00.0000000Z","endUtc":"2030-01-07T03:17:00.0000000Z","state":"Free"},
+              {"startUtc":"2030-01-07T03:17:00.0000000Z","endUtc":"2030-01-07T10:00:00.0000000Z","state":"Unknown"}
+            ]}]}
+            """;
+        Round1ProviderEvidence Parse(string value) => (Round1ProviderEvidence)parse.Invoke(null,
+            new object[] { value, selection, evidenceId, now.AddSeconds(-1), now.AddMinutes(1) })!;
+        var evidence = Parse(json);
         var result = Round1Availability.Calculate(selection, evidence, now);
-        Check(result.Intervals.Count == 31 && result.Slots.Count == 3 &&
-            result.Slots.Any(slot => slot.StartUtc == now.AddHours(1).AddMinutes(45)) &&
-            result.Intervals[1].State == Round1BusyState.Unknown,
-            "quarter-hour starts preserve exact suggestions without inferring an omitted overlap");
+        Check(result.Calendars.Count == 1 && result.Calendars[0].Intervals.Count == 5 &&
+            result.Calendars[0].Intervals[2].State == Round1BusyState.Unknown &&
+            result.Slots.Count == 2 &&
+            result.Slots[0].StartUtc == now.AddHours(1) &&
+            result.Slots[0].EndUtc == now.AddHours(1).AddMinutes(30) &&
+            result.Slots[1].StartUtc == now.AddHours(1).AddMinutes(45) &&
+            result.Slots[1].EndUtc == now.AddHours(2).AddMinutes(17),
+            "schema v2 merges adjacent free intervals, preserves unknown gaps and exact-minute boundaries");
         var ta = evidence.Ta!;
         var changed = ta.Intervals.Select((interval, index) => index == 3
             ? new Round1ProviderInterval(interval.Start, interval.End, Round1BusyState.Busy) : interval);
         var busy = new Round1ResourceEvidence(ta.Resource, ta.Correlation, ta.ObservedAt, ta.ExpiresAt,
             ta.Start, ta.End, true, changed);
         var busyEvidence = new Round1ProviderEvidence(selection, evidence.EvidenceId, null, busy,
-            Round1CoverageStatus.Complete, Round1ProviderStatus.VerifiedFreeBusy,
-            evidence.ExactFreeStarts);
+            Round1CoverageStatus.Complete, Round1ProviderStatus.VerifiedFreeBusy);
         var busyResult = Round1Availability.Calculate(selection, busyEvidence, now);
-        Check(busyResult.Slots.Count == 1 && busyResult.Slots[0].StartUtc == now.AddHours(1),
-            "busy quarter excludes overlapping alternatives but not adjacent intervals");
+        Check(busyResult.Slots.Count == 1 && busyResult.Slots[0].StartUtc == now.AddHours(1) &&
+            busyResult.Slots[0].EndUtc == now.AddHours(1).AddMinutes(30),
+            "busy interval excludes its entire window but not the separate free interval");
         try
         {
-            parse.Invoke(null, new object[] {
-                "[{\"startUtc\":\"2030-01-07T02:10:00Z\",\"endUtc\":\"2030-01-07T02:40:00Z\"}]", selection });
-            throw new Exception("off-grid suggestion accepted");
+            Parse("[{\"startUtc\":\"2030-01-07T02:00:00Z\",\"endUtc\":\"2030-01-07T02:30:00Z\"}]");
+            throw new Exception("legacy suggestions-only payload accepted");
         }
         catch (TargetInvocationException e) when (e.InnerException is OperationError error &&
-            error.Message == "AVAILABILITY_RESULT_INVALID") { Check(true, "off-grid suggestion rejected"); }
+            error.Message == "AVAILABILITY_RESULT_INVALID")
+        { Check(true, "legacy suggestions-only payload rejected"); }
+        try
+        {
+            // Change only the reported window end, not the corresponding calendar interval.
+            var contradictory = json.Replace(
+                "\"endUtc\":\"2030-01-07T03:17:00.0000000Z\"}\n",
+                "\"endUtc\":\"2030-01-07T03:18:00.0000000Z\"}\n");
+            Check(contradictory != json, "contradictory fixture changes the reported window");
+            Round1Availability.Calculate(selection, Parse(contradictory), now);
+            throw new Exception("contradictory reported window accepted");
+        }
+        catch (OperationError e) when (e.Message == "AVAILABILITY_EVIDENCE_MISMATCH")
+        { Check(true, "reported windows must equal the verified common-free intervals"); }
         try
         {
             Round1Availability.Calculate(selection, evidence, now.AddMinutes(2));
-            throw new Exception("stale suggestion accepted");
+            throw new Exception("stale evidence accepted");
         }
         catch (OperationError e) when (e.Message == "AVAILABILITY_EVIDENCE_STALE")
         { Check(true, "stale evidence rejected"); }

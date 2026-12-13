@@ -165,11 +165,14 @@ internal static partial class Program
         { Check(true, "legacy suggestions-only payload rejected"); }
         try
         {
-            // Change only the reported window end, not the corresponding calendar interval.
-            var contradictory = json.Replace(
-                "\"endUtc\":\"2030-01-07T03:17:00.0000000Z\"}\n",
-                "\"endUtc\":\"2030-01-07T03:18:00.0000000Z\"}\n");
-            Check(contradictory != json, "contradictory fixture changes the reported window");
+            // Change only the reported window end. Match the closing brace, not a
+            // newline: calendar intervals have a following state field.
+            const string originalWindowEnd = "\"endUtc\":\"2030-01-07T03:17:00.0000000Z\"}";
+            const string changedWindowEnd = "\"endUtc\":\"2030-01-07T03:18:00.0000000Z\"}";
+            var index = json.IndexOf(originalWindowEnd, StringComparison.Ordinal);
+            Check(index >= 0 && index == json.LastIndexOf(originalWindowEnd, StringComparison.Ordinal),
+                "contradictory fixture identifies exactly one reported window");
+            var contradictory = json.Replace(originalWindowEnd, changedWindowEnd);
             Round1Availability.Calculate(selection, Parse(contradictory), now);
             throw new Exception("contradictory reported window accepted");
         }

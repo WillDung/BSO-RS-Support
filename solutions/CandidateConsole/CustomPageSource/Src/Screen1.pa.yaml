@@ -1451,6 +1451,7 @@ Screens:
                   Clear(colSelectedSlots);
                   Set(varWindowStart, Blank()); Set(varWindowEnd, Blank());
                   Set(varSelectedStart, Blank()); Set(varSelectedEnd, Blank());
+                  Reset(txtCustomStart); Reset(txtCustomEnd);
                   Set(varStatus, "Unknown - availability expired. Change a selection to reload.")
               )
       - btnInvalidate:
@@ -1466,6 +1467,7 @@ Screens:
               Clear(colSelectedSlots);
               Set(varWindowStart, Blank()); Set(varWindowEnd, Blank());
               Set(varSelectedStart, Blank()); Set(varSelectedEnd, Blank());
+              Reset(txtCustomStart); Reset(txtCustomEnd);
               Set(varStatus, "Waiting for complete selections.");
               Set(varDirty, true)
       - btnLoad:

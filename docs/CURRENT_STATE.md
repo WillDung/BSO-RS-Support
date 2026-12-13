@@ -1,6 +1,24 @@
 # Current State
 
-## Scheduling Assistant V2 Full Page — unpublished draft and release candidate (2026-12-13)
+## Scheduling Assistant V2 Full Page — PUBLISHED and live-verified in VN LMV IT (2026-12-13)
+
+Owner approval: Issue #64 comment 7671626205 (baseline `43565b2`). Custom Page V2 and the Console release
+(`candidate-console.js` `a85ae4b1710c…`, html `6a583ca135a5…`, `target: 1`) are published together with `srapp`
+([manifest](CANDIDATE_CONSOLE_SCHEDULING_ASSISTANT_V2_LOCAL_MANIFEST.json), status `PUBLISHED_LIVE_VERIFIED`). Bridge
+flow/gate, connections, roles unchanged; `manualActionEnabled=false`; no booking or Candidate writes. Second-BSO UAT remains pending.
+
+- **Live route evidence (owner BSO session, real `srapp` Console):** Candidate list filtered → Open → **Schedule Round 1**
+  navigates to `pagetype=custom` inside the app shell (left navigation visible, no dialog); header shows the real Candidate via
+  `Param("recordId")`. Online and Onsite lookups, TA/Room/Common Free timeline, adjacent 15-minute selection (45/60 min,
+  non-contiguous rejected), Exact time auto-validation (10:15–10:50 = 35 min), Selection Summary, Confirm disabled.
+- **Return:** both "Back to Candidate Console" and "Return to Console" return to the Console with the search text, status filter
+  and the same Candidate detail restored; the single-use return key is consumed; no write.
+- **Defect found live and fixed:** exact-time Start/End text kept stale values after the availability was invalidated (mode/date change).
+  `btnInvalidate` and expiry now reset both inputs; republished and retested.
+- **Limits:** `CandidateConsole.Tests.ps1` stops at a pre-existing missing `.nupkg` build artifact after passing the pin checks; the
+  stale-expiry and 760 px layout were verified in the draft preview, not repeated live.
+
+## Scheduling Assistant V2 Full Page — unpublished draft and release candidate (2026-12-13; superseded by the publication above)
 
 Owner-approved Option B (Full Page inside `srapp`). **Nothing was published or deployed**: the Custom Page redesign is
 an unpublished Studio draft; the Console navigation change is a local release candidate

@@ -1,9 +1,9 @@
 {
   "manifestVersion": 1,
   "scope": "SCHEDULING_ASSISTANT_V2_FULL_PAGE_RELEASE_CANDIDATE",
-  "status": "LOCAL_ONLY_NOT_DEPLOYED",
-  "deploymentEligible": false,
-  "approvalRequired": "Owner review of Studio draft screenshots and explicit publication approval",
+  "status": "PUBLISHED_LIVE_VERIFIED",
+  "deploymentEligible": true,
+  "approvalRequired": "Owner approval recorded in Issue #64 comment 7671626205",
   "ancestorManifest": "CANDIDATE_CONSOLE_FREEBUSY_CUSTOM_PAGE_RELEASE_MANIFEST.json",
   "baseCommit": "ad3e98e",
   "navigation": {
@@ -39,5 +39,12 @@
     "contextEnabled": true,
     "lookupEnabled": true,
     "manualActionEnabled": false
+  },
+  "publication": {
+    "date": "2026-12-13",
+    "webResourcesPublished": "PublishXml of candidate-console.js and candidate-console.html plus srapp",
+    "customPagePublished": "Studio publish of saved V2 page, republished once after the exact-time input reset fix; export readback verified",
+    "liveRoute": "Schedule Round 1 opens pagetype=custom Full Page inside srapp (no dialog)",
+    "rollback": "Private backups: solution-before-redesign.zip (published page) and deployed WebResource binaries (hashes in previousSha256)"
   }
 }

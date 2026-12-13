@@ -16,10 +16,10 @@ the already-verified `colWindows`), `15-minute slots` and `Exact time` tabs, a c
 footer with the advisory notice, disabled Confirm and Return. The Flow request/response, response validation,
 expiry, selection-invalidation, debounce and `btnLoad`/`btnAcceptResponse`/`tmrExpiry` logic are unchanged.
 
-State: saved as an **unpublished Studio draft**; the published release is unchanged. Console navigation
-(`navigateTo(..., { target: 1 })` plus single-use return state) is a local release candidate pinned in
-[CANDIDATE_CONSOLE_SCHEDULING_ASSISTANT_V2_LOCAL_MANIFEST.json](../../../docs/CANDIDATE_CONSOLE_SCHEDULING_ASSISTANT_V2_LOCAL_MANIFEST.json)
-and is **not deployed**. Publication of the page and Console requires owner approval after reviewing the draft preview.
+State: **published** in VN LMV IT on 2026-12-13 under the owner approval in Issue #64 comment 7671626205 and verified live from the
+Console (Schedule Round 1 opens this page as a Full Page inside `srapp`). Console navigation
+(`navigateTo(..., { target: 1 })` plus single-use return state) is deployed and pinned in
+[CANDIDATE_CONSOLE_SCHEDULING_ASSISTANT_V2_LOCAL_MANIFEST.json](../../../docs/CANDIDATE_CONSOLE_SCHEDULING_ASSISTANT_V2_LOCAL_MANIFEST.json).
 
 ## Files and runtime boundary
 

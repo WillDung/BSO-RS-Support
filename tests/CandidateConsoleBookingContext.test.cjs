@@ -240,8 +240,8 @@ test("Custom Page handoff is enabled only by the approved Free/Busy release mani
   // local-only manifest and the historical release manifest stays unchanged.
   const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "docs",
     "CANDIDATE_CONSOLE_SCHEDULING_ASSISTANT_V2_LOCAL_MANIFEST.json"), "utf8"));
-  assert.equal(manifest.status, "LOCAL_ONLY_NOT_DEPLOYED");
-  assert.equal(manifest.deploymentEligible, false);
+  assert.equal(manifest.status, "PUBLISHED_LIVE_VERIFIED");
+  assert.equal(manifest.deploymentEligible, true);
   assert.equal(manifest.navigation.target, 1);
   assert.equal(manifest.schedulingBindings.manualActionEnabled, false);
   assert.equal(manifest.resources.find((r) => r.name.endsWith("candidate-console.js")).previousSha256,

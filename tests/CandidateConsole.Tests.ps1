@@ -1181,8 +1181,8 @@ Assert-Test ($phase22DManifest.status -ceq 'LOCAL_ONLY_NOT_DEPLOYED' -and
     $freeBusyReleaseMap['os_/bso/candidate-console.css'] -ceq $currentStyleHash -and
     $freeBusyReleaseMap['os_/bso/candidate-console.js'] -ceq 'eb21af546b7630ff8b3cebd49d8b439b3b87a3808701a54ce1d94069c7f38fe9' -and
     $freeBusyReleaseMap['os_/bso/candidate-console.html'] -ceq 'e0bbb322ae8c25a3583cfa2c0dd428818a6bd9cac9b4564d974ffb18a0ff6fe9' -and
-    $assistantV2Manifest.deploymentEligible -eq $false -and
-    $assistantV2Manifest.status -ceq 'LOCAL_ONLY_NOT_DEPLOYED' -and
+    $assistantV2Manifest.deploymentEligible -eq $true -and
+    $assistantV2Manifest.status -ceq 'PUBLISHED_LIVE_VERIFIED' -and
     $assistantV2Map['os_/bso/candidate-console.html'] -ceq $currentHtmlHash -and
     $assistantV2Map['os_/bso/candidate-console.css'] -ceq $currentStyleHash -and
     $assistantV2Map['os_/bso/candidate-console.js'] -ceq $currentScriptHash -and

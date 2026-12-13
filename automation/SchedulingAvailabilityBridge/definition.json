@@ -689,18 +689,7 @@
                     "parameters": {
                       "request/method": "POST",
                       "request/url": "/v1.0/me/calendar/getSchedule",
-                      "request/body": {
-                        "schedules": "@if(equals(body('Parse_request_json_text')?['interviewMode'], 'onsite'), createArray(body('Get_TA_by_ID')?['os_sr_ta_eml'], body('Get_Room_by_ID')?['os_sr_loc_rmeml']), createArray(body('Get_TA_by_ID')?['os_sr_ta_eml']))",
-                        "startTime": {
-                          "dateTime": "@concat(body('Parse_request_json_text')?['interviewDate'], 'T09:00:00')",
-                          "timeZone": "SE Asia Standard Time"
-                        },
-                        "endTime": {
-                          "dateTime": "@concat(body('Parse_request_json_text')?['interviewDate'], 'T17:00:00')",
-                          "timeZone": "SE Asia Standard Time"
-                        },
-                        "availabilityViewInterval": 15
-                      }
+                      "request/body": "@concat('{\"schedules\":', string(if(equals(body('Parse_request_json_text')?['interviewMode'], 'onsite'), createArray(body('Get_TA_by_ID')?['os_sr_ta_eml'], body('Get_Room_by_ID')?['os_sr_loc_rmeml']), createArray(body('Get_TA_by_ID')?['os_sr_ta_eml']))), ',\"startTime\":{\"dateTime\":\"', body('Parse_request_json_text')?['interviewDate'], 'T09:00:00\",\"timeZone\":\"SE Asia Standard Time\"},\"endTime\":{\"dateTime\":\"', body('Parse_request_json_text')?['interviewDate'], 'T17:00:00\",\"timeZone\":\"SE Asia Standard Time\"},\"availabilityViewInterval\":15}')"
                     },
                     "authentication": "@parameters('$authentication')",
                     "retryPolicy": {
@@ -968,38 +957,18 @@
                         ]
                       }
                     },
-                    "Reset_cell_intervals": {
-                      "type": "SetVariable",
+                    "Select_availability_cell_intervals": {
+                      "type": "Select",
                       "inputs": {
-                        "name": "cellIntervals",
-                        "value": []
-                      },
-                      "runAfter": {
-                        "Select_minimized_exact_events": [
-                          "Succeeded"
-                        ]
-                      }
-                    },
-                    "For_each_availability_cell": {
-                      "type": "Foreach",
-                      "foreach": "@range(0, 32)",
-                      "operationOptions": "Sequential",
-                      "actions": {
-                        "Append_availability_cell_interval": {
-                          "type": "AppendToArrayVariable",
-                          "inputs": {
-                            "name": "cellIntervals",
-                            "value": {
-                              "startUtc": "@formatDateTime(addMinutes(body('Parse_request_json_text')?['startUtc'], mul(item(), 15)), 'yyyy-MM-ddTHH:mm:ssZ')",
-                              "endUtc": "@formatDateTime(addMinutes(body('Parse_request_json_text')?['startUtc'], mul(add(item(), 1), 15)), 'yyyy-MM-ddTHH:mm:ssZ')",
-                              "state": "@if(equals(substring(items('For_each_calendar')?['availabilityView'], item(), 1), '0'), 'Free', if(equals(substring(items('For_each_calendar')?['availabilityView'], item(), 1), '1'), 'Tentative', if(equals(substring(items('For_each_calendar')?['availabilityView'], item(), 1), '2'), 'Busy', if(equals(substring(items('For_each_calendar')?['availabilityView'], item(), 1), '3'), 'OutOfOffice', 'WorkingElsewhere'))))"
-                            }
-                          },
-                          "runAfter": {}
+                        "from": "@range(0, 32)",
+                        "select": {
+                          "startUtc": "@formatDateTime(addMinutes(body('Parse_request_json_text')?['startUtc'], mul(item(), 15)), 'yyyy-MM-ddTHH:mm:ssZ')",
+                          "endUtc": "@formatDateTime(addMinutes(body('Parse_request_json_text')?['startUtc'], mul(add(item(), 1), 15)), 'yyyy-MM-ddTHH:mm:ssZ')",
+                          "state": "@if(equals(substring(items('For_each_calendar')?['availabilityView'], item(), 1), '0'), 'Free', if(equals(substring(items('For_each_calendar')?['availabilityView'], item(), 1), '1'), 'Tentative', if(equals(substring(items('For_each_calendar')?['availabilityView'], item(), 1), '2'), 'Busy', if(equals(substring(items('For_each_calendar')?['availabilityView'], item(), 1), '3'), 'OutOfOffice', 'WorkingElsewhere'))))"
                         }
                       },
                       "runAfter": {
-                        "Reset_cell_intervals": [
+                        "Select_minimized_exact_events": [
                           "Succeeded"
                         ]
                       }
@@ -1011,13 +980,13 @@
                         "value": {
                           "role": "@if(equals(toLower(trim(items('For_each_calendar')?['scheduleId'])), toLower(trim(body('Get_TA_by_ID')?['os_sr_ta_eml']))), 'TA', 'Room')",
                           "availabilityView": "@items('For_each_calendar')?['availabilityView']",
-                          "intervals": "@variables('cellIntervals')",
+                          "intervals": "@body('Select_availability_cell_intervals')",
                           "events": "@body('Select_minimized_exact_events')",
                           "invalidEvidence": "@variables('currentCalendarInvalid')"
                         }
                       },
                       "runAfter": {
-                        "For_each_availability_cell": [
+                        "Select_availability_cell_intervals": [
                           "Succeeded"
                         ]
                       }
@@ -1070,7 +1039,7 @@
                       "type": "SetVariable",
                       "inputs": {
                         "name": "currentState",
-                        "value": ""
+                        "value": "@string('')"
                       },
                       "runAfter": {
                         "Reset_resource_partition": [
@@ -1082,7 +1051,7 @@
                       "type": "SetVariable",
                       "inputs": {
                         "name": "currentStartUtc",
-                        "value": ""
+                        "value": "@string('')"
                       },
                       "runAfter": {
                         "Reset_partition_accumulator_state": [
@@ -1094,7 +1063,7 @@
                       "type": "SetVariable",
                       "inputs": {
                         "name": "currentEndUtc",
-                        "value": ""
+                        "value": "@string('')"
                       },
                       "runAfter": {
                         "Reset_partition_accumulator_start": [
@@ -1102,37 +1071,11 @@
                         ]
                       }
                     },
-                    "For_each_coarse_cell_boundary": {
-                      "type": "Foreach",
-                      "foreach": "@items('For_each_partition_resource')?['intervals']",
-                      "operationOptions": "Sequential",
-                      "actions": {
-                        "Append_cell_start_boundary": {
-                          "type": "AppendToArrayVariable",
-                          "inputs": {
-                            "name": "boundaryPoints",
-                            "value": {
-                              "ticks": "@ticks(items('For_each_coarse_cell_boundary')?['startUtc'])",
-                              "utc": "@items('For_each_coarse_cell_boundary')?['startUtc']"
-                            }
-                          },
-                          "runAfter": {}
-                        },
-                        "Append_cell_end_boundary": {
-                          "type": "AppendToArrayVariable",
-                          "inputs": {
-                            "name": "boundaryPoints",
-                            "value": {
-                              "ticks": "@ticks(items('For_each_coarse_cell_boundary')?['endUtc'])",
-                              "utc": "@items('For_each_coarse_cell_boundary')?['endUtc']"
-                            }
-                          },
-                          "runAfter": {
-                            "Append_cell_start_boundary": [
-                              "Succeeded"
-                            ]
-                          }
-                        }
+                    "Select_partition_boundary_utc": {
+                      "type": "Select",
+                      "inputs": {
+                        "from": "@range(0, mul(2, add(length(items('For_each_partition_resource')?['intervals']), length(items('For_each_partition_resource')?['events']))))",
+                        "select": "@if(less(item(), length(items('For_each_partition_resource')?['intervals'])), items('For_each_partition_resource')?['intervals'][item()]?['startUtc'], if(less(item(), mul(2, length(items('For_each_partition_resource')?['intervals']))), items('For_each_partition_resource')?['intervals'][sub(item(), length(items('For_each_partition_resource')?['intervals']))]?['endUtc'], if(less(item(), add(mul(2, length(items('For_each_partition_resource')?['intervals'])), length(items('For_each_partition_resource')?['events']))), items('For_each_partition_resource')?['events'][sub(item(), mul(2, length(items('For_each_partition_resource')?['intervals'])))]?['startUtc'], items('For_each_partition_resource')?['events'][sub(item(), add(mul(2, length(items('For_each_partition_resource')?['intervals'])), length(items('For_each_partition_resource')?['events'])))]?['endUtc'])))"
                       },
                       "runAfter": {
                         "Reset_partition_accumulator_end": [
@@ -1140,76 +1083,35 @@
                         ]
                       }
                     },
-                    "For_each_event_boundary": {
-                      "type": "Foreach",
-                      "foreach": "@items('For_each_partition_resource')?['events']",
-                      "operationOptions": "Sequential",
-                      "actions": {
-                        "Append_event_start_boundary": {
-                          "type": "AppendToArrayVariable",
-                          "inputs": {
-                            "name": "boundaryPoints",
-                            "value": {
-                              "ticks": "@ticks(items('For_each_event_boundary')?['startUtc'])",
-                              "utc": "@items('For_each_event_boundary')?['startUtc']"
-                            }
-                          },
-                          "runAfter": {}
-                        },
-                        "Append_event_end_boundary": {
-                          "type": "AppendToArrayVariable",
-                          "inputs": {
-                            "name": "boundaryPoints",
-                            "value": {
-                              "ticks": "@ticks(items('For_each_event_boundary')?['endUtc'])",
-                              "utc": "@items('For_each_event_boundary')?['endUtc']"
-                            }
-                          },
-                          "runAfter": {
-                            "Append_event_start_boundary": [
-                              "Succeeded"
-                            ]
-                          }
+                    "Select_partition_boundary_points": {
+                      "type": "Select",
+                      "inputs": {
+                        "from": "@body('Select_partition_boundary_utc')",
+                        "select": {
+                          "ticks": "@ticks(item())",
+                          "utc": "@item()"
                         }
                       },
                       "runAfter": {
-                        "For_each_coarse_cell_boundary": [
+                        "Select_partition_boundary_utc": [
                           "Succeeded"
                         ]
                       }
                     },
                     "Sort_partition_boundary_points_by_ticks": {
                       "type": "Compose",
-                      "inputs": "@sort(variables('boundaryPoints'), 'ticks')",
+                      "inputs": "@sort(body('Select_partition_boundary_points'), 'ticks')",
                       "runAfter": {
-                        "For_each_event_boundary": [
+                        "Select_partition_boundary_points": [
                           "Succeeded"
                         ]
                       }
                     },
-                    "For_each_sorted_partition_boundary": {
-                      "type": "Foreach",
-                      "foreach": "@outputs('Sort_partition_boundary_points_by_ticks')",
-                      "operationOptions": "Sequential",
-                      "actions": {
-                        "Append_distinct_partition_boundary": {
-                          "type": "If",
-                          "expression": "@if(equals(length(variables('uniqueBoundaryPoints')), 0), true, not(equals(items('For_each_sorted_partition_boundary')?['ticks'], last(variables('uniqueBoundaryPoints'))?['ticks'])))",
-                          "actions": {
-                            "Append_unique_boundary_point": {
-                              "type": "AppendToArrayVariable",
-                              "inputs": {
-                                "name": "uniqueBoundaryPoints",
-                                "value": "@items('For_each_sorted_partition_boundary')"
-                              },
-                              "runAfter": {}
-                            }
-                          },
-                          "else": {
-                            "actions": {}
-                          },
-                          "runAfter": {}
-                        }
+                    "Select_distinct_partition_boundary_candidates": {
+                      "type": "Select",
+                      "inputs": {
+                        "from": "@range(0, length(outputs('Sort_partition_boundary_points_by_ticks')))",
+                        "select": "@if(equals(item(), 0), outputs('Sort_partition_boundary_points_by_ticks')[0], if(equals(outputs('Sort_partition_boundary_points_by_ticks')[item()]?['ticks'], outputs('Sort_partition_boundary_points_by_ticks')[sub(item(), 1)]?['ticks']), null, outputs('Sort_partition_boundary_points_by_ticks')[item()]))"
                       },
                       "runAfter": {
                         "Sort_partition_boundary_points_by_ticks": [
@@ -1217,263 +1119,222 @@
                         ]
                       }
                     },
-                    "For_each_partition_segment": {
-                      "type": "Foreach",
-                      "foreach": "@range(0, sub(length(variables('uniqueBoundaryPoints')), 1))",
-                      "operationOptions": "Sequential",
-                      "actions": {
-                        "Compose_partition_segment": {
-                          "type": "Compose",
-                          "inputs": {
-                            "startTicks": "@variables('uniqueBoundaryPoints')[item()]?['ticks']",
-                            "endTicks": "@variables('uniqueBoundaryPoints')[add(item(), 1)]?['ticks']",
-                            "startUtc": "@variables('uniqueBoundaryPoints')[item()]?['utc']",
-                            "endUtc": "@variables('uniqueBoundaryPoints')[add(item(), 1)]?['utc']",
-                            "cellIndex": "@int(div(sub(variables('uniqueBoundaryPoints')[item()]?['ticks'], ticks(body('Parse_request_json_text')?['startUtc'])), 9000000000))"
-                          },
-                          "runAfter": {}
-                        },
-                        "Compose_expected_provider_state": {
-                          "type": "Compose",
-                          "inputs": "@if(equals(substring(items('For_each_partition_resource')?['availabilityView'], outputs('Compose_partition_segment')?['cellIndex'], 1), '0'), 'Free', if(equals(substring(items('For_each_partition_resource')?['availabilityView'], outputs('Compose_partition_segment')?['cellIndex'], 1), '1'), 'Tentative', if(equals(substring(items('For_each_partition_resource')?['availabilityView'], outputs('Compose_partition_segment')?['cellIndex'], 1), '2'), 'Busy', if(equals(substring(items('For_each_partition_resource')?['availabilityView'], outputs('Compose_partition_segment')?['cellIndex'], 1), '3'), 'OutOfOffice', 'WorkingElsewhere'))))",
-                          "runAfter": {
-                            "Compose_partition_segment": [
-                              "Succeeded"
-                            ]
-                          }
-                        },
-                        "Find_events_overlapping_coverage_cell": {
-                          "type": "Query",
-                          "inputs": {
-                            "from": "@items('For_each_partition_resource')?['events']",
-                            "where": "@and(less(ticks(item()?['startUtc']), ticks(addMinutes(body('Parse_request_json_text')?['startUtc'], mul(add(outputs('Compose_partition_segment')?['cellIndex'], 1), 15)))), greater(ticks(item()?['endUtc']), ticks(addMinutes(body('Parse_request_json_text')?['startUtc'], mul(outputs('Compose_partition_segment')?['cellIndex'], 15)))))"
-                          },
-                          "runtimeConfiguration": {
-                            "secureData": {
-                              "properties": [
-                                "inputs",
-                                "outputs"
-                              ]
-                            }
-                          },
-                          "runAfter": {
-                            "Compose_expected_provider_state": [
-                              "Succeeded"
-                            ]
-                          }
-                        },
-                        "Find_compatible_events_for_coverage_cell": {
-                          "type": "Query",
-                          "inputs": {
-                            "from": "@body('Find_events_overlapping_coverage_cell')",
-                            "where": "@equals(item()?['state'], outputs('Compose_expected_provider_state'))"
-                          },
-                          "runtimeConfiguration": {
-                            "secureData": {
-                              "properties": [
-                                "inputs",
-                                "outputs"
-                              ]
-                            }
-                          },
-                          "runAfter": {
-                            "Find_events_overlapping_coverage_cell": [
-                              "Succeeded"
-                            ]
-                          }
-                        },
-                        "Find_active_events_for_partition_segment": {
-                          "type": "Query",
-                          "inputs": {
-                            "from": "@items('For_each_partition_resource')?['events']",
-                            "where": "@and(less(ticks(item()?['startUtc']), outputs('Compose_partition_segment')?['endTicks']), greater(ticks(item()?['endUtc']), outputs('Compose_partition_segment')?['startTicks']))"
-                          },
-                          "runtimeConfiguration": {
-                            "secureData": {
-                              "properties": [
-                                "inputs",
-                                "outputs"
-                              ]
-                            }
-                          },
-                          "runAfter": {
-                            "Find_compatible_events_for_coverage_cell": [
-                              "Succeeded"
-                            ]
-                          }
-                        },
-                        "Select_active_event_states": {
-                          "type": "Select",
-                          "inputs": {
-                            "from": "@body('Find_active_events_for_partition_segment')",
-                            "select": "@item()?['state']"
-                          },
-                          "runtimeConfiguration": {
-                            "secureData": {
-                              "properties": [
-                                "inputs",
-                                "outputs"
-                              ]
-                            }
-                          },
-                          "runAfter": {
-                            "Find_active_events_for_partition_segment": [
-                              "Succeeded"
-                            ]
-                          }
-                        },
-                        "Compose_partition_state": {
-                          "type": "Compose",
-                          "inputs": "@if(equals(items('For_each_partition_resource')?['invalidEvidence'], true), 'Unknown', if(or(and(equals(outputs('Compose_expected_provider_state'), 'Free'), greater(length(body('Find_events_overlapping_coverage_cell')), 0)), and(not(equals(outputs('Compose_expected_provider_state'), 'Free')), equals(length(body('Find_compatible_events_for_coverage_cell')), 0))), 'Unknown', if(contains(body('Select_active_event_states'), 'Busy'), 'Busy', if(contains(body('Select_active_event_states'), 'Tentative'), 'Tentative', if(contains(body('Select_active_event_states'), 'OutOfOffice'), 'OutOfOffice', if(contains(body('Select_active_event_states'), 'WorkingElsewhere'), 'WorkingElsewhere', if(greater(length(body('Select_active_event_states')), 0), 'Unknown', 'Free')))))))",
-                          "runAfter": {
-                            "Select_active_event_states": [
-                              "Succeeded"
-                            ]
-                          }
-                        },
-                        "Accumulate_or_flush_partition": {
-                          "type": "If",
-                          "expression": "@or(equals(variables('currentState'), ''), and(equals(variables('currentState'), outputs('Compose_partition_state')), equals(variables('currentEndUtc'), outputs('Compose_partition_segment')?['startUtc'])))",
-                          "actions": {
-                            "Initialize_or_extend_partition": {
-                              "type": "If",
-                              "expression": "@equals(variables('currentState'), '')",
-                              "actions": {
-                                "Set_partition_start": {
-                                  "type": "SetVariable",
-                                  "inputs": {
-                                    "name": "currentStartUtc",
-                                    "value": "@outputs('Compose_partition_segment')?['startUtc']"
-                                  },
-                                  "runAfter": {}
-                                },
-                                "Set_partition_end": {
-                                  "type": "SetVariable",
-                                  "inputs": {
-                                    "name": "currentEndUtc",
-                                    "value": "@outputs('Compose_partition_segment')?['endUtc']"
-                                  },
-                                  "runAfter": {
-                                    "Set_partition_start": [
-                                      "Succeeded"
-                                    ]
-                                  }
-                                },
-                                "Set_partition_state": {
-                                  "type": "SetVariable",
-                                  "inputs": {
-                                    "name": "currentState",
-                                    "value": "@outputs('Compose_partition_state')"
-                                  },
-                                  "runAfter": {
-                                    "Set_partition_end": [
-                                      "Succeeded"
-                                    ]
-                                  }
-                                }
-                              },
-                              "else": {
-                                "actions": {
-                                  "Extend_partition_end": {
-                                    "type": "SetVariable",
-                                    "inputs": {
-                                      "name": "currentEndUtc",
-                                      "value": "@outputs('Compose_partition_segment')?['endUtc']"
-                                    },
-                                    "runAfter": {}
-                                  }
-                                }
-                              },
-                              "runAfter": {}
-                            }
-                          },
-                          "else": {
-                            "actions": {
-                              "Append_completed_partition": {
-                                "type": "AppendToArrayVariable",
-                                "inputs": {
-                                  "name": "resourceIntervals",
-                                  "value": {
-                                    "startUtc": "@variables('currentStartUtc')",
-                                    "endUtc": "@variables('currentEndUtc')",
-                                    "state": "@variables('currentState')"
-                                  }
-                                },
-                                "runAfter": {}
-                              },
-                              "Set_next_partition_start": {
-                                "type": "SetVariable",
-                                "inputs": {
-                                  "name": "currentStartUtc",
-                                  "value": "@outputs('Compose_partition_segment')?['startUtc']"
-                                },
-                                "runAfter": {
-                                  "Append_completed_partition": [
-                                    "Succeeded"
-                                  ]
-                                }
-                              },
-                              "Set_next_partition_end": {
-                                "type": "SetVariable",
-                                "inputs": {
-                                  "name": "currentEndUtc",
-                                  "value": "@outputs('Compose_partition_segment')?['endUtc']"
-                                },
-                                "runAfter": {
-                                  "Set_next_partition_start": [
-                                    "Succeeded"
-                                  ]
-                                }
-                              },
-                              "Set_next_partition_state": {
-                                "type": "SetVariable",
-                                "inputs": {
-                                  "name": "currentState",
-                                  "value": "@outputs('Compose_partition_state')"
-                                },
-                                "runAfter": {
-                                  "Set_next_partition_end": [
-                                    "Succeeded"
-                                  ]
-                                }
-                              }
-                            }
-                          },
-                          "runAfter": {
-                            "Compose_partition_state": [
-                              "Succeeded"
-                            ]
-                          }
-                        }
+                    "Filter_distinct_partition_boundary_points": {
+                      "type": "Query",
+                      "inputs": {
+                        "from": "@body('Select_distinct_partition_boundary_candidates')",
+                        "where": "@not(equals(item(), null))"
                       },
                       "runAfter": {
-                        "For_each_sorted_partition_boundary": [
+                        "Select_distinct_partition_boundary_candidates": [
                           "Succeeded"
                         ]
                       }
                     },
-                    "Append_final_partition": {
-                      "type": "If",
-                      "expression": "@not(equals(variables('currentState'), ''))",
-                      "actions": {
-                        "Append_final_partition_interval": {
-                          "type": "AppendToArrayVariable",
-                          "inputs": {
-                            "name": "resourceIntervals",
-                            "value": {
-                              "startUtc": "@variables('currentStartUtc')",
-                              "endUtc": "@variables('currentEndUtc')",
-                              "state": "@variables('currentState')"
-                            }
-                          },
-                          "runAfter": {}
-                        }
-                      },
-                      "else": {
-                        "actions": {}
+                    "Set_unique_partition_boundaries": {
+                      "type": "SetVariable",
+                      "inputs": {
+                        "name": "uniqueBoundaryPoints",
+                        "value": "@body('Filter_distinct_partition_boundary_points')"
                       },
                       "runAfter": {
-                        "For_each_partition_segment": [
+                        "Filter_distinct_partition_boundary_points": [
+                          "Succeeded"
+                        ]
+                      }
+                    },
+                    "Select_partition_segments": {
+                      "type": "Select",
+                      "inputs": {
+                        "from": "@range(0, sub(length(variables('uniqueBoundaryPoints')), 1))",
+                        "select": {
+                          "startTicks": "@variables('uniqueBoundaryPoints')[item()]?['ticks']",
+                          "endTicks": "@variables('uniqueBoundaryPoints')[add(item(), 1)]?['ticks']",
+                          "startUtc": "@variables('uniqueBoundaryPoints')[item()]?['utc']",
+                          "endUtc": "@variables('uniqueBoundaryPoints')[add(item(), 1)]?['utc']",
+                          "cellStartTicks": "@ticks(addMinutes(body('Parse_request_json_text')?['startUtc'], mul(int(div(sub(variables('uniqueBoundaryPoints')[item()]?['ticks'], ticks(body('Parse_request_json_text')?['startUtc'])), 9000000000)), 15)))",
+                          "cellEndTicks": "@ticks(addMinutes(body('Parse_request_json_text')?['startUtc'], mul(add(int(div(sub(variables('uniqueBoundaryPoints')[item()]?['ticks'], ticks(body('Parse_request_json_text')?['startUtc'])), 9000000000)), 1), 15)))",
+                          "expected": "@if(equals(substring(items('For_each_partition_resource')?['availabilityView'], int(div(sub(variables('uniqueBoundaryPoints')[item()]?['ticks'], ticks(body('Parse_request_json_text')?['startUtc'])), 9000000000)), 1), '0'), 'Free', if(equals(substring(items('For_each_partition_resource')?['availabilityView'], int(div(sub(variables('uniqueBoundaryPoints')[item()]?['ticks'], ticks(body('Parse_request_json_text')?['startUtc'])), 9000000000)), 1), '1'), 'Tentative', if(equals(substring(items('For_each_partition_resource')?['availabilityView'], int(div(sub(variables('uniqueBoundaryPoints')[item()]?['ticks'], ticks(body('Parse_request_json_text')?['startUtc'])), 9000000000)), 1), '2'), 'Busy', if(equals(substring(items('For_each_partition_resource')?['availabilityView'], int(div(sub(variables('uniqueBoundaryPoints')[item()]?['ticks'], ticks(body('Parse_request_json_text')?['startUtc'])), 9000000000)), 1), '3'), 'OutOfOffice', 'WorkingElsewhere'))))"
+                        }
+                      },
+                      "runAfter": {
+                        "Set_unique_partition_boundaries": [
+                          "Succeeded"
+                        ]
+                      }
+                    },
+                    "Select_partition_cell_overlap_index": {
+                      "type": "Select",
+                      "inputs": {
+                        "from": "@range(0, mul(length(body('Select_partition_segments')), length(items('For_each_partition_resource')?['events'])))",
+                        "select": "@if(and(less(ticks(items('For_each_partition_resource')?['events'][mod(item(), length(items('For_each_partition_resource')?['events']))]?['startUtc']), body('Select_partition_segments')[div(item(), length(items('For_each_partition_resource')?['events']))]?['cellEndTicks']), greater(ticks(items('For_each_partition_resource')?['events'][mod(item(), length(items('For_each_partition_resource')?['events']))]?['endUtc']), body('Select_partition_segments')[div(item(), length(items('For_each_partition_resource')?['events']))]?['cellStartTicks'])), div(item(), length(items('For_each_partition_resource')?['events'])), -1)"
+                      },
+                      "runAfter": {
+                        "Select_partition_segments": [
+                          "Succeeded"
+                        ]
+                      }
+                    },
+                    "Select_partition_compatible_index": {
+                      "type": "Select",
+                      "inputs": {
+                        "from": "@range(0, mul(length(body('Select_partition_segments')), length(items('For_each_partition_resource')?['events'])))",
+                        "select": "@if(and(and(less(ticks(items('For_each_partition_resource')?['events'][mod(item(), length(items('For_each_partition_resource')?['events']))]?['startUtc']), body('Select_partition_segments')[div(item(), length(items('For_each_partition_resource')?['events']))]?['cellEndTicks']), greater(ticks(items('For_each_partition_resource')?['events'][mod(item(), length(items('For_each_partition_resource')?['events']))]?['endUtc']), body('Select_partition_segments')[div(item(), length(items('For_each_partition_resource')?['events']))]?['cellStartTicks'])), equals(items('For_each_partition_resource')?['events'][mod(item(), length(items('For_each_partition_resource')?['events']))]?['state'], body('Select_partition_segments')[div(item(), length(items('For_each_partition_resource')?['events']))]?['expected'])), div(item(), length(items('For_each_partition_resource')?['events'])), -1)"
+                      },
+                      "runAfter": {
+                        "Select_partition_cell_overlap_index": [
+                          "Succeeded"
+                        ]
+                      }
+                    },
+                    "Select_partition_active_any_index": {
+                      "type": "Select",
+                      "inputs": {
+                        "from": "@range(0, mul(length(body('Select_partition_segments')), length(items('For_each_partition_resource')?['events'])))",
+                        "select": "@if(and(less(ticks(items('For_each_partition_resource')?['events'][mod(item(), length(items('For_each_partition_resource')?['events']))]?['startUtc']), body('Select_partition_segments')[div(item(), length(items('For_each_partition_resource')?['events']))]?['endTicks']), greater(ticks(items('For_each_partition_resource')?['events'][mod(item(), length(items('For_each_partition_resource')?['events']))]?['endUtc']), body('Select_partition_segments')[div(item(), length(items('For_each_partition_resource')?['events']))]?['startTicks'])), div(item(), length(items('For_each_partition_resource')?['events'])), -1)"
+                      },
+                      "runAfter": {
+                        "Select_partition_compatible_index": [
+                          "Succeeded"
+                        ]
+                      }
+                    },
+                    "Select_partition_active_busy_index": {
+                      "type": "Select",
+                      "inputs": {
+                        "from": "@range(0, mul(length(body('Select_partition_segments')), length(items('For_each_partition_resource')?['events'])))",
+                        "select": "@if(and(and(less(ticks(items('For_each_partition_resource')?['events'][mod(item(), length(items('For_each_partition_resource')?['events']))]?['startUtc']), body('Select_partition_segments')[div(item(), length(items('For_each_partition_resource')?['events']))]?['endTicks']), greater(ticks(items('For_each_partition_resource')?['events'][mod(item(), length(items('For_each_partition_resource')?['events']))]?['endUtc']), body('Select_partition_segments')[div(item(), length(items('For_each_partition_resource')?['events']))]?['startTicks'])), equals(items('For_each_partition_resource')?['events'][mod(item(), length(items('For_each_partition_resource')?['events']))]?['state'], 'Busy')), div(item(), length(items('For_each_partition_resource')?['events'])), -1)"
+                      },
+                      "runAfter": {
+                        "Select_partition_active_any_index": [
+                          "Succeeded"
+                        ]
+                      }
+                    },
+                    "Select_partition_active_tentative_index": {
+                      "type": "Select",
+                      "inputs": {
+                        "from": "@range(0, mul(length(body('Select_partition_segments')), length(items('For_each_partition_resource')?['events'])))",
+                        "select": "@if(and(and(less(ticks(items('For_each_partition_resource')?['events'][mod(item(), length(items('For_each_partition_resource')?['events']))]?['startUtc']), body('Select_partition_segments')[div(item(), length(items('For_each_partition_resource')?['events']))]?['endTicks']), greater(ticks(items('For_each_partition_resource')?['events'][mod(item(), length(items('For_each_partition_resource')?['events']))]?['endUtc']), body('Select_partition_segments')[div(item(), length(items('For_each_partition_resource')?['events']))]?['startTicks'])), equals(items('For_each_partition_resource')?['events'][mod(item(), length(items('For_each_partition_resource')?['events']))]?['state'], 'Tentative')), div(item(), length(items('For_each_partition_resource')?['events'])), -1)"
+                      },
+                      "runAfter": {
+                        "Select_partition_active_busy_index": [
+                          "Succeeded"
+                        ]
+                      }
+                    },
+                    "Select_partition_active_outofoffice_index": {
+                      "type": "Select",
+                      "inputs": {
+                        "from": "@range(0, mul(length(body('Select_partition_segments')), length(items('For_each_partition_resource')?['events'])))",
+                        "select": "@if(and(and(less(ticks(items('For_each_partition_resource')?['events'][mod(item(), length(items('For_each_partition_resource')?['events']))]?['startUtc']), body('Select_partition_segments')[div(item(), length(items('For_each_partition_resource')?['events']))]?['endTicks']), greater(ticks(items('For_each_partition_resource')?['events'][mod(item(), length(items('For_each_partition_resource')?['events']))]?['endUtc']), body('Select_partition_segments')[div(item(), length(items('For_each_partition_resource')?['events']))]?['startTicks'])), equals(items('For_each_partition_resource')?['events'][mod(item(), length(items('For_each_partition_resource')?['events']))]?['state'], 'OutOfOffice')), div(item(), length(items('For_each_partition_resource')?['events'])), -1)"
+                      },
+                      "runAfter": {
+                        "Select_partition_active_tentative_index": [
+                          "Succeeded"
+                        ]
+                      }
+                    },
+                    "Select_partition_active_workingelsewhere_index": {
+                      "type": "Select",
+                      "inputs": {
+                        "from": "@range(0, mul(length(body('Select_partition_segments')), length(items('For_each_partition_resource')?['events'])))",
+                        "select": "@if(and(and(less(ticks(items('For_each_partition_resource')?['events'][mod(item(), length(items('For_each_partition_resource')?['events']))]?['startUtc']), body('Select_partition_segments')[div(item(), length(items('For_each_partition_resource')?['events']))]?['endTicks']), greater(ticks(items('For_each_partition_resource')?['events'][mod(item(), length(items('For_each_partition_resource')?['events']))]?['endUtc']), body('Select_partition_segments')[div(item(), length(items('For_each_partition_resource')?['events']))]?['startTicks'])), equals(items('For_each_partition_resource')?['events'][mod(item(), length(items('For_each_partition_resource')?['events']))]?['state'], 'WorkingElsewhere')), div(item(), length(items('For_each_partition_resource')?['events'])), -1)"
+                      },
+                      "runAfter": {
+                        "Select_partition_active_outofoffice_index": [
+                          "Succeeded"
+                        ]
+                      }
+                    },
+                    "Select_partition_segment_states": {
+                      "type": "Select",
+                      "inputs": {
+                        "from": "@range(0, length(body('Select_partition_segments')))",
+                        "select": {
+                          "startUtc": "@body('Select_partition_segments')[item()]?['startUtc']",
+                          "endUtc": "@body('Select_partition_segments')[item()]?['endUtc']",
+                          "state": "@if(equals(items('For_each_partition_resource')?['invalidEvidence'], true), 'Unknown', if(or(and(equals(body('Select_partition_segments')[item()]?['expected'], 'Free'), contains(body('Select_partition_cell_overlap_index'), item())), and(not(equals(body('Select_partition_segments')[item()]?['expected'], 'Free')), not(contains(body('Select_partition_compatible_index'), item())))), 'Unknown', if(contains(body('Select_partition_active_busy_index'), item()), 'Busy', if(contains(body('Select_partition_active_tentative_index'), item()), 'Tentative', if(contains(body('Select_partition_active_outofoffice_index'), item()), 'OutOfOffice', if(contains(body('Select_partition_active_workingelsewhere_index'), item()), 'WorkingElsewhere', if(contains(body('Select_partition_active_any_index'), item()), 'Unknown', 'Free')))))))"
+                        }
+                      },
+                      "runAfter": {
+                        "Select_partition_active_workingelsewhere_index": [
+                          "Succeeded"
+                        ]
+                      }
+                    },
+                    "Select_partition_run_start_index": {
+                      "type": "Select",
+                      "inputs": {
+                        "from": "@range(0, length(body('Select_partition_segment_states')))",
+                        "select": "@if(or(equals(item(), 0), not(equals(body('Select_partition_segment_states')[item()]?['state'], body('Select_partition_segment_states')[sub(item(), 1)]?['state'])), not(equals(body('Select_partition_segment_states')[item()]?['startUtc'], body('Select_partition_segment_states')[sub(item(), 1)]?['endUtc']))), item(), -1)"
+                      },
+                      "runAfter": {
+                        "Select_partition_segment_states": [
+                          "Succeeded"
+                        ]
+                      }
+                    },
+                    "Filter_partition_run_starts": {
+                      "type": "Query",
+                      "inputs": {
+                        "from": "@body('Select_partition_run_start_index')",
+                        "where": "@greaterOrEquals(item(), 0)"
+                      },
+                      "runAfter": {
+                        "Select_partition_run_start_index": [
+                          "Succeeded"
+                        ]
+                      }
+                    },
+                    "Select_partition_run_end_index": {
+                      "type": "Select",
+                      "inputs": {
+                        "from": "@range(0, length(body('Select_partition_segment_states')))",
+                        "select": "@if(or(equals(item(), sub(length(body('Select_partition_segment_states')), 1)), not(equals(body('Select_partition_segment_states')[item()]?['state'], body('Select_partition_segment_states')[add(item(), 1)]?['state'])), not(equals(body('Select_partition_segment_states')[item()]?['endUtc'], body('Select_partition_segment_states')[add(item(), 1)]?['startUtc']))), item(), -1)"
+                      },
+                      "runAfter": {
+                        "Filter_partition_run_starts": [
+                          "Succeeded"
+                        ]
+                      }
+                    },
+                    "Filter_partition_run_ends": {
+                      "type": "Query",
+                      "inputs": {
+                        "from": "@body('Select_partition_run_end_index')",
+                        "where": "@greaterOrEquals(item(), 0)"
+                      },
+                      "runAfter": {
+                        "Select_partition_run_end_index": [
+                          "Succeeded"
+                        ]
+                      }
+                    },
+                    "Select_partition_merged_intervals": {
+                      "type": "Select",
+                      "inputs": {
+                        "from": "@range(0, length(body('Filter_partition_run_starts')))",
+                        "select": {
+                          "startUtc": "@body('Select_partition_segment_states')[body('Filter_partition_run_starts')[item()]]?['startUtc']",
+                          "endUtc": "@body('Select_partition_segment_states')[body('Filter_partition_run_ends')[item()]]?['endUtc']",
+                          "state": "@body('Select_partition_segment_states')[body('Filter_partition_run_starts')[item()]]?['state']"
+                        }
+                      },
+                      "runAfter": {
+                        "Filter_partition_run_ends": [
+                          "Succeeded"
+                        ]
+                      }
+                    },
+                    "Set_resource_partition": {
+                      "type": "SetVariable",
+                      "inputs": {
+                        "name": "resourceIntervals",
+                        "value": "@body('Select_partition_merged_intervals')"
+                      },
+                      "runAfter": {
+                        "Select_partition_merged_intervals": [
                           "Succeeded"
                         ]
                       }
@@ -1485,7 +1346,7 @@
                         "where": "@equals(item()?['state'], 'Unknown')"
                       },
                       "runAfter": {
-                        "Append_final_partition": [
+                        "Set_resource_partition": [
                           "Succeeded"
                         ]
                       }
@@ -1539,80 +1400,43 @@
                   "type": "If",
                   "expression": "@empty(variables('resultOverrideJson'))",
                   "actions": {
-                    "For_each_partitioned_resource_boundary": {
-                      "type": "Foreach",
-                      "foreach": "@variables('partitionedResources')",
-                      "operationOptions": "Sequential",
-                      "actions": {
-                        "For_each_interval_for_common_boundary": {
-                          "type": "Foreach",
-                          "foreach": "@items('For_each_partitioned_resource_boundary')?['intervals']",
-                          "operationOptions": "Sequential",
-                          "actions": {
-                            "Append_common_interval_start_boundary": {
-                              "type": "AppendToArrayVariable",
-                              "inputs": {
-                                "name": "commonBoundaryPoints",
-                                "value": {
-                                  "ticks": "@ticks(items('For_each_interval_for_common_boundary')?['startUtc'])",
-                                  "utc": "@items('For_each_interval_for_common_boundary')?['startUtc']"
-                                }
-                              },
-                              "runAfter": {}
-                            },
-                            "Append_common_interval_end_boundary": {
-                              "type": "AppendToArrayVariable",
-                              "inputs": {
-                                "name": "commonBoundaryPoints",
-                                "value": {
-                                  "ticks": "@ticks(items('For_each_interval_for_common_boundary')?['endUtc'])",
-                                  "utc": "@items('For_each_interval_for_common_boundary')?['endUtc']"
-                                }
-                              },
-                              "runAfter": {
-                                "Append_common_interval_start_boundary": [
-                                  "Succeeded"
-                                ]
-                              }
-                            }
-                          },
-                          "runAfter": {}
-                        }
+                    "Select_common_boundary_utc": {
+                      "type": "Select",
+                      "inputs": {
+                        "from": "@range(0, mul(2, add(length(variables('partitionedResources')[0]?['intervals']), if(greater(length(variables('partitionedResources')), 1), length(variables('partitionedResources')[1]?['intervals']), 0))))",
+                        "select": "@if(less(item(), length(variables('partitionedResources')[0]?['intervals'])), variables('partitionedResources')[0]?['intervals'][item()]?['startUtc'], if(less(item(), mul(2, length(variables('partitionedResources')[0]?['intervals']))), variables('partitionedResources')[0]?['intervals'][sub(item(), length(variables('partitionedResources')[0]?['intervals']))]?['endUtc'], if(less(item(), add(mul(2, length(variables('partitionedResources')[0]?['intervals'])), if(greater(length(variables('partitionedResources')), 1), length(variables('partitionedResources')[1]?['intervals']), 0))), variables('partitionedResources')[1]?['intervals'][sub(item(), mul(2, length(variables('partitionedResources')[0]?['intervals'])))]?['startUtc'], variables('partitionedResources')[1]?['intervals'][sub(item(), add(mul(2, length(variables('partitionedResources')[0]?['intervals'])), if(greater(length(variables('partitionedResources')), 1), length(variables('partitionedResources')[1]?['intervals']), 0)))]?['endUtc'])))"
                       },
                       "runAfter": {}
                     },
-                    "Sort_common_boundary_points_by_ticks": {
-                      "type": "Compose",
-                      "inputs": "@sort(variables('commonBoundaryPoints'), 'ticks')",
+                    "Select_common_boundary_points": {
+                      "type": "Select",
+                      "inputs": {
+                        "from": "@body('Select_common_boundary_utc')",
+                        "select": {
+                          "ticks": "@ticks(item())",
+                          "utc": "@item()"
+                        }
+                      },
                       "runAfter": {
-                        "For_each_partitioned_resource_boundary": [
+                        "Select_common_boundary_utc": [
                           "Succeeded"
                         ]
                       }
                     },
-                    "For_each_sorted_common_boundary": {
-                      "type": "Foreach",
-                      "foreach": "@outputs('Sort_common_boundary_points_by_ticks')",
-                      "operationOptions": "Sequential",
-                      "actions": {
-                        "Append_distinct_common_boundary": {
-                          "type": "If",
-                          "expression": "@if(equals(length(variables('uniqueCommonBoundaryPoints')), 0), true, not(equals(items('For_each_sorted_common_boundary')?['ticks'], last(variables('uniqueCommonBoundaryPoints'))?['ticks'])))",
-                          "actions": {
-                            "Append_unique_common_boundary_point": {
-                              "type": "AppendToArrayVariable",
-                              "inputs": {
-                                "name": "uniqueCommonBoundaryPoints",
-                                "value": "@items('For_each_sorted_common_boundary')"
-                              },
-                              "runAfter": {}
-                            }
-                          },
-                          "else": {
-                            "actions": {}
-                          },
-                          "runAfter": {}
-                        }
+                    "Sort_common_boundary_points_by_ticks": {
+                      "type": "Compose",
+                      "inputs": "@sort(body('Select_common_boundary_points'), 'ticks')",
+                      "runAfter": {
+                        "Select_common_boundary_points": [
+                          "Succeeded"
+                        ]
+                      }
+                    },
+                    "Select_distinct_common_boundary_candidates": {
+                      "type": "Select",
+                      "inputs": {
+                        "from": "@range(0, length(outputs('Sort_common_boundary_points_by_ticks')))",
+                        "select": "@if(equals(item(), 0), outputs('Sort_common_boundary_points_by_ticks')[0], if(equals(outputs('Sort_common_boundary_points_by_ticks')[item()]?['ticks'], outputs('Sort_common_boundary_points_by_ticks')[sub(item(), 1)]?['ticks']), null, outputs('Sort_common_boundary_points_by_ticks')[item()]))"
                       },
                       "runAfter": {
                         "Sort_common_boundary_points_by_ticks": [
@@ -1620,202 +1444,154 @@
                         ]
                       }
                     },
-                    "For_each_common_intersection_segment": {
-                      "type": "Foreach",
-                      "foreach": "@range(0, sub(length(variables('uniqueCommonBoundaryPoints')), 1))",
-                      "operationOptions": "Sequential",
-                      "actions": {
-                        "Compose_common_segment": {
-                          "type": "Compose",
-                          "inputs": {
-                            "startTicks": "@variables('uniqueCommonBoundaryPoints')[item()]?['ticks']",
-                            "endTicks": "@variables('uniqueCommonBoundaryPoints')[add(item(), 1)]?['ticks']",
-                            "startUtc": "@variables('uniqueCommonBoundaryPoints')[item()]?['utc']",
-                            "endUtc": "@variables('uniqueCommonBoundaryPoints')[add(item(), 1)]?['utc']"
-                          },
-                          "runAfter": {}
-                        },
-                        "Reset_common_segment_to_free": {
-                          "type": "SetVariable",
-                          "inputs": {
-                            "name": "commonSegmentFree",
-                            "value": true
-                          },
-                          "runAfter": {
-                            "Compose_common_segment": [
-                              "Succeeded"
-                            ]
-                          }
-                        },
-                        "For_each_resource_for_segment_intersection": {
-                          "type": "Foreach",
-                          "foreach": "@variables('partitionedResources')",
-                          "operationOptions": "Sequential",
-                          "actions": {
-                            "Find_free_interval_covering_common_segment": {
-                              "type": "Query",
-                              "inputs": {
-                                "from": "@items('For_each_resource_for_segment_intersection')?['intervals']",
-                                "where": "@and(equals(item()?['state'], 'Free'), lessOrEquals(ticks(item()?['startUtc']), outputs('Compose_common_segment')?['startTicks']), greaterOrEquals(ticks(item()?['endUtc']), outputs('Compose_common_segment')?['endTicks']))"
-                              },
-                              "runAfter": {}
-                            },
-                            "Mark_common_segment_not_free": {
-                              "type": "If",
-                              "expression": "@equals(length(body('Find_free_interval_covering_common_segment')), 0)",
-                              "actions": {
-                                "Set_common_segment_not_free": {
-                                  "type": "SetVariable",
-                                  "inputs": {
-                                    "name": "commonSegmentFree",
-                                    "value": false
-                                  },
-                                  "runAfter": {}
-                                }
-                              },
-                              "else": {
-                                "actions": {}
-                              },
-                              "runAfter": {
-                                "Find_free_interval_covering_common_segment": [
-                                  "Succeeded"
-                                ]
-                              }
-                            }
-                          },
-                          "runAfter": {
-                            "Reset_common_segment_to_free": [
-                              "Succeeded"
-                            ]
-                          }
-                        },
-                        "Accumulate_or_flush_common_window": {
-                          "type": "If",
-                          "expression": "@equals(variables('commonSegmentFree'), true)",
-                          "actions": {
-                            "Initialize_or_extend_common_window": {
-                              "type": "If",
-                              "expression": "@equals(variables('currentWindowStartUtc'), '')",
-                              "actions": {
-                                "Set_common_window_start": {
-                                  "type": "SetVariable",
-                                  "inputs": {
-                                    "name": "currentWindowStartUtc",
-                                    "value": "@outputs('Compose_common_segment')?['startUtc']"
-                                  },
-                                  "runAfter": {}
-                                },
-                                "Set_common_window_end": {
-                                  "type": "SetVariable",
-                                  "inputs": {
-                                    "name": "currentWindowEndUtc",
-                                    "value": "@outputs('Compose_common_segment')?['endUtc']"
-                                  },
-                                  "runAfter": {
-                                    "Set_common_window_start": [
-                                      "Succeeded"
-                                    ]
-                                  }
-                                }
-                              },
-                              "else": {
-                                "actions": {
-                                  "Extend_common_window_end": {
-                                    "type": "SetVariable",
-                                    "inputs": {
-                                      "name": "currentWindowEndUtc",
-                                      "value": "@outputs('Compose_common_segment')?['endUtc']"
-                                    },
-                                    "runAfter": {}
-                                  }
-                                }
-                              },
-                              "runAfter": {}
-                            }
-                          },
-                          "else": {
-                            "actions": {
-                              "Flush_common_window_if_open": {
-                                "type": "If",
-                                "expression": "@not(equals(variables('currentWindowStartUtc'), ''))",
-                                "actions": {
-                                  "Append_completed_common_window": {
-                                    "type": "AppendToArrayVariable",
-                                    "inputs": {
-                                      "name": "commonFreeWindows",
-                                      "value": {
-                                        "startUtc": "@variables('currentWindowStartUtc')",
-                                        "endUtc": "@variables('currentWindowEndUtc')"
-                                      }
-                                    },
-                                    "runAfter": {}
-                                  },
-                                  "Reset_common_window_start": {
-                                    "type": "SetVariable",
-                                    "inputs": {
-                                      "name": "currentWindowStartUtc",
-                                      "value": ""
-                                    },
-                                    "runAfter": {
-                                      "Append_completed_common_window": [
-                                        "Succeeded"
-                                      ]
-                                    }
-                                  },
-                                  "Reset_common_window_end": {
-                                    "type": "SetVariable",
-                                    "inputs": {
-                                      "name": "currentWindowEndUtc",
-                                      "value": ""
-                                    },
-                                    "runAfter": {
-                                      "Reset_common_window_start": [
-                                        "Succeeded"
-                                      ]
-                                    }
-                                  }
-                                },
-                                "else": {
-                                  "actions": {}
-                                },
-                                "runAfter": {}
-                              }
-                            }
-                          },
-                          "runAfter": {
-                            "For_each_resource_for_segment_intersection": [
-                              "Succeeded"
-                            ]
-                          }
-                        }
+                    "Filter_distinct_common_boundary_points": {
+                      "type": "Query",
+                      "inputs": {
+                        "from": "@body('Select_distinct_common_boundary_candidates')",
+                        "where": "@not(equals(item(), null))"
                       },
                       "runAfter": {
-                        "For_each_sorted_common_boundary": [
+                        "Select_distinct_common_boundary_candidates": [
                           "Succeeded"
                         ]
                       }
                     },
-                    "Append_final_common_window": {
-                      "type": "If",
-                      "expression": "@not(equals(variables('currentWindowStartUtc'), ''))",
-                      "actions": {
-                        "Append_final_common_free_window": {
-                          "type": "AppendToArrayVariable",
-                          "inputs": {
-                            "name": "commonFreeWindows",
-                            "value": {
-                              "startUtc": "@variables('currentWindowStartUtc')",
-                              "endUtc": "@variables('currentWindowEndUtc')"
-                            }
-                          },
-                          "runAfter": {}
-                        }
-                      },
-                      "else": {
-                        "actions": {}
+                    "Set_unique_common_boundaries": {
+                      "type": "SetVariable",
+                      "inputs": {
+                        "name": "uniqueCommonBoundaryPoints",
+                        "value": "@body('Filter_distinct_common_boundary_points')"
                       },
                       "runAfter": {
-                        "For_each_common_intersection_segment": [
+                        "Filter_distinct_common_boundary_points": [
+                          "Succeeded"
+                        ]
+                      }
+                    },
+                    "Select_common_segments": {
+                      "type": "Select",
+                      "inputs": {
+                        "from": "@range(0, sub(length(variables('uniqueCommonBoundaryPoints')), 1))",
+                        "select": {
+                          "startTicks": "@variables('uniqueCommonBoundaryPoints')[item()]?['ticks']",
+                          "endTicks": "@variables('uniqueCommonBoundaryPoints')[add(item(), 1)]?['ticks']",
+                          "startUtc": "@variables('uniqueCommonBoundaryPoints')[item()]?['utc']",
+                          "endUtc": "@variables('uniqueCommonBoundaryPoints')[add(item(), 1)]?['utc']"
+                        }
+                      },
+                      "runAfter": {
+                        "Set_unique_common_boundaries": [
+                          "Succeeded"
+                        ]
+                      }
+                    },
+                    "Select_common_free_index_resource0": {
+                      "type": "Select",
+                      "inputs": {
+                        "from": "@range(0, mul(length(body('Select_common_segments')), length(variables('partitionedResources')[0]?['intervals'])))",
+                        "select": "@if(and(equals(variables('partitionedResources')[0]?['intervals'][mod(item(), length(variables('partitionedResources')[0]?['intervals']))]?['state'], 'Free'), lessOrEquals(ticks(variables('partitionedResources')[0]?['intervals'][mod(item(), length(variables('partitionedResources')[0]?['intervals']))]?['startUtc']), body('Select_common_segments')[div(item(), length(variables('partitionedResources')[0]?['intervals']))]?['startTicks']), greaterOrEquals(ticks(variables('partitionedResources')[0]?['intervals'][mod(item(), length(variables('partitionedResources')[0]?['intervals']))]?['endUtc']), body('Select_common_segments')[div(item(), length(variables('partitionedResources')[0]?['intervals']))]?['endTicks'])), div(item(), length(variables('partitionedResources')[0]?['intervals'])), -1)"
+                      },
+                      "runAfter": {
+                        "Select_common_segments": [
+                          "Succeeded"
+                        ]
+                      }
+                    },
+                    "Select_common_free_index_resource1": {
+                      "type": "Select",
+                      "inputs": {
+                        "from": "@range(0, mul(length(body('Select_common_segments')), if(greater(length(variables('partitionedResources')), 1), length(variables('partitionedResources')[1]?['intervals']), 0)))",
+                        "select": "@if(and(equals(variables('partitionedResources')[1]?['intervals'][mod(item(), if(greater(length(variables('partitionedResources')), 1), length(variables('partitionedResources')[1]?['intervals']), 0))]?['state'], 'Free'), lessOrEquals(ticks(variables('partitionedResources')[1]?['intervals'][mod(item(), if(greater(length(variables('partitionedResources')), 1), length(variables('partitionedResources')[1]?['intervals']), 0))]?['startUtc']), body('Select_common_segments')[div(item(), if(greater(length(variables('partitionedResources')), 1), length(variables('partitionedResources')[1]?['intervals']), 0))]?['startTicks']), greaterOrEquals(ticks(variables('partitionedResources')[1]?['intervals'][mod(item(), if(greater(length(variables('partitionedResources')), 1), length(variables('partitionedResources')[1]?['intervals']), 0))]?['endUtc']), body('Select_common_segments')[div(item(), if(greater(length(variables('partitionedResources')), 1), length(variables('partitionedResources')[1]?['intervals']), 0))]?['endTicks'])), div(item(), if(greater(length(variables('partitionedResources')), 1), length(variables('partitionedResources')[1]?['intervals']), 0)), -1)"
+                      },
+                      "runAfter": {
+                        "Select_common_free_index_resource0": [
+                          "Succeeded"
+                        ]
+                      }
+                    },
+                    "Select_common_segment_free": {
+                      "type": "Select",
+                      "inputs": {
+                        "from": "@range(0, length(body('Select_common_segments')))",
+                        "select": "@and(contains(body('Select_common_free_index_resource0'), item()), or(equals(length(variables('partitionedResources')), 1), contains(body('Select_common_free_index_resource1'), item())))"
+                      },
+                      "runAfter": {
+                        "Select_common_free_index_resource1": [
+                          "Succeeded"
+                        ]
+                      }
+                    },
+                    "Select_common_window_start_index": {
+                      "type": "Select",
+                      "inputs": {
+                        "from": "@range(0, length(body('Select_common_segment_free')))",
+                        "select": "@if(and(body('Select_common_segment_free')[item()], or(equals(item(), 0), not(body('Select_common_segment_free')[sub(item(), 1)]))), item(), -1)"
+                      },
+                      "runAfter": {
+                        "Select_common_segment_free": [
+                          "Succeeded"
+                        ]
+                      }
+                    },
+                    "Filter_common_window_starts": {
+                      "type": "Query",
+                      "inputs": {
+                        "from": "@body('Select_common_window_start_index')",
+                        "where": "@greaterOrEquals(item(), 0)"
+                      },
+                      "runAfter": {
+                        "Select_common_window_start_index": [
+                          "Succeeded"
+                        ]
+                      }
+                    },
+                    "Select_common_window_end_index": {
+                      "type": "Select",
+                      "inputs": {
+                        "from": "@range(0, length(body('Select_common_segment_free')))",
+                        "select": "@if(and(body('Select_common_segment_free')[item()], or(equals(item(), sub(length(body('Select_common_segment_free')), 1)), not(body('Select_common_segment_free')[add(item(), 1)]))), item(), -1)"
+                      },
+                      "runAfter": {
+                        "Filter_common_window_starts": [
+                          "Succeeded"
+                        ]
+                      }
+                    },
+                    "Filter_common_window_ends": {
+                      "type": "Query",
+                      "inputs": {
+                        "from": "@body('Select_common_window_end_index')",
+                        "where": "@greaterOrEquals(item(), 0)"
+                      },
+                      "runAfter": {
+                        "Select_common_window_end_index": [
+                          "Succeeded"
+                        ]
+                      }
+                    },
+                    "Select_common_windows": {
+                      "type": "Select",
+                      "inputs": {
+                        "from": "@range(0, length(body('Filter_common_window_starts')))",
+                        "select": {
+                          "startUtc": "@body('Select_common_segments')[body('Filter_common_window_starts')[item()]]?['startUtc']",
+                          "endUtc": "@body('Select_common_segments')[body('Filter_common_window_ends')[item()]]?['endUtc']"
+                        }
+                      },
+                      "runAfter": {
+                        "Filter_common_window_ends": [
+                          "Succeeded"
+                        ]
+                      }
+                    },
+                    "Set_common_free_windows": {
+                      "type": "SetVariable",
+                      "inputs": {
+                        "name": "commonFreeWindows",
+                        "value": "@body('Select_common_windows')"
+                      },
+                      "runAfter": {
+                        "Select_common_windows": [
                           "Succeeded"
                         ]
                       }

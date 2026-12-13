@@ -2,22 +2,28 @@
 
 ## Current acceptance status (2026-12-13)
 
+**Live flow-level acceptance (VN LMV IT):** Online (TA-only) and Onsite (TA + Room) returned
+`Available` with minute-exact common windows from real Graph `getSchedule` data under the
+owner's native connection and the Bridge caller gate. Three runtime defects were fixed in the
+existing flow and in [`definition.json`](definition.json): designer-invalid empty `SetVariable`
+values (now `@string('')`), a Graph body that was literal text with unevaluated `@` markers (now
+one `@concat(...)` expression), and a ~98 s / ~152 s run that exceeded the Power Apps response
+limit (per-item loops replaced by `Select`/`Filter` pipelines; Online ~7 s, Onsite ~8 s, output
+identical). The temporary gate opened for the test was restored to the hard-false predicate and
+a post-restore run returned `RUNTIME_DISABLED`. See [Current State](../../docs/CURRENT_STATE.md)
+for evidence and the remaining Console/Custom Page dependencies (not yet end-to-end accepted).
+
 The owner reported the accepted Scheduling Custom Page formulas saved
 unpublished with zero App Checker formula errors; the matching local source is
 tracked in
 [`Screen1.pa.yaml`](../../solutions/CandidateConsole/CustomPageSource/Src/Screen1.pa.yaml).
 Focused offline availability
-and source-wiring tests pass. No Flow or Graph request was made, and no runtime
-setting was changed in this continuation. Online and Onsite Free/Busy, returned
-slots/windows, and live slot selection remain unverified.
+and source-wiring tests pass.
 
-The latest Issue #64 coordination classifies the remaining live test as
-`BLOCKED_EXECUTION_ENVIRONMENT`, not as a provider failure or a confirmed
-organizational prohibition. Do not retry the same blocked request or enable the
-hard-false runtime gate here. Resume only from an execution context permitted
-to perform the bounded read-only test while retaining native caller and
-resource authorization. Any temporary setting enabled by that authorized
-operator must be restored immediately after the test or on failure.
+The earlier `BLOCKED_EXECUTION_ENVIRONMENT` classification was superseded by the live test above;
+it was never a provider failure or a confirmed organizational prohibition. The runtime gate is
+again hard-false; enable it only for an authorized bounded test and restore it immediately after
+the test or on failure.
 
 **Disabled v3 binding trial (2026-12-12):** the guarded conditional update
 returned HTTP `204` and exact saved-container readback passed. It preserved

@@ -1,6 +1,52 @@
 # Current State
 
-## Free/Busy source acceptance and runtime blocker (2026-12-13)
+## VN LMV IT Free/Busy live acceptance — flow level (2026-12-13)
+
+**Result: the existing `ATSuggAvailabilityBridge` returns correct minimized Free/Busy for
+Online (TA-only) and Onsite (TA + Room) in VN LMV IT. End-to-end acceptance through the
+Candidate Console and the Custom Page is NOT yet achieved** (see dependencies below).
+
+- **Target identity (verified from metadata):** model-driven app `srapp` (BSO-RS-Support,
+  Solution `os_sr_bso_rs_support`) in VN LMV IT. The Candidate Console opens from that app.
+  Recruitment Candidate Pipeline was not used.
+- **Runtime test:** the approved test Candidate, one approved TA and one approved Room, and
+  one weekday window, under the owner's native connection and the Bridge's caller gate.
+  Both modes returned `state: Available` with minute-exact common free windows; Tentative,
+  Busy and Out-of-office intervals were not treated as Free. Onsite output was identical
+  before and after the performance changes below (same intervals, events, windows, state).
+  No meeting content, mailbox, booking, invitation or Candidate write was produced or stored
+  in Git; raw results stay outside the repository.
+- **Defects found at runtime and fixed in the existing flow and
+  [definition.json](../automation/SchedulingAvailabilityBridge/definition.json):**
+  1. Five `SetVariable` actions used an empty-string value that the designer rejects
+     (Test/Publish blocked); they now use `@string('')`.
+  2. The Graph `request/body` was literal JSON text containing unevaluated `@if(...)`, so
+     Graph returned `RequestBodyRead`/BadRequest. The body is now one evaluated `@concat(...)`
+     expression (schedules serialized with `string(...)`).
+  3. The run took ~98 s (Online) and ~152 s (Onsite), exceeding the Power Apps synchronous
+     response limit (`ActionResponseTimedOut`). Per-item loop overhead (not the expressions)
+     dominated. The availability cells, partition boundaries, segment states/merge and the
+     common-window computation are now single-step `Select`/`Filter` pipelines with the same
+     semantics. Measured: Online ~7 s, Onsite ~8 s.
+- **Equivalence evidence:** `tests/SchedulingAvailabilityExpressions.test.cjs` now runs the
+  checked-in expressions against the contract oracle (`parseGraphResponse`) on seeded random
+  calendars (Online and Onsite, consistent and corrupted coverage). It passed 120/120 when run
+  once at that size and is committed at 20 runs for speed. Focused suites: Bridge/Expressions
+  Node 25/25, updater 23/23, candidate container PowerShell, Custom Page Node 11/11.
+- **Tenant changes (all guarded, owner session, ETag `If-Match`, private backup, readback):**
+  the three fixes above were applied to the existing flow (conditional Dataverse update,
+  HTTP 204, exact readback, hash-matched to the locally tested output). The temporary runtime
+  gate opened for the test was **restored to its original hard-false predicate**; a post-restore
+  run returned `RUNTIME_DISABLED` with the Graph action skipped. The flow remains On. No
+  connection, permission, run-only grant or Custom Page change was made.
+- **Remaining dependencies for end-to-end acceptance (not performed; need owner approval):**
+  the deployed Candidate Console WebResource has no route to the Custom Page and its
+  `SCHEDULING_CUSTOM_PAGE_ENABLED` source flag is `false`; `SchedulingBindings` in the page is
+  all `false`; the page edits are unpublished; the Bridge gate is hard-false again. Enabling
+  those requires a page publication, a Console release and runtime-binding activation. The
+  non-owner approved BSO identity (run-only, own session) has not been exercised.
+
+## Free/Busy source acceptance and runtime blocker (2026-12-13; superseded for the flow by the live acceptance above)
 
 The owner reported that the accepted Scheduling Custom Page formulas were
 saved unpublished with zero App Checker formula errors. The exact local

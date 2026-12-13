@@ -570,8 +570,9 @@ test("Dataverse reads are ID-based and Graph uses the existing 15-minute connect
   assert.equal(actions.Invoke_getSchedule.inputs.parameters["request/method"], "POST");
   assert.equal(actions.Invoke_getSchedule.inputs.parameters["request/url"],
     "/v1.0/me/calendar/getSchedule");
-  assert.equal(actions.Invoke_getSchedule.inputs.parameters["request/body"].availabilityViewInterval, 15);
-  assert.match(actions.Invoke_getSchedule.inputs.parameters["request/body"].schedules, /createArray\(/);
+  assert.match(actions.Invoke_getSchedule.inputs.parameters["request/body"], /^@concat\(/);
+  assert.match(actions.Invoke_getSchedule.inputs.parameters["request/body"], /"availabilityViewInterval":15\}/);
+  assert.match(actions.Invoke_getSchedule.inputs.parameters["request/body"], /createArray\(/);
   assert.equal(actions.Invoke_getSchedule.inputs.retryPolicy.type, "none");
   assert.equal(candidate.connections.shared_webcontents.connectionReferenceLogicalName,
     "new_sharedwebcontents_8b646");
@@ -605,28 +606,45 @@ test("provider response preserves exact events and computes conservative partiti
     ["availabilityView", "events", "intervals", "invalidEvidence", "role"]);
   assert.equal(actions.Append_minimized_resource.inputs.value.events,
     "@body('Select_minimized_exact_events')");
-  assert.equal(actions.For_each_availability_cell.foreach, "@range(0, 32)");
-  const cell = actions.Append_availability_cell_interval.inputs.value;
+  assert.equal(actions.Select_availability_cell_intervals.type, "Select");
+  assert.equal(actions.Select_availability_cell_intervals.inputs.from, "@range(0, 32)");
+  assert.equal(actions.Append_minimized_resource.inputs.value.intervals,
+    "@body('Select_availability_cell_intervals')");
+  const cell = actions.Select_availability_cell_intervals.inputs.select;
   assert.match(cell.startUtc, /addMinutes\(.+mul\(item\(\), 15\)/);
   assert.match(cell.endUtc, /addMinutes\(.+mul\(add\(item\(\), 1\), 15\)/);
   assert.match(cell.state, /'Free'.*'Tentative'.*'Busy'.*'OutOfOffice'.*'WorkingElsewhere'/);
 
   assert.equal(actions.Sort_partition_boundary_points_by_ticks.inputs,
-    "@sort(variables('boundaryPoints'), 'ticks')");
-  assert.equal(actions.For_each_partition_segment.foreach,
+    "@sort(body('Select_partition_boundary_points'), 'ticks')");
+  assert.equal(actions.Set_unique_partition_boundaries.inputs.name, "uniqueBoundaryPoints");
+  for (const removed of ["For_each_availability_cell", "For_each_coarse_cell_boundary",
+    "For_each_event_boundary", "For_each_sorted_partition_boundary"]) {
+    assert.equal(actions[removed], undefined, `${removed} must stay a single-step Select/Filter`);
+  }
+  assert.deepEqual(actions.Select_partition_segments.runAfter,
+    { Set_unique_partition_boundaries: ["Succeeded"] });
+  assert.equal(actions.Select_partition_segments.inputs.from,
     "@range(0, sub(length(variables('uniqueBoundaryPoints')), 1))");
-  assert.match(actions.Find_active_events_for_partition_segment.inputs.where, /ticks\(/);
-  assert.match(actions.Find_events_overlapping_coverage_cell.inputs.where, /cellIndex/);
-  assert.match(actions.Find_compatible_events_for_coverage_cell.inputs.where,
-    /equals\(item\(\)\?\['state'\], outputs\('Compose_expected_provider_state'\)\)/);
+  assert.equal(actions.Set_resource_partition.inputs.name, "resourceIntervals");
+  assert.deepEqual(actions.Find_unknown_resource_intervals.runAfter,
+    { Set_resource_partition: ["Succeeded"] });
+  assert.match(actions.Select_partition_active_busy_index.inputs.select, /ticks\(/);
+  assert.match(actions.Select_partition_cell_overlap_index.inputs.select, /cellStartTicks/);
+  assert.match(actions.Select_partition_compatible_index.inputs.select, /\['expected'\]/);
   assert.equal(actions.Append_partitioned_resource.inputs.value.role,
     "@items('For_each_partition_resource')?['role']");
   assert.deepEqual(Object.keys(actions.Append_partitioned_resource.inputs.value).sort(),
     ["events", "intervals", "role"]);
   assert.equal(actions.Compute_common_free_windows.type, "If");
-  assert.equal(actions.For_each_common_intersection_segment.foreach,
+  assert.equal(actions.Select_common_segments.inputs.from,
     "@range(0, sub(length(variables('uniqueCommonBoundaryPoints')), 1))");
-  assert.match(actions.Find_free_interval_covering_common_segment.inputs.where, /'Free'/);
+  assert.match(actions.Select_common_free_index_resource0.inputs.select, /'Free'/);
+  assert.equal(actions.Set_common_free_windows.inputs.name, "commonFreeWindows");
+  for (const removed of ["For_each_partition_segment", "Accumulate_or_flush_partition",
+    "For_each_common_intersection_segment", "For_each_sorted_common_boundary"]) {
+    assert.equal(actions[removed], undefined, `${removed} must stay a single-step Select/Filter`);
+  }
   assert.equal(actions.Compose_available_result.inputs.state, "Available");
   assert.equal(actions.Compose_unknown_result.inputs.reason, "INCOMPLETE_AVAILABILITY");
   assert.equal(actions.Compose_no_common_window_result.inputs.state, "NoCommonFreeWindow");

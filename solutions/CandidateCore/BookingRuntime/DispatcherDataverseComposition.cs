@@ -24,16 +24,45 @@ namespace os_sr_cact.BookingRuntime
         bool Verify(IOrganizationService service, IPluginExecutionContext context, WorkItem item);
     }
 
+    // Establishes that the initiating user of a provider-side mutation is a trusted worker
+    // (or the persisted actor) for exactly this operation and candidate. Implementations
+    // must use server-owned configuration and throw on any doubt; no default is supplied.
+    internal interface IBookingWorkerIdentityPolicy
+    {
+        void Authorize(IPluginExecutionContext context, Guid actorId, Guid operationId, Guid candidateId);
+    }
+
+    // Everything required to prove provider-mutation provenance. Absent => fail closed.
+    internal sealed class BookingMutationProvenance
+    {
+        internal BookingMutationProvenance(IBookingWorkerIdentityPolicy worker,
+            IBookingWorkReferencePolicy references, IWorkItemServerPolicy workPolicy,
+            WorkItemStoreSettings workSettings)
+        {
+            Worker = worker ?? throw new ArgumentNullException(nameof(worker));
+            References = references ?? throw new ArgumentNullException(nameof(references));
+            WorkPolicy = workPolicy ?? throw new ArgumentNullException(nameof(workPolicy));
+            WorkSettings = workSettings ?? throw new ArgumentNullException(nameof(workSettings));
+        }
+
+        internal IBookingWorkerIdentityPolicy Worker { get; }
+        internal IBookingWorkReferencePolicy References { get; }
+        internal IWorkItemServerPolicy WorkPolicy { get; }
+        internal WorkItemStoreSettings WorkSettings { get; }
+    }
+
     internal sealed class DataverseBookingReservationComposition : IBookingReservationComposition
     {
         private readonly ReservationStoreSettings settings;
         private readonly IBookingReservationBoundaryPolicy boundary;
+        private readonly BookingMutationProvenance? provenance;
 
         internal DataverseBookingReservationComposition(ReservationStoreSettings settings,
-            IBookingReservationBoundaryPolicy boundary)
+            IBookingReservationBoundaryPolicy boundary, BookingMutationProvenance? provenance = null)
         {
             this.settings = settings ?? throw new ArgumentNullException(nameof(settings));
             this.boundary = boundary ?? throw new ArgumentNullException(nameof(boundary));
+            this.provenance = provenance;
         }
 
         public void Acquire(IOrganizationService service, IPluginExecutionContext context,
@@ -64,9 +93,34 @@ namespace os_sr_cact.BookingRuntime
         public void VerifyForMutation(IOrganizationService service, IPluginExecutionContext context,
             BookingPersistenceStore store, Guid operationId, Guid candidateId)
         {
-            // Full mailbox, address and CV provenance and a trusted worker identity
-            // policy are not implemented. Never synthesize an initiating actor.
-            throw new OperationError("BOOKING_PROVIDER_PROVENANCE_UNAVAILABLE");
+            // Never synthesize an initiating actor: without server-owned worker identity,
+            // reference-provenance and work-item policies the mutation stays unavailable.
+            if (provenance == null) throw new OperationError("BOOKING_PROVIDER_PROVENANCE_UNAVAILABLE");
+            boundary.RequireSharedBoundary(context);
+            Action<IPluginExecutionContext, Guid, Guid, Guid> worker = provenance.Worker.Authorize;
+            var binding = PersistedBookingBinding.Load(service, context, settings,
+                operationId, candidateId, null, worker);
+            var item = new WorkItemDataverseStore(service, context, provenance.WorkPolicy,
+                provenance.WorkSettings).Read(operationId);
+            BookingWorkBinding.Require(service, context, binding, item, provenance.References);
+            new DataverseReservationStore(service, context, settings, worker).Verify(binding.Reservation);
+        }
+    }
+
+    internal static class BookingWorkBinding
+    {
+        internal static void Require(IOrganizationService service, IPluginExecutionContext context,
+            PersistedBookingBinding binding, WorkItem? item, IBookingWorkReferencePolicy? referencePolicy)
+        {
+            if (item == null || item.OperationId != binding.Reservation.OperationId ||
+                item.CandidateId != binding.Reservation.CandidateId ||
+                item.ActorId != binding.Reservation.ActorId || item.ScopeId != binding.Reservation.ScopeId ||
+                item.Fingerprint != binding.Reservation.RequestFingerprint ||
+                item.ReceiptCorrelationId != binding.Reservation.OperationId ||
+                (referencePolicy == null ? item.ReferenceFingerprint != binding.ReferenceFingerprint :
+                    !referencePolicy.Verify(service, context, item)) ||
+                (item.State == WorkState.Requested && item.IntentVersion != binding.IntentVersion))
+                throw new OperationError("BOOKING_WORK_BINDING_CONFLICT");
         }
     }
 
@@ -122,15 +176,7 @@ namespace os_sr_cact.BookingRuntime
                 intent.CandidateId != request.CandidateId)
                 throw new OperationError("BOOKING_BINDING_INVALID");
             var item = new WorkItemDataverseStore(service, context, policy, settings).Read(request.OperationId);
-            if (item == null || item.OperationId != binding.Reservation.OperationId ||
-                item.CandidateId != binding.Reservation.CandidateId ||
-                item.ActorId != binding.Reservation.ActorId || item.ScopeId != binding.Reservation.ScopeId ||
-                item.Fingerprint != binding.Reservation.RequestFingerprint ||
-                item.ReceiptCorrelationId != binding.Reservation.OperationId ||
-                (referencePolicy == null ? item.ReferenceFingerprint != binding.ReferenceFingerprint :
-                    !referencePolicy.Verify(service, context, item)) ||
-                (item.State == WorkState.Requested && item.IntentVersion != binding.IntentVersion))
-                throw new OperationError("BOOKING_WORK_BINDING_CONFLICT");
+            BookingWorkBinding.Require(service, context, binding, item, referencePolicy);
         }
     }
 

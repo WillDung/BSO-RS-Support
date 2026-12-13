@@ -460,8 +460,10 @@ internal static partial class Program
         private string message = null!;
         private int depth;
         private bool transaction;
+        private Guid initiating = Actor;
         internal static IPluginExecutionContext Create(ParameterCollection inputs,
-            string message = BookingApiDispatcher.MessageName, int depth = 1, bool transaction = true)
+            string message = BookingApiDispatcher.MessageName, int depth = 1, bool transaction = true,
+            Guid? initiatingUser = null)
         {
             var context = Create<IPluginExecutionContext, CombinedContext>();
             var proxy = (CombinedContext)(object)context;
@@ -469,6 +471,7 @@ internal static partial class Program
             proxy.message = message;
             proxy.depth = depth;
             proxy.transaction = transaction;
+            proxy.initiating = initiatingUser ?? Actor;
             return context;
         }
         protected override object? Invoke(MethodInfo? method, object?[]? args) => method?.Name switch
@@ -477,7 +480,7 @@ internal static partial class Program
             "get_InputParameters" => inputs,
             "get_OutputParameters" => outputs,
             "get_UserId" => BookingWriter,
-            "get_InitiatingUserId" => Actor,
+            "get_InitiatingUserId" => initiating,
             "get_OrganizationId" => Organization,
             "get_Stage" => 30,
             "get_Mode" => 0,

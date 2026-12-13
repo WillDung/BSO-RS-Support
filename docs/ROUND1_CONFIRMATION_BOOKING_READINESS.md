@@ -103,3 +103,24 @@ One synthetic Onsite transaction was dispatched once through the existing Consol
 ## Technical Lead next implementation boundary
 
 The manual transaction is qualified for the owner-controlled synthetic Onsite case only, not server-verified availability or Outlook booking. Preserve V2.1b, the existing private API and historical manual records. Reuse the existing `os_sr_bkcmd` composition, booking coordinator and combined-source manifest. `DispatcherDataverseComposition.VerifyForMutation` currently throws `BOOKING_PROVIDER_PROVENANCE_UNAVAILABLE`; `ApiBookingComposition` requires a server-owned scope resolver and distinct, configured actor/writer identity. The reservation composition also requires every competing scheduling path to share its boundary or be disabled; manual success does not satisfy that requirement. Implement and test these concrete source seams with injected synthetic dependencies; do not invent production identifiers or Choice values, substitute advisory browser evidence for trusted revalidation, or treat the non-importable candidate bundle as a deployed solution. Existing Windows SDK runner evidence must be distinguished from current combined-source test results. Second-BSO UAT is still pending.
+
+## Booking provider-mutation provenance seam (source only, 2026-12-13)
+
+`DataverseBookingReservationComposition.VerifyForMutation` no longer hard-fails unconditionally. It now requires an explicit
+`BookingMutationProvenance` (worker identity policy, work reference policy, work-item server policy and settings) and
+otherwise still throws `BOOKING_PROVIDER_PROVENANCE_UNAVAILABLE` (default remains fail closed). With it supplied, it requires the
+shared reservation boundary, reloads the persisted intent/receipt binding (`PersistedBookingBinding.Load`) with the worker policy,
+verifies the persisted work item against that binding and the server-resolved reference digest (`BookingWorkBinding.Require`, shared with
+`VerifyExisting`), then re-verifies the reservation with the worker policy. A non-actor initiator is accepted only through the supplied
+worker policy, for the exact persisted actor, operation and candidate. No production worker policy, scope resolver, signing key, schema,
+registration or live Graph write exists; the private Candidate Core API is untouched.
+
+- **Current offline evidence:** `dotnet run --project tests/RuntimeMutationProvenance/RuntimeMutationProvenance.Tests.csproj` -> 9 assertions
+  (default fail-closed, actor path, trusted worker with exact binding, untrusted worker, wrong operation/candidate, resolver failure,
+  reference drift, tampered intent version). Re-run after the change: `RuntimeCombined` 26, `RuntimeWorkerComposition` 20,
+  `RuntimeApiComposition` 27 assertions passed (synthetic fakes, not Dataverse integration).
+- **Not run / pre-existing:** `tests/RuntimeSnapshot` does not compile at this baseline (`TestAvailabilityGrid` uses
+  `Round1AvailabilityResult.Intervals`, which no longer exists); its fixture classes moved to `SnapshotSupport.cs` so the new
+  project can reuse them. Historical runs of that project are not current evidence.
+- **Remaining gaps:** production worker identity policy and settings, server-owned scope resolver for `ApiBookingComposition`,
+  shared reservation boundary covering competing manual scheduling, importable solution metadata with resolved Choice values, writer settings.

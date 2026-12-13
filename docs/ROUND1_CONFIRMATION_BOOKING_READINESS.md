@@ -92,3 +92,12 @@ Narrow authorization to request for a live write test: (a) one synthetic Candida
 active TA and Room, one future weekday slot; (b) permission to run **only** `RecordManualRound1Schedule` for that
 Candidate through the existing Console Onsite path (no event, no invitation); (c) owner confirmation of dependency 1's
 design before any Custom Page binding. Online and Outlook booking stay out of scope until dependencies 2–4 are approved.
+
+## Controlled RecordManualRound1Schedule test — EXECUTED (2026-12-13, Issue #64 comments 7673299033 / 7673633973)
+
+One synthetic Onsite transaction was dispatched once through the existing Console manual editor and save path; `os_sr_cact` stayed private, no Core/Bridge/permission change, no retry, no Outlook event or invitation.
+
+- **Route:** the published Console JS (backup SHA-256 prefix `A85AE4B1710C`, HTML `6A583CA135A5`, kept privately) was temporarily replaced by a one-condition variant that let **Schedule Round 1** open the existing manual editor only for one privately approved synthetic Candidate that also passed the existing synthetic-marker check. The HTML cache pin (`?v=`) required a browser cache clear to load it. The original JS bytes were restored and read back (`A85AE4B1710C`, 261,749 bytes).
+- **Result (read back with the owner session):** Candidate moved Waiting Manual Scheduling -> Round 1 Scheduled; exactly one Round 1 schedule (status Active/Proposed value `100000001`, 30 minutes, ICT 14:00-14:30 on 2026-12-16, expected TA and `[DEV]` Location, note intact); one Status History (`RecordManualRound1Schedule`, "availability not checked, no Outlook meeting or invitation") and one Operation Receipt share the same correlation ID.
+- **Restore check:** after the restore and a cache clear, **Schedule Round 1** for another synthetic Candidate opens the V2.1b Custom Page.
+- **Note:** the operator CLI identity cannot read these owner-scoped rows (0 schedules, no History/Receipt); only the owner Console session can verify them.

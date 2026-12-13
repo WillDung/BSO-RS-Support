@@ -14,12 +14,14 @@ Start/End directly under the last row, no scrollbars; 10:00 anchor → 11:15 cli
 shortened it to 10:00-11:00 (60 min) with the Summary and timeline updated; Sunday input produced no lookup.
 App Checker: 0 formula errors. Not re-run live (code unchanged): Onsite, return navigation, multi-window and 760 px layout.
 
-**Controlled `RecordManualRound1Schedule` write test — NOT executed (dependency, no write occurred).** In the deployed
+**Controlled `RecordManualRound1Schedule` write test — initially blocked; later EXECUTED (see the bullet below and the readiness document).** In the deployed
 Console (NORMAL mode, `SCHEDULING_CUSTOM_PAGE_ENABLED=true`), **Schedule Round 1** always opens the Custom Page
 (`showSchedulingPanel`), whose Confirm is unbound; the inline Console manual editor that calls `os_sr_cact` is unreachable
 for synthetic Candidates (e.g. `CAND-00001064`, Waiting Manual Scheduling) without changing the released Console. Calling the
 private API from the browser would bypass the supported path. See
 [ROUND1_CONFIRMATION_BOOKING_READINESS.md](ROUND1_CONFIRMATION_BOOKING_READINESS.md) section 5.
+- **Controlled manual write test executed 2026-12-13:** one synthetic Onsite `RecordManualRound1Schedule` through the existing Console manual editor; Schedule, Candidate transition, History and Receipt verified; original Console bytes restored. Details: [ROUND1_CONFIRMATION_BOOKING_READINESS.md](ROUND1_CONFIRMATION_BOOKING_READINESS.md).
+
 
 ## Scheduling Assistant V2.1 — compact UI and unified time selection (superseded by V2.1b above; was an unpublished draft)
 

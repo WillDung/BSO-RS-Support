@@ -6,11 +6,12 @@ The second approved BSO must still test in their own authenticated Console sessi
 
 The recovered binary, Canvas metadata, mailbox defaults and connection configuration remain protected outside Git.
 
-## Scheduling Assistant V2.1 (compact, unified time selection) — saved as an UNPUBLISHED Studio draft
+## Scheduling Assistant V2.1b (compact, unified time selection, range selection) — PUBLISHED
 
-[Src/Screen1.pa.yaml](Src/Screen1.pa.yaml) holds the V2.1 source (Issue #64 comment 7672367150). It is saved only as the
-Studio draft in VN LMV IT; **the published V2 page and Console are unchanged** and V2.1 must not be published without
-owner approval. Changes against V2: the Available Slots gallery is 6 columns (width >= 900), 5 (>= 560), 4 (>= 420), else
+[Src/Screen1.pa.yaml](Src/Screen1.pa.yaml) holds the published V2.1b source (Issue #64 comments 7672367150 and 7673299033;
+see [CURRENT_STATE.md](../../../docs/CURRENT_STATE.md)). V2.1b adds a dynamic gallery height
+(`Max(6, CountRows(Filter(colSlots, StartAt > varCurrentTime)))`) and anchor/range slot selection with an inline hint
+(`varAnchorStart`, `varSlotHint`); the Console is unchanged. Changes against V2: the Available Slots gallery is 6 columns (width >= 900), 5 (>= 560), 4 (>= 420), else
 3, with 28 px tiles and no scrollbar (all 32 slots reachable); header, timeline, summary and footer are compacted and
 adapt below 810/760 px; the `Exact time` tab and Common Free Window cards are removed (the graphical Common Free
 timeline stays). Start/End inputs always sit under the slots and are **mutually exclusive** with slot selection:

@@ -155,7 +155,7 @@ assert "varSelectedStart <= varCurrentTime" in expiry
 assert "Clear(colSelectedSlots)" in expiry and "Set(varSelectedStart, Blank())" in expiry
 assert "Filter(colSlots, StartAt > varCurrentTime)" in slots["Items"]
 assert "Set(varCurrentTime, Now())" in slots["OnSelect"]
-assert "clickedSlot.StartAt <= varCurrentTime" in slots["OnSelect"]
+assert "clicked.StartAt <= varCurrentTime" in slots["OnSelect"]
 assert "Set(varCurrentTime, Now())" in controls["btnAcceptResponse"]["Properties"]["OnSelect"]
 assert controls["txtNotes"]["Control"] == "ModernTextInput@1.1.4"
 assert controls["txtNotes"]["Properties"]["Default"] == '=""'

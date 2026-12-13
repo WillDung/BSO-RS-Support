@@ -1,6 +1,27 @@
 # Current State
 
-## Scheduling Assistant V2.1 — compact UI and unified time selection: UNPUBLISHED Studio draft (2026-12-13)
+## Scheduling Assistant V2.1b — PUBLISHED and live-verified in VN LMV IT `srapp` (2026-12-13)
+
+Owner approval: Issue #64 comment 7673299033 (baseline `af9ae95`). The Custom Page was republished from Studio (no Console,
+Bridge, connection, role or `manualActionEnabled` change). Changes over V2.1: the slot gallery, Start/End inputs and
+downstream cards use one height formula based on the number of displayed future slots
+(`Max(6, CountRows(Filter(colSlots, StartAt > varCurrentTime)))`, so no fixed 32-slot gap); range selection
+(`varAnchorStart`): first click = anchor, a click in the same verified Common Free window selects the whole contiguous
+range, a click inside the range shortens it to that slot, a click in another window starts a new selection, a click on a
+lone anchor clears it; guidance is an inline hint (`varSlotHint`), not a global notification. Manual Start/End stay
+mutually exclusive. Live Full Page evidence (real Bridge, Online, `[DEV]` TA, Tue 2026-12-15, all-free day): 6 columns, 32 slots,
+Start/End directly under the last row, no scrollbars; 10:00 anchor → 11:15 click selected 10:00-11:15; a click on 10:45-11:00
+shortened it to 10:00-11:00 (60 min) with the Summary and timeline updated; Sunday input produced no lookup.
+App Checker: 0 formula errors. Not re-run live (code unchanged): Onsite, return navigation, multi-window and 760 px layout.
+
+**Controlled `RecordManualRound1Schedule` write test — NOT executed (dependency, no write occurred).** In the deployed
+Console (NORMAL mode, `SCHEDULING_CUSTOM_PAGE_ENABLED=true`), **Schedule Round 1** always opens the Custom Page
+(`showSchedulingPanel`), whose Confirm is unbound; the inline Console manual editor that calls `os_sr_cact` is unreachable
+for synthetic Candidates (e.g. `CAND-00001064`, Waiting Manual Scheduling) without changing the released Console. Calling the
+private API from the browser would bypass the supported path. See
+[ROUND1_CONFIRMATION_BOOKING_READINESS.md](ROUND1_CONFIRMATION_BOOKING_READINESS.md) section 5.
+
+## Scheduling Assistant V2.1 — compact UI and unified time selection (superseded by V2.1b above; was an unpublished draft)
 
 Issue #64 comment 7672367150 (baseline `afaac9f`). The V2.1 Custom Page is **saved as an unpublished draft** in VN LMV IT;
 the published V2 page, Console files, Bridge flow/gate, connections and roles are unchanged and `manualActionEnabled=false`.

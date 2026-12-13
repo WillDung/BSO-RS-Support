@@ -62,7 +62,24 @@ always `false`, so it fails closed (see [CURRENT_STATE.md](CURRENT_STATE.md)).
    and Receipt by correlation before any retry.
 6. **Messaging.** "Schedule recorded in ATSugg. No Outlook event or invitation was created."
 
-## 5. Remaining dependencies and the narrow authorization needed
+## 5. Controlled write-test blocker and Outlook release scope (2026-12-13, Issue #64 comment 7673299033)
+
+- **Write-test blocker (verified in the live Console):** with the released Console, **Schedule Round 1** opens the Custom Page
+  in NORMAL mode (`showSchedulingPanel` -> `openSchedulingCustomPage`), and the page's Confirm is intentionally unbound. The inline manual
+  editor (`saveNormalRound1Schedule` -> `RecordManualRound1Schedule`) is not reachable. Eligible synthetic Candidates exist
+  (read-only list: two in Waiting Manual Scheduling). Narrowest unblock options, each needing an owner decision: (a) a Console
+  release exposing the existing manual editor only for synthetic Candidates (a Console change, not a bypass); or (b) the
+  guard-compatible Custom Page binding from dependency 1. Do not call `os_sr_cact` from the browser console.
+- **Outlook release scope (plan; nothing built or deployed):** (1) caller-scoped binding for `os_sr_bkcmd` /
+  `RequestRound1Booking` (Online = TA only, no room; Onsite = TA + room); (2) trusted server revalidation before create;
+  (3) a distinct least-privilege Graph writer identity (`Calendars.ReadWrite` scoped to the TA/room mailboxes) with the
+  create-by-`transactionId` and correlation-lookup behavior already in `CalendarBookingCoordinator`; (4) schema: booking
+  tables (`os_sr_bkw`, `os_sr_bkrs`, `os_sr_bklk`, `os_sr_bke`) and `os_sr_intv` columns (`_mod`, `_idem`, `_bkhsh`, `_scop`,
+  `_careid`); (5) package registration of the booking plug-in types, disabled by default; (6) bounded acceptance: one
+  synthetic Candidate, one TA, one slot, event created then cancelled, invitations to test mailboxes only. External booking stays
+  disabled until each step is separately approved.
+
+## 6. Remaining dependencies and the narrow authorization needed
 
 | # | Dependency | State |
 | --- | --- | --- |

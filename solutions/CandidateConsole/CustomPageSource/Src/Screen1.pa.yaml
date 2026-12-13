@@ -365,7 +365,7 @@ Screens:
                         FillPortions: =0
                         Fill: =RGBA(0, 0, 0, 0)
                         Height: |-
-                          =If((Parent.Width - 32) >= 1000, Max(((28 + If(ddInterviewMode.Selected.Value = "onsite", 98, 72) + 6 + If(If((Parent.Width - 32) >= 1000, RoundDown((Parent.Width - 32) * 0.7, 0) - 8, (Parent.Width - 32)) < 700, 48, 0)) + 8 + ((RoundUp(32 / If(If((Parent.Width - 32) >= 1000, RoundDown((Parent.Width - 32) * 0.7, 0) - 8, (Parent.Width - 32)) >= 900, 6, If(If((Parent.Width - 32) >= 1000, RoundDown((Parent.Width - 32) * 0.7, 0) - 8, (Parent.Width - 32)) >= 560, 5, If(If((Parent.Width - 32) >= 1000, RoundDown((Parent.Width - 32) * 0.7, 0) - 8, (Parent.Width - 32)) >= 420, 4, 3))), 0) * 30 + 2) + 92 + If(If((Parent.Width - 32) >= 1000, RoundDown((Parent.Width - 32) * 0.7, 0) - 8, (Parent.Width - 32)) >= 560, 0, 38)) + 8 + If(varAdvOpen, If(If((Parent.Width - 32) >= 1000, RoundDown((Parent.Width - 32) * 0.7, 0) - 8, (Parent.Width - 32)) >= 900, 340, 470), 34)), If(ddInterviewMode.Selected.Value = "onsite", 366, 328)), ((28 + If(ddInterviewMode.Selected.Value = "onsite", 98, 72) + 6 + If(If((Parent.Width - 32) >= 1000, RoundDown((Parent.Width - 32) * 0.7, 0) - 8, (Parent.Width - 32)) < 700, 48, 0)) + 8 + ((RoundUp(32 / If(If((Parent.Width - 32) >= 1000, RoundDown((Parent.Width - 32) * 0.7, 0) - 8, (Parent.Width - 32)) >= 900, 6, If(If((Parent.Width - 32) >= 1000, RoundDown((Parent.Width - 32) * 0.7, 0) - 8, (Parent.Width - 32)) >= 560, 5, If(If((Parent.Width - 32) >= 1000, RoundDown((Parent.Width - 32) * 0.7, 0) - 8, (Parent.Width - 32)) >= 420, 4, 3))), 0) * 30 + 2) + 92 + If(If((Parent.Width - 32) >= 1000, RoundDown((Parent.Width - 32) * 0.7, 0) - 8, (Parent.Width - 32)) >= 560, 0, 38)) + 8 + If(varAdvOpen, If(If((Parent.Width - 32) >= 1000, RoundDown((Parent.Width - 32) * 0.7, 0) - 8, (Parent.Width - 32)) >= 900, 340, 470), 34)) + 8 + If(ddInterviewMode.Selected.Value = "onsite", 366, 328))
+                          =If((Parent.Width - 32) >= 1000, Max(((28 + If(ddInterviewMode.Selected.Value = "onsite", 98, 72) + 6 + If(If((Parent.Width - 32) >= 1000, RoundDown((Parent.Width - 32) * 0.7, 0) - 8, (Parent.Width - 32)) < 700, 48, 0)) + 8 + ((RoundUp(Max(6, CountRows(Filter(colSlots, StartAt > varCurrentTime))) / If(If((Parent.Width - 32) >= 1000, RoundDown((Parent.Width - 32) * 0.7, 0) - 8, (Parent.Width - 32)) >= 900, 6, If(If((Parent.Width - 32) >= 1000, RoundDown((Parent.Width - 32) * 0.7, 0) - 8, (Parent.Width - 32)) >= 560, 5, If(If((Parent.Width - 32) >= 1000, RoundDown((Parent.Width - 32) * 0.7, 0) - 8, (Parent.Width - 32)) >= 420, 4, 3))), 0) * 30 + 2) + 92 + If(If((Parent.Width - 32) >= 1000, RoundDown((Parent.Width - 32) * 0.7, 0) - 8, (Parent.Width - 32)) >= 560, 0, 38)) + 8 + If(varAdvOpen, If(If((Parent.Width - 32) >= 1000, RoundDown((Parent.Width - 32) * 0.7, 0) - 8, (Parent.Width - 32)) >= 900, 340, 470), 34)), If(ddInterviewMode.Selected.Value = "onsite", 366, 328)), ((28 + If(ddInterviewMode.Selected.Value = "onsite", 98, 72) + 6 + If(If((Parent.Width - 32) >= 1000, RoundDown((Parent.Width - 32) * 0.7, 0) - 8, (Parent.Width - 32)) < 700, 48, 0)) + 8 + ((RoundUp(Max(6, CountRows(Filter(colSlots, StartAt > varCurrentTime))) / If(If((Parent.Width - 32) >= 1000, RoundDown((Parent.Width - 32) * 0.7, 0) - 8, (Parent.Width - 32)) >= 900, 6, If(If((Parent.Width - 32) >= 1000, RoundDown((Parent.Width - 32) * 0.7, 0) - 8, (Parent.Width - 32)) >= 560, 5, If(If((Parent.Width - 32) >= 1000, RoundDown((Parent.Width - 32) * 0.7, 0) - 8, (Parent.Width - 32)) >= 420, 4, 3))), 0) * 30 + 2) + 92 + If(If((Parent.Width - 32) >= 1000, RoundDown((Parent.Width - 32) * 0.7, 0) - 8, (Parent.Width - 32)) >= 560, 0, 38)) + 8 + If(varAdvOpen, If(If((Parent.Width - 32) >= 1000, RoundDown((Parent.Width - 32) * 0.7, 0) - 8, (Parent.Width - 32)) >= 900, 340, 470), 34)) + 8 + If(ddInterviewMode.Selected.Value = "onsite", 366, 328))
                       Children:
                         - conTimeline:
                             Control: GroupContainer@1.5.0
@@ -582,7 +582,7 @@ Screens:
                                 =((28 + If(ddInterviewMode.Selected.Value = "onsite", 98, 72) + 6 + If(If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width) < 700, 48, 0)) + 8)
                               Width: =If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width)
                               Height: |-
-                                =((RoundUp(32 / If(If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width) >= 900, 6, If(If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width) >= 560, 5, If(If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width) >= 420, 4, 3))), 0) * 30 + 2) + 92 + If(If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width) >= 560, 0, 38))
+                                =((RoundUp(Max(6, CountRows(Filter(colSlots, StartAt > varCurrentTime))) / If(If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width) >= 900, 6, If(If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width) >= 560, 5, If(If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width) >= 420, 4, 3))), 0) * 30 + 2) + 92 + If(If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width) >= 560, 0, 38))
                             Children:
                               - lblSlotsTitle:
                                   Control: Label@2.5.1
@@ -654,12 +654,35 @@ Screens:
                                     TemplatePadding: =2
                                     ShowScrollbar: =false
                                     OnSelect: |-
-                                      =Set(varCurrentTime, Now()); With(     {clickedSlot: ThisItem},     If(         IsBlank(varResult) || IsBlank(varExpiresAt) || varCurrentTime >= varExpiresAt,         Select(btnInvalidate),         clickedSlot.StartAt <= varCurrentTime,         Notify("Choose a future time.", NotificationType.Warning),         If(             !IsEmpty(colSelectedSlots) && Min(colSelectedSlots, StartAt) <= varCurrentTime,             Clear(colSelectedSlots)         );         If(             IsEmpty(colSelectedSlots),             Collect(colSelectedSlots, clickedSlot),             clickedSlot.EndAt = Min(colSelectedSlots, StartAt) || clickedSlot.StartAt = Max(colSelectedSlots, EndAt),             Collect(colSelectedSlots, clickedSlot),             clickedSlot.StartAt = Min(colSelectedSlots, StartAt) || clickedSlot.EndAt = Max(colSelectedSlots, EndAt),             RemoveIf(colSelectedSlots, StartAt = clickedSlot.StartAt),             Notify("Select or remove only an end slot to keep the selection contiguous.", NotificationType.Warning)         );         Set(varSelectedStart, If(IsEmpty(colSelectedSlots), Blank(), Min(colSelectedSlots, StartAt)));         Set(varSelectedEnd, If(IsEmpty(colSelectedSlots), Blank(), Max(colSelectedSlots, EndAt)))     ) )
+                                      =Set(varCurrentTime, Now());
+                                      With(
+                                          {
+                                              clicked: ThisItem,
+                                              anchor: If(IsEmpty(colSelectedSlots), Blank(), LookUp(colSlots, StartAt = varAnchorStart))
+                                          },
+                                          If(
+                                              IsBlank(varResult) || IsBlank(varExpiresAt) || varCurrentTime >= varExpiresAt,
+                                              Select(btnInvalidate),
+                                              clicked.StartAt <= varCurrentTime,
+                                              Set(varSlotHint, "That slot has already started. Choose a later free slot."),
+                                              IsBlank(anchor) || CountIf(colWindows, StartAt <= anchor.StartAt && EndAt >= anchor.EndAt && StartAt <= clicked.StartAt && EndAt >= clicked.EndAt) <> 1,
+                                              ClearCollect(colSelectedSlots, clicked);
+                                              Set(varAnchorStart, clicked.StartAt);
+                                              Set(varSlotHint, "Click another slot in the same free window to extend the range."),
+                                              clicked.StartAt = anchor.StartAt && CountRows(colSelectedSlots) = 1,
+                                              Clear(colSelectedSlots);
+                                              Set(varSlotHint, ""),
+                                              ClearCollect(colSelectedSlots, Filter(colSlots, StartAt >= Min(anchor.StartAt, clicked.StartAt) && EndAt <= Max(anchor.EndAt, clicked.EndAt) && StartAt > varCurrentTime));
+                                              Set(varSlotHint, "Click inside the range to shorten it, or another free window to start over.")
+                                          );
+                                          Set(varSelectedStart, If(IsEmpty(colSelectedSlots), Blank(), Min(colSelectedSlots, StartAt)));
+                                          Set(varSelectedEnd, If(IsEmpty(colSelectedSlots), Blank(), Max(colSelectedSlots, EndAt)))
+                                      )
                                     X: =12
                                     Y: =32
                                     Width: =Parent.Width - 24
                                     Height: |-
-                                      =(RoundUp(32 / If(Parent.Width >= 900, 6, If(Parent.Width >= 560, 5, If(Parent.Width >= 420, 4, 3))), 0) * 30 + 2)
+                                      =(RoundUp(Max(6, CountRows(Filter(colSlots, StartAt > varCurrentTime))) / If(Parent.Width >= 900, 6, If(Parent.Width >= 560, 5, If(Parent.Width >= 420, 4, 3))), 0) * 30 + 2)
                                     TabIndex: =0
                                   Children:
                                     - rectSlotSelect:
@@ -716,7 +739,7 @@ Screens:
                                     Text: ="Start (HH:mm)"
                                     X: =12
                                     Y: |-
-                                      =32 + (RoundUp(32 / If(Parent.Width >= 900, 6, If(Parent.Width >= 560, 5, If(Parent.Width >= 420, 4, 3))), 0) * 30 + 2) + 4
+                                      =32 + (RoundUp(Max(6, CountRows(Filter(colSlots, StartAt > varCurrentTime))) / If(Parent.Width >= 900, 6, If(Parent.Width >= 560, 5, If(Parent.Width >= 420, 4, 3))), 0) * 30 + 2) + 4
                                     Width: =150
                                     Height: =16
                                     Size: =11
@@ -730,7 +753,7 @@ Screens:
                                     Text: ="End (HH:mm)"
                                     X: =162
                                     Y: |-
-                                      =32 + (RoundUp(32 / If(Parent.Width >= 900, 6, If(Parent.Width >= 560, 5, If(Parent.Width >= 420, 4, 3))), 0) * 30 + 2) + 4
+                                      =32 + (RoundUp(Max(6, CountRows(Filter(colSlots, StartAt > varCurrentTime))) / If(Parent.Width >= 900, 6, If(Parent.Width >= 560, 5, If(Parent.Width >= 420, 4, 3))), 0) * 30 + 2) + 4
                                     Width: =150
                                     Height: =16
                                     Size: =11
@@ -748,7 +771,7 @@ Screens:
                                     OnChange: =Select(btnSyncManual)
                                     X: =12
                                     Y: |-
-                                      =32 + (RoundUp(32 / If(Parent.Width >= 900, 6, If(Parent.Width >= 560, 5, If(Parent.Width >= 420, 4, 3))), 0) * 30 + 2) + 20
+                                      =32 + (RoundUp(Max(6, CountRows(Filter(colSlots, StartAt > varCurrentTime))) / If(Parent.Width >= 900, 6, If(Parent.Width >= 560, 5, If(Parent.Width >= 420, 4, 3))), 0) * 30 + 2) + 20
                                     Width: =140
                                     Height: =32
                               - txtCustomEnd:
@@ -761,7 +784,7 @@ Screens:
                                     OnChange: =Select(btnSyncManual)
                                     X: =162
                                     Y: |-
-                                      =32 + (RoundUp(32 / If(Parent.Width >= 900, 6, If(Parent.Width >= 560, 5, If(Parent.Width >= 420, 4, 3))), 0) * 30 + 2) + 20
+                                      =32 + (RoundUp(Max(6, CountRows(Filter(colSlots, StartAt > varCurrentTime))) / If(Parent.Width >= 900, 6, If(Parent.Width >= 560, 5, If(Parent.Width >= 420, 4, 3))), 0) * 30 + 2) + 20
                                     Width: =140
                                     Height: =32
                               - lblExactHint:
@@ -770,7 +793,7 @@ Screens:
                                     Text: |-
                                       =If(
                                           !((Len(txtCustomStart.Text) + Len(txtCustomEnd.Text)) > 0),
-                                          "Or type an exact Start and End time (HH:mm, ICT). Both blank = pick slots.",
+                                          If(!IsEmpty(colSelectedSlots) && !IsBlank(varSlotHint), varSlotHint, "Click a slot, then another in the same free window for a range - or type exact Start and End (HH:mm, ICT)."),
                                           !(IsMatch(txtCustomStart.Text, "([01][0-9]|2[0-3]):[0-5][0-9]") && IsMatch(txtCustomEnd.Text, "([01][0-9]|2[0-3]):[0-5][0-9]")),
                                           "Enter both Start and End as HH:mm (ICT, 24-hour). Slots are disabled while either field has text.",
                                           (txtCustomStart.Text & "|" & txtCustomEnd.Text) <> varManualKey,
@@ -781,7 +804,7 @@ Screens:
                                       )
                                     X: =If(Parent.Width >= 560, 316, 12)
                                     Y: |-
-                                      =32 + (RoundUp(32 / If(Parent.Width >= 900, 6, If(Parent.Width >= 560, 5, If(Parent.Width >= 420, 4, 3))), 0) * 30 + 2) + If(Parent.Width >= 560, 20, 56)
+                                      =32 + (RoundUp(Max(6, CountRows(Filter(colSlots, StartAt > varCurrentTime))) / If(Parent.Width >= 900, 6, If(Parent.Width >= 560, 5, If(Parent.Width >= 420, 4, 3))), 0) * 30 + 2) + If(Parent.Width >= 560, 20, 56)
                                     Width: =If(Parent.Width >= 560, Parent.Width - 328, Parent.Width - 24)
                                     Height: =If(Parent.Width >= 560, 32, 34)
                                     Size: =11
@@ -802,7 +825,7 @@ Screens:
                               X: |-
                                 =If(Parent.Width >= 1000, (If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width)) + 16, 0)
                               Y: |-
-                                =If(Parent.Width >= 1000, 0, ((28 + If(ddInterviewMode.Selected.Value = "onsite", 98, 72) + 6 + If(If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width) < 700, 48, 0)) + 8) + ((RoundUp(32 / If(If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width) >= 900, 6, If(If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width) >= 560, 5, If(If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width) >= 420, 4, 3))), 0) * 30 + 2) + 92 + If(If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width) >= 560, 0, 38)) + 8)
+                                =If(Parent.Width >= 1000, 0, ((28 + If(ddInterviewMode.Selected.Value = "onsite", 98, 72) + 6 + If(If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width) < 700, 48, 0)) + 8) + ((RoundUp(Max(6, CountRows(Filter(colSlots, StartAt > varCurrentTime))) / If(If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width) >= 900, 6, If(If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width) >= 560, 5, If(If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width) >= 420, 4, 3))), 0) * 30 + 2) + 92 + If(If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width) >= 560, 0, 38)) + 8)
                               Width: |-
                                 =If(Parent.Width >= 1000, Parent.Width - (If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width)) - 16, Parent.Width)
                               Height: =If(ddInterviewMode.Selected.Value = "onsite", 366, 328)
@@ -1017,7 +1040,7 @@ Screens:
                               RadiusBottomRight: =8
                               X: =0
                               Y: |-
-                                =If(Parent.Width >= 1000, (((28 + If(ddInterviewMode.Selected.Value = "onsite", 98, 72) + 6 + If(If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width) < 700, 48, 0)) + 8) + ((RoundUp(32 / If(If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width) >= 900, 6, If(If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width) >= 560, 5, If(If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width) >= 420, 4, 3))), 0) * 30 + 2) + 92 + If(If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width) >= 560, 0, 38)) + 8), (((28 + If(ddInterviewMode.Selected.Value = "onsite", 98, 72) + 6 + If(If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width) < 700, 48, 0)) + 8) + ((RoundUp(32 / If(If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width) >= 900, 6, If(If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width) >= 560, 5, If(If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width) >= 420, 4, 3))), 0) * 30 + 2) + 92 + If(If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width) >= 560, 0, 38)) + 8 + If(ddInterviewMode.Selected.Value = "onsite", 366, 328) + 8))
+                                =If(Parent.Width >= 1000, (((28 + If(ddInterviewMode.Selected.Value = "onsite", 98, 72) + 6 + If(If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width) < 700, 48, 0)) + 8) + ((RoundUp(Max(6, CountRows(Filter(colSlots, StartAt > varCurrentTime))) / If(If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width) >= 900, 6, If(If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width) >= 560, 5, If(If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width) >= 420, 4, 3))), 0) * 30 + 2) + 92 + If(If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width) >= 560, 0, 38)) + 8), (((28 + If(ddInterviewMode.Selected.Value = "onsite", 98, 72) + 6 + If(If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width) < 700, 48, 0)) + 8) + ((RoundUp(Max(6, CountRows(Filter(colSlots, StartAt > varCurrentTime))) / If(If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width) >= 900, 6, If(If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width) >= 560, 5, If(If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width) >= 420, 4, 3))), 0) * 30 + 2) + 92 + If(If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width) >= 560, 0, 38)) + 8 + If(ddInterviewMode.Selected.Value = "onsite", 366, 328) + 8))
                               Width: =If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width)
                               Height: |-
                                 =If(varAdvOpen, If(If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width) >= 900, 340, 470), 34)

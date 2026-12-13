@@ -1,15 +1,19 @@
 # Scheduling Custom Page native source candidate
 
-Status (2026-12-09): **source imported into the existing Custom Page under
-component-specific approval; Studio compilation and runtime acceptance blocked;
-all gates remain disabled**. A page-only unmanaged import succeeded, preserving
-the existing page identity/type. The actual subsequent Solution export contains
-all three tracked `Src` files unchanged. Studio reached the existing
-`getSchedule` consent prompt; it has not compiled or published the replacement.
-Derived from the recovered `Screen1` control families and existing
-`ATSuggAvailabilityBridge.Run(requestJson).resulttext` invocation. The recovered
-binary, Canvas metadata, mailbox defaults and connection configuration remain
-protected outside Git.
+**Current status (2026-12-13):** the owner reported that the existing
+unpublished Scheduling Custom Page saved the accepted formula delta with zero
+App Checker formula errors. The accepted formulas are mirrored in
+[`Src/Screen1.pa.yaml`](Src/Screen1.pa.yaml); the page has not been published.
+The source now hides started slots and ended common windows, rejects stale
+selections, and clears a selection when its start or end passes.
+
+The focused local availability and source-wiring tests pass. No Bridge or
+Graph request was made in this continuation, so live Available Slots, Common
+Free Windows and slot selection remain unverified. Issue #64 records the
+remaining `BLOCKED_EXECUTION_ENVIRONMENT` dependency; do not repeat the blocked
+live request or enable runtime gates from this worktree. No temporary runtime
+setting was changed here. The recovered binary, Canvas metadata, mailbox
+defaults and connection configuration remain protected outside Git.
 
 ## Files and runtime boundary
 
@@ -43,7 +47,7 @@ use compact rows and focusable selection targets; changing selection mode or
 expiry clears the chosen window. The recovered `ModernTextInput@1.1.2` family
 uses `Default` for the notes input.
 
-## Remaining Studio configuration actions
+## Historical Studio configuration actions (as of 2026-12-10; superseded by current status)
 
 Component-specific apply is authorized; the source import is complete. Resume
 the existing page's Studio session and explicitly accept its existing

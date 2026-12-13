@@ -1,5 +1,24 @@
 # ATSuggAvailabilityBridge source candidate
 
+## Current acceptance status (2026-12-13)
+
+The owner reported the accepted Scheduling Custom Page formulas saved
+unpublished with zero App Checker formula errors; the matching local source is
+tracked in
+[`Screen1.pa.yaml`](../../solutions/CandidateConsole/CustomPageSource/Src/Screen1.pa.yaml).
+Focused offline availability
+and source-wiring tests pass. No Flow or Graph request was made, and no runtime
+setting was changed in this continuation. Online and Onsite Free/Busy, returned
+slots/windows, and live slot selection remain unverified.
+
+The latest Issue #64 coordination classifies the remaining live test as
+`BLOCKED_EXECUTION_ENVIRONMENT`, not as a provider failure or a confirmed
+organizational prohibition. Do not retry the same blocked request or enable the
+hard-false runtime gate here. Resume only from an execution context permitted
+to perform the bounded read-only test while retaining native caller and
+resource authorization. Any temporary setting enabled by that authorized
+operator must be restored immediately after the test or on failure.
+
 **Disabled v3 binding trial (2026-12-12):** the guarded conditional update
 returned HTTP `204` and exact saved-container readback passed. It preserved
 the current connection references and hard-false runtime gate, using the
@@ -281,14 +300,20 @@ gate until the following are resolved through the authorized Flow owner:
    serialization, connector operation schemas, entity-set names, expression
    support, action-level secure input/output behavior, and run-history masking.
    Controls are not marked with unsupported `secureData` flags.
-5. Only after those checks and the required approvals, conduct bounded
-   synthetic-only validation of Online (TA) and Onsite (TA plus Room), exact
-   UTC boundaries, 15-minute coverage, expiry, malformed/partial Graph
-   evidence, and sanitized failures. Verify both-calendar response time against
-   Power Apps' synchronous Flow response limit (120 seconds), including a
-   representative busy day; this sequential native processing has not been
-   performance-qualified. A timeout is Unknown, never Free or grounds for blind
-   retry. Keep runtime disabled until acceptance.
+5. Only after the required native authorization, caller/resource boundaries,
+   effective identities and any applicable organizational or execution
+   restrictions are satisfied, conduct bounded read-only validation using only
+   the explicitly authorized existing TA and Room mappings. A project-only
+   synthetic-calendar requirement does not apply to NORMAL advisory Free/Busy;
+   use synthetic fixtures where a separate applicable rule requires them.
+   Validate Online (TA only) and Onsite (TA plus Room), exact UTC boundaries,
+   15-minute coverage, expiry, malformed/partial Graph evidence and sanitized
+   failures. Verify both-calendar response time against Power Apps' synchronous
+   Flow response limit (120 seconds), including a representative busy day;
+   this sequential native processing has not been performance-qualified. A
+   timeout is Unknown, never Free or grounds for blind retry. Keep runtime
+   disabled until acceptance and restore temporary settings immediately after
+   testing or on failure.
 
 ## Offline validation
 

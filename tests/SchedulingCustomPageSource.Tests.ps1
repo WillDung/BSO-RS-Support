@@ -104,6 +104,20 @@ mode_change = controls["ddSelectionMode"]["Properties"]["OnChange"]
 assert "Set(varWindowStart, Blank())" in mode_change and "Set(varWindowEnd, Blank())" in mode_change
 assert "!IsBlank(varWindowStart) && !IsBlank(varWindowEnd)" in controls["btnValidateCustom"]["Properties"]["OnSelect"]
 assert "Set(varWindowStart, Blank())" in controls["tmrExpiry"]["Properties"]["OnTimerEnd"]
+expiry = controls["tmrExpiry"]["Properties"]["OnTimerEnd"]
+slots = controls["galAvailableSlots"]["Properties"]
+assert "Set(varCurrentTime, Now())" in expiry
+assert "varSelectedStart <= varCurrentTime" in expiry
+assert "Clear(colSelectedSlots)" in expiry and "Set(varSelectedStart, Blank())" in expiry
+assert "Filter(colSlots, StartAt > varCurrentTime)" in slots["Items"]
+assert "Set(varCurrentTime, Now())" in slots["OnSelect"]
+assert "clickedSlot.StartAt <= varCurrentTime" in slots["OnSelect"]
+windows = controls["galCommonWindows"]["Properties"]
+assert "Filter(colWindows, EndAt > varCurrentTime)" in windows["Items"]
+assert "ThisItem.EndAt <= Now()" in windows["OnSelect"]
+assert "Now() >= varExpiresAt" in windows["OnSelect"]
+assert "varWindowEnd <= varCurrentTime" in expiry
+assert "Set(varCurrentTime, Now())" in controls["btnAcceptResponse"]["Properties"]["OnSelect"]
 assert controls["txtNotes"]["Control"] == "ModernTextInput@1.1.2"
 assert controls["txtNotes"]["Properties"]["Default"] == '=""'
 invalidate = controls["btnInvalidate"]["Properties"]["OnSelect"]

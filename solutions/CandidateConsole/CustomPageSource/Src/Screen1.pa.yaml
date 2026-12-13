@@ -12,6 +12,7 @@ Screens:
         Set(varDirty, false);
         Set(varRequestId, Blank());
         Set(varResult, Blank());
+        Set(varCurrentTime, Now());
         Set(varWindowStart, Blank());
         Set(varWindowEnd, Blank());
         Set(varSelectedStart, Blank());
@@ -111,33 +112,13 @@ Screens:
           Control: Gallery@2.15.0
           Variant: BrowseLayout_Vertical_TwoTextOneImageVariant_pcfCore
           Properties:
-            Items: =Sort(colSlots, StartAt)
+            Items: =Sort(Filter(colSlots, StartAt > varCurrentTime), StartAt)
             Visible: =ddSelectionMode.Selected.Value = "15-minute slots"
             AccessibleLabel: ="Verified free 15-minute slots; select adjacent slots"
             DisplayMode: =If(varLoading || IsBlank(varResult) || Now() >= varExpiresAt, DisplayMode.Disabled, DisplayMode.Edit)
             TemplateSize: =44
             OnSelect: |-
-              =If(
-                  IsBlank(varResult) || Now() >= varExpiresAt,
-                  Select(btnInvalidate),
-                  If(
-                      IsEmpty(colSelectedSlots),
-                      Collect(colSelectedSlots, ThisItem),
-                      If(
-                          ThisItem.EndAt = Min(colSelectedSlots, StartAt) ||
-                          ThisItem.StartAt = Max(colSelectedSlots, EndAt),
-                          Collect(colSelectedSlots, ThisItem),
-                          If(
-                              ThisItem.StartAt = Min(colSelectedSlots, StartAt) ||
-                              ThisItem.EndAt = Max(colSelectedSlots, EndAt),
-                              RemoveIf(colSelectedSlots, StartAt = ThisItem.StartAt),
-                              Notify("Select or remove only an end slot to keep the selection contiguous.", NotificationType.Warning)
-                          )
-                      )
-                  );
-                  Set(varSelectedStart, If(IsEmpty(colSelectedSlots), Blank(), Min(colSelectedSlots, StartAt)));
-                  Set(varSelectedEnd, If(IsEmpty(colSelectedSlots), Blank(), Max(colSelectedSlots, EndAt)))
-              )
+              =Set(varCurrentTime, Now()); With(     {clickedSlot: ThisItem},     If(         IsBlank(varResult) || IsBlank(varExpiresAt) || varCurrentTime >= varExpiresAt,         Select(btnInvalidate),         clickedSlot.StartAt <= varCurrentTime,         Notify("Choose a future time.", NotificationType.Warning),         If(             !IsEmpty(colSelectedSlots) && Min(colSelectedSlots, StartAt) <= varCurrentTime,             Clear(colSelectedSlots)         );         If(             IsEmpty(colSelectedSlots),             Collect(colSelectedSlots, clickedSlot),             clickedSlot.EndAt = Min(colSelectedSlots, StartAt) || clickedSlot.StartAt = Max(colSelectedSlots, EndAt),             Collect(colSelectedSlots, clickedSlot),             clickedSlot.StartAt = Min(colSelectedSlots, StartAt) || clickedSlot.EndAt = Max(colSelectedSlots, EndAt),             RemoveIf(colSelectedSlots, StartAt = clickedSlot.StartAt),             Notify("Select or remove only an end slot to keep the selection contiguous.", NotificationType.Warning)         );         Set(varSelectedStart, If(IsEmpty(colSelectedSlots), Blank(), Min(colSelectedSlots, StartAt)));         Set(varSelectedEnd, If(IsEmpty(colSelectedSlots), Blank(), Max(colSelectedSlots, EndAt)))     ) )
             Width: =350
             Height: =290
             X: =24
@@ -165,18 +146,24 @@ Screens:
           Control: Gallery@2.15.0
           Variant: BrowseLayout_Vertical_TwoTextOneImageVariant_pcfCore
           Properties:
-            Items: =Sort(colWindows, StartAt)
+            Items: =Sort(Filter(colWindows, EndAt > varCurrentTime), StartAt)
             Visible: =ddSelectionMode.Selected.Value = "Common Free Windows"
             AccessibleLabel: ="Common Free Windows in Vietnam time"
             DisplayMode: =If(varLoading || IsBlank(varResult) || Now() >= varExpiresAt, DisplayMode.Disabled, DisplayMode.Edit)
             TemplateSize: =44
             OnSelect: |-
-              =Set(varWindowStart, ThisItem.StartAt);
-              Set(varWindowEnd, ThisItem.EndAt);
-              Set(varSelectedStart, Blank());
-              Set(varSelectedEnd, Blank());
-              Reset(txtCustomStart);
-              Reset(txtCustomEnd)
+              =If(
+                  IsBlank(varResult) || Now() >= varExpiresAt,
+                  Select(btnInvalidate),
+                  ThisItem.EndAt <= Now(),
+                  Notify("This free window has ended. Select a future window.", NotificationType.Warning),
+                  Set(varWindowStart, ThisItem.StartAt);
+                  Set(varWindowEnd, ThisItem.EndAt);
+                  Set(varSelectedStart, Blank());
+                  Set(varSelectedEnd, Blank());
+                  Reset(txtCustomStart);
+                  Reset(txtCustomEnd)
+              )
             Width: =350
             Height: =200
             X: =24
@@ -347,8 +334,20 @@ Screens:
             Repeat: =true
             Visible: =false
             OnTimerEnd: |-
-              =If(
-                  !IsBlank(varResult) && Now() >= varExpiresAt,
+              =Set(varCurrentTime, Now());
+              If(
+                  !IsBlank(varSelectedStart) && varSelectedStart <= varCurrentTime,
+                  Clear(colSelectedSlots);
+                  Set(varSelectedStart, Blank()); Set(varSelectedEnd, Blank());
+                  Set(varStatus, "The selected time has passed. Choose a future time.")
+              );
+              If(
+                  !IsBlank(varWindowEnd) && varWindowEnd <= varCurrentTime,
+                  Set(varWindowStart, Blank()); Set(varWindowEnd, Blank());
+                  Set(varStatus, "The selected free window has ended. Choose another.")
+              );
+              If(
+                  !IsBlank(varResult) && varCurrentTime >= varExpiresAt,
                   Set(varResult, Blank());
                   Clear(colIntervals); Clear(colEvents); Clear(colWindows); Clear(colSlots);
                   Clear(colSelectedSlots);
@@ -523,6 +522,7 @@ Screens:
                   );
                   If(
                       IsEmpty(colResponseIssues),
+                      Set(varCurrentTime, Now());
                       Set(varStatus, If(Text(varResult.state) = "Unknown", "Unknown - incomplete availability is not Free.", IsEmpty(colWindows), "No verified Common Free Window.", "Advisory lookup ready - no meeting or invitation will be created.")),
                       Set(varResult, Blank());
                       Clear(colIntervals); Clear(colEvents); Clear(colWindows); Clear(colSlots);

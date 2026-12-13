@@ -1,5 +1,29 @@
 # Current State
 
+## Free/Busy source acceptance and runtime blocker (2026-12-13)
+
+The owner reported that the accepted Scheduling Custom Page formulas were
+saved unpublished with zero App Checker formula errors. The exact local
+`Screen1.pa.yaml` source now hides started 15-minute slots and ended common
+windows, rejects past selections, and clears a selected slot/window when its
+start/end passes. Focused offline availability tests passed **11/11**; the
+native page source/wiring test passed for **23 controls** after correcting its
+stale token assertion to match the accepted `clickedSlot` formula alias.
+Whitespace validation passed. These checks do not substitute for Studio
+compilation or live provider acceptance.
+
+No Bridge or Graph request, tenant/PAC operation, publication, permission
+change, booking, or business-data write was performed in this continuation.
+No temporary runtime setting was changed, so none required restoration here.
+Live Online TA-only and Onsite TA+Room results—including Available Slots,
+Common Free Windows and runtime slot selection—remain unverified. The latest
+Issue #64 handoff classifies the blocker as `BLOCKED_EXECUTION_ENVIRONMENT`;
+this is not evidence of a provider failure or a separately confirmed
+organizational prohibition. Do not repeat the blocked live request or enable
+the runtime gate from this execution context. The remaining dependency is a
+permitted execution context for the already scoped read-only test, retaining
+native caller/resource authorization and any applicable external restrictions.
+
 ## Bridge Run-only sharing (2026-12-12)
 
 The approved non-owner BSO was added through the native Run-only editor and

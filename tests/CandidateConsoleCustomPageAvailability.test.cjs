@@ -236,6 +236,28 @@ test("slot selection is aligned to 15-minute boundaries and custom times retain 
     now).selectableSlots.length, 0);
 });
 
+test("a started slot is no longer selectable even while availability remains fresh", () => {
+  const result = {
+    state: "Available",
+    contractVersion: 1,
+    requestId: REQUEST.requestId,
+    correlationId: REQUEST.requestId,
+    queriedAtUtc: "2026-01-05T02:44:00Z",
+    expiresAtUtc: "2026-01-05T02:49:00Z",
+    commonFreeWindows: [
+      { startUtc: "2026-01-05T02:45:00Z", endUtc: "2026-01-05T03:30:00Z" }
+    ]
+  };
+  const before = new Date("2026-01-05T02:44:59Z");
+  const atStart = new Date("2026-01-05T02:45:00Z");
+  const slots = getSelectableSlots(result, 15, before);
+  assert.equal(slots[0].startUtc, "2026-01-05T02:45:00Z");
+  assert.equal(validateContiguousSlotSelection(result, [slots[0]], before), true);
+  assert.equal(getSelectableSlots(result, 15, atStart)[0].startUtc, "2026-01-05T03:00:00Z");
+  assert.equal(validateContiguousSlotSelection(result, [slots[0]], atStart), false);
+  assert.equal(validateContiguousSlotSelection(result, [slots[1]], atStart), true);
+});
+
 test("adapter errors are returned as explicit non-selectable Unknown results", async () => {
   const cases = [
     [{ authorizeCaller: async () => { throw new Error("sensitive auth detail"); } },

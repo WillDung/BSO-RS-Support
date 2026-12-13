@@ -19,6 +19,8 @@ Use the [minimum necessary security and acceptance policy](docs/MINIMUM_SECURITY
 
 ## Execution preference (owner direction)
 
+- All ATSSug Power Platform implementation, Studio/Flow editing and authorized runtime acceptance must target the existing LMV IT environment (VN LMV IT). Do not switch to DEV, Sandbox or another environment without explicit owner direction. This target choice does not grant additional access or supersede applicable execution restrictions. Keep private environment identifiers outside public Git.
+
 - Free/Busy is the sole P0 focus until live acceptance. Do not divert to unrelated UI/UX or security refactoring.
 - For Power Apps Studio and Power Automate, prefer the existing authenticated local Windows Execution Agent with Playwright for deterministic browser operations and Computer Use for visual/editor interaction. Use supported tool capabilities, not a cloud checkout lacking the required session.
 - Prefer actual execution over manual handoff when tools are available and the action is permitted. If one UI tool cannot operate a control, use the other for a permitted operation. Do not switch tools or identities to circumvent an execution or data-use restriction.

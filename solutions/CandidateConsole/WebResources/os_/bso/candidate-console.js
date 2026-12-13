@@ -27,6 +27,8 @@
   const AVAILABILITY_POLL_ATTEMPTS = 60;
   const OBSERVED_RESCHEDULE_OPERATIONAL = false;
   const SCHEDULING_CUSTOM_PAGE_ENABLED = true;
+  const SCHEDULING_RETURN_STATE_KEY = "os_sr_bso_console_scheduling_return_v1";
+  const SCHEDULING_RETURN_STATE_TTL_MS = 30 * 60 * 1000;
   // Mirrors the Candidate Core RecordCall transition; the server remains authoritative.
   function canRecordCall(status) {
     return status === STATUS.needCall;
@@ -3112,18 +3114,79 @@
       if (!navigation || typeof navigation.navigateTo !== "function") {
         throw new Error("SCHEDULING_PAGE_NAVIGATION_UNAVAILABLE");
       }
+      saveSchedulingReturnState(id);
       await navigation.navigateTo({
         pageType: "custom",
         name: "os_atsugground1availability_4d2f7",
         entityName: c.logicalName,
         recordId: id
-      }, { target: 2, position: 1, width: { value: 80, unit: "%" } });
-      if (selected === selectedCandidate) await refreshCoreCandidate(id);
+      }, { target: 1 });
     } catch (error) {
       logSafeFailure("SCHEDULING_PAGE_OPEN_FAILED", error);
-      showNotice("Scheduling could not be opened or refreshed. Reload the Candidate details and verify the current schedule.", true);
+      clearSchedulingReturnState();
+      showNotice("Scheduling could not be opened. Reload the Candidate details and verify the current schedule.", true);
     } finally {
       setBusy(false);
+    }
+  }
+
+  function saveSchedulingReturnState(candidateId) {
+    try {
+      const store = window.sessionStorage;
+      if (!store) return;
+      store.setItem(SCHEDULING_RETURN_STATE_KEY, JSON.stringify({
+        candidateId,
+        search: $("candidate-search").value.trim().slice(0, 100),
+        status: $("candidate-status-filter").value,
+        savedAt: Date.now()
+      }));
+    } catch (error) {
+      // Return-state is a convenience only; scheduling must still open without it.
+    }
+  }
+
+  function clearSchedulingReturnState() {
+    try {
+      if (window.sessionStorage) window.sessionStorage.removeItem(SCHEDULING_RETURN_STATE_KEY);
+    } catch (error) {
+      // Nothing to clear when browser storage is unavailable.
+    }
+  }
+
+  function takeSchedulingReturnState() {
+    try {
+      const store = window.sessionStorage;
+      const raw = store && store.getItem(SCHEDULING_RETURN_STATE_KEY);
+      if (!raw) return null;
+      store.removeItem(SCHEDULING_RETURN_STATE_KEY);
+      const state = JSON.parse(raw);
+      if (!state || typeof state.candidateId !== "string" ||
+          !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(state.candidateId) ||
+          typeof state.savedAt !== "number" || Date.now() - state.savedAt > SCHEDULING_RETURN_STATE_TTL_MS ||
+          typeof state.search !== "string" || typeof state.status !== "string") return null;
+      return state;
+    } catch (error) {
+      return null;
+    }
+  }
+
+  async function restoreSchedulingReturnState() {
+    const state = takeSchedulingReturnState();
+    if (!state || !workspaceReady) return;
+    try {
+      const statusFilter = $("candidate-status-filter");
+      const filterChanged = state.search !== $("candidate-search").value.trim() ||
+        state.status !== statusFilter.value;
+      if (filterChanged) {
+        $("candidate-search").value = state.search;
+        if ([...statusFilter.options].some((option) => option.value === state.status)) {
+          statusFilter.value = state.status;
+        }
+        await refreshCandidates({ resetPage: true });
+      }
+      await openCandidate(state.candidateId);
+    } catch (error) {
+      logSafeFailure("SCHEDULING_RETURN_RESTORE_FAILED", error);
     }
   }
 
@@ -5360,6 +5423,7 @@
     referenceMode = "NORMAL";
     environmentPolicy = resolveEnvironmentPolicy(referenceMode);
     await loadWorkspace();
+    await restoreSchedulingReturnState();
   }
 
   async function loadWorkspace() {

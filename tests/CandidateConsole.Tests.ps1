@@ -1139,6 +1139,9 @@ foreach ($resource in $handoffSource.resources) { $handoffSourceMap[[string]$res
 $freeBusyRelease = Get-Content -LiteralPath (Join-Path $root 'docs\CANDIDATE_CONSOLE_FREEBUSY_CUSTOM_PAGE_RELEASE_MANIFEST.json') -Raw | ConvertFrom-Json
 $freeBusyReleaseMap = @{}
 foreach ($resource in $freeBusyRelease.resources) { $freeBusyReleaseMap[[string]$resource.name] = $resource.sha256 }
+$assistantV2Manifest = Get-Content -LiteralPath (Join-Path $root 'docs\CANDIDATE_CONSOLE_SCHEDULING_ASSISTANT_V2_LOCAL_MANIFEST.json') -Raw | ConvertFrom-Json
+$assistantV2Map = @{}
+foreach ($resource in $assistantV2Manifest.resources) { $assistantV2Map[[string]$resource.name] = $resource.sha256 }
 Assert-Test ($polishManifest.status -ceq 'LOCAL_ONLY_NOT_DEPLOYED' -and
     $polishManifest.deployment.eligible -eq $false -and
     $polishManifest.deployment.helperCompatibility -ceq 'SUPPORTED_PHASE_2_2C_POLISH_MANIFEST' -and
@@ -1175,11 +1178,16 @@ Assert-Test ($phase22DManifest.status -ceq 'LOCAL_ONLY_NOT_DEPLOYED' -and
     $handoffSourceMap['os_/bso/candidate-console.html'] -ceq 'f07bee35cf6a8f12b750deb7a048e253d228bf518c9b6b9295b8fdaceb48d9ff' -and
     $handoffSourceMap['os_/bso/candidate-console.css'] -ceq $currentStyleHash -and
     $handoffSourceMap['os_/bso/candidate-console.js'] -ceq 'bfb6865eff5870bb9aa2f464043b5f67ae4a18ba99212435f913a20ab68da6ee' -and
-    $freeBusyReleaseMap['os_/bso/candidate-console.html'] -ceq $currentHtmlHash -and
     $freeBusyReleaseMap['os_/bso/candidate-console.css'] -ceq $currentStyleHash -and
-    $freeBusyReleaseMap['os_/bso/candidate-console.js'] -ceq $currentScriptHash -and
+    $freeBusyReleaseMap['os_/bso/candidate-console.js'] -ceq 'eb21af546b7630ff8b3cebd49d8b439b3b87a3808701a54ce1d94069c7f38fe9' -and
+    $freeBusyReleaseMap['os_/bso/candidate-console.html'] -ceq 'e0bbb322ae8c25a3583cfa2c0dd428818a6bd9cac9b4564d974ffb18a0ff6fe9' -and
+    $assistantV2Manifest.deploymentEligible -eq $false -and
+    $assistantV2Manifest.status -ceq 'LOCAL_ONLY_NOT_DEPLOYED' -and
+    $assistantV2Map['os_/bso/candidate-console.html'] -ceq $currentHtmlHash -and
+    $assistantV2Map['os_/bso/candidate-console.css'] -ceq $currentStyleHash -and
+    $assistantV2Map['os_/bso/candidate-console.js'] -ceq $currentScriptHash -and
     $html.Contains("candidate-console.js?v=$($currentScriptHash.Substring(0, 12))")) `
-    'Preserve historical Phase 2.2D and handoff pins and verify the current Free/Busy release Console hashes'
+    'Preserve historical Phase 2.2D, handoff and Free/Busy release pins and verify the local Scheduling Assistant V2 Console hashes'
 Assert-Test ($deployment.Contains('[string]$CandidateConsoleReleaseManifestPath') -and
     $deployment.Contains('[string]$CandidateConsolePhase22CReleaseManifestPath') -and
     $deployment.Contains('Get-CandidateConsolePhase22CReleasePlan') -and

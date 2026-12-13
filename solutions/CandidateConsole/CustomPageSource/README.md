@@ -6,6 +6,21 @@ The second approved BSO must still test in their own authenticated Console sessi
 
 The recovered binary, Canvas metadata, mailbox defaults and connection configuration remain protected outside Git.
 
+## Scheduling Assistant V2 Full Page (draft, not published)
+
+[Src/Screen1.pa.yaml](Src/Screen1.pa.yaml) now holds the owner-approved Option B redesign: a responsive Full Page
+(`GroupContainer` layout, ~70% workspace / ~30% Selection Summary, stacked below 1000 px) with header and Back to
+Candidate Console, TA / Online-Onsite / Room (Onsite only) / Date inputs, a status bar with text plus glyph, an SVG
+timeline (09:00-17:00 ICT, TA, Room for Onsite, Common Free, minute-proportional, built only from `colIntervals` and
+the already-verified `colWindows`), `15-minute slots` and `Exact time` tabs, a collapsed Advanced details section and a
+footer with the advisory notice, disabled Confirm and Return. The Flow request/response, response validation,
+expiry, selection-invalidation, debounce and `btnLoad`/`btnAcceptResponse`/`tmrExpiry` logic are unchanged.
+
+State: saved as an **unpublished Studio draft**; the published release is unchanged. Console navigation
+(`navigateTo(..., { target: 1 })` plus single-use return state) is a local release candidate pinned in
+[CANDIDATE_CONSOLE_SCHEDULING_ASSISTANT_V2_LOCAL_MANIFEST.json](../../../docs/CANDIDATE_CONSOLE_SCHEDULING_ASSISTANT_V2_LOCAL_MANIFEST.json)
+and is **not deployed**. Publication of the page and Console requires owner approval after reviewing the draft preview.
+
 ## Files and runtime boundary
 
 - [Src/App.pa.yaml](Src/App.pa.yaml): released context/lookup flags are true;

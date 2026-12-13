@@ -1,5 +1,28 @@
 # Current State
 
+## Scheduling Assistant V2 Full Page — unpublished draft and release candidate (2026-12-13)
+
+Owner-approved Option B (Full Page inside `srapp`). **Nothing was published or deployed**: the Custom Page redesign is
+an unpublished Studio draft; the Console navigation change is a local release candidate
+([manifest](CANDIDATE_CONSOLE_SCHEDULING_ASSISTANT_V2_LOCAL_MANIFEST.json), `LOCAL_ONLY_NOT_DEPLOYED`). The working
+release, the tenant Flow gate, connections and roles were not touched; `manualActionEnabled=false`; the checked-in
+Flow definition is unchanged. Details: [Custom Page source README](../solutions/CandidateConsole/CustomPageSource/README.md).
+
+- **Verified in the Studio draft preview** (draft preview with a temporary Candidate context, restored to the
+  `Param("recordId")` formula before saving; real Flow calls, no writes): Online and Onsite lookups, TA/Room/Common Free
+  timeline with minute-exact boundaries (e.g. 16:20 / 16:25), 15-minute adjacent selection, Exact time with
+  automatic validation, Selection Summary, loading and expired states (selection and summary cleared), Advanced
+  details, and the 760 px layout (summary stacked below). Zero App Checker formula errors; remaining items are the
+  pre-existing "unused variable"/"mutating a collection" performance warnings and the "revise screen name" tip.
+- **Defects found and fixed during preview:** `TimezoneOffset` on blank values (null-safe formatter), SVG numbers
+  ending in a bare dot (fixed-precision format), and missing accessible labels/tab stops flagged by App Checker.
+- **Not verified (needs owner approval to publish/deploy):** the live `navigateTo` Full Page open and `Back()` return
+  inside the Console, restoring the Candidate and list filter after return (unit-tested only), and the Candidate
+  context via `Param("recordId")` (the draft preview has no route parameters).
+- **Console release candidate:** `target: 1` only (no popup options), `refreshCoreCandidate` dialog-close refresh removed,
+  Candidate id plus list filter saved in single-use, 30-minute `sessionStorage` and restored on Console reload with
+  the Candidate re-read from Dataverse; no write is triggered on return.
+
 ## VN LMV IT Free/Busy remaining acceptance — owner checks passed, second BSO pending (2026-12-13)
 
 Continues from released baseline `bb53ef3` (Technical Lead review, Issue #64 comment

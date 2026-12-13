@@ -113,7 +113,7 @@ test("stale Candidate selection cannot open booking context and confirmation sta
 });
 
 function schedulingPageHarness({ enabled = true, scenario = "valid" } = {}) {
-  const calls = [], notices = [], refreshes = [], failures = [], reads = [];
+  const calls = [], notices = [], refreshes = [], failures = [], reads = [], store = new Map();
   const candidate = { id: scenario === "zero-id" ? "00000000-0000-0000-0000-000000000000" : candidateId,
     status: 1, statecode: 0 };
   const context = vm.createContext({
@@ -151,6 +151,14 @@ function schedulingPageHarness({ enabled = true, scenario = "valid" } = {}) {
       return [];
     },
     xrm: () => ({ Navigation: { navigateTo: async (...args) => { calls.push(args); } } }),
+    window: { sessionStorage: {
+      getItem: (key) => (store.has(key) ? store.get(key) : null),
+      setItem: (key, value) => { store.set(key, value); },
+      removeItem: (key) => { store.delete(key); }
+    } },
+    $: (id) => ({ value: id === "candidate-search" ? " Nguyen " : "active" }),
+    SCHEDULING_RETURN_STATE_KEY: "return-key", SCHEDULING_RETURN_STATE_TTL_MS: 30 * 60 * 1000,
+    Date, JSON, Boolean, Error, Promise,
     refreshCoreCandidate: async (id) => { refreshes.push(id); },
     hideNotice() {}, showNotice: (...args) => notices.push(args),
     logSafeFailure: (...args) => failures.push(args),
@@ -160,10 +168,10 @@ function schedulingPageHarness({ enabled = true, scenario = "valid" } = {}) {
   const end = source.indexOf("  function showSchedulingPanel(", start);
   assert.ok(start >= 0 && end > start);
   vm.runInContext(source.slice(start, end), context);
-  return { context, calls, notices, refreshes, failures, reads };
+  return { context, calls, notices, refreshes, failures, reads, store };
 }
 
-test("disabled Custom Page handoff cannot navigate; enabled handoff passes only revalidated Candidate context", async () => {
+test("disabled Custom Page handoff cannot navigate; enabled handoff opens the Full Page for the revalidated Candidate only", async () => {
   const disabled = schedulingPageHarness({ enabled: false });
   await disabled.context.openSchedulingCustomPage();
   assert.equal(disabled.calls.length, 0);
@@ -174,9 +182,33 @@ test("disabled Custom Page handoff cannot navigate; enabled handoff passes only 
     pageType: "custom", name: "os_atsugground1availability_4d2f7",
     entityName: "os_sr_cand", recordId: candidateId
   });
-  assert.deepEqual(ui.refreshes, [candidateId]);
+  assert.deepEqual(JSON.parse(JSON.stringify(ui.calls[0][1])), { target: 1 });
+  assert.deepEqual(ui.refreshes, []);
   assert.equal(ui.context.busy, false);
   assert.equal(ui.notices.length, 0);
+  const saved = JSON.parse(ui.store.get("return-key"));
+  assert.equal(saved.candidateId, candidateId);
+  assert.equal(saved.search, "Nguyen");
+  assert.equal(saved.status, "active");
+  assert.match(source, /\{ target: 1 \}\);/);
+  assert.doesNotMatch(source, /target: 2|position: 1, width/);
+});
+
+test("Full Page return state is single-use, expiring, validated and never stores a write payload", () => {
+  const ui = schedulingPageHarness();
+  const fresh = { candidateId, search: "a", status: "", savedAt: Date.now() };
+  ui.store.set("return-key", JSON.stringify(fresh));
+  assert.equal(ui.context.takeSchedulingReturnState().candidateId, candidateId);
+  assert.equal(ui.store.has("return-key"), false);
+  assert.equal(ui.context.takeSchedulingReturnState(), null);
+  for (const bad of [{ ...fresh, savedAt: Date.now() - 31 * 60 * 1000 }, { ...fresh, candidateId: "x" },
+    { ...fresh, status: 1 }]) {
+    ui.store.set("return-key", JSON.stringify(bad));
+    assert.equal(ui.context.takeSchedulingReturnState(), null);
+  }
+  ui.store.set("return-key", "{not json");
+  assert.equal(ui.context.takeSchedulingReturnState(), null);
+  assert.match(source, /await loadWorkspace\(\);\s+await restoreSchedulingReturnState\(\);/);
 });
 
 test("Custom Page handoff rejects inaccessible, stale or conflicting Candidate context", async () => {
@@ -198,10 +230,22 @@ test("Custom Page handoff is enabled only by the approved Free/Busy release mani
     "CANDIDATE_CONSOLE_CUSTOM_PAGE_HANDOFF_LOCAL_MANIFEST.json"), "utf8"));
   assert.equal(handoff.deploymentEligible, false);
   assert.equal(handoff.customPageHandoffEnabled, false);
-  const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "docs",
+  const released = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "docs",
     "CANDIDATE_CONSOLE_FREEBUSY_CUSTOM_PAGE_RELEASE_MANIFEST.json"), "utf8"));
-  assert.equal(manifest.customPageHandoffEnabled, true);
+  assert.equal(released.customPageHandoffEnabled, true);
+  assert.equal(released.schedulingBindings.manualActionEnabled, false);
+  const releasedJs = released.resources.find((resource) => resource.name.endsWith("candidate-console.js"));
+  assert.equal(releasedJs.sha256, "eb21af546b7630ff8b3cebd49d8b439b3b87a3808701a54ce1d94069c7f38fe9");
+  // The Full Page navigation source diverges from the published release, so it is pinned in a separate
+  // local-only manifest and the historical release manifest stays unchanged.
+  const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "docs",
+    "CANDIDATE_CONSOLE_SCHEDULING_ASSISTANT_V2_LOCAL_MANIFEST.json"), "utf8"));
+  assert.equal(manifest.status, "LOCAL_ONLY_NOT_DEPLOYED");
+  assert.equal(manifest.deploymentEligible, false);
+  assert.equal(manifest.navigation.target, 1);
   assert.equal(manifest.schedulingBindings.manualActionEnabled, false);
+  assert.equal(manifest.resources.find((r) => r.name.endsWith("candidate-console.js")).previousSha256,
+    releasedJs.sha256);
   assert.match(source, /const SCHEDULING_CUSTOM_PAGE_ENABLED = true;/);
   for (const resource of manifest.resources) {
     const bytes = fs.readFileSync(path.join(root, path.basename(resource.name)));

@@ -10,10 +10,17 @@ from pathlib import Path
 root = Path(sys.argv[1])
 app = yaml.safe_load((root / "Src" / "App.pa.yaml").read_text())
 screen = yaml.safe_load((root / "Src" / "Screen1.pa.yaml").read_text())["Screens"]["Screen1"]
-controls = {name: control for child in screen["Children"] for name, control in child.items()}
+def flatten(nodes, flat=None):
+    flat = {} if flat is None else flat
+    for node in nodes:
+        for name, control in node.items():
+            assert name not in flat, f"Duplicate control name {name}"
+            flat[name] = control
+            flatten(control.get("Children", []), flat)
+    return flat
 
-# Catch broken property wiring, not a substitute for the Studio Power Fx compiler.
-assert len(controls) == len(screen["Children"]), "Duplicate control names"
+controls = flatten(screen["Children"])
+assert "ddSelectionMode" not in controls and "btnTabSlots" in controls and "btnTabWindow" in controls
 for name in ("btnInvalidate", "btnLoad", "btnAcceptResponse"):
     assert "OnSelect" in controls[name]["Properties"], name
 text = (root / "Src" / "Screen1.pa.yaml").read_text()
@@ -88,21 +95,45 @@ for event in ("ddTA", "ddRoom", "ddInterviewMode", "dpInterviewDate"):
     assert "Select(btnInvalidate)" in controls[event]["Properties"]["OnChange"], event
 assert "Filter('TA Directories', statecode = 0)" in controls["ddTA"]["Properties"]["Items"]
 assert "Filter(Locations, statecode = 0)" in controls["ddRoom"]["Properties"]["Items"]
-for gallery, child_name, label_name in (
-    ("galAvailableSlots", "rectSlotSelect", "lblSlot"),
-    ("galCommonWindows", "rectWindowSelect", "lblWindow"),
+for gallery, child_name, label_name, size in (
+    ("galAvailableSlots", "rectSlotSelect", "lblSlot", "=44"),
+    ("galCommonWindows", "rectWindowSelect", "lblWindow", "=60"),
 ):
     control = controls[gallery]
-    assert control["Properties"]["TemplateSize"] == "=44"
+    assert control["Properties"]["TemplateSize"] == size
     assert "Now() >= varExpiresAt" in control["Properties"]["DisplayMode"]
     children = {name: child for item in control["Children"] for name, child in item.items()}
     assert children[child_name]["Control"] == "Rectangle@2.3.0"
     assert children[child_name]["Properties"]["TabIndex"] == "=0"
     assert children[child_name]["Properties"]["OnSelect"] == "=Select(Parent)"
-    assert children[child_name]["Properties"]["AccessibleLabel"] == f"={label_name}.Text"
+    assert children[child_name]["Properties"]["AccessibleLabel"].startswith(f"={label_name}.Text")
     assert children[label_name]["Properties"]["OnSelect"] == "=Select(Parent)"
-mode_change = controls["ddSelectionMode"]["Properties"]["OnChange"]
-assert "Set(varWindowStart, Blank())" in mode_change and "Set(varWindowEnd, Blank())" in mode_change
+for tab in ("btnTabSlots", "btnTabWindow"):
+    mode_change = controls[tab]["Properties"]["OnSelect"]
+    assert "Set(varWindowStart, Blank())" in mode_change and "Set(varWindowEnd, Blank())" in mode_change
+    assert "Set(varSelectedStart, Blank())" in mode_change and "Clear(colSelectedSlots)" in mode_change
+for name in ("imgTimelineBase", "imgTimelineSel", "imgLegend"):
+    assert controls[name]["Control"].startswith("Image@"), name
+    assert controls[name]["Properties"]["AccessibleLabel"], name
+base_image = controls["imgTimelineBase"]["Properties"]["Image"]
+assert "colIntervals" in base_image and "colWindows" in base_image and "DateDiff(t0, StartAt, TimeUnit.Seconds)" in base_image
+assert '"[$-en-US]0.00"' in base_image and "0.##" not in base_image, "SVG numbers must not end with a bare dot"
+for hexcolor in ("#D1EDDB", "#EDC7C7", "#E7EAEF"):
+    assert hexcolor in base_image
+assert "#F9E6AC" in base_image and "#C8E1FA" in controls["imgTimelineSel"]["Properties"]["Image"]
+assert "#106EBE" in controls["imgTimelineSel"]["Properties"]["Image"]
+assert controls["lblSumTime"]["Properties"]["Text"].count("varSelectedStart") >= 2
+assert "ddRoom" in controls["conInfo"]["Properties"].get("Height", "") or "onsite" in controls["conInfo"]["Properties"]["Height"]
+assert controls["ddRoom"]["Properties"]["Visible"] == '=ddInterviewMode.Selected.Value = "onsite"'
+assert controls["btnBack"]["Properties"]["OnSelect"] == "=Back()"
+assert all(controls[n]["Control"] == "GroupContainer@1.5.0" for n in ("conRoot", "conScroll", "conInfo", "conStatus", "conBody", "conTimeline", "conSelect", "conSummary", "conAdvanced"))
+assert controls["conAdvanced"]["Properties"]["Height"].count("varAdvOpen") >= 1
+for name in ("galTA", "galRoom", "galEvents"):
+    assert "varAdvOpen" in controls[name]["Properties"]["Visible"], name
+assert "Mid(ThisItem.StartUtc" in controls["lblEvent"]["Properties"]["Text"]
+assert "Set(varSelMode" in on_visible and "Set(varAdvOpen, false)" in on_visible
+auto = controls["txtCustomStart"]["Properties"]["OnChange"]
+assert "Select(btnValidateCustom)" in auto and "!IsBlank(varWindowStart)" in auto
 assert "!IsBlank(varWindowStart) && !IsBlank(varWindowEnd)" in controls["btnValidateCustom"]["Properties"]["OnSelect"]
 assert "Set(varWindowStart, Blank())" in controls["tmrExpiry"]["Properties"]["OnTimerEnd"]
 expiry = controls["tmrExpiry"]["Properties"]["OnTimerEnd"]
@@ -119,7 +150,7 @@ assert "ThisItem.EndAt <= Now()" in windows["OnSelect"]
 assert "Now() >= varExpiresAt" in windows["OnSelect"]
 assert "varWindowEnd <= varCurrentTime" in expiry
 assert "Set(varCurrentTime, Now())" in controls["btnAcceptResponse"]["Properties"]["OnSelect"]
-assert controls["txtNotes"]["Control"] == "ModernTextInput@1.1.2"
+assert controls["txtNotes"]["Control"] == "ModernTextInput@1.1.4"
 assert controls["txtNotes"]["Properties"]["Default"] == '=""'
 invalidate = controls["btnInvalidate"]["Properties"]["OnSelect"]
 assert "Set(varRequestId, GUID())" in invalidate

@@ -29,14 +29,16 @@ Continues from released baseline `bb53ef3` (Technical Lead review, Issue #64 com
   published in Studio; the published export contains the change and a live Console retest
   showed the corrected text and a successful lookup. Source and the page-source test were
   updated.
-- **Second approved BSO identity: still NOT verified (dependency, not a failure).** It needs
-  that user's own signed-in Console session, which this agent cannot obtain without
-  impersonation. A read-only observation also suggests the Custom Page may require canvas app
-  access for that user (the Power Apps API reports "no access to the app" for the second
-  user's CLI identity); granting access would be a new permission and was not done. Action for
-  the owner: have that BSO open Candidate → Schedule Round 1 and run one Online and one Onsite
-  lookup. If the page is inaccessible or the Flow refuses, decide on the canvas app share (an
-  owner permission decision) or restore the hard-false gate.
+- **Second approved BSO identity: still NOT verified (dependency, not a failure).** Read-only
+  inspection (Technical Lead comment 7670546101): `srapp` is shared with the BSO role (plus
+  System Administrator/System Customizer); both approved BSOs hold that same BSO role; the
+  Bridge flow lists the second BSO as a run-only (CanView) user. Custom Pages inherit
+  model-driven app sharing for end users, so the earlier maker-API denial is not evidence of a
+  runtime failure and no canvas-app grant is planned. Runtime acceptance still needs that
+  user's own signed-in Console session, which this agent cannot obtain without impersonation.
+  Required action: that BSO runs one bounded Online and one Onsite lookup; if refused,
+  identify the exact native failure, request approval for any grant, or restore the hard-false
+  gate `@and(outputs('Validate_request'), equals(false, true))`.
 - **Issue #64 stays open** until the second BSO evidence exists.
 
 ## VN LMV IT Free/Busy released and accepted end to end for one approved BSO (2026-12-13)

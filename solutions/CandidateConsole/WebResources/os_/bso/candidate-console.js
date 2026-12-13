@@ -148,6 +148,7 @@
   let candidateTotalCount = null;
   let candidateHasNextPage = false;
   let candidateListRequestId = 0;
+  let candidateListInitialized = false;
   let candidatePageNavigationRequestId = null;
   let candidateSearchTimer = null;
   let busy = false;
@@ -903,6 +904,13 @@
     return cell;
   }
 
+  function createLoadingSkeleton(className) {
+    const skeleton = document.createElement("span");
+    skeleton.className = `loading-skeleton ${className}`;
+    skeleton.setAttribute("aria-hidden", "true");
+    return skeleton;
+  }
+
   function candidateStatusBadge(record, attribute) {
     const badge = document.createElement("span");
     const classes = {
@@ -918,12 +926,45 @@
     return badge;
   }
 
+  function finishCandidateListLoading(message = "") {
+    $("candidate-list-panel").removeAttribute("aria-busy");
+    $("candidate-list-loading").hidden = true;
+    $("candidate-list-status").textContent = message;
+  }
+
+  function setCandidateListLoading() {
+    $("candidate-list-panel").setAttribute("aria-busy", "true");
+    $("candidate-list-loading").hidden = false;
+    $("candidate-list-status").textContent = "Loading candidates.";
+    if (candidateListInitialized) return;
+
+    const body = $("candidate-rows");
+    const widths = ["short", "medium", "long"];
+    const rows = [];
+    for (let rowIndex = 0; rowIndex < 4; rowIndex++) {
+      const row = document.createElement("tr");
+      row.className = "skeleton-row";
+      row.setAttribute("aria-hidden", "true");
+      for (let columnIndex = 0; columnIndex < 11; columnIndex++) {
+        const cell = document.createElement("td");
+        cell.appendChild(createLoadingSkeleton(
+          `loading-skeleton--cell loading-skeleton--${widths[(rowIndex + columnIndex) % widths.length]}`
+        ));
+        row.appendChild(cell);
+      }
+      rows.push(row);
+    }
+    body.replaceChildren(...rows);
+  }
+
   function setCandidateListMessage(message) {
     const row = document.createElement("tr");
     const cell = appendCell(row, message);
     cell.colSpan = 11;
     cell.className = "empty";
     $("candidate-rows").replaceChildren(row);
+    candidateListInitialized = true;
+    finishCandidateListLoading(message);
   }
 
   function setHistoryMessage(message) {
@@ -936,8 +977,39 @@
       const cell = appendCell(row, message);
       cell.colSpan = columns;
       cell.className = "empty";
-      $(id).replaceChildren(row);
+      const body = $(id);
+      body.replaceChildren(row);
+      if (message === "Loading history…") {
+        body.setAttribute("aria-busy", "true");
+        cell.appendChild(createLoadingSkeleton("loading-skeleton--history"));
+      } else {
+        body.removeAttribute("aria-busy");
+      }
     }
+  }
+
+  function setDetailLoading() {
+    $("detail-panel").setAttribute("aria-busy", "true");
+    $("detail-loading-status").textContent = "Loading candidate details and activity.";
+    const details = $("candidate-details");
+    const items = [];
+    for (let index = 0; index < 8; index++) {
+      const item = document.createElement("div");
+      item.className = "detail-item detail-item--skeleton";
+      item.setAttribute("aria-hidden", "true");
+      const label = document.createElement("dt");
+      label.appendChild(createLoadingSkeleton("loading-skeleton--detail-label"));
+      const value = document.createElement("dd");
+      value.appendChild(createLoadingSkeleton("loading-skeleton--detail-value"));
+      item.append(label, value);
+      items.push(item);
+    }
+    details.replaceChildren(...items);
+  }
+
+  function finishDetailLoading(message = "") {
+    $("detail-panel").removeAttribute("aria-busy");
+    $("detail-loading-status").textContent = message;
   }
 
   function renderCandidateRows(rows) {
@@ -954,6 +1026,8 @@
       cell.colSpan = 11;
       cell.className = "empty";
       body.appendChild(row);
+      candidateListInitialized = true;
+      finishCandidateListLoading(cell.textContent);
       return;
     }
     for (const candidate of rows) {
@@ -991,6 +1065,10 @@
       open.className = "button button-secondary button-small";
       open.dataset.action = "";
       open.textContent = "Open";
+      const candidateLabel = [candidate[TABLES.candidate.number], candidate[TABLES.candidate.name]]
+        .filter((value) => typeof value === "string" && value.trim())
+        .join(" ") || "candidate";
+      open.setAttribute("aria-label", `Open candidate ${candidateLabel}`);
       open.disabled = busy;
       open.addEventListener("click", (event) => {
         event.stopPropagation();
@@ -1001,6 +1079,7 @@
       call.className = "button button-primary button-small";
       call.dataset.action = "";
       call.textContent = "Record Call";
+      call.setAttribute("aria-label", `Record call for candidate ${candidateLabel}`);
       call.hidden = !canRecordCall(candidate[TABLES.candidate.status]);
       call.disabled = busy;
       call.addEventListener("click", (event) => {
@@ -1011,6 +1090,8 @@
       row.appendChild(actions);
       body.appendChild(row);
     }
+    candidateListInitialized = true;
+    finishCandidateListLoading("Candidate list updated.");
   }
 
   function candidateServerFilter(searchText, statusFilter) {
@@ -1151,30 +1232,43 @@
     const statusFilter = $("candidate-status-filter").value;
     const pageRequest = candidatePageRequests[candidatePageNumber - 1] || null;
     updateCandidatePagination();
-    let page;
+    setCandidateListLoading();
+    let rendered = false;
     try {
-      page = environmentPolicy.candidateOperationMode === "SingleUserDev"
-        ? await readSingleUserDevCandidatePage(searchText, statusFilter, candidatePageNumber)
-        : await readNormalCandidatePage(searchText, statusFilter, pageRequest);
-    } catch (error) {
-      if (requestId !== candidateListRequestId) return false;
-      if (environmentPolicy.allowed === true && environmentPolicy.syntheticDataOnly) {
-        blockSyntheticQuery();
+      let page;
+      try {
+        page = environmentPolicy.candidateOperationMode === "SingleUserDev"
+          ? await readSingleUserDevCandidatePage(searchText, statusFilter, candidatePageNumber)
+          : await readNormalCandidatePage(searchText, statusFilter, pageRequest);
+      } catch (error) {
+        if (requestId !== candidateListRequestId) return false;
+        if (environmentPolicy.allowed === true && environmentPolicy.syntheticDataOnly) {
+          blockSyntheticQuery();
+        }
+        throw error;
       }
-      throw error;
+      if (requestId !== candidateListRequestId) return false;
+      if (!isCandidateCoreEnabled()) throw new Error("CONSOLE_DATA_ACCESS_BLOCKED");
+      requireSyntheticCandidates(page.rows);
+      candidateHasNextPage = page.hasNextPage;
+      if (page.totalCount !== null) candidateTotalCount = page.totalCount;
+      if (environmentPolicy.candidateOperationMode !== "SingleUserDev") {
+        if (page.nextRequest) candidatePageRequests[candidatePageNumber] = page.nextRequest;
+        else candidatePageRequests.length = candidatePageNumber;
+      }
+      renderCandidateRows(page.rows.filter(isCandidateAllowedByDataMode));
+      updateCandidatePagination();
+      rendered = true;
+      return true;
+    } finally {
+      if (requestId === candidateListRequestId && !rendered) {
+        if (!candidateListInitialized) {
+          setCandidateListMessage("Candidate data is unavailable.");
+        } else {
+          finishCandidateListLoading("Candidate list could not be refreshed.");
+        }
+      }
     }
-    if (requestId !== candidateListRequestId) return false;
-    if (!isCandidateCoreEnabled()) throw new Error("CONSOLE_DATA_ACCESS_BLOCKED");
-    requireSyntheticCandidates(page.rows);
-    candidateHasNextPage = page.hasNextPage;
-    if (page.totalCount !== null) candidateTotalCount = page.totalCount;
-    if (environmentPolicy.candidateOperationMode !== "SingleUserDev") {
-      if (page.nextRequest) candidatePageRequests[candidatePageNumber] = page.nextRequest;
-      else candidatePageRequests.length = candidatePageNumber;
-    }
-    renderCandidateRows(page.rows.filter(isCandidateAllowedByDataMode));
-    updateCandidatePagination();
-    return true;
   }
 
   function addDetailItem(container, label, value) {
@@ -1230,7 +1324,6 @@
 
   async function renderCandidateDetails(candidate, generation = activityGeneration) {
     const details = $("candidate-details");
-    details.replaceChildren();
     const lookups = await Promise.all([
       getLookupName("os_sr_pos", candidate[TABLES.candidate.position]),
       getLookupName("os_sr_csrc", candidate[TABLES.candidate.source]),
@@ -1239,6 +1332,7 @@
     if (generation !== activityGeneration) return;
     $("detail-context").textContent = [candidate[TABLES.candidate.number], lookups[0],
       STATUS_LABELS[candidate[TABLES.candidate.status]] || "Unknown status"].filter(Boolean).join(" · ");
+    details.replaceChildren();
     addDetailItem(details, "Candidate Number", candidate[TABLES.candidate.number]);
     addDetailItem(details, "Candidate Name", candidate[TABLES.candidate.name]);
     addDetailItem(details, "Email", candidate[TABLES.candidate.email]);
@@ -1262,6 +1356,7 @@
     if (generation !== activityGeneration) return rows;
     const body = $("call-history-rows");
     body.replaceChildren();
+    body.removeAttribute("aria-busy");
     if (!rows.length) {
       const row = document.createElement("tr");
       const cell = appendCell(row, "No call history.");
@@ -1289,6 +1384,7 @@
     if (generation !== activityGeneration) return rows;
     const body = $("status-history-rows");
     body.replaceChildren();
+    body.removeAttribute("aria-busy");
     if (!rows.length) {
       const row = document.createElement("tr");
       const cell = appendCell(row, "No status history.");
@@ -1317,7 +1413,6 @@
       `&$orderby=createdon desc`);
     if (generation !== activityGeneration) return rows;
     const body = $("schedule-history-rows");
-    body.replaceChildren();
     scheduleRows = rows;
     const activeSchedules = rows.filter(isActiveSchedule);
     const proposedSchedules = rows.filter((row) => row[interview.status] === SCHEDULE_STATUS.proposed);
@@ -1325,6 +1420,8 @@
     selectedSchedule = activeSchedules.length === 1 ? activeSchedules[0] : null;
     proposedSchedule = proposedSchedules.length === 1 ? proposedSchedules[0] : null;
     if (!rows.length) {
+      body.replaceChildren();
+      body.removeAttribute("aria-busy");
       const row = document.createElement("tr");
       const cell = appendCell(row, "No Round 1 schedule.");
       cell.colSpan = 12;
@@ -1336,6 +1433,8 @@
         getLookupName("os_sr_loc", schedule[interview.location])
       ])));
       if (generation !== activityGeneration) return rows;
+      body.replaceChildren();
+      body.removeAttribute("aria-busy");
       rows.forEach((schedule, index) => {
         const row = document.createElement("tr");
         appendCell(row, choiceLabel(schedule, interview.round, { [interview.round1]: "Round 1" }));
@@ -1421,7 +1520,9 @@
     if (!activitySection) {
       activitySection = document.createElement("section");
       activitySection.className = "activity-timeline";
+      activitySection.setAttribute("aria-labelledby", "activity-heading");
       const heading = document.createElement("h3");
+      heading.id = "activity-heading";
       heading.textContent = "Activity timeline";
       const content = document.createElement("div");
       content.className = "activity-timeline__content";
@@ -1430,6 +1531,17 @@
       $("activity-mount").appendChild(activitySection);
     }
     return activitySection.lastElementChild;
+  }
+
+  function setActivityMessage(message, loading = false) {
+    const content = activityContainer();
+    content.textContent = message;
+    if (loading) {
+      content.setAttribute("aria-busy", "true");
+      content.appendChild(createLoadingSkeleton("loading-skeleton--history"));
+    } else {
+      content.removeAttribute("aria-busy");
+    }
   }
 
   function renderActivityTimeline(calls, history, schedules) {
@@ -1459,6 +1571,7 @@
     }
     events.sort((a, b) => b.time - a.time);
     const content = activityContainer();
+    content.removeAttribute("aria-busy");
     content.replaceChildren();
     if (!events.length) {
       content.textContent = "No dated activity available.";
@@ -1524,6 +1637,7 @@
     scheduleRows = [];
     invalidateRound1Availability(true);
     $("candidate-details").replaceChildren();
+    finishDetailLoading();
     $("detail-heading").textContent = "Candidate";
     $("detail-context").textContent = "";
     $("recruitment-progress").replaceChildren();
@@ -1583,8 +1697,10 @@
     $("open-create-candidate").hidden = true;
     $("detail-panel").hidden = false;
     $("detail-heading").textContent = "Loading candidate…";
+    setDetailLoading();
+    $("detail-heading").focus();
     setHistoryMessage("Loading history…");
-    activityContainer().textContent = "Loading activity…";
+    setActivityMessage("Loading activity…", true);
     try {
       const candidate = await retrieveCandidateRecord(candidateId);
       if (generation !== activityGeneration) return false;
@@ -1599,6 +1715,7 @@
         renderSchedulingDetails(candidateId, generation)
       ]);
       if (generation !== activityGeneration) return false;
+      finishDetailLoading("Candidate details loaded.");
       selectedCandidate = candidate;
       $("edit-candidate-button").hidden = false;
       const callAllowed = canRecordCall(candidate[TABLES.candidate.status]);
@@ -1634,7 +1751,7 @@
       activityGeneration++;
       clearCandidateDetail(true);
       setHistoryMessage("History could not be loaded.");
-      activityContainer().textContent = "Activity could not be loaded.";
+      setActivityMessage("Activity could not be loaded.");
       logSafeFailure("DEV_DIRECT_WRITE_CANDIDATE_DETAIL_READ_FAILED");
       showNotice("Candidate details could not be loaded. Refresh and try again.", true);
       return false;

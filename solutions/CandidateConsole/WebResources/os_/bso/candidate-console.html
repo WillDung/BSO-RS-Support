@@ -4,11 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Candidate Management</title>
-  <link rel="stylesheet" href="candidate-console.css?v=a52c8d58229d">
+  <link rel="stylesheet" href="candidate-console.css?v=88703cc92024">
   <script src="../../ClientGlobalContext.js.aspx"></script>
   <script defer src="candidate-console-environment.js?v=bb4ed7a4e0bc"></script>
   <script defer src="candidate-console-policy.js?v=7969ce5c27f4"></script>
-  <script defer src="candidate-console.js?v=083a90355957"></script>
+  <script defer src="candidate-console.js?v=c187b050df20"></script>
 </head>
 <body>
   <main class="shell">
@@ -108,6 +108,13 @@
           </select>
         </label>
       </div>
+      <p id="candidate-list-status" class="visually-hidden" role="status"
+        aria-live="polite" aria-atomic="true"></p>
+      <div id="candidate-list-loading" class="candidate-list-loading" aria-hidden="true" hidden>
+        <span class="loading-skeleton loading-skeleton--short"></span>
+        <span class="loading-skeleton loading-skeleton--medium"></span>
+        <span class="loading-skeleton loading-skeleton--long"></span>
+      </div>
       <div class="table-wrap">
         <table>
           <thead>
@@ -145,7 +152,7 @@
       <div class="section-heading">
         <div>
           <p class="eyebrow">Candidate details</p>
-          <h2 id="detail-heading">Candidate</h2>
+          <h2 id="detail-heading" tabindex="-1">Candidate</h2>
           <p id="detail-context" class="muted"></p>
         </div>
         <div class="form-actions">
@@ -155,6 +162,8 @@
           <button id="close-detail" class="button button-secondary" type="button" data-action>Back to Candidate List</button>
         </div>
       </div>
+      <p id="detail-loading-status" class="visually-hidden" role="status"
+        aria-live="polite" aria-atomic="true"></p>
       <section class="recruitment-progress" aria-labelledby="recruitment-progress-heading">
         <h3 id="recruitment-progress-heading">Recruitment stage</h3>
         <ol id="recruitment-progress" aria-live="polite"></ol>

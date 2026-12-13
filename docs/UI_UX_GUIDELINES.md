@@ -1,6 +1,6 @@
 # UI/UX Guidelines
 
-**Status:** Candidate Console WebResource source exists locally. The enterprise styling below is a source-only proposal, not evidence of publication or live acceptance; see [Current State](CURRENT_STATE.md).
+**Status:** Candidate Console WebResource source exists locally. Status-specific styling, a persisted-record activity timeline, and loading/accessibility treatment are implemented in source; this is not evidence of publication or live acceptance. See [Current State](CURRENT_STATE.md).
 
 ## Local synthetic preview
 
@@ -129,6 +129,8 @@ Candidate detail should make ownership, assigned TA, status, CV URL availability
 Use Model-driven forms/views and standard accessible controls where sufficient. Use a Custom Page only when a complex workflow (for example, scheduling) cannot be made clear and efficient through standard patterns; document the justification. Support keyboard navigation, visible focus, accessible names, sufficient contrast, predictable tab order, and screen-reader-relevant status/errors. Do not rely on color alone.
 
 Provide stable loading, empty, validation, success, failure, and indeterminate states. Never present an external action as complete merely because a Flow started. Keep responsive text within controls and avoid layout shifts when state changes.
+
+The Candidate Console source uses text-labeled status badges and a unified, date-sorted activity timeline over the existing Call Log, Status History and Round 1 schedule reads. While list, detail or history reads are pending, show non-interactive skeletons and expose loading with polite status text and `aria-busy`; reduced-motion preferences disable skeleton animation. Keep the last rendered list visible during refresh, announce refresh failures without presenting stale data as newly loaded, give row actions candidate-specific accessible names, and move focus to the detail heading when opening a Candidate. These presentation behaviors must not add data queries, change workflow rules, or bypass authorization.
 
 ## Design constraints
 

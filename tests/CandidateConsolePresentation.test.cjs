@@ -13,7 +13,8 @@ const css = fs.readFileSync(path.join(directory, "candidate-console.css"), "utf8
 test("local template cache tokens match its referenced source resources", () => {
   for (const resource of ["candidate-console.css", "candidate-console-environment.js",
     "candidate-console-policy.js", "candidate-console.js"]) {
-    const hash = crypto.createHash("sha256").update(fs.readFileSync(path.join(directory, resource)))
+    const source = fs.readFileSync(path.join(directory, resource), "utf8").replace(/\r\n/g, "\n");
+    const hash = crypto.createHash("sha256").update(source)
       .digest("hex").slice(0, 12);
     assert.ok(html.includes(`${resource}?v=${hash}`), `${resource} cache token`);
   }

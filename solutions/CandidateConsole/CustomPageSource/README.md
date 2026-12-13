@@ -1,24 +1,17 @@
-# Scheduling Custom Page native source candidate
+# Scheduling Custom Page native source
 
-**Current status (2026-12-13):** the owner reported that the existing
-unpublished Scheduling Custom Page saved the accepted formula delta with zero
-App Checker formula errors. The accepted formulas are mirrored in
-[`Src/Screen1.pa.yaml`](Src/Screen1.pa.yaml); the page has not been published.
-The source now hides started slots and ended common windows, rejects stale
-selections, and clears a selection when its start or end passes.
+**Current status (2026-12-13):** the existing page was published in VN LMV IT under the scoped owner approval in Issue #64 comment 7667570215. Execution Agent report 7668139756 and release commit `bb53ef3` establish reported end-to-end acceptance for the owner BSO through the actual `srapp` Candidate Console: Online, Onsite, adjacent slot selection and minute-exact Common Free Windows passed. Manual Confirm remains disabled.
 
-The focused local availability and source-wiring tests pass. No Bridge or
-Graph request was made in this continuation, so live Available Slots, Common
-Free Windows and slot selection remain unverified. Issue #64 records the
-remaining `BLOCKED_EXECUTION_ENVIRONMENT` dependency; do not repeat the blocked
-live request or enable runtime gates from this worktree. No temporary runtime
-setting was changed here. The recovered binary, Canvas metadata, mailbox
-defaults and connection configuration remain protected outside Git.
+The second approved BSO must still test in their own authenticated Console session. Weekend, past-date and stale-result UI behavior remain untested live. Reuse the existing release evidence; no repeat of the old unpublished-page or Flow-level acceptance steps. Keep the approved native caller/resource checks and rollback baseline. If authorization or an essential release check fails, follow the scoped rollback procedure. No booking or Candidate writes are in scope.
+
+The recovered binary, Canvas metadata, mailbox defaults and connection configuration remain protected outside Git.
 
 ## Files and runtime boundary
 
-- [Src/App.pa.yaml](Src/App.pa.yaml): immutable context/lookup/manual gates, all
-  false. Do not turn them on merely because a local package can be constructed.
+- [Src/App.pa.yaml](Src/App.pa.yaml): released context/lookup flags are true;
+  manual action remains false. The checked-in Bridge definition remains
+  a fail-closed template; the live runtime gate is separately controlled
+  in authorized tenant configuration.
 - [Src/Screen1.pa.yaml](Src/Screen1.pa.yaml): actual native controls and Power Fx
   behavior properties: Candidate `Param("entityName")`/`Param("recordId")`,
   TA/Room/date, debounced automatic lookup, Online/Onsite, contiguous quarter-hour

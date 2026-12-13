@@ -6,7 +6,22 @@ The second approved BSO must still test in their own authenticated Console sessi
 
 The recovered binary, Canvas metadata, mailbox defaults and connection configuration remain protected outside Git.
 
-## Scheduling Assistant V2 Full Page (draft, not published)
+## Scheduling Assistant V2.1 (compact, unified time selection) — saved as an UNPUBLISHED Studio draft
+
+[Src/Screen1.pa.yaml](Src/Screen1.pa.yaml) holds the V2.1 source (Issue #64 comment 7672367150). It is saved only as the
+Studio draft in VN LMV IT; **the published V2 page and Console are unchanged** and V2.1 must not be published without
+owner approval. Changes against V2: the Available Slots gallery is 6 columns (width >= 900), 5 (>= 560), 4 (>= 420), else
+3, with 28 px tiles and no scrollbar (all 32 slots reachable); header, timeline, summary and footer are compacted and
+adapt below 810/760 px; the `Exact time` tab and Common Free Window cards are removed (the graphical Common Free
+timeline stays). Start/End inputs always sit under the slots and are **mutually exclusive** with slot selection:
+typing in either field clears selected slots and disables the gallery; when both are valid HH:mm (ICT) they are validated
+directly against exactly one verified `colWindows` entry (future, `end > start`, result unexpired); clearing both fields
+re-enables slots; **Clear selection** resets everything; TA/Room/Date/Mode changes and expiry clear manual inputs.
+`btnSyncManual` + `tmrManual` (300 ms) maintain `varManualKey` for this behavior. Flow contract, validation, expiry and
+`btnConfirm` (disabled) are unchanged. Confirm readiness is analysed in
+[ROUND1_CONFIRMATION_BOOKING_READINESS.md](../../../docs/ROUND1_CONFIRMATION_BOOKING_READINESS.md).
+
+## Scheduling Assistant V2 Full Page (published; superseded by the V2.1 draft above once approved)
 
 [Src/Screen1.pa.yaml](Src/Screen1.pa.yaml) now holds the owner-approved Option B redesign: a responsive Full Page
 (`GroupContainer` layout, ~70% workspace / ~30% Selection Summary, stacked below 1000 px) with header and Back to
@@ -30,7 +45,7 @@ Console (Schedule Round 1 opens this page as a Full Page inside `srapp`). Consol
 - [Src/Screen1.pa.yaml](Src/Screen1.pa.yaml): actual native controls and Power Fx
   behavior properties: Candidate `Param("entityName")`/`Param("recordId")`,
   TA/Room/date, debounced automatic lookup, Online/Onsite, contiguous quarter-hour
-  selection, exact-minute input within a selected Common Free Window, separate
+  selection, exact-minute input validated against one verified Common Free Window (V2.1: unified with the slot gallery, mutually exclusive), separate
   TA/Room partition and individual event details, correlation rejection, expiry,
   explicit loading/error/empty states, notes and disabled Confirm.
 - [ManualConfirm.OnSelect.fx](ManualConfirm.OnSelect.fx): **unattached binding

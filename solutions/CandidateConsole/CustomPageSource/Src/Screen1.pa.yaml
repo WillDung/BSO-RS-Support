@@ -13,8 +13,6 @@ Screens:
         Set(varRequestId, Blank());
         Set(varResult, Blank());
         Set(varCurrentTime, Now());
-        Set(varWindowStart, Blank());
-        Set(varWindowEnd, Blank());
         Set(varSelectedStart, Blank());
         Set(varSelectedEnd, Blank());
         Clear(colIntervals);
@@ -22,8 +20,8 @@ Screens:
         Clear(colWindows);
         Clear(colSlots);
         Clear(colSelectedSlots);
-        Set(varSelMode, "slots");
         Set(varAdvOpen, false);
+        Set(varManualKey, "|");
         Set(varStatus, "Unavailable - runtime bindings are disabled.");
         If(SchedulingBindings.contextEnabled, IfError(
             If(
@@ -58,16 +56,16 @@ Screens:
                 Variant: AutoLayout
                 Properties:
                   LayoutDirection: =LayoutDirection.Vertical
-                  LayoutGap: =16
+                  LayoutGap: =8
                   LayoutOverflowY: =LayoutOverflow.Scroll
-                  PaddingTop: =16
-                  PaddingBottom: =16
-                  PaddingLeft: =24
-                  PaddingRight: =24
+                  PaddingTop: =8
+                  PaddingBottom: =8
+                  PaddingLeft: =16
+                  PaddingRight: =16
                   X: =0
                   Y: =0
                   Width: =Parent.Width
-                  Height: =Parent.Height - 72
+                  Height: =Parent.Height - If(Parent.Width < 760, 72, 48)
                   Fill: =RGBA(243, 242, 241, 1)
                 Children:
                   - conHeader:
@@ -77,54 +75,129 @@ Screens:
                         AlignInContainer: =AlignInContainer.Stretch
                         FillPortions: =0
                         Fill: =RGBA(0, 0, 0, 0)
-                        Height: =84
+                        Height: =If(Parent.Width - 32 < 900, 78, 40)
                       Children:
-                        - lblBreadcrumb:
-                            Control: Label@2.5.1
-                            Properties:
-                              Text: ="Candidates  /  Schedule Round 1"
-                              X: =0
-                              Y: =0
-                              Width: =Parent.Width - 230
-                              Height: =20
-                              Size: =12
-                              Font: =Font.'Segoe UI'
-                              Color: =RGBA(96, 94, 92, 1)
-                              VerticalAlign: =VerticalAlign.Middle
                         - lblTitle:
                             Control: Label@2.5.1
                             Properties:
                               Text: ="Schedule Round 1"
                               X: =0
-                              Y: =22
-                              Width: =Parent.Width - 230
-                              Height: =34
-                              Size: =24
+                              Y: =0
+                              Width: =340
+                              Height: =24
+                              Size: =20
                               Font: =Font.'Segoe UI'
                               Color: =RGBA(50, 49, 48, 1)
                               FontWeight: =FontWeight.Semibold
                               VerticalAlign: =VerticalAlign.Middle
-                        - lblSubtitle:
+                        - lblBreadcrumb:
                             Control: Label@2.5.1
                             Properties:
                               Text: |-
-                                =If(IsBlank(varCandidate), "Interview scheduling", Coalesce(varCandidate.os_sr_cand_nm, "Candidate") & "  |  Interview scheduling: " & lblStatusKind.Text)
+                                ="Candidates  /  Schedule Round 1  |  " & If(IsBlank(varCandidate), "Candidate", Coalesce(varCandidate.os_sr_cand_nm, "Candidate"))
                               X: =0
-                              Y: =58
-                              Width: =Parent.Width - 230
-                              Height: =24
-                              Size: =13
+                              Y: =24
+                              Width: =340
+                              Height: =16
+                              Size: =10
                               Font: =Font.'Segoe UI'
                               Color: =RGBA(96, 94, 92, 1)
                               VerticalAlign: =VerticalAlign.Middle
+                        - conStatus:
+                            Control: GroupContainer@1.5.0
+                            Variant: ManualLayout
+                            Properties:
+                              Fill: |-
+                                =Switch(
+                                    lblStatusKind.Text,
+                                    "Availability ready", RGBA(223, 246, 221, 1),
+                                    "Loading", RGBA(222, 236, 249, 1),
+                                    "No availability", RGBA(255, 244, 206, 1),
+                                    "Expired", RGBA(255, 244, 206, 1),
+                                    "Attention", RGBA(255, 244, 206, 1),
+                                    "Error", RGBA(253, 231, 233, 1),
+                                    "Unknown", RGBA(243, 242, 241, 1),
+                                    RGBA(255, 255, 255, 1)
+                                )
+                              BorderColor: =RGBA(225, 223, 221, 1)
+                              BorderThickness: =1
+                              RadiusTopLeft: =6
+                              RadiusTopRight: =6
+                              RadiusBottomLeft: =6
+                              RadiusBottomRight: =6
+                              X: =If(Parent.Width < 900, 0, 350)
+                              Y: =If(Parent.Width < 900, 42, 4)
+                              Width: =If(Parent.Width < 900, Parent.Width, Parent.Width - 350 - 236)
+                              Height: =32
+                            Children:
+                              - lblStatusGlyph:
+                                  Control: Label@2.5.1
+                                  Properties:
+                                    Text: |-
+                                      =Switch(
+                                          lblStatusKind.Text,
+                                          "Availability ready", "✓",
+                                          "Loading", "…",
+                                          "No availability", "!",
+                                          "Expired", "!",
+                                          "Attention", "!",
+                                          "Error", "✕",
+                                          "Unknown", "?",
+                                          "i"
+                                      )
+                                    X: =8
+                                    Y: =0
+                                    Width: =20
+                                    Height: =32
+                                    Size: =14
+                                    Font: =Font.'Segoe UI'
+                                    Color: =RGBA(16, 110, 190, 1)
+                                    FontWeight: =FontWeight.Bold
+                                    Align: =Align.Center
+                                    VerticalAlign: =VerticalAlign.Middle
+                              - lblStatusKind:
+                                  Control: Label@2.5.1
+                                  Properties:
+                                    Text: |-
+                                      =If(
+                                          varLoading, "Loading",
+                                          StartsWith(varStatus, "Advisory lookup ready"), "Availability ready",
+                                          StartsWith(varStatus, "No verified"), "No availability",
+                                          StartsWith(varStatus, "Unknown - availability expired"), "Expired",
+                                          StartsWith(varStatus, "Unknown - incomplete"), "Unknown",
+                                          StartsWith(varStatus, "Unknown") || StartsWith(varStatus, "Unavailable"), "Error",
+                                          StartsWith(varStatus, "Select a future") || StartsWith(varStatus, "The selected"), "Attention",
+                                          "Waiting"
+                                      )
+                                    X: =30
+                                    Y: =0
+                                    Width: =150
+                                    Height: =32
+                                    Size: =12
+                                    Font: =Font.'Segoe UI'
+                                    Color: =RGBA(50, 49, 48, 1)
+                                    FontWeight: =FontWeight.Semibold
+                                    VerticalAlign: =VerticalAlign.Middle
+                              - lblStatus:
+                                  Control: Label@2.5.1
+                                  Properties:
+                                    Text: =varStatus
+                                    X: =186
+                                    Y: =0
+                                    Width: =Parent.Width - 194
+                                    Height: =32
+                                    Size: =11
+                                    Font: =Font.'Segoe UI'
+                                    Color: =RGBA(50, 49, 48, 1)
+                                    VerticalAlign: =VerticalAlign.Middle
                         - btnBack:
                             Control: Classic/Button@2.2.0
                             Properties:
                               Text: ="Back to Candidate Console"
-                              X: =Parent.Width - 220
-                              Y: =24
-                              Width: =220
-                              Height: =36
+                              X: =Parent.Width - 230
+                              Y: =4
+                              Width: =230
+                              Height: =32
                               Font: =Font.'Segoe UI'
                               Size: =12
                               FontWeight: =FontWeight.Semibold
@@ -157,21 +230,20 @@ Screens:
                         RadiusTopRight: =8
                         RadiusBottomLeft: =8
                         RadiusBottomRight: =8
-                        Height: |-
-                          =With({c: If(Parent.Width - 48 < 720, 2, If(ddInterviewMode.Selected.Value = "onsite", 4, 3))}, 20 + RoundUp(If(ddInterviewMode.Selected.Value = "onsite", 4, 3) / c, 0) * 80)
+                        Height: =If(Parent.Width < 810, 120, 60)
                       Children:
                         - lblTALabel:
                             Control: Label@2.5.1
                             Properties:
                               Text: ="Talent Acquisition"
                               X: |-
-                                =With({c: If(Parent.Width < 720, 2, If(ddInterviewMode.Selected.Value = "onsite", 4, 3))}, 16 + Mod(0, c) * ((Parent.Width - 32 - 16 * (c - 1)) / c + 16))
+                                =With({c: If(Parent.Width < 760, 2, If(ddInterviewMode.Selected.Value = "onsite", 4, 3))}, 12 + Mod(0, c) * ((Parent.Width - 24 - 12 * (c - 1)) / c + 12))
                               Y: |-
-                                =With({c: If(Parent.Width < 720, 2, If(ddInterviewMode.Selected.Value = "onsite", 4, 3))}, 12 + RoundDown(0 / c, 0) * 80)
+                                =With({c: If(Parent.Width < 760, 2, If(ddInterviewMode.Selected.Value = "onsite", 4, 3))}, 6 + RoundDown(0 / c, 0) * 56)
                               Width: |-
-                                =With({c: If(Parent.Width < 720, 2, If(ddInterviewMode.Selected.Value = "onsite", 4, 3))}, (Parent.Width - 32 - 16 * (c - 1)) / c)
-                              Height: =20
-                              Size: =12
+                                =With({c: If(Parent.Width < 760, 2, If(ddInterviewMode.Selected.Value = "onsite", 4, 3))}, (Parent.Width - 24 - 12 * (c - 1)) / c)
+                              Height: =14
+                              Size: =11
                               Font: =Font.'Segoe UI'
                               Color: =RGBA(96, 94, 92, 1)
                               FontWeight: =FontWeight.Semibold
@@ -185,24 +257,24 @@ Screens:
                               ItemDisplayText: =ThisItem.os_sr_ta_nm
                               OnChange: =Select(btnInvalidate)
                               Width: |-
-                                =With({c: If(Parent.Width < 720, 2, If(ddInterviewMode.Selected.Value = "onsite", 4, 3))}, (Parent.Width - 32 - 16 * (c - 1)) / c)
-                              Height: =36
+                                =With({c: If(Parent.Width < 760, 2, If(ddInterviewMode.Selected.Value = "onsite", 4, 3))}, (Parent.Width - 24 - 12 * (c - 1)) / c)
+                              Height: =32
                               X: |-
-                                =With({c: If(Parent.Width < 720, 2, If(ddInterviewMode.Selected.Value = "onsite", 4, 3))}, 16 + Mod(0, c) * ((Parent.Width - 32 - 16 * (c - 1)) / c + 16))
+                                =With({c: If(Parent.Width < 760, 2, If(ddInterviewMode.Selected.Value = "onsite", 4, 3))}, 12 + Mod(0, c) * ((Parent.Width - 24 - 12 * (c - 1)) / c + 12))
                               Y: |-
-                                =With({c: If(Parent.Width < 720, 2, If(ddInterviewMode.Selected.Value = "onsite", 4, 3))}, 34 + RoundDown(0 / c, 0) * 80)
+                                =With({c: If(Parent.Width < 760, 2, If(ddInterviewMode.Selected.Value = "onsite", 4, 3))}, 22 + RoundDown(0 / c, 0) * 56)
                         - lblModeLabel:
                             Control: Label@2.5.1
                             Properties:
                               Text: ="Interview mode"
                               X: |-
-                                =With({c: If(Parent.Width < 720, 2, If(ddInterviewMode.Selected.Value = "onsite", 4, 3))}, 16 + Mod(1, c) * ((Parent.Width - 32 - 16 * (c - 1)) / c + 16))
+                                =With({c: If(Parent.Width < 760, 2, If(ddInterviewMode.Selected.Value = "onsite", 4, 3))}, 12 + Mod(1, c) * ((Parent.Width - 24 - 12 * (c - 1)) / c + 12))
                               Y: |-
-                                =With({c: If(Parent.Width < 720, 2, If(ddInterviewMode.Selected.Value = "onsite", 4, 3))}, 12 + RoundDown(1 / c, 0) * 80)
+                                =With({c: If(Parent.Width < 760, 2, If(ddInterviewMode.Selected.Value = "onsite", 4, 3))}, 6 + RoundDown(1 / c, 0) * 56)
                               Width: |-
-                                =With({c: If(Parent.Width < 720, 2, If(ddInterviewMode.Selected.Value = "onsite", 4, 3))}, (Parent.Width - 32 - 16 * (c - 1)) / c)
-                              Height: =20
-                              Size: =12
+                                =With({c: If(Parent.Width < 760, 2, If(ddInterviewMode.Selected.Value = "onsite", 4, 3))}, (Parent.Width - 24 - 12 * (c - 1)) / c)
+                              Height: =14
+                              Size: =11
                               Font: =Font.'Segoe UI'
                               Color: =RGBA(96, 94, 92, 1)
                               FontWeight: =FontWeight.Semibold
@@ -217,24 +289,24 @@ Screens:
                               ItemDisplayText: =Proper(ThisItem.Value)
                               OnChange: =Reset(ddRoom); Select(btnInvalidate)
                               Width: |-
-                                =With({c: If(Parent.Width < 720, 2, If(ddInterviewMode.Selected.Value = "onsite", 4, 3))}, (Parent.Width - 32 - 16 * (c - 1)) / c)
-                              Height: =36
+                                =With({c: If(Parent.Width < 760, 2, If(ddInterviewMode.Selected.Value = "onsite", 4, 3))}, (Parent.Width - 24 - 12 * (c - 1)) / c)
+                              Height: =32
                               X: |-
-                                =With({c: If(Parent.Width < 720, 2, If(ddInterviewMode.Selected.Value = "onsite", 4, 3))}, 16 + Mod(1, c) * ((Parent.Width - 32 - 16 * (c - 1)) / c + 16))
+                                =With({c: If(Parent.Width < 760, 2, If(ddInterviewMode.Selected.Value = "onsite", 4, 3))}, 12 + Mod(1, c) * ((Parent.Width - 24 - 12 * (c - 1)) / c + 12))
                               Y: |-
-                                =With({c: If(Parent.Width < 720, 2, If(ddInterviewMode.Selected.Value = "onsite", 4, 3))}, 34 + RoundDown(1 / c, 0) * 80)
+                                =With({c: If(Parent.Width < 760, 2, If(ddInterviewMode.Selected.Value = "onsite", 4, 3))}, 22 + RoundDown(1 / c, 0) * 56)
                         - lblRoomLabel:
                             Control: Label@2.5.1
                             Properties:
                               Text: ="Meeting room (required for Onsite)"
                               X: |-
-                                =With({c: If(Parent.Width < 720, 2, If(ddInterviewMode.Selected.Value = "onsite", 4, 3))}, 16 + Mod(2, c) * ((Parent.Width - 32 - 16 * (c - 1)) / c + 16))
+                                =With({c: If(Parent.Width < 760, 2, If(ddInterviewMode.Selected.Value = "onsite", 4, 3))}, 12 + Mod(2, c) * ((Parent.Width - 24 - 12 * (c - 1)) / c + 12))
                               Y: |-
-                                =With({c: If(Parent.Width < 720, 2, If(ddInterviewMode.Selected.Value = "onsite", 4, 3))}, 12 + RoundDown(2 / c, 0) * 80)
+                                =With({c: If(Parent.Width < 760, 2, If(ddInterviewMode.Selected.Value = "onsite", 4, 3))}, 6 + RoundDown(2 / c, 0) * 56)
                               Width: |-
-                                =With({c: If(Parent.Width < 720, 2, If(ddInterviewMode.Selected.Value = "onsite", 4, 3))}, (Parent.Width - 32 - 16 * (c - 1)) / c)
-                              Height: =20
-                              Size: =12
+                                =With({c: If(Parent.Width < 760, 2, If(ddInterviewMode.Selected.Value = "onsite", 4, 3))}, (Parent.Width - 24 - 12 * (c - 1)) / c)
+                              Height: =14
+                              Size: =11
                               Font: =Font.'Segoe UI'
                               Color: =RGBA(96, 94, 92, 1)
                               FontWeight: =FontWeight.Semibold
@@ -250,24 +322,24 @@ Screens:
                               Visible: =ddInterviewMode.Selected.Value = "onsite"
                               OnChange: =Select(btnInvalidate)
                               Width: |-
-                                =With({c: If(Parent.Width < 720, 2, If(ddInterviewMode.Selected.Value = "onsite", 4, 3))}, (Parent.Width - 32 - 16 * (c - 1)) / c)
-                              Height: =36
+                                =With({c: If(Parent.Width < 760, 2, If(ddInterviewMode.Selected.Value = "onsite", 4, 3))}, (Parent.Width - 24 - 12 * (c - 1)) / c)
+                              Height: =32
                               X: |-
-                                =With({c: If(Parent.Width < 720, 2, If(ddInterviewMode.Selected.Value = "onsite", 4, 3))}, 16 + Mod(2, c) * ((Parent.Width - 32 - 16 * (c - 1)) / c + 16))
+                                =With({c: If(Parent.Width < 760, 2, If(ddInterviewMode.Selected.Value = "onsite", 4, 3))}, 12 + Mod(2, c) * ((Parent.Width - 24 - 12 * (c - 1)) / c + 12))
                               Y: |-
-                                =With({c: If(Parent.Width < 720, 2, If(ddInterviewMode.Selected.Value = "onsite", 4, 3))}, 34 + RoundDown(2 / c, 0) * 80)
+                                =With({c: If(Parent.Width < 760, 2, If(ddInterviewMode.Selected.Value = "onsite", 4, 3))}, 22 + RoundDown(2 / c, 0) * 56)
                         - lblDateLabel:
                             Control: Label@2.5.1
                             Properties:
                               Text: ="Interview date (Vietnam time)"
                               X: |-
-                                =With({c: If(Parent.Width < 720, 2, If(ddInterviewMode.Selected.Value = "onsite", 4, 3))}, 16 + Mod(If(ddInterviewMode.Selected.Value = "onsite", 3, 2), c) * ((Parent.Width - 32 - 16 * (c - 1)) / c + 16))
+                                =With({c: If(Parent.Width < 760, 2, If(ddInterviewMode.Selected.Value = "onsite", 4, 3))}, 12 + Mod(If(ddInterviewMode.Selected.Value = "onsite", 3, 2), c) * ((Parent.Width - 24 - 12 * (c - 1)) / c + 12))
                               Y: |-
-                                =With({c: If(Parent.Width < 720, 2, If(ddInterviewMode.Selected.Value = "onsite", 4, 3))}, 12 + RoundDown(If(ddInterviewMode.Selected.Value = "onsite", 3, 2) / c, 0) * 80)
+                                =With({c: If(Parent.Width < 760, 2, If(ddInterviewMode.Selected.Value = "onsite", 4, 3))}, 6 + RoundDown(If(ddInterviewMode.Selected.Value = "onsite", 3, 2) / c, 0) * 56)
                               Width: |-
-                                =With({c: If(Parent.Width < 720, 2, If(ddInterviewMode.Selected.Value = "onsite", 4, 3))}, (Parent.Width - 32 - 16 * (c - 1)) / c)
-                              Height: =20
-                              Size: =12
+                                =With({c: If(Parent.Width < 760, 2, If(ddInterviewMode.Selected.Value = "onsite", 4, 3))}, (Parent.Width - 24 - 12 * (c - 1)) / c)
+                              Height: =14
+                              Size: =11
                               Font: =Font.'Segoe UI'
                               Color: =RGBA(96, 94, 92, 1)
                               FontWeight: =FontWeight.Semibold
@@ -279,112 +351,12 @@ Screens:
                               DisplayMode: =If(varContextReady && !varSaving, DisplayMode.Edit, DisplayMode.Disabled)
                               OnChange: =Select(btnInvalidate)
                               Width: |-
-                                =With({c: If(Parent.Width < 720, 2, If(ddInterviewMode.Selected.Value = "onsite", 4, 3))}, (Parent.Width - 32 - 16 * (c - 1)) / c)
-                              Height: =36
+                                =With({c: If(Parent.Width < 760, 2, If(ddInterviewMode.Selected.Value = "onsite", 4, 3))}, (Parent.Width - 24 - 12 * (c - 1)) / c)
+                              Height: =32
                               X: |-
-                                =With({c: If(Parent.Width < 720, 2, If(ddInterviewMode.Selected.Value = "onsite", 4, 3))}, 16 + Mod(If(ddInterviewMode.Selected.Value = "onsite", 3, 2), c) * ((Parent.Width - 32 - 16 * (c - 1)) / c + 16))
+                                =With({c: If(Parent.Width < 760, 2, If(ddInterviewMode.Selected.Value = "onsite", 4, 3))}, 12 + Mod(If(ddInterviewMode.Selected.Value = "onsite", 3, 2), c) * ((Parent.Width - 24 - 12 * (c - 1)) / c + 12))
                               Y: |-
-                                =With({c: If(Parent.Width < 720, 2, If(ddInterviewMode.Selected.Value = "onsite", 4, 3))}, 34 + RoundDown(If(ddInterviewMode.Selected.Value = "onsite", 3, 2) / c, 0) * 80)
-                  - conStatus:
-                      Control: GroupContainer@1.5.0
-                      Variant: ManualLayout
-                      Properties:
-                        AlignInContainer: =AlignInContainer.Stretch
-                        FillPortions: =0
-                        Fill: |-
-                          =Switch(
-                              lblStatusKind.Text,
-                              "Availability ready", RGBA(223, 246, 221, 1),
-                              "Loading", RGBA(222, 236, 249, 1),
-                              "No availability", RGBA(255, 244, 206, 1),
-                              "Expired", RGBA(255, 244, 206, 1),
-                              "Attention", RGBA(255, 244, 206, 1),
-                              "Error", RGBA(253, 231, 233, 1),
-                              "Unknown", RGBA(243, 242, 241, 1),
-                              RGBA(255, 255, 255, 1)
-                          )
-                        BorderColor: =RGBA(225, 223, 221, 1)
-                        BorderThickness: =1
-                        RadiusTopLeft: =8
-                        RadiusTopRight: =8
-                        RadiusBottomLeft: =8
-                        RadiusBottomRight: =8
-                        Height: =48
-                      Children:
-                        - lblStatusGlyph:
-                            Control: Label@2.5.1
-                            Properties:
-                              Text: |-
-                                =Switch(
-                                    lblStatusKind.Text,
-                                    "Availability ready", "✓",
-                                    "Loading", "…",
-                                    "No availability", "!",
-                                    "Expired", "!",
-                                    "Attention", "!",
-                                    "Error", "✕",
-                                    "Unknown", "?",
-                                    "i"
-                                )
-                              X: =14
-                              Y: =4
-                              Width: =22
-                              Height: =40
-                              Size: =16
-                              Font: =Font.'Segoe UI'
-                              Color: =RGBA(16, 110, 190, 1)
-                              FontWeight: =FontWeight.Bold
-                              Align: =Align.Center
-                              VerticalAlign: =VerticalAlign.Middle
-                        - lblStatusKind:
-                            Control: Label@2.5.1
-                            Properties:
-                              Text: |-
-                                =If(
-                                    varLoading, "Loading",
-                                    StartsWith(varStatus, "Advisory lookup ready"), "Availability ready",
-                                    StartsWith(varStatus, "No verified"), "No availability",
-                                    StartsWith(varStatus, "Unknown - availability expired"), "Expired",
-                                    StartsWith(varStatus, "Unknown - incomplete"), "Unknown",
-                                    StartsWith(varStatus, "Unknown") || StartsWith(varStatus, "Unavailable"), "Error",
-                                    StartsWith(varStatus, "Select a future") || StartsWith(varStatus, "The selected"), "Attention",
-                                    "Waiting"
-                                )
-                              X: =38
-                              Y: =4
-                              Width: =150
-                              Height: =40
-                              Size: =13
-                              Font: =Font.'Segoe UI'
-                              Color: =RGBA(50, 49, 48, 1)
-                              FontWeight: =FontWeight.Semibold
-                              VerticalAlign: =VerticalAlign.Middle
-                        - lblStatus:
-                            Control: Label@2.5.1
-                            Properties:
-                              Text: =varStatus
-                              X: =190
-                              Y: =4
-                              Width: =If(Parent.Width < 760, Parent.Width - 202, Parent.Width - 190 - 232)
-                              Height: =40
-                              Size: =12
-                              Font: =Font.'Segoe UI'
-                              Color: =RGBA(50, 49, 48, 1)
-                              VerticalAlign: =VerticalAlign.Middle
-                        - lblIct:
-                            Control: Label@2.5.1
-                            Properties:
-                              Text: ="Vietnam time (ICT, UTC+7)"
-                              X: =Parent.Width - 224
-                              Y: =4
-                              Width: =212
-                              Height: =40
-                              Size: =12
-                              Font: =Font.'Segoe UI'
-                              Color: =RGBA(96, 94, 92, 1)
-                              Align: =Align.Right
-                              VerticalAlign: =VerticalAlign.Middle
-                              Visible: =Parent.Width >= 760
+                                =With({c: If(Parent.Width < 760, 2, If(ddInterviewMode.Selected.Value = "onsite", 4, 3))}, 22 + RoundDown(If(ddInterviewMode.Selected.Value = "onsite", 3, 2) / c, 0) * 56)
                   - conBody:
                       Control: GroupContainer@1.5.0
                       Variant: ManualLayout
@@ -393,7 +365,7 @@ Screens:
                         FillPortions: =0
                         Fill: =RGBA(0, 0, 0, 0)
                         Height: |-
-                          =If(Parent.Width >= 1000, Max((((40 + If(ddInterviewMode.Selected.Value = "onsite", 134, 98) + 4 + If((If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width)) - 32 >= 700, 24, 50) + 12) + 16) + 390 + 16) + If(varAdvOpen, If((If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width)) >= 900, 340, 470), 48), 470), (((40 + If(ddInterviewMode.Selected.Value = "onsite", 134, 98) + 4 + If((If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width)) - 32 >= 700, 24, 50) + 12) + 16) + 390 + 16 + 470 + 16) + If(varAdvOpen, If((If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width)) >= 900, 340, 470), 48)) + 24
+                          =If((Parent.Width - 32) >= 1000, Max(((28 + If(ddInterviewMode.Selected.Value = "onsite", 98, 72) + 6 + If(If((Parent.Width - 32) >= 1000, RoundDown((Parent.Width - 32) * 0.7, 0) - 8, (Parent.Width - 32)) < 700, 48, 0)) + 8 + ((RoundUp(32 / If(If((Parent.Width - 32) >= 1000, RoundDown((Parent.Width - 32) * 0.7, 0) - 8, (Parent.Width - 32)) >= 900, 6, If(If((Parent.Width - 32) >= 1000, RoundDown((Parent.Width - 32) * 0.7, 0) - 8, (Parent.Width - 32)) >= 560, 5, If(If((Parent.Width - 32) >= 1000, RoundDown((Parent.Width - 32) * 0.7, 0) - 8, (Parent.Width - 32)) >= 420, 4, 3))), 0) * 30 + 2) + 92 + If(If((Parent.Width - 32) >= 1000, RoundDown((Parent.Width - 32) * 0.7, 0) - 8, (Parent.Width - 32)) >= 560, 0, 38)) + 8 + If(varAdvOpen, If(If((Parent.Width - 32) >= 1000, RoundDown((Parent.Width - 32) * 0.7, 0) - 8, (Parent.Width - 32)) >= 900, 340, 470), 34)), If(ddInterviewMode.Selected.Value = "onsite", 366, 328)), ((28 + If(ddInterviewMode.Selected.Value = "onsite", 98, 72) + 6 + If(If((Parent.Width - 32) >= 1000, RoundDown((Parent.Width - 32) * 0.7, 0) - 8, (Parent.Width - 32)) < 700, 48, 0)) + 8 + ((RoundUp(32 / If(If((Parent.Width - 32) >= 1000, RoundDown((Parent.Width - 32) * 0.7, 0) - 8, (Parent.Width - 32)) >= 900, 6, If(If((Parent.Width - 32) >= 1000, RoundDown((Parent.Width - 32) * 0.7, 0) - 8, (Parent.Width - 32)) >= 560, 5, If(If((Parent.Width - 32) >= 1000, RoundDown((Parent.Width - 32) * 0.7, 0) - 8, (Parent.Width - 32)) >= 420, 4, 3))), 0) * 30 + 2) + 92 + If(If((Parent.Width - 32) >= 1000, RoundDown((Parent.Width - 32) * 0.7, 0) - 8, (Parent.Width - 32)) >= 560, 0, 38)) + 8 + If(varAdvOpen, If(If((Parent.Width - 32) >= 1000, RoundDown((Parent.Width - 32) * 0.7, 0) - 8, (Parent.Width - 32)) >= 900, 340, 470), 34)) + 8 + If(ddInterviewMode.Selected.Value = "onsite", 366, 328))
                       Children:
                         - conTimeline:
                             Control: GroupContainer@1.5.0
@@ -410,35 +382,21 @@ Screens:
                               Y: =0
                               Width: =If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width)
                               Height: |-
-                                =(40 + If(ddInterviewMode.Selected.Value = "onsite", 134, 98) + 4 + If((If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width)) - 32 >= 700, 24, 50) + 12)
+                                =(28 + If(ddInterviewMode.Selected.Value = "onsite", 98, 72) + 6 + If(If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width) < 700, 48, 0))
                             Children:
                               - lblTimelineTitle:
                                   Control: Label@2.5.1
                                   Properties:
                                     Text: ="Availability timeline"
-                                    X: =16
-                                    Y: =10
-                                    Width: =260
-                                    Height: =24
-                                    Size: =14
+                                    X: =12
+                                    Y: =3
+                                    Width: =230
+                                    Height: =22
+                                    Size: =12
                                     Font: =Font.'Segoe UI'
                                     Color: =RGBA(50, 49, 48, 1)
                                     FontWeight: =FontWeight.Semibold
                                     VerticalAlign: =VerticalAlign.Middle
-                              - lblTimelineRange:
-                                  Control: Label@2.5.1
-                                  Properties:
-                                    Text: ="09:00 - 17:00 Vietnam time (ICT)"
-                                    X: =Parent.Width - 296
-                                    Y: =10
-                                    Width: =280
-                                    Height: =24
-                                    Size: =12
-                                    Font: =Font.'Segoe UI'
-                                    Color: =RGBA(96, 94, 92, 1)
-                                    Align: =Align.Right
-                                    VerticalAlign: =VerticalAlign.Middle
-                                    Visible: =Parent.Width >= 600
                               - imgTimelineBase:
                                   Control: Image@2.2.3
                                   Properties:
@@ -449,44 +407,44 @@ Screens:
                                           "data:image/svg+xml;utf8," & EncodeUrl(
                                               With(
                                                   {
-                                                      lw: 116,
-                                                      tw: RoundDown(Parent.Width, 0) - 156,
+                                                      lw: 104,
+                                                      tw: RoundDown(Parent.Width, 0) - 152,
                                                       t0: varCoverageStart,
                                                       onsite: ddInterviewMode.Selected.Value = "onsite"
                                                   },
                                                   With(
                                                       {
                                                           k: tw / 28800,
-                                                          cy: If(onsite, 100, 64)
+                                                          cy: If(onsite, 70, 44)
                                                       },
-                                                      "<svg xmlns='http://www.w3.org/2000/svg' width='" & (lw + tw + 8) & "' height='" & (cy + 34) & "' font-family='Segoe UI,Arial,sans-serif'>" &
+                                                      "<svg xmlns='http://www.w3.org/2000/svg' width='" & (lw + tw + 16) & "' height='" & (cy + 26) & "' font-family='Segoe UI,Arial,sans-serif'>" &
                                                       "<defs><pattern id='tn' width='6' height='6' patternUnits='userSpaceOnUse' patternTransform='rotate(45)'><rect width='6' height='6' fill='#F9E6AC'/><rect width='2.5' height='6' fill='#E3C45F'/></pattern></defs>" &
                                                       Concat(
                                                           Sequence(9, 0),
-                                                          "<line x1='" & (lw + RoundDown(Value * tw / 8, 0)) & "' y1='20' x2='" & (lw + RoundDown(Value * tw / 8, 0)) & "' y2='" & (cy + 28) & "' stroke='#E1DFDD'/><text x='" & (lw + RoundDown(Value * tw / 8, 0)) & "' y='13' font-size='11' fill='#605E5C' text-anchor='middle'>" & Text(9 + Value, "00") & ":00</text>"
+                                                          "<line x1='" & (lw + RoundDown(Value * tw / 8, 0)) & "' y1='14' x2='" & (lw + RoundDown(Value * tw / 8, 0)) & "' y2='" & (cy + 22) & "' stroke='#E1DFDD'/><text x='" & (lw + RoundDown(Value * tw / 8, 0)) & "' y='10' font-size='10' fill='#605E5C' text-anchor='middle'>" & Text(9 + Value, "00") & ":00</text>"
                                                       ) &
-                                                      "<text x='0' y='46' font-size='12' font-weight='600' fill='#323130'>Talent Acquisition</text>" &
-                                                      "<rect x='" & lw & "' y='28' width='" & tw & "' height='28' rx='3' fill='#F3F2F1' stroke='#E1DFDD'/>" &
+                                                      "<text x='0' y='33' font-size='11' font-weight='600' fill='#323130'>Talent Acquisition</text>" &
+                                                      "<rect x='" & lw & "' y='18' width='" & tw & "' height='22' rx='3' fill='#F3F2F1' stroke='#E1DFDD'/>" &
                                                       If(
                                                           onsite,
-                                                          "<text x='0' y='82' font-size='12' font-weight='600' fill='#323130'>Meeting room</text><rect x='" & lw & "' y='64' width='" & tw & "' height='28' rx='3' fill='#F3F2F1' stroke='#E1DFDD'/>",
+                                                          "<text x='0' y='59' font-size='11' font-weight='600' fill='#323130'>Meeting room</text><rect x='" & lw & "' y='44' width='" & tw & "' height='22' rx='3' fill='#F3F2F1' stroke='#E1DFDD'/>",
                                                           ""
                                                       ) &
-                                                      "<text x='0' y='" & (cy + 18) & "' font-size='12' font-weight='600' fill='#323130'>Common free</text><rect x='" & lw & "' y='" & cy & "' width='" & tw & "' height='28' rx='3' fill='#F3F2F1' stroke='#E1DFDD'/>" &
+                                                      "<text x='0' y='" & (cy + 15) & "' font-size='11' font-weight='600' fill='#323130'>Common free</text><rect x='" & lw & "' y='" & cy & "' width='" & tw & "' height='22' rx='3' fill='#F3F2F1' stroke='#E1DFDD'/>" &
                                                       Concat(
                                                           Filter(colIntervals, Role = "TA" || (onsite && Role = "Room")),
                                                           With(
                                                               {
                                                                   sx: lw + DateDiff(t0, StartAt, TimeUnit.Seconds) * k,
                                                                   sw: DateDiff(StartAt, EndAt, TimeUnit.Seconds) * k,
-                                                                  sy: If(Role = "TA", 28, 64),
+                                                                  sy: If(Role = "TA", 18, 44),
                                                                   lbl: Switch(State, "OutOfOffice", "Out of office", "WorkingElsewhere", "Working elsewhere", State)
                                                               },
-                                                              "<rect x='" & Text(sx, "[$-en-US]0.00") & "' y='" & sy & "' width='" & Text(sw, "[$-en-US]0.00") & "' height='28' fill='" &
+                                                              "<rect x='" & Text(sx, "[$-en-US]0.00") & "' y='" & sy & "' width='" & Text(sw, "[$-en-US]0.00") & "' height='22' fill='" &
                                                               Switch(State, "Free", "#D1EDDB", "Tentative", "url(#tn)", "Busy", "#EDC7C7", "OutOfOffice", "#EDC7C7", "#E7EAEF") &
                                                               "' stroke='" & Switch(State, "Free", "#7FBF96", "Tentative", "#D1B24A", "Busy", "#C98B8B", "OutOfOffice", "#C98B8B", "#A19F9D") & "'" &
                                                               If(State = "Unknown" || State = "WorkingElsewhere", " stroke-dasharray='3 2'", "") & "/>" &
-                                                              If(sw > 14 + Len(lbl) * 6, "<text x='" & Text(sx + 6, "[$-en-US]0.00") & "' y='" & (sy + 18) & "' font-size='11' fill='#323130'>" & lbl & "</text>", "")
+                                                              If(sw > 12 + Len(lbl) * 5.5, "<text x='" & Text(sx + 5, "[$-en-US]0.00") & "' y='" & (sy + 15) & "' font-size='10' fill='#323130'>" & lbl & "</text>", "")
                                                           )
                                                       ) &
                                                       Concat(
@@ -496,8 +454,8 @@ Screens:
                                                                   sx: lw + DateDiff(t0, StartAt, TimeUnit.Seconds) * k,
                                                                   sw: DateDiff(StartAt, EndAt, TimeUnit.Seconds) * k
                                                               },
-                                                              "<rect x='" & Text(sx, "[$-en-US]0.00") & "' y='" & cy & "' width='" & Text(sw, "[$-en-US]0.00") & "' height='28' rx='3' fill='#D1EDDB' stroke='#7FBF96'/>" &
-                                                              If(sw > 40, "<text x='" & Text(sx + 6, "[$-en-US]0.00") & "' y='" & (cy + 18) & "' font-size='11' fill='#323130'>Free</text>", "")
+                                                              "<rect x='" & Text(sx, "[$-en-US]0.00") & "' y='" & cy & "' width='" & Text(sw, "[$-en-US]0.00") & "' height='22' rx='3' fill='#D1EDDB' stroke='#7FBF96'/>" &
+                                                              If(sw > 34, "<text x='" & Text(sx + 5, "[$-en-US]0.00") & "' y='" & (cy + 15) & "' font-size='10' fill='#323130'>Free</text>", "")
                                                           )
                                                       ) &
                                                       "</svg>"
@@ -509,9 +467,9 @@ Screens:
                                     AccessibleLabel: |-
                                       ="Availability timeline 09:00 to 17:00 Vietnam time. Status: " & lblStatusKind.Text & ". Common free windows: " & If(IsEmpty(colWindows), "none", Concat(colWindows, If(IsBlank(StartAt), "", Text(DateAdd(StartAt, TimeZoneOffset(StartAt) + 420, TimeUnit.Minutes), "hh:mm")) & " to " & If(IsBlank(EndAt), "", Text(DateAdd(EndAt, TimeZoneOffset(EndAt) + 420, TimeUnit.Minutes), "hh:mm")), "; "))
                                     X: =16
-                                    Y: =40
+                                    Y: =28
                                     Width: =Parent.Width - 32
-                                    Height: =If(ddInterviewMode.Selected.Value = "onsite", 134, 98)
+                                    Height: =If(ddInterviewMode.Selected.Value = "onsite", 98, 72)
                               - imgTimelineSel:
                                   Control: Image@2.2.3
                                   Properties:
@@ -522,22 +480,17 @@ Screens:
                                           "data:image/svg+xml;utf8," & EncodeUrl(
                                               With(
                                                   {
-                                                      lw: 116,
-                                                      tw: RoundDown(Parent.Width, 0) - 156,
+                                                      lw: 104,
+                                                      tw: RoundDown(Parent.Width, 0) - 152,
                                                       t0: varCoverageStart,
                                                       onsite: ddInterviewMode.Selected.Value = "onsite"
                                                   },
                                                   With(
                                                       {
                                                           k: tw / 28800,
-                                                          cy: If(onsite, 100, 64)
+                                                          cy: If(onsite, 70, 44)
                                                       },
-                                                      "<svg xmlns='http://www.w3.org/2000/svg' width='" & (lw + tw + 8) & "' height='" & (cy + 34) & "' font-family='Segoe UI,Arial,sans-serif'>" &
-                                                      If(
-                                                          !IsBlank(varWindowStart) && !IsBlank(varWindowEnd) && !IsBlank(t0),
-                                                          "<rect x='" & Text(lw + DateDiff(t0, varWindowStart, TimeUnit.Seconds) * k - 1, "[$-en-US]0.00") & "' y='" & (cy - 2) & "' width='" & Text(DateDiff(varWindowStart, varWindowEnd, TimeUnit.Seconds) * k + 2, "[$-en-US]0.00") & "' height='32' rx='4' fill='none' stroke='#106EBE' stroke-width='1.5' stroke-dasharray='4 3'/>",
-                                                          ""
-                                                      ) &
+                                                      "<svg xmlns='http://www.w3.org/2000/svg' width='" & (lw + tw + 16) & "' height='" & (cy + 26) & "' font-family='Segoe UI,Arial,sans-serif'>" &
                                                       If(
                                                           !IsBlank(varSelectedStart) && !IsBlank(varSelectedEnd) && !IsBlank(t0),
                                                           With(
@@ -545,8 +498,8 @@ Screens:
                                                                   sx: lw + DateDiff(t0, varSelectedStart, TimeUnit.Seconds) * k,
                                                                   sw: DateDiff(varSelectedStart, varSelectedEnd, TimeUnit.Seconds) * k
                                                               },
-                                                              "<rect x='" & Text(sx, "[$-en-US]0.00") & "' y='" & (cy - 1) & "' width='" & Text(sw, "[$-en-US]0.00") & "' height='30' rx='3' fill='#C8E1FA' stroke='#106EBE' stroke-width='2'/>" &
-                                                              If(sw > 64, "<text x='" & Text(sx + 6, "[$-en-US]0.00") & "' y='" & (cy + 18) & "' font-size='11' font-weight='600' fill='#0B4A80'>Selected</text>", "")
+                                                              "<rect x='" & Text(sx, "[$-en-US]0.00") & "' y='" & (cy - 1) & "' width='" & Text(sw, "[$-en-US]0.00") & "' height='24' rx='3' fill='#C8E1FA' stroke='#106EBE' stroke-width='2'/>" &
+                                                              If(sw > 58, "<text x='" & Text(sx + 5, "[$-en-US]0.00") & "' y='" & (cy + 15) & "' font-size='10' font-weight='600' fill='#0B4A80'>Selected</text>", "")
                                                           ),
                                                           ""
                                                       ) &
@@ -559,18 +512,18 @@ Screens:
                                     AccessibleLabel: |-
                                       =If(IsBlank(varSelectedStart), "No time selected on the timeline", "Selected time " & If(IsBlank(varSelectedStart), "", Text(DateAdd(varSelectedStart, TimeZoneOffset(varSelectedStart) + 420, TimeUnit.Minutes), "hh:mm")) & " to " & If(IsBlank(varSelectedEnd), "", Text(DateAdd(varSelectedEnd, TimeZoneOffset(varSelectedEnd) + 420, TimeUnit.Minutes), "hh:mm")) & " Vietnam time")
                                     X: =16
-                                    Y: =40
+                                    Y: =28
                                     Width: =Parent.Width - 32
-                                    Height: =If(ddInterviewMode.Selected.Value = "onsite", 134, 98)
+                                    Height: =If(ddInterviewMode.Selected.Value = "onsite", 98, 72)
                               - lblTimelineHint:
                                   Control: Label@2.5.1
                                   Properties:
                                     Text: =If(varLoading, "Loading availability...", "Choose a TA, a date and (Onsite) a room.")
-                                    X: =130
-                                    Y: =72
-                                    Width: =Parent.Width - 160
-                                    Height: =22
-                                    Size: =12
+                                    X: =124
+                                    Y: =28 + If(ddInterviewMode.Selected.Value = "onsite", 18, 18)
+                                    Width: =Parent.Width - 150
+                                    Height: =20
+                                    Size: =11
                                     Font: =Font.'Segoe UI'
                                     Color: =RGBA(96, 94, 92, 1)
                                     VerticalAlign: =VerticalAlign.Middle
@@ -580,27 +533,27 @@ Screens:
                                   Properties:
                                     Image: |-
                                       =If(
-                                          Parent.Width < 320,
+                                          Self.Width < 200,
                                           "",
                                           "data:image/svg+xml;utf8," & EncodeUrl(
                                               With(
                                                   {
-                                                      w: RoundDown(Parent.Width, 0) - 32,
-                                                      wide: Parent.Width - 32 >= 700
+                                                      w: RoundDown(Self.Width, 0),
+                                                      two: Self.Width < 520
                                                   },
                                                   With(
                                                       {
-                                                          ux: If(wide, 372, 0),
-                                                          uy: If(wide, 0, 26),
-                                                          sx: If(wide, 590, 230)
+                                                          ux: If(two, 0, 270),
+                                                          uy: If(two, 22, 0),
+                                                          sx: If(two, 190, 440)
                                                       },
-                                                      "<svg xmlns='http://www.w3.org/2000/svg' width='" & w & "' height='" & If(wide, 24, 50) & "' font-family='Segoe UI,Arial,sans-serif' font-size='12' fill='#323130'>" &
+                                                      "<svg xmlns='http://www.w3.org/2000/svg' width='" & w & "' height='" & If(two, 44, 22) & "' font-family='Segoe UI,Arial,sans-serif' font-size='11' fill='#323130'>" &
                                                       "<defs><pattern id='tn' width='6' height='6' patternUnits='userSpaceOnUse' patternTransform='rotate(45)'><rect width='6' height='6' fill='#F9E6AC'/><rect width='2.5' height='6' fill='#E3C45F'/></pattern></defs>" &
-                                                      "<rect x='0' y='4' width='16' height='16' rx='3' fill='#D1EDDB' stroke='#7FBF96'/><text x='22' y='17'>Free</text>" &
-                                                      "<rect x='86' y='4' width='16' height='16' rx='3' fill='url(#tn)' stroke='#D1B24A'/><text x='108' y='17'>Tentative</text>" &
-                                                      "<rect x='196' y='4' width='16' height='16' rx='3' fill='#EDC7C7' stroke='#C98B8B'/><text x='218' y='17'>Busy / out of office</text>" &
-                                                      "<rect x='" & ux & "' y='" & (uy + 4) & "' width='16' height='16' rx='3' fill='#E7EAEF' stroke='#A19F9D' stroke-dasharray='3 2'/><text x='" & (ux + 22) & "' y='" & (uy + 17) & "'>Unknown (not selectable)</text>" &
-                                                      "<rect x='" & sx & "' y='" & (uy + 4) & "' width='16' height='16' rx='3' fill='#C8E1FA' stroke='#106EBE' stroke-width='2'/><text x='" & (sx + 22) & "' y='" & (uy + 17) & "'>Selected</text>" &
+                                                      "<rect x='0' y='5' width='12' height='12' rx='2' fill='#D1EDDB' stroke='#7FBF96'/><text x='17' y='15'>Free</text>" &
+                                                      "<rect x='62' y='5' width='12' height='12' rx='2' fill='url(#tn)' stroke='#D1B24A'/><text x='79' y='15'>Tentative</text>" &
+                                                      "<rect x='148' y='5' width='12' height='12' rx='2' fill='#EDC7C7' stroke='#C98B8B'/><text x='165' y='15'>Busy / out of office</text>" &
+                                                      "<rect x='" & ux & "' y='" & (uy + 5) & "' width='12' height='12' rx='2' fill='#E7EAEF' stroke='#A19F9D' stroke-dasharray='3 2'/><text x='" & (ux + 17) & "' y='" & (uy + 15) & "'>Unknown (not selectable)</text>" &
+                                                      "<rect x='" & sx & "' y='" & (uy + 5) & "' width='12' height='12' rx='2' fill='#C8E1FA' stroke='#106EBE' stroke-width='2'/><text x='" & (sx + 17) & "' y='" & (uy + 15) & "'>Selected</text>" &
                                                       "</svg>"
                                                   )
                                               )
@@ -609,10 +562,10 @@ Screens:
                                     ImagePosition: =ImagePosition.Fit
                                     AccessibleLabel: |-
                                       ="Legend: Free, Tentative, Busy or out of office, Unknown is not selectable, Selected"
-                                    X: =16
-                                    Y: =40 + If(ddInterviewMode.Selected.Value = "onsite", 134, 98) + 4
-                                    Width: =Parent.Width - 32
-                                    Height: =If(Parent.Width - 32 >= 700, 24, 50)
+                                    X: =If(Parent.Width < 700, 16, 250)
+                                    Y: =If(Parent.Width < 700, 28 + If(ddInterviewMode.Selected.Value = "onsite", 98, 72) + 2, 2)
+                                    Width: =If(Parent.Width < 700, Parent.Width - 32, Parent.Width - 266)
+                                    Height: =If(Parent.Width < 520, 44, 22)
                         - conSelect:
                             Control: GroupContainer@1.5.0
                             Variant: ManualLayout
@@ -626,113 +579,103 @@ Screens:
                               RadiusBottomRight: =8
                               X: =0
                               Y: |-
-                                =((40 + If(ddInterviewMode.Selected.Value = "onsite", 134, 98) + 4 + If((If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width)) - 32 >= 700, 24, 50) + 12) + 16)
+                                =((28 + If(ddInterviewMode.Selected.Value = "onsite", 98, 72) + 6 + If(If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width) < 700, 48, 0)) + 8)
                               Width: =If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width)
-                              Height: =390
+                              Height: |-
+                                =((RoundUp(32 / If(If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width) >= 900, 6, If(If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width) >= 560, 5, If(If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width) >= 420, 4, 3))), 0) * 30 + 2) + 92 + If(If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width) >= 560, 0, 38))
                             Children:
-                              - btnTabSlots:
-                                  Control: Classic/Button@2.2.0
+                              - lblSlotsTitle:
+                                  Control: Label@2.5.1
                                   Properties:
                                     Text: ="15-minute slots"
-                                    X: =16
-                                    Y: =12
-                                    Width: =170
-                                    Height: =36
-                                    Font: =Font.'Segoe UI'
+                                    X: =12
+                                    Y: =4
+                                    Width: =140
+                                    Height: =24
                                     Size: =12
-                                    FontWeight: =FontWeight.Semibold
-                                    Fill: =If(varSelMode = "slots", RGBA(16, 110, 190, 1), RGBA(255, 255, 255, 1))
-                                    Color: =If(varSelMode = "slots", RGBA(255, 255, 255, 1), RGBA(50, 49, 48, 1))
-                                    BorderColor: =RGBA(16, 110, 190, 1)
-                                    BorderThickness: =1
-                                    RadiusTopLeft: =4
-                                    RadiusTopRight: =4
-                                    RadiusBottomLeft: =4
-                                    RadiusBottomRight: =4
-                                    HoverFill: =If(varSelMode = "slots", RGBA(16, 110, 190, 1), RGBA(255, 255, 255, 1))
-                                    HoverColor: =If(varSelMode = "slots", RGBA(255, 255, 255, 1), RGBA(50, 49, 48, 1))
-                                    PressedFill: =If(varSelMode = "slots", RGBA(16, 110, 190, 1), RGBA(255, 255, 255, 1))
-                                    PressedColor: =If(varSelMode = "slots", RGBA(255, 255, 255, 1), RGBA(50, 49, 48, 1))
-                                    DisabledFill: =RGBA(243, 242, 241, 1)
-                                    DisabledColor: =RGBA(161, 159, 157, 1)
-                                    DisabledBorderColor: =RGBA(225, 223, 221, 1)
-                                    OnSelect: |-
-                                      =Set(varSelMode, "slots"); Clear(colSelectedSlots); Set(varWindowStart, Blank()); Set(varWindowEnd, Blank()); Set(varSelectedStart, Blank()); Set(varSelectedEnd, Blank()); Reset(txtCustomStart); Reset(txtCustomEnd)
-                              - btnTabWindow:
-                                  Control: Classic/Button@2.2.0
-                                  Properties:
-                                    Text: ="Exact time"
-                                    X: =194
-                                    Y: =12
-                                    Width: =170
-                                    Height: =36
                                     Font: =Font.'Segoe UI'
-                                    Size: =12
+                                    Color: =RGBA(50, 49, 48, 1)
                                     FontWeight: =FontWeight.Semibold
-                                    Fill: =If(varSelMode = "window", RGBA(16, 110, 190, 1), RGBA(255, 255, 255, 1))
-                                    Color: =If(varSelMode = "window", RGBA(255, 255, 255, 1), RGBA(50, 49, 48, 1))
-                                    BorderColor: =RGBA(16, 110, 190, 1)
-                                    BorderThickness: =1
-                                    RadiusTopLeft: =4
-                                    RadiusTopRight: =4
-                                    RadiusBottomLeft: =4
-                                    RadiusBottomRight: =4
-                                    HoverFill: =If(varSelMode = "window", RGBA(16, 110, 190, 1), RGBA(255, 255, 255, 1))
-                                    HoverColor: =If(varSelMode = "window", RGBA(255, 255, 255, 1), RGBA(50, 49, 48, 1))
-                                    PressedFill: =If(varSelMode = "window", RGBA(16, 110, 190, 1), RGBA(255, 255, 255, 1))
-                                    PressedColor: =If(varSelMode = "window", RGBA(255, 255, 255, 1), RGBA(50, 49, 48, 1))
-                                    DisabledFill: =RGBA(243, 242, 241, 1)
-                                    DisabledColor: =RGBA(161, 159, 157, 1)
-                                    DisabledBorderColor: =RGBA(225, 223, 221, 1)
-                                    OnSelect: |-
-                                      =Set(varSelMode, "window"); Clear(colSelectedSlots); Set(varWindowStart, Blank()); Set(varWindowEnd, Blank()); Set(varSelectedStart, Blank()); Set(varSelectedEnd, Blank()); Reset(txtCustomStart); Reset(txtCustomEnd)
-                              - lblSelectHint:
+                                    VerticalAlign: =VerticalAlign.Middle
+                              - lblSlotTotal:
                                   Control: Label@2.5.1
                                   Properties:
                                     Text: |-
-                                      =If(varSelMode = "slots", "Select one or more adjacent free slots.", "Pick a Common Free Window, then fine-tune the exact start and end.")
-                                    X: =380
-                                    Y: =12
-                                    Width: =Parent.Width - 396
-                                    Height: =36
+                                      =If(IsBlank(varSelectedStart), "No time selected", "Selected: " & DateDiff(varSelectedStart, varSelectedEnd, TimeUnit.Minutes) & " minutes, " & If(IsBlank(varSelectedStart), "", Text(DateAdd(varSelectedStart, TimeZoneOffset(varSelectedStart) + 420, TimeUnit.Minutes), "hh:mm")) & " - " & If(IsBlank(varSelectedEnd), "", Text(DateAdd(varSelectedEnd, TimeZoneOffset(varSelectedEnd) + 420, TimeUnit.Minutes), "hh:mm")) & " (ICT)")
+                                    X: =156
+                                    Y: =4
+                                    Width: =Parent.Width - 156 - 140
+                                    Height: =24
                                     Size: =12
                                     Font: =Font.'Segoe UI'
-                                    Color: =RGBA(96, 94, 92, 1)
+                                    Color: =RGBA(16, 110, 190, 1)
+                                    FontWeight: =FontWeight.Semibold
                                     VerticalAlign: =VerticalAlign.Middle
-                                    Visible: =Parent.Width >= 700
+                              - btnClearSel:
+                                  Control: Classic/Button@2.2.0
+                                  Properties:
+                                    Text: ="Clear selection"
+                                    X: =Parent.Width - 128
+                                    Y: =3
+                                    Width: =116
+                                    Height: =26
+                                    Font: =Font.'Segoe UI'
+                                    Size: =12
+                                    FontWeight: =FontWeight.Semibold
+                                    Fill: =RGBA(255, 255, 255, 1)
+                                    Color: =RGBA(16, 110, 190, 1)
+                                    BorderColor: =RGBA(16, 110, 190, 1)
+                                    BorderThickness: =1
+                                    RadiusTopLeft: =4
+                                    RadiusTopRight: =4
+                                    RadiusBottomLeft: =4
+                                    RadiusBottomRight: =4
+                                    HoverFill: =RGBA(255, 255, 255, 1)
+                                    HoverColor: =RGBA(16, 110, 190, 1)
+                                    PressedFill: =RGBA(255, 255, 255, 1)
+                                    PressedColor: =RGBA(16, 110, 190, 1)
+                                    DisabledFill: =RGBA(243, 242, 241, 1)
+                                    DisabledColor: =RGBA(161, 159, 157, 1)
+                                    DisabledBorderColor: =RGBA(225, 223, 221, 1)
+                                    OnSelect: |-
+                                      =Clear(colSelectedSlots); Set(varSelectedStart, Blank()); Set(varSelectedEnd, Blank()); Reset(txtCustomStart); Reset(txtCustomEnd)
+                                    DisplayMode: |-
+                                      =If(IsBlank(varSelectedStart) && !((Len(txtCustomStart.Text) + Len(txtCustomEnd.Text)) > 0), DisplayMode.Disabled, DisplayMode.Edit)
                               - galAvailableSlots:
                                   Control: Gallery@2.15.0
                                   Variant: BrowseLayout_Vertical_TwoTextOneImageVariant_pcfCore
                                   Properties:
                                     Items: =Sort(Filter(colSlots, StartAt > varCurrentTime), StartAt)
-                                    Visible: =varSelMode = "slots"
                                     AccessibleLabel: ="Verified free 15-minute slots; select adjacent slots"
                                     DisplayMode: |-
-                                      =If(varLoading || IsBlank(varResult) || Now() >= varExpiresAt, DisplayMode.Disabled, DisplayMode.Edit)
-                                    WrapCount: =If(Parent.Width < 520, 3, 4)
-                                    TemplateSize: =44
-                                    TemplatePadding: =4
+                                      =If(varLoading || IsBlank(varResult) || Now() >= varExpiresAt || (Len(txtCustomStart.Text) + Len(txtCustomEnd.Text)) > 0, DisplayMode.Disabled, DisplayMode.Edit)
+                                    WrapCount: =If(Parent.Width >= 900, 6, If(Parent.Width >= 560, 5, If(Parent.Width >= 420, 4, 3)))
+                                    TemplateSize: =28
+                                    TemplatePadding: =2
+                                    ShowScrollbar: =false
                                     OnSelect: |-
                                       =Set(varCurrentTime, Now()); With(     {clickedSlot: ThisItem},     If(         IsBlank(varResult) || IsBlank(varExpiresAt) || varCurrentTime >= varExpiresAt,         Select(btnInvalidate),         clickedSlot.StartAt <= varCurrentTime,         Notify("Choose a future time.", NotificationType.Warning),         If(             !IsEmpty(colSelectedSlots) && Min(colSelectedSlots, StartAt) <= varCurrentTime,             Clear(colSelectedSlots)         );         If(             IsEmpty(colSelectedSlots),             Collect(colSelectedSlots, clickedSlot),             clickedSlot.EndAt = Min(colSelectedSlots, StartAt) || clickedSlot.StartAt = Max(colSelectedSlots, EndAt),             Collect(colSelectedSlots, clickedSlot),             clickedSlot.StartAt = Min(colSelectedSlots, StartAt) || clickedSlot.EndAt = Max(colSelectedSlots, EndAt),             RemoveIf(colSelectedSlots, StartAt = clickedSlot.StartAt),             Notify("Select or remove only an end slot to keep the selection contiguous.", NotificationType.Warning)         );         Set(varSelectedStart, If(IsEmpty(colSelectedSlots), Blank(), Min(colSelectedSlots, StartAt)));         Set(varSelectedEnd, If(IsEmpty(colSelectedSlots), Blank(), Max(colSelectedSlots, EndAt)))     ) )
                                     X: =12
-                                    Y: =60
+                                    Y: =32
                                     Width: =Parent.Width - 24
-                                    Height: =190
+                                    Height: |-
+                                      =(RoundUp(32 / If(Parent.Width >= 900, 6, If(Parent.Width >= 560, 5, If(Parent.Width >= 420, 4, 3))), 0) * 30 + 2)
                                     TabIndex: =0
                                   Children:
                                     - rectSlotSelect:
                                         Control: Rectangle@2.3.0
                                         Properties:
                                           Fill: |-
-                                            =If(CountIf(colSelectedSlots, StartAt = ThisItem.StartAt) > 0, RGBA(200, 225, 250, 1), RGBA(209, 237, 219, 1))
+                                            =If((Len(txtCustomStart.Text) + Len(txtCustomEnd.Text)) > 0, RGBA(243, 242, 241, 1), If(CountIf(colSelectedSlots, StartAt = ThisItem.StartAt) > 0, RGBA(200, 225, 250, 1), RGBA(209, 237, 219, 1)))
                                           HoverFill: |-
-                                            =If(CountIf(colSelectedSlots, StartAt = ThisItem.StartAt) > 0, RGBA(200, 225, 250, 1), RGBA(209, 237, 219, 1))
+                                            =If((Len(txtCustomStart.Text) + Len(txtCustomEnd.Text)) > 0, RGBA(243, 242, 241, 1), If(CountIf(colSelectedSlots, StartAt = ThisItem.StartAt) > 0, RGBA(200, 225, 250, 1), RGBA(209, 237, 219, 1)))
                                           PressedFill: =RGBA(200, 225, 250, 1)
                                           BorderColor: |-
-                                            =If(CountIf(colSelectedSlots, StartAt = ThisItem.StartAt) > 0, RGBA(16, 110, 190, 1), RGBA(127, 191, 150, 1))
+                                            =If((Len(txtCustomStart.Text) + Len(txtCustomEnd.Text)) > 0, RGBA(225, 223, 221, 1), If(CountIf(colSelectedSlots, StartAt = ThisItem.StartAt) > 0, RGBA(16, 110, 190, 1), RGBA(127, 191, 150, 1)))
                                           BorderThickness: =If(CountIf(colSelectedSlots, StartAt = ThisItem.StartAt) > 0, 2, 1)
                                           TabIndex: =0
-                                          AccessibleLabel: =lblSlot.Text
+                                          AccessibleLabel: |-
+                                            =lblSlot.Text & If(CountIf(colSelectedSlots, StartAt = ThisItem.StartAt) > 0, ", selected", "") & If((Len(txtCustomStart.Text) + Len(txtCustomEnd.Text)) > 0, ", unavailable while manual times are entered", "")
                                           OnSelect: =Select(Parent)
                                           Width: =Parent.TemplateWidth
                                           Height: =Parent.TemplateHeight
@@ -740,201 +683,111 @@ Screens:
                                         Control: Label@2.5.1
                                         Properties:
                                           Text: |-
-                                            =If(IsBlank(ThisItem.StartAt) || IsBlank(ThisItem.EndAt), "", If(IsBlank(ThisItem.StartAt), "", Text(DateAdd(ThisItem.StartAt, TimeZoneOffset(ThisItem.StartAt) + 420, TimeUnit.Minutes), "hh:mm")) & " - " & If(IsBlank(ThisItem.EndAt), "", Text(DateAdd(ThisItem.EndAt, TimeZoneOffset(ThisItem.EndAt) + 420, TimeUnit.Minutes), "hh:mm")) & If(CountIf(colSelectedSlots, StartAt = ThisItem.StartAt) > 0, " selected", ""))
+                                            =If(IsBlank(ThisItem.StartAt) || IsBlank(ThisItem.EndAt), "", If(IsBlank(ThisItem.StartAt), "", Text(DateAdd(ThisItem.StartAt, TimeZoneOffset(ThisItem.StartAt) + 420, TimeUnit.Minutes), "hh:mm")) & " - " & If(IsBlank(ThisItem.EndAt), "", Text(DateAdd(ThisItem.EndAt, TimeZoneOffset(ThisItem.EndAt) + 420, TimeUnit.Minutes), "hh:mm")))
                                           X: =0
                                           Y: =0
                                           Width: =Parent.TemplateWidth
                                           Height: =Parent.TemplateHeight
                                           Size: =12
                                           Font: =Font.'Segoe UI'
-                                          Color: =RGBA(50, 49, 48, 1)
-                                          FontWeight: =FontWeight.Semibold
+                                          Color: |-
+                                            =If((Len(txtCustomStart.Text) + Len(txtCustomEnd.Text)) > 0, RGBA(161, 159, 157, 1), RGBA(50, 49, 48, 1))
                                           Align: =Align.Center
                                           VerticalAlign: =VerticalAlign.Middle
                                           OnSelect: =Select(Parent)
+                                          FontWeight: =If(CountIf(colSelectedSlots, StartAt = ThisItem.StartAt) > 0, FontWeight.Bold, FontWeight.Normal)
                               - lblNoSlots:
                                   Control: Label@2.5.1
                                   Properties:
                                     Text: |-
                                       =If(IsBlank(varResult), "Free slots appear here when availability is ready.", "No free 15-minute slot is available for this selection.")
                                     X: =16
-                                    Y: =64
+                                    Y: =40
                                     Width: =Parent.Width - 32
-                                    Height: =40
+                                    Height: =24
                                     Size: =12
                                     Font: =Font.'Segoe UI'
                                     Color: =RGBA(96, 94, 92, 1)
                                     VerticalAlign: =VerticalAlign.Middle
-                                    Visible: =varSelMode = "slots" && IsEmpty(galAvailableSlots.AllItems)
-                              - lblSlotTotal:
-                                  Control: Label@2.5.1
-                                  Properties:
-                                    Text: |-
-                                      =If(IsEmpty(colSelectedSlots), "No slots selected.", "Selected: " & (CountRows(colSelectedSlots) * 15) & " minutes, " & If(IsBlank(Min(colSelectedSlots, StartAt)), "", Text(DateAdd(Min(colSelectedSlots, StartAt), TimeZoneOffset(Min(colSelectedSlots, StartAt)) + 420, TimeUnit.Minutes), "hh:mm")) & " - " & If(IsBlank(Max(colSelectedSlots, EndAt)), "", Text(DateAdd(Max(colSelectedSlots, EndAt), TimeZoneOffset(Max(colSelectedSlots, EndAt)) + 420, TimeUnit.Minutes), "hh:mm")) & " (ICT)")
-                                    X: =16
-                                    Y: =258
-                                    Width: =Parent.Width - 32
-                                    Height: =28
-                                    Size: =13
-                                    Font: =Font.'Segoe UI'
-                                    Color: =RGBA(16, 110, 190, 1)
-                                    FontWeight: =FontWeight.Semibold
-                                    VerticalAlign: =VerticalAlign.Middle
-                                    Visible: =varSelMode = "slots"
-                              - galCommonWindows:
-                                  Control: Gallery@2.15.0
-                                  Variant: BrowseLayout_Vertical_TwoTextOneImageVariant_pcfCore
-                                  Properties:
-                                    Items: =Sort(Filter(colWindows, EndAt > varCurrentTime), StartAt)
-                                    Visible: =varSelMode = "window"
-                                    AccessibleLabel: ="Common Free Windows in Vietnam time"
-                                    DisplayMode: |-
-                                      =If(varLoading || IsBlank(varResult) || Now() >= varExpiresAt, DisplayMode.Disabled, DisplayMode.Edit)
-                                    TemplateSize: =60
-                                    TemplatePadding: =4
-                                    OnSelect: |-
-                                      =If(
-                                          IsBlank(varResult) || Now() >= varExpiresAt,
-                                          Select(btnInvalidate),
-                                          ThisItem.EndAt <= Now(),
-                                          Notify("This free window has ended. Select a future window.", NotificationType.Warning),
-                                          Set(varWindowStart, ThisItem.StartAt);
-                                          Set(varWindowEnd, ThisItem.EndAt);
-                                          Set(varSelectedStart, Blank());
-                                          Set(varSelectedEnd, Blank());
-                                          Reset(txtCustomStart);
-                                          Reset(txtCustomEnd)
-                                      )
-                                    X: =12
-                                    Y: =60
-                                    Width: =Parent.Width - 24
-                                    Height: =190
-                                    TabIndex: =0
-                                  Children:
-                                    - rectWindowSelect:
-                                        Control: Rectangle@2.3.0
-                                        Properties:
-                                          Fill: =If(varWindowStart = ThisItem.StartAt, RGBA(200, 225, 250, 1), RGBA(209, 237, 219, 1))
-                                          HoverFill: =If(varWindowStart = ThisItem.StartAt, RGBA(200, 225, 250, 1), RGBA(209, 237, 219, 1))
-                                          PressedFill: =RGBA(200, 225, 250, 1)
-                                          BorderColor: =If(varWindowStart = ThisItem.StartAt, RGBA(16, 110, 190, 1), RGBA(127, 191, 150, 1))
-                                          BorderThickness: =If(varWindowStart = ThisItem.StartAt, 2, 1)
-                                          TabIndex: =0
-                                          AccessibleLabel: =lblWindow.Text & ", " & lblWindowDuration.Text
-                                          OnSelect: =Select(Parent)
-                                          Width: =Parent.TemplateWidth
-                                          Height: =Parent.TemplateHeight
-                                    - lblWindow:
-                                        Control: Label@2.5.1
-                                        Properties:
-                                          Text: |-
-                                            =If(IsBlank(ThisItem.StartAt) || IsBlank(ThisItem.EndAt), "", If(IsBlank(ThisItem.StartAt), "", Text(DateAdd(ThisItem.StartAt, TimeZoneOffset(ThisItem.StartAt) + 420, TimeUnit.Minutes), "hh:mm")) & " - " & If(IsBlank(ThisItem.EndAt), "", Text(DateAdd(ThisItem.EndAt, TimeZoneOffset(ThisItem.EndAt) + 420, TimeUnit.Minutes), "hh:mm")))
-                                          X: =14
-                                          Y: =6
-                                          Width: =Parent.TemplateWidth - 28
-                                          Height: =26
-                                          Size: =15
-                                          Font: =Font.'Segoe UI'
-                                          Color: =RGBA(50, 49, 48, 1)
-                                          FontWeight: =FontWeight.Semibold
-                                          VerticalAlign: =VerticalAlign.Middle
-                                          OnSelect: =Select(Parent)
-                                    - lblWindowDuration:
-                                        Control: Label@2.5.1
-                                        Properties:
-                                          Text: |-
-                                            =If(IsBlank(ThisItem.StartAt) || IsBlank(ThisItem.EndAt), "", DateDiff(ThisItem.StartAt, ThisItem.EndAt, TimeUnit.Minutes) & " minutes available")
-                                          X: =14
-                                          Y: =32
-                                          Width: =Parent.TemplateWidth - 28
-                                          Height: =20
-                                          Size: =12
-                                          Font: =Font.'Segoe UI'
-                                          Color: =RGBA(96, 94, 92, 1)
-                                          VerticalAlign: =VerticalAlign.Middle
-                                          OnSelect: =Select(Parent)
-                              - lblNoWindows:
-                                  Control: Label@2.5.1
-                                  Properties:
-                                    Text: |-
-                                      =If(IsBlank(varResult), "Common free windows appear here when availability is ready.", "No Common Free Window is available for this selection.")
-                                    X: =16
-                                    Y: =64
-                                    Width: =Parent.Width - 32
-                                    Height: =40
-                                    Size: =12
-                                    Font: =Font.'Segoe UI'
-                                    Color: =RGBA(96, 94, 92, 1)
-                                    VerticalAlign: =VerticalAlign.Middle
-                                    Visible: =varSelMode = "window" && IsEmpty(galCommonWindows.AllItems)
+                                    Visible: =IsEmpty(galAvailableSlots.AllItems)
                               - lblStartCaption:
                                   Control: Label@2.5.1
                                   Properties:
-                                    Text: ="Start time (HH:mm)"
-                                    X: =16
-                                    Y: =262
-                                    Width: =(Parent.Width - 48) / 2
-                                    Height: =20
-                                    Size: =12
+                                    Text: ="Start (HH:mm)"
+                                    X: =12
+                                    Y: |-
+                                      =32 + (RoundUp(32 / If(Parent.Width >= 900, 6, If(Parent.Width >= 560, 5, If(Parent.Width >= 420, 4, 3))), 0) * 30 + 2) + 4
+                                    Width: =150
+                                    Height: =16
+                                    Size: =11
                                     Font: =Font.'Segoe UI'
                                     Color: =RGBA(96, 94, 92, 1)
                                     FontWeight: =FontWeight.Semibold
                                     VerticalAlign: =VerticalAlign.Middle
-                                    Visible: =varSelMode = "window"
                               - lblEndCaption:
                                   Control: Label@2.5.1
                                   Properties:
-                                    Text: ="End time (HH:mm)"
-                                    X: =32 + (Parent.Width - 48) / 2
-                                    Y: =262
-                                    Width: =(Parent.Width - 48) / 2
-                                    Height: =20
-                                    Size: =12
+                                    Text: ="End (HH:mm)"
+                                    X: =162
+                                    Y: |-
+                                      =32 + (RoundUp(32 / If(Parent.Width >= 900, 6, If(Parent.Width >= 560, 5, If(Parent.Width >= 420, 4, 3))), 0) * 30 + 2) + 4
+                                    Width: =150
+                                    Height: =16
+                                    Size: =11
                                     Font: =Font.'Segoe UI'
                                     Color: =RGBA(96, 94, 92, 1)
                                     FontWeight: =FontWeight.Semibold
                                     VerticalAlign: =VerticalAlign.Middle
-                                    Visible: =varSelMode = "window"
                               - txtCustomStart:
                                   Control: ModernTextInput@1.1.4
                                   Properties:
                                     AccessibleLabel: ="Exact start in Vietnam time, HH:mm"
                                     Default: =""
-                                    Visible: =varSelMode = "window"
-                                    DisplayMode: =If(IsBlank(varWindowStart), DisplayMode.Disabled, DisplayMode.Edit)
-                                    OnChange: |-
-                                      =Set(varSelectedStart, Blank()); Set(varSelectedEnd, Blank()); If(!IsBlank(varWindowStart) && IsMatch(txtCustomStart.Text, "([01][0-9]|2[0-3]):[0-5][0-9]") && IsMatch(txtCustomEnd.Text, "([01][0-9]|2[0-3]):[0-5][0-9]"), Select(btnValidateCustom))
-                                    X: =16
-                                    Y: =284
-                                    Width: =(Parent.Width - 48) / 2
-                                    Height: =36
+                                    DisplayMode: |-
+                                      =If(!IsBlank(varResult) && !varLoading && Now() < varExpiresAt, DisplayMode.Edit, DisplayMode.Disabled)
+                                    OnChange: =Select(btnSyncManual)
+                                    X: =12
+                                    Y: |-
+                                      =32 + (RoundUp(32 / If(Parent.Width >= 900, 6, If(Parent.Width >= 560, 5, If(Parent.Width >= 420, 4, 3))), 0) * 30 + 2) + 20
+                                    Width: =140
+                                    Height: =32
                               - txtCustomEnd:
                                   Control: ModernTextInput@1.1.4
                                   Properties:
                                     AccessibleLabel: ="Exact end in Vietnam time, HH:mm"
                                     Default: =""
-                                    Visible: =varSelMode = "window"
-                                    DisplayMode: =If(IsBlank(varWindowStart), DisplayMode.Disabled, DisplayMode.Edit)
-                                    OnChange: |-
-                                      =Set(varSelectedStart, Blank()); Set(varSelectedEnd, Blank()); If(!IsBlank(varWindowStart) && IsMatch(txtCustomStart.Text, "([01][0-9]|2[0-3]):[0-5][0-9]") && IsMatch(txtCustomEnd.Text, "([01][0-9]|2[0-3]):[0-5][0-9]"), Select(btnValidateCustom))
-                                    X: =32 + (Parent.Width - 48) / 2
-                                    Y: =284
-                                    Width: =(Parent.Width - 48) / 2
-                                    Height: =36
+                                    DisplayMode: |-
+                                      =If(!IsBlank(varResult) && !varLoading && Now() < varExpiresAt, DisplayMode.Edit, DisplayMode.Disabled)
+                                    OnChange: =Select(btnSyncManual)
+                                    X: =162
+                                    Y: |-
+                                      =32 + (RoundUp(32 / If(Parent.Width >= 900, 6, If(Parent.Width >= 560, 5, If(Parent.Width >= 420, 4, 3))), 0) * 30 + 2) + 20
+                                    Width: =140
+                                    Height: =32
                               - lblExactHint:
                                   Control: Label@2.5.1
                                   Properties:
                                     Text: |-
-                                      =If(IsBlank(varWindowStart), "Choose a Common Free Window first. Times are validated automatically and must fit inside it.", If(IsBlank(varSelectedStart), "Enter start and end (HH:mm, Vietnam time) inside " & If(IsBlank(varWindowStart), "", Text(DateAdd(varWindowStart, TimeZoneOffset(varWindowStart) + 420, TimeUnit.Minutes), "hh:mm")) & " - " & If(IsBlank(varWindowEnd), "", Text(DateAdd(varWindowEnd, TimeZoneOffset(varWindowEnd) + 420, TimeUnit.Minutes), "hh:mm")) & ".", "Exact time accepted."))
-                                    X: =16
-                                    Y: =326
-                                    Width: =Parent.Width - 32
-                                    Height: =44
-                                    Size: =12
+                                      =If(
+                                          !((Len(txtCustomStart.Text) + Len(txtCustomEnd.Text)) > 0),
+                                          "Or type an exact Start and End time (HH:mm, ICT). Both blank = pick slots.",
+                                          !(IsMatch(txtCustomStart.Text, "([01][0-9]|2[0-3]):[0-5][0-9]") && IsMatch(txtCustomEnd.Text, "([01][0-9]|2[0-3]):[0-5][0-9]")),
+                                          "Enter both Start and End as HH:mm (ICT, 24-hour). Slots are disabled while either field has text.",
+                                          (txtCustomStart.Text & "|" & txtCustomEnd.Text) <> varManualKey,
+                                          "Checking exact time...",
+                                          !IsBlank(varSelectedStart),
+                                          "Exact time accepted. Clear both fields to pick slots again.",
+                                          "Not accepted: the interval must lie inside one verified Common Free window, in the future, before the result expires."
+                                      )
+                                    X: =If(Parent.Width >= 560, 316, 12)
+                                    Y: |-
+                                      =32 + (RoundUp(32 / If(Parent.Width >= 900, 6, If(Parent.Width >= 560, 5, If(Parent.Width >= 420, 4, 3))), 0) * 30 + 2) + If(Parent.Width >= 560, 20, 56)
+                                    Width: =If(Parent.Width >= 560, Parent.Width - 328, Parent.Width - 24)
+                                    Height: =If(Parent.Width >= 560, 32, 34)
+                                    Size: =11
                                     Font: =Font.'Segoe UI'
                                     Color: =RGBA(96, 94, 92, 1)
                                     VerticalAlign: =VerticalAlign.Middle
-                                    Visible: =varSelMode = "window"
                         - conSummary:
                             Control: GroupContainer@1.5.0
                             Variant: ManualLayout
@@ -949,20 +802,20 @@ Screens:
                               X: |-
                                 =If(Parent.Width >= 1000, (If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width)) + 16, 0)
                               Y: |-
-                                =If(Parent.Width >= 1000, 0, ((40 + If(ddInterviewMode.Selected.Value = "onsite", 134, 98) + 4 + If((If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width)) - 32 >= 700, 24, 50) + 12) + 16) + 390 + 16)
+                                =If(Parent.Width >= 1000, 0, ((28 + If(ddInterviewMode.Selected.Value = "onsite", 98, 72) + 6 + If(If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width) < 700, 48, 0)) + 8) + ((RoundUp(32 / If(If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width) >= 900, 6, If(If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width) >= 560, 5, If(If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width) >= 420, 4, 3))), 0) * 30 + 2) + 92 + If(If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width) >= 560, 0, 38)) + 8)
                               Width: |-
                                 =If(Parent.Width >= 1000, Parent.Width - (If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width)) - 16, Parent.Width)
-                              Height: =470
+                              Height: =If(ddInterviewMode.Selected.Value = "onsite", 366, 328)
                             Children:
                               - lblSumTitle:
                                   Control: Label@2.5.1
                                   Properties:
                                     Text: ="Selection summary"
                                     X: =16
-                                    Y: =10
+                                    Y: =6
                                     Width: =Parent.Width - 32
-                                    Height: =24
-                                    Size: =14
+                                    Height: =22
+                                    Size: =13
                                     Font: =Font.'Segoe UI'
                                     Color: =RGBA(50, 49, 48, 1)
                                     FontWeight: =FontWeight.Semibold
@@ -973,9 +826,9 @@ Screens:
                                     Text: |-
                                       =If(IsBlank(varSelectedStart), "No time selected", If(IsBlank(varSelectedStart), "", Text(DateAdd(varSelectedStart, TimeZoneOffset(varSelectedStart) + 420, TimeUnit.Minutes), "hh:mm")) & " - " & If(IsBlank(varSelectedEnd), "", Text(DateAdd(varSelectedEnd, TimeZoneOffset(varSelectedEnd) + 420, TimeUnit.Minutes), "hh:mm")))
                                     X: =16
-                                    Y: =40
+                                    Y: =30
                                     Width: =Parent.Width - 32
-                                    Height: =44
+                                    Height: =40
                                     Size: =If(IsBlank(varSelectedStart), 20, 28)
                                     Font: =Font.'Segoe UI'
                                     Color: =RGBA(16, 110, 190, 1)
@@ -985,11 +838,11 @@ Screens:
                                   Control: Label@2.5.1
                                   Properties:
                                     Text: |-
-                                      =If(IsBlank(varSelectedStart), "Choose a free slot or an exact time.", DateDiff(varSelectedStart, varSelectedEnd, TimeUnit.Minutes) & " minutes  |  Vietnam time (ICT)")
+                                      =If(IsBlank(varSelectedStart), "Pick slots or type an exact time.", DateDiff(varSelectedStart, varSelectedEnd, TimeUnit.Minutes) & " minutes  |  Vietnam time (ICT)")
                                     X: =16
-                                    Y: =86
+                                    Y: =70
                                     Width: =Parent.Width - 32
-                                    Height: =24
+                                    Height: =20
                                     Size: =12
                                     Font: =Font.'Segoe UI'
                                     Color: =RGBA(96, 94, 92, 1)
@@ -999,7 +852,7 @@ Screens:
                                   Properties:
                                     Fill: =RGBA(225, 223, 221, 1)
                                     X: =16
-                                    Y: =118
+                                    Y: =96
                                     Width: =Parent.Width - 32
                                     Height: =1
                               - lblSumDateKey:
@@ -1007,9 +860,9 @@ Screens:
                                   Properties:
                                     Text: ="Interview date"
                                     X: =16
-                                    Y: =130
+                                    Y: =104
                                     Width: =Parent.Width - 32
-                                    Height: =18
+                                    Height: =16
                                     Size: =11
                                     Font: =Font.'Segoe UI'
                                     Color: =RGBA(96, 94, 92, 1)
@@ -1020,10 +873,10 @@ Screens:
                                     Text: |-
                                       =If(IsBlank(dpInterviewDate.SelectedDate), "-", Text(dpInterviewDate.SelectedDate, "[$-en-US]ddd, d mmm yyyy"))
                                     X: =16
-                                    Y: =130 + 18
+                                    Y: =104 + 16
                                     Width: =Parent.Width - 32
-                                    Height: =24
-                                    Size: =14
+                                    Height: =20
+                                    Size: =13
                                     Font: =Font.'Segoe UI'
                                     Color: =RGBA(50, 49, 48, 1)
                                     FontWeight: =FontWeight.Semibold
@@ -1033,9 +886,9 @@ Screens:
                                   Properties:
                                     Text: ="Talent Acquisition"
                                     X: =16
-                                    Y: =174
+                                    Y: =142
                                     Width: =Parent.Width - 32
-                                    Height: =18
+                                    Height: =16
                                     Size: =11
                                     Font: =Font.'Segoe UI'
                                     Color: =RGBA(96, 94, 92, 1)
@@ -1045,10 +898,10 @@ Screens:
                                   Properties:
                                     Text: =Coalesce(ddTA.Selected.os_sr_ta_nm, "-")
                                     X: =16
-                                    Y: =174 + 18
+                                    Y: =142 + 16
                                     Width: =Parent.Width - 32
-                                    Height: =24
-                                    Size: =14
+                                    Height: =20
+                                    Size: =13
                                     Font: =Font.'Segoe UI'
                                     Color: =RGBA(50, 49, 48, 1)
                                     FontWeight: =FontWeight.Semibold
@@ -1058,9 +911,9 @@ Screens:
                                   Properties:
                                     Text: ="Interview mode"
                                     X: =16
-                                    Y: =218
+                                    Y: =180
                                     Width: =Parent.Width - 32
-                                    Height: =18
+                                    Height: =16
                                     Size: =11
                                     Font: =Font.'Segoe UI'
                                     Color: =RGBA(96, 94, 92, 1)
@@ -1070,10 +923,10 @@ Screens:
                                   Properties:
                                     Text: =Switch(ddInterviewMode.Selected.Value, "online", "Online", "onsite", "Onsite", "-")
                                     X: =16
-                                    Y: =218 + 18
+                                    Y: =180 + 16
                                     Width: =Parent.Width - 32
-                                    Height: =24
-                                    Size: =14
+                                    Height: =20
+                                    Size: =13
                                     Font: =Font.'Segoe UI'
                                     Color: =RGBA(50, 49, 48, 1)
                                     FontWeight: =FontWeight.Semibold
@@ -1083,9 +936,9 @@ Screens:
                                   Properties:
                                     Text: ="Meeting room"
                                     X: =16
-                                    Y: =262
+                                    Y: =218
                                     Width: =Parent.Width - 32
-                                    Height: =18
+                                    Height: =16
                                     Size: =11
                                     Font: =Font.'Segoe UI'
                                     Color: =RGBA(96, 94, 92, 1)
@@ -1096,10 +949,10 @@ Screens:
                                   Properties:
                                     Text: =Coalesce(ddRoom.Selected.os_sr_loc_nm, "-")
                                     X: =16
-                                    Y: =262 + 18
+                                    Y: =218 + 16
                                     Width: =Parent.Width - 32
-                                    Height: =24
-                                    Size: =14
+                                    Height: =20
+                                    Size: =13
                                     Font: =Font.'Segoe UI'
                                     Color: =RGBA(50, 49, 48, 1)
                                     FontWeight: =FontWeight.Semibold
@@ -1110,9 +963,9 @@ Screens:
                                   Properties:
                                     Text: ="Availability"
                                     X: =16
-                                    Y: =If(ddInterviewMode.Selected.Value = "onsite", 306, 262)
+                                    Y: =If(ddInterviewMode.Selected.Value = "onsite", 256, 218)
                                     Width: =Parent.Width - 32
-                                    Height: =18
+                                    Height: =16
                                     Size: =11
                                     Font: =Font.'Segoe UI'
                                     Color: =RGBA(96, 94, 92, 1)
@@ -1122,10 +975,10 @@ Screens:
                                   Properties:
                                     Text: =lblStatusKind.Text
                                     X: =16
-                                    Y: =If(ddInterviewMode.Selected.Value = "onsite", 306, 262) + 18
+                                    Y: =If(ddInterviewMode.Selected.Value = "onsite", 256, 218) + 16
                                     Width: =Parent.Width - 32
-                                    Height: =24
-                                    Size: =14
+                                    Height: =20
+                                    Size: =13
                                     Font: =Font.'Segoe UI'
                                     Color: =RGBA(50, 49, 48, 1)
                                     FontWeight: =FontWeight.Semibold
@@ -1135,9 +988,9 @@ Screens:
                                   Properties:
                                     Text: ="Interview notes (optional)"
                                     X: =16
-                                    Y: =If(ddInterviewMode.Selected.Value = "onsite", 306, 262) + 50
+                                    Y: =If(ddInterviewMode.Selected.Value = "onsite", 256, 218) + 40
                                     Width: =Parent.Width - 32
-                                    Height: =18
+                                    Height: =16
                                     Size: =11
                                     Font: =Font.'Segoe UI'
                                     Color: =RGBA(96, 94, 92, 1)
@@ -1148,9 +1001,9 @@ Screens:
                                     AccessibleLabel: ="Scheduling notes"
                                     Default: =""
                                     X: =16
-                                    Y: =If(ddInterviewMode.Selected.Value = "onsite", 306, 262) + 70
+                                    Y: =If(ddInterviewMode.Selected.Value = "onsite", 256, 218) + 58
                                     Width: =Parent.Width - 32
-                                    Height: =40
+                                    Height: =32
                         - conAdvanced:
                             Control: GroupContainer@1.5.0
                             Variant: ManualLayout
@@ -1164,19 +1017,19 @@ Screens:
                               RadiusBottomRight: =8
                               X: =0
                               Y: |-
-                                =If(Parent.Width >= 1000, (((40 + If(ddInterviewMode.Selected.Value = "onsite", 134, 98) + 4 + If((If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width)) - 32 >= 700, 24, 50) + 12) + 16) + 390 + 16), (((40 + If(ddInterviewMode.Selected.Value = "onsite", 134, 98) + 4 + If((If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width)) - 32 >= 700, 24, 50) + 12) + 16) + 390 + 16 + 470 + 16))
+                                =If(Parent.Width >= 1000, (((28 + If(ddInterviewMode.Selected.Value = "onsite", 98, 72) + 6 + If(If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width) < 700, 48, 0)) + 8) + ((RoundUp(32 / If(If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width) >= 900, 6, If(If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width) >= 560, 5, If(If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width) >= 420, 4, 3))), 0) * 30 + 2) + 92 + If(If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width) >= 560, 0, 38)) + 8), (((28 + If(ddInterviewMode.Selected.Value = "onsite", 98, 72) + 6 + If(If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width) < 700, 48, 0)) + 8) + ((RoundUp(32 / If(If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width) >= 900, 6, If(If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width) >= 560, 5, If(If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width) >= 420, 4, 3))), 0) * 30 + 2) + 92 + If(If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width) >= 560, 0, 38)) + 8 + If(ddInterviewMode.Selected.Value = "onsite", 366, 328) + 8))
                               Width: =If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width)
                               Height: |-
-                                =If(varAdvOpen, If((If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width)) >= 900, 340, 470), 48)
+                                =If(varAdvOpen, If(If(Parent.Width >= 1000, RoundDown(Parent.Width * 0.7, 0) - 8, Parent.Width) >= 900, 340, 470), 34)
                             Children:
                               - btnAdvToggle:
                                   Control: Classic/Button@2.2.0
                                   Properties:
                                     Text: =If(varAdvOpen, "v  Advanced details", ">  Advanced details")
                                     X: =8
-                                    Y: =6
-                                    Width: =220
-                                    Height: =36
+                                    Y: =1
+                                    Width: =200
+                                    Height: =32
                                     Font: =Font.'Segoe UI'
                                     Size: =12
                                     FontWeight: =FontWeight.Semibold
@@ -1203,10 +1056,10 @@ Screens:
                                     Text: |-
                                       ="Interval boundaries use Vietnam time (ICT). Event rows add exact UTC boundaries for troubleshooting. Meeting subjects, attendees and mailbox content are never shown."
                                     X: =16
-                                    Y: =46
+                                    Y: =38
                                     Width: =Parent.Width - 32
-                                    Height: =36
-                                    Size: =12
+                                    Height: =34
+                                    Size: =11
                                     Font: =Font.'Segoe UI'
                                     Color: =RGBA(96, 94, 92, 1)
                                     VerticalAlign: =VerticalAlign.Middle
@@ -1216,7 +1069,7 @@ Screens:
                                   Properties:
                                     Text: ="Talent Acquisition intervals"
                                     X: =16
-                                    Y: =88
+                                    Y: =78
                                     Width: =Parent.Width - 32
                                     Height: =20
                                     Size: =12
@@ -1234,9 +1087,9 @@ Screens:
                                     TemplateSize: =32
                                     Visible: =varAdvOpen
                                     X: =16
-                                    Y: =If(Parent.Width >= 900, 88, 110)
+                                    Y: =If(Parent.Width >= 900, 80, 100)
                                     Width: =If(Parent.Width >= 900, (Parent.Width - 64) / 3, Parent.Width - 32)
-                                    Height: =If(Parent.Width >= 900, 230, 100)
+                                    Height: =If(Parent.Width >= 900, 250, 100)
                                     TabIndex: =0
                                   Children:
                                     - lblTAInterval:
@@ -1261,9 +1114,9 @@ Screens:
                                     TemplateSize: =32
                                     Visible: =varAdvOpen && ddInterviewMode.Selected.Value = "onsite"
                                     X: =If(Parent.Width >= 900, 32 + (Parent.Width - 64) / 3, 16)
-                                    Y: =If(Parent.Width >= 900, 88, 216)
+                                    Y: =If(Parent.Width >= 900, 80, 206)
                                     Width: =If(Parent.Width >= 900, (Parent.Width - 64) / 3, Parent.Width - 32)
-                                    Height: =If(Parent.Width >= 900, 230, 100)
+                                    Height: =If(Parent.Width >= 900, 250, 100)
                                     TabIndex: =0
                                   Children:
                                     - lblRoomInterval:
@@ -1288,9 +1141,9 @@ Screens:
                                     TemplateSize: =56
                                     Visible: =varAdvOpen
                                     X: =If(Parent.Width >= 900, 48 + 2 * (Parent.Width - 64) / 3, 16)
-                                    Y: =If(Parent.Width >= 900, 88, 322)
+                                    Y: =If(Parent.Width >= 900, 80, 312)
                                     Width: =If(Parent.Width >= 900, (Parent.Width - 64) / 3, Parent.Width - 32)
-                                    Height: =If(Parent.Width >= 900, 230, 140)
+                                    Height: =If(Parent.Width >= 900, 250, 140)
                                     TabIndex: =0
                                   Children:
                                     - lblEvent:
@@ -1311,9 +1164,9 @@ Screens:
                 Variant: ManualLayout
                 Properties:
                   X: =0
-                  Y: =Parent.Height - 72
+                  Y: =Parent.Height - If(Parent.Width < 760, 72, 48)
                   Width: =Parent.Width
-                  Height: =72
+                  Height: =If(Parent.Width < 760, 72, 48)
                   Fill: =RGBA(255, 255, 255, 1)
                   BorderColor: =RGBA(225, 223, 221, 1)
                   BorderThickness: =1
@@ -1322,11 +1175,11 @@ Screens:
                       Control: Label@2.5.1
                       Properties:
                         Text: |-
-                          ="Advisory only: this page reads Outlook availability and never creates a meeting, invitation or Candidate change. Times are Vietnam time (ICT, UTC+7)."
-                        X: =If(Parent.Width < 760, 16, 24)
-                        Y: =If(Parent.Width < 760, 2, 14)
-                        Width: =If(Parent.Width < 760, Parent.Width - 32, Parent.Width - 24 - 16 - 2 * 170 - 12 - 24)
-                        Height: =If(Parent.Width < 760, 32, 44)
+                          ="Advisory only: reads Outlook availability; never creates a meeting, invitation or Candidate change. Times are Vietnam time (ICT, UTC+7)."
+                        X: =16
+                        Y: =If(Parent.Width < 760, 0, 6)
+                        Width: =If(Parent.Width < 760, Parent.Width - 32, Parent.Width - 16 - 2 * 150 - 12 - 32)
+                        Height: =If(Parent.Width < 760, 34, 36)
                         Size: =11
                         Font: =Font.'Segoe UI'
                         Color: =RGBA(96, 94, 92, 1)
@@ -1335,10 +1188,10 @@ Screens:
                       Control: Classic/Button@2.2.0
                       Properties:
                         Text: ="Confirm schedule"
-                        X: =If(Parent.Width < 760, Parent.Width - 16 - 2 * 170 - 8, Parent.Width - 24 - 2 * 170 - 12)
-                        Y: =If(Parent.Width < 760, 36, 18)
-                        Width: =170
-                        Height: =If(Parent.Width < 760, 32, 36)
+                        X: =If(Parent.Width < 760, Parent.Width - 16 - 2 * 150 - 8, Parent.Width - 16 - 2 * 150 - 12)
+                        Y: =If(Parent.Width < 760, 36, 8)
+                        Width: =150
+                        Height: =32
                         Font: =Font.'Segoe UI'
                         Size: =12
                         FontWeight: =FontWeight.Semibold
@@ -1364,10 +1217,10 @@ Screens:
                       Control: Classic/Button@2.2.0
                       Properties:
                         Text: ="Return to Console"
-                        X: =If(Parent.Width < 760, Parent.Width - 16 - 170, Parent.Width - 24 - 170)
-                        Y: =If(Parent.Width < 760, 36, 18)
-                        Width: =170
-                        Height: =If(Parent.Width < 760, 32, 36)
+                        X: =Parent.Width - 16 - 150
+                        Y: =If(Parent.Width < 760, 36, 8)
+                        Width: =150
+                        Height: =32
                         Font: =Font.'Segoe UI'
                         Size: =12
                         FontWeight: =FontWeight.Semibold
@@ -1391,30 +1244,54 @@ Screens:
           Control: ModernButton@1.0.0
           Properties:
             AccessibleLabel: ="Validate exact time"
-            Text: ="Validate exact time"
             Visible: =false
+            Text: ="Validate exact time"
             OnSelect: |-
               =Set(varSelectedStart, Blank());
               Set(varSelectedEnd, Blank());
               If(
-                  !IsMatch(txtCustomStart.Text, "([01][0-9]|2[0-3]):[0-5][0-9]") ||
-                  !IsMatch(txtCustomEnd.Text, "([01][0-9]|2[0-3]):[0-5][0-9]"),
-                  Notify("Enter HH:mm start and end.", NotificationType.Warning),
+                  !IsBlank(varResult) && Now() < varExpiresAt && !IsBlank(dpInterviewDate.SelectedDate) &&
+                  IsMatch(txtCustomStart.Text, "([01][0-9]|2[0-3]):[0-5][0-9]") && IsMatch(txtCustomEnd.Text, "([01][0-9]|2[0-3]):[0-5][0-9]"),
                   With(
                       {
                           s: DateTimeValue(Text(dpInterviewDate.SelectedDate, "[$-en-US]yyyy-mm-dd") & "T" & txtCustomStart.Text & ":00+07:00", "en-US"),
                           e: DateTimeValue(Text(dpInterviewDate.SelectedDate, "[$-en-US]yyyy-mm-dd") & "T" & txtCustomEnd.Text & ":00+07:00", "en-US")
                       },
                       If(
-                          !IsBlank(varResult) && Now() < varExpiresAt &&
-                          !IsBlank(varWindowStart) && !IsBlank(varWindowEnd) &&
-                          s > Now() && e > s && s >= varWindowStart && e <= varWindowEnd &&
-                          CountIf(colWindows, StartAt <= s && EndAt >= e) = 1,
-                          Set(varSelectedStart, s); Set(varSelectedEnd, e),
-                          Notify("The exact interval must be future, fresh and entirely inside the selected Common Free Window.", NotificationType.Warning)
+                          s > Now() && e > s && CountIf(colWindows, StartAt <= s && EndAt >= e) = 1,
+                          Set(varSelectedStart, s); Set(varSelectedEnd, e)
                       )
                   )
               )
+      - btnSyncManual:
+          Control: ModernButton@1.0.0
+          Properties:
+            AccessibleLabel: ="Sync manual time entry"
+            Visible: =false
+            Text: ="Sync manual time entry"
+            OnSelect: |-
+              =With(
+                  {k: txtCustomStart.Text & "|" & txtCustomEnd.Text},
+                  If(
+                      k <> varManualKey,
+                      Set(varManualKey, k);
+                      Clear(colSelectedSlots);
+                      Set(varSelectedStart, Blank());
+                      Set(varSelectedEnd, Blank());
+                      If(
+                          !IsBlank(varResult) && !varLoading && Now() < varExpiresAt && Len(txtCustomStart.Text) > 0 && Len(txtCustomEnd.Text) > 0,
+                          Select(btnValidateCustom)
+                      )
+                  )
+              )
+      - tmrManual:
+          Control: Timer@2.1.0
+          Properties:
+            Duration: =300
+            Start: =!IsBlank(varResult)
+            Repeat: =true
+            Visible: =false
+            OnTimerEnd: =Select(btnSyncManual)
       - tmrRefresh:
           Control: Timer@2.1.0
           Properties:
@@ -1437,19 +1314,14 @@ Screens:
                   !IsBlank(varSelectedStart) && varSelectedStart <= varCurrentTime,
                   Clear(colSelectedSlots);
                   Set(varSelectedStart, Blank()); Set(varSelectedEnd, Blank());
+                  Reset(txtCustomStart); Reset(txtCustomEnd);
                   Set(varStatus, "The selected time has passed. Choose a future time.")
-              );
-              If(
-                  !IsBlank(varWindowEnd) && varWindowEnd <= varCurrentTime,
-                  Set(varWindowStart, Blank()); Set(varWindowEnd, Blank());
-                  Set(varStatus, "The selected free window has ended. Choose another.")
               );
               If(
                   !IsBlank(varResult) && varCurrentTime >= varExpiresAt,
                   Set(varResult, Blank());
                   Clear(colIntervals); Clear(colEvents); Clear(colWindows); Clear(colSlots);
                   Clear(colSelectedSlots);
-                  Set(varWindowStart, Blank()); Set(varWindowEnd, Blank());
                   Set(varSelectedStart, Blank()); Set(varSelectedEnd, Blank());
                   Reset(txtCustomStart); Reset(txtCustomEnd);
                   Set(varStatus, "Unknown - availability expired. Change a selection to reload.")
@@ -1465,7 +1337,6 @@ Screens:
               Set(varResult, Blank());
               Clear(colIntervals); Clear(colEvents); Clear(colWindows); Clear(colSlots);
               Clear(colSelectedSlots);
-              Set(varWindowStart, Blank()); Set(varWindowEnd, Blank());
               Set(varSelectedStart, Blank()); Set(varSelectedEnd, Blank());
               Reset(txtCustomStart); Reset(txtCustomEnd);
               Set(varStatus, "Waiting for complete selections.");

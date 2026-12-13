@@ -1,5 +1,24 @@
 # Current State
 
+## Scheduling Assistant V2.1 — compact UI and unified time selection: UNPUBLISHED Studio draft (2026-12-13)
+
+Issue #64 comment 7672367150 (baseline `afaac9f`). The V2.1 Custom Page is **saved as an unpublished draft** in VN LMV IT;
+the published V2 page, Console files, Bridge flow/gate, connections and roles are unchanged and `manualActionEnabled=false`.
+Source: [Screen1.pa.yaml](../solutions/CandidateConsole/CustomPageSource/Src/Screen1.pa.yaml); behavior summary:
+[Custom Page README](../solutions/CandidateConsole/CustomPageSource/README.md).
+
+- **Draft preview results (synthetic all-free 32-slot fixture; the fixture buttons were removed before saving; no real
+  Flow call, no write):** 6-column slot gallery with 28 px tiles shows all 32 slots without gallery or page scrollbars at
+  1366x768 and 1920x1080 (Studio chrome included); at 760 px the layout adapts (stacked Summary, 3-5 columns) and
+  scrolls vertically without clipping. Adjacent slot selection (30/45 min); typing in either manual field clears slots and
+  disables the gallery; 10:15-10:50 accepted (35 min); 08:00-10:50 rejected ("Not accepted ..."); clearing both fields
+  re-enables slots; expiry clears results, selection and inputs with an "Expired" status.
+- **App Checker (saved draft):** Formulas 0 errors; Accessibility 1, Performance 2 (advisory).
+- **Not verified:** the draft was not exercised against the live Bridge or as a Full Page from the real Console, and
+  Studio screenshots were kept private (not in Git). Publication needs separate owner approval.
+- **Confirm schedule remains disabled.** Read-only analysis of why, the supported Onsite/Online paths and the remaining
+  dependencies: [ROUND1_CONFIRMATION_BOOKING_READINESS.md](ROUND1_CONFIRMATION_BOOKING_READINESS.md).
+
 ## Scheduling Assistant V2 Full Page — PUBLISHED and live-verified in VN LMV IT (2026-12-13)
 
 Owner approval: Issue #64 comment 7671626205 (baseline `43565b2`). Custom Page V2 and the Console release

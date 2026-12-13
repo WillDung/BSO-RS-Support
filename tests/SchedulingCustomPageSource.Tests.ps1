@@ -20,7 +20,10 @@ def flatten(nodes, flat=None):
     return flat
 
 controls = flatten(screen["Children"])
-assert "ddSelectionMode" not in controls and "btnTabSlots" in controls and "btnTabWindow" in controls
+for removed in ("ddSelectionMode", "btnTabSlots", "btnTabWindow", "galCommonWindows", "rectWindowSelect", "lblWindow"):
+    assert removed not in controls, f"V2.1 removed control still present: {removed}"
+for required in ("btnClearSel", "btnSyncManual", "tmrManual", "txtCustomStart", "txtCustomEnd"):
+    assert required in controls, required
 for name in ("btnInvalidate", "btnLoad", "btnAcceptResponse"):
     assert "OnSelect" in controls[name]["Properties"], name
 text = (root / "Src" / "Screen1.pa.yaml").read_text()
@@ -96,8 +99,7 @@ for event in ("ddTA", "ddRoom", "ddInterviewMode", "dpInterviewDate"):
 assert "Filter('TA Directories', statecode = 0)" in controls["ddTA"]["Properties"]["Items"]
 assert "Filter(Locations, statecode = 0)" in controls["ddRoom"]["Properties"]["Items"]
 for gallery, child_name, label_name, size in (
-    ("galAvailableSlots", "rectSlotSelect", "lblSlot", "=44"),
-    ("galCommonWindows", "rectWindowSelect", "lblWindow", "=60"),
+    ("galAvailableSlots", "rectSlotSelect", "lblSlot", "=28"),
 ):
     control = controls[gallery]
     assert control["Properties"]["TemplateSize"] == size
@@ -108,10 +110,18 @@ for gallery, child_name, label_name, size in (
     assert children[child_name]["Properties"]["OnSelect"] == "=Select(Parent)"
     assert children[child_name]["Properties"]["AccessibleLabel"].startswith(f"={label_name}.Text")
     assert children[label_name]["Properties"]["OnSelect"] == "=Select(Parent)"
-for tab in ("btnTabSlots", "btnTabWindow"):
-    mode_change = controls[tab]["Properties"]["OnSelect"]
-    assert "Set(varWindowStart, Blank())" in mode_change and "Set(varWindowEnd, Blank())" in mode_change
-    assert "Set(varSelectedStart, Blank())" in mode_change and "Clear(colSelectedSlots)" in mode_change
+gallery_props = controls["galAvailableSlots"]["Properties"]
+assert gallery_props["ShowScrollbar"] == "=false"
+assert gallery_props["WrapCount"].startswith("=If(Parent.Width >= 900, 6, If(Parent.Width >= 560, 5,")
+assert "(Len(txtCustomStart.Text) + Len(txtCustomEnd.Text)) > 0" in gallery_props["DisplayMode"]
+sync = controls["btnSyncManual"]["Properties"]["OnSelect"]
+assert "Clear(colSelectedSlots)" in sync and "Set(varSelectedStart, Blank())" in sync
+assert "Select(btnValidateCustom)" in sync and "Len(txtCustomStart.Text) > 0 && Len(txtCustomEnd.Text) > 0" in sync
+assert controls["tmrManual"]["Properties"]["OnTimerEnd"] == "=Select(btnSyncManual)"
+clear = controls["btnClearSel"]["Properties"]["OnSelect"]
+assert "Reset(txtCustomStart)" in clear and "Reset(txtCustomEnd)" in clear and "Clear(colSelectedSlots)" in clear
+for name in ("txtCustomStart", "txtCustomEnd"):
+    assert controls[name]["Properties"]["OnChange"] == "=Select(btnSyncManual)", name
 for name in ("imgTimelineBase", "imgTimelineSel", "imgLegend"):
     assert controls[name]["Control"].startswith("Image@"), name
     assert controls[name]["Properties"]["AccessibleLabel"], name
@@ -123,7 +133,7 @@ for hexcolor in ("#D1EDDB", "#EDC7C7", "#E7EAEF"):
 assert "#F9E6AC" in base_image and "#C8E1FA" in controls["imgTimelineSel"]["Properties"]["Image"]
 assert "#106EBE" in controls["imgTimelineSel"]["Properties"]["Image"]
 assert controls["lblSumTime"]["Properties"]["Text"].count("varSelectedStart") >= 2
-assert "ddRoom" in controls["conInfo"]["Properties"].get("Height", "") or "onsite" in controls["conInfo"]["Properties"]["Height"]
+assert "Parent.Width < 810" in controls["conInfo"]["Properties"]["Height"]
 assert controls["ddRoom"]["Properties"]["Visible"] == '=ddInterviewMode.Selected.Value = "onsite"'
 assert controls["btnBack"]["Properties"]["OnSelect"] == "=Back()"
 assert all(controls[n]["Control"] == "GroupContainer@1.5.0" for n in ("conRoot", "conScroll", "conInfo", "conStatus", "conBody", "conTimeline", "conSelect", "conSummary", "conAdvanced"))
@@ -131,12 +141,14 @@ assert controls["conAdvanced"]["Properties"]["Height"].count("varAdvOpen") >= 1
 for name in ("galTA", "galRoom", "galEvents"):
     assert "varAdvOpen" in controls[name]["Properties"]["Visible"], name
 assert "Mid(ThisItem.StartUtc" in controls["lblEvent"]["Properties"]["Text"]
-assert "Set(varSelMode" in on_visible and "Set(varAdvOpen, false)" in on_visible
-auto = controls["txtCustomStart"]["Properties"]["OnChange"]
-assert "Select(btnValidateCustom)" in auto and "!IsBlank(varWindowStart)" in auto
-assert "!IsBlank(varWindowStart) && !IsBlank(varWindowEnd)" in controls["btnValidateCustom"]["Properties"]["OnSelect"]
-assert "Set(varWindowStart, Blank())" in controls["tmrExpiry"]["Properties"]["OnTimerEnd"]
+assert 'Set(varManualKey, "|")' in on_visible and "Set(varAdvOpen, false)" in on_visible
+assert not re.search(r"varSelMode|varWindowStart|varWindowEnd", text), "Window preselection state must not return"
+custom = controls["btnValidateCustom"]["Properties"]["OnSelect"]
+assert "CountIf(colWindows, StartAt <= s && EndAt >= e) = 1" in custom
+assert "s > Now() && e > s" in custom and "Now() < varExpiresAt" in custom
+assert custom.index("Set(varSelectedStart, Blank())") < custom.index("CountIf(colWindows")
 expiry = controls["tmrExpiry"]["Properties"]["OnTimerEnd"]
+assert "Reset(txtCustomStart)" in expiry and "Reset(txtCustomEnd)" in expiry
 slots = controls["galAvailableSlots"]["Properties"]
 assert "Set(varCurrentTime, Now())" in expiry
 assert "varSelectedStart <= varCurrentTime" in expiry
@@ -144,11 +156,6 @@ assert "Clear(colSelectedSlots)" in expiry and "Set(varSelectedStart, Blank())" 
 assert "Filter(colSlots, StartAt > varCurrentTime)" in slots["Items"]
 assert "Set(varCurrentTime, Now())" in slots["OnSelect"]
 assert "clickedSlot.StartAt <= varCurrentTime" in slots["OnSelect"]
-windows = controls["galCommonWindows"]["Properties"]
-assert "Filter(colWindows, EndAt > varCurrentTime)" in windows["Items"]
-assert "ThisItem.EndAt <= Now()" in windows["OnSelect"]
-assert "Now() >= varExpiresAt" in windows["OnSelect"]
-assert "varWindowEnd <= varCurrentTime" in expiry
 assert "Set(varCurrentTime, Now())" in controls["btnAcceptResponse"]["Properties"]["OnSelect"]
 assert controls["txtNotes"]["Control"] == "ModernTextInput@1.1.4"
 assert controls["txtNotes"]["Properties"]["Default"] == '=""'

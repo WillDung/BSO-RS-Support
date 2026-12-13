@@ -1,0 +1,77 @@
+# Round 1 Confirm schedule — booking readiness (read-only investigation, 2026-12-13)
+
+Scope: Issue #64 comment 7672367150, section C. **Investigation only.** No write, invitation, flag change, API
+visibility change or registration was performed; `manualActionEnabled` stays `false` and the Custom Page Confirm button
+stays disabled. Rules: [MASTER_PRODUCTION_RULES.md](../MASTER_PRODUCTION_RULES.md); current status:
+[CURRENT_STATE.md](CURRENT_STATE.md).
+
+## 1. Why Confirm is disabled (current implementation)
+
+| Evidence | Finding |
+| --- | --- |
+| [ManualConfirm.OnSelect.fx](../solutions/CandidateConsole/CustomPageSource/ManualConfirm.OnSelect.fx) | Unattached binding candidate. It calls `Environment.os_sr_cact({ ActionType: "RecordManualRound1Schedule", ... })`, is Onsite-only and is gated by `SchedulingBindings.manualActionEnabled`. |
+| Live Web API `$metadata` (VN LMV IT, read with the CLI identity, 2026-12-13) | The only public custom action with the `os_sr_` prefix is `os_sr_avq_complete`. **`os_sr_cact` is absent** because it is a private API. Power Fx `Environment.<action>` needs discoverable metadata, so the formula cannot bind. |
+| [Custom Page README](../solutions/CandidateConsole/CustomPageSource/README.md#manual-confirmation-concrete-platform-blocker) | The server isolation contract requires `os_sr_cact` to stay private. A prior approved visibility experiment was rolled back after `SYNTHETIC_API_CONTRACT_REJECTED`. Do not weaken the guard. |
+| Live `$metadata` for `os_sr_intv` | No interview-mode column. Online cannot be persisted as Online in the schedule table. |
+| [candidate-console.js](../solutions/CandidateConsole/WebResources/os_/bso/candidate-console.js) `createScheduleThroughCore` | Console blocks Online: "Online scheduling is disabled until its data-model and authorized booking contracts are approved." |
+
+## 2. Supported paths today
+
+| Mode | Dataverse schedule record | Outlook event / invitation |
+| --- | --- | --- |
+| Onsite | Existing Console manual editor → same-origin `POST /api/data/v9.2/os_sr_cact` → `RecordManualRound1Schedule` (Candidate Core). Audited and idempotent. | **None.** Result text states "No Outlook event or invitation was created." |
+| Online | **Not supported.** `RecordManualRound1Schedule` requires a real active `LocationId` (`INVALID_SCHEDULE_REFERENCE` for `Guid.Empty`) and the data model has no mode column. | **None.** |
+
+`RecordManualRound1Schedule` ([Operation.cs](../solutions/CandidateCore/Operation.cs),
+[DataversePlugin.cs](../solutions/CandidateCore/DataversePlugin.cs)): input `CandidateId`, `ExpectedStatus`
+(Waiting Manual Scheduling `100010002`), `CorrelationId`, `InterviewerId`, `LocationId`, `StartAt`, `EndAt` (UTC, future,
+same ICT date), `Notes`. In one transaction it creates the active schedule, moves the Candidate to Round 1 Scheduled
+(`100010003`), writes the Status History (reason: "Manual Scheduling - availability not checked") and the Operation
+Receipt. A repeat with the same correlation and fingerprint returns `DuplicateReplay`. It does **not** consult Free/Busy.
+
+The automatic `MarkRound1Scheduled` path demands fresh server-provider validation. The provider's `IsOperational` is
+always `false`, so it fails closed (see [CURRENT_STATE.md](CURRENT_STATE.md)).
+
+## 3. Outlook calendar booking (source only, not deployed)
+
+- [CalendarBookingCoordinator.cs](../solutions/AvailabilityQuery/CalendarBookingCoordinator.cs),
+  [GraphCalendarBookingAdapter.cs](../solutions/AvailabilityQuery/GraphCalendarBookingAdapter.cs) and
+  [CandidateCoreCalendarBookingLifecycle.cs](../solutions/AvailabilityQuery/CandidateCoreCalendarBookingLifecycle.cs)
+  implement create-with-`transactionId`, correlation lookup after unknown outcomes, ID-bound readback and
+  `Indeterminate` handling. They run only with injected synthetic transport.
+- [BookingRuntime](../solutions/CandidateCore/BookingRuntime) defines `os_sr_bkcmd` / `RequestRound1Booking`, work-item,
+  reservation, lock and evidence-proof tables (`os_sr_bkw`, `os_sr_bkrs`, `os_sr_bklk`, `os_sr_bke`) and a schedule
+  binding that needs `os_sr_intv_mod`, `_idem`, `_bkhsh`, `_scop`, `_careid`. **None of those tables or columns exist in
+  the live `$metadata`**, and the booking plug-in type is unregistered.
+- A Dataverse schedule record and an Outlook event are separate outcomes. The existing manual path records only the
+  former. Event creation and invitation delivery need the Graph write transport, a distinct least-privilege writer
+  identity and a trusted server boundary, none of which exist.
+
+## 4. Prepared confirmation design (proposal; not implemented)
+
+1. **Fresh revalidation.** At click time re-run the Bridge for the exact TA, Room, date and mode. Require the same
+   `requestId`, a single verified Common Free window containing the selection, and an unexpired result. This is a
+   page-level advisory check; server enforcement requires the provider to become operational.
+2. **Duplicate protection.** One `CorrelationId` (GUID) per attempt; never retry after dispatch. `DuplicateReplay` is an
+   accepted outcome. Disable Confirm while `varSaving` or `varReconcileRequired`.
+3. **Invocation.** The business operation `RecordManualRound1Schedule` only; no `Patch`, no fixed-owner Flow, no
+   client-supplied actor.
+4. **Persisted verification.** Refresh Candidate and schedules; require status `100010003`, exactly one active Round 1
+   schedule and equal TA, Room, start, end and notes (as in the Console and the formula candidate).
+5. **Reconciliation.** Any mismatch or uncertain dispatch sets `varReconcileRequired`; reconcile Schedule, Status History
+   and Receipt by correlation before any retry.
+6. **Messaging.** "Schedule recorded in ATSugg. No Outlook event or invitation was created."
+
+## 5. Remaining dependencies and the narrow authorization needed
+
+| # | Dependency | State |
+| --- | --- | --- |
+| 1 | A guard-compatible, discoverable action binding for the Custom Page, **or** a supported hand-off to the existing Console confirm flow | Open decision. Making `os_sr_cact` public conflicts with the synthetic isolation guard; an in-page binding needs an approved, separately designed public wrapper. |
+| 2 | Online persistence contract (mode column, allowed `LocationId` semantics) | Not approved; no schema change made. |
+| 3 | Server-trusted availability revalidation (`IsOperational`, trusted result hand-off, distinct result-writer identity) | Not available; see strict-v3 notes in [CURRENT_STATE.md](CURRENT_STATE.md). |
+| 4 | Outlook event creation and invitations: Graph write transport, organizer/writer identity, booking tables and plug-in registration | Not deployed; needs a separate security approval. |
+
+Narrow authorization to request for a live write test: (a) one synthetic Candidate in Waiting Manual Scheduling, one
+active TA and Room, one future weekday slot; (b) permission to run **only** `RecordManualRound1Schedule` for that
+Candidate through the existing Console Onsite path (no event, no invitation); (c) owner confirmation of dependency 1's
+design before any Custom Page binding. Online and Outlook booking stay out of scope until dependencies 2–4 are approved.

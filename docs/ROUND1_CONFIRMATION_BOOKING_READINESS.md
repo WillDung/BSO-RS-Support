@@ -62,9 +62,9 @@ always `false`, so it fails closed (see [CURRENT_STATE.md](CURRENT_STATE.md)).
    and Receipt by correlation before any retry.
 6. **Messaging.** "Schedule recorded in ATSugg. No Outlook event or invitation was created."
 
-## 5. Controlled write-test blocker and Outlook release scope (2026-12-13, Issue #64 comment 7673299033)
+## 5. Historical write-test blocker (resolved) and Outlook release scope (2026-12-13)
 
-- **Write-test blocker (verified in the live Console):** with the released Console, **Schedule Round 1** opens the Custom Page
+- **Historical write-test blocker (resolved by the scoped route and restoration documented below):** with the released Console, **Schedule Round 1** opens the Custom Page
   in NORMAL mode (`showSchedulingPanel` -> `openSchedulingCustomPage`), and the page's Confirm is intentionally unbound. The inline manual
   editor (`saveNormalRound1Schedule` -> `RecordManualRound1Schedule`) is not reachable. Eligible synthetic Candidates exist
   (read-only list: two in Waiting Manual Scheduling). Narrowest unblock options, each needing an owner decision: (a) a Console
@@ -84,14 +84,12 @@ always `false`, so it fails closed (see [CURRENT_STATE.md](CURRENT_STATE.md)).
 | # | Dependency | State |
 | --- | --- | --- |
 | 1 | A guard-compatible, discoverable action binding for the Custom Page, **or** a supported hand-off to the existing Console confirm flow | Open decision. Making `os_sr_cact` public conflicts with the synthetic isolation guard; an in-page binding needs an approved, separately designed public wrapper. |
-| 2 | Online persistence contract (mode column, allowed `LocationId` semantics) | Not approved; no schema change made. |
+| 2 | Online persistence contract (mode column, allowed `LocationId` semantics) | Product decision D7 already allows ONLINE without Location in Slice 2B, with Location required for ONSITE and legacy manual. Exact schema values/export and deployment remain unapproved and unprovisioned. |
 | 3 | Server-trusted availability revalidation (`IsOperational`, trusted result hand-off, distinct result-writer identity) | Not available; see strict-v3 notes in [CURRENT_STATE.md](CURRENT_STATE.md). |
 | 4 | Outlook event creation and invitations: Graph write transport, organizer/writer identity, booking tables and plug-in registration | Not deployed; needs a separate security approval. |
 
-Narrow authorization to request for a live write test: (a) one synthetic Candidate in Waiting Manual Scheduling, one
-active TA and Room, one future weekday slot; (b) permission to run **only** `RecordManualRound1Schedule` for that
-Candidate through the existing Console Onsite path (no event, no invitation); (c) owner confirmation of dependency 1's
-design before any Custom Page binding. Online and Outlook booking stay out of scope until dependencies 2–4 are approved.
+The single controlled manual-write authorization in comments 7673299033 and 7673633973 was consumed successfully (see evidence below). Do not repeat that test or republish the temporary route. Remaining work is source-only BookingRuntime integration and preparation of exact schema, identity, transport and deployment inputs under the existing owner direction; do not activate external booking yet.
+
 
 ## Controlled RecordManualRound1Schedule test — EXECUTED (2026-12-13, Issue #64 comments 7673299033 / 7673633973)
 
@@ -101,3 +99,7 @@ One synthetic Onsite transaction was dispatched once through the existing Consol
 - **Result (read back with the owner session):** Candidate moved Waiting Manual Scheduling -> Round 1 Scheduled; exactly one Round 1 schedule (status Active/Proposed value `100000001`, 30 minutes, ICT 14:00-14:30 on 2026-12-16, expected TA and `[DEV]` Location, note intact); one Status History (`RecordManualRound1Schedule`, "availability not checked, no Outlook meeting or invitation") and one Operation Receipt share the same correlation ID.
 - **Restore check:** after the restore and a cache clear, **Schedule Round 1** for another synthetic Candidate opens the V2.1b Custom Page.
 - **Note:** the operator CLI identity cannot read these owner-scoped rows (0 schedules, no History/Receipt); only the owner Console session can verify them.
+
+## Technical Lead next implementation boundary
+
+The manual transaction is qualified for the owner-controlled synthetic Onsite case only, not server-verified availability or Outlook booking. Preserve V2.1b, the existing private API and historical manual records. Reuse the existing `os_sr_bkcmd` composition, booking coordinator and combined-source manifest. `DispatcherDataverseComposition.VerifyForMutation` currently throws `BOOKING_PROVIDER_PROVENANCE_UNAVAILABLE`; `ApiBookingComposition` requires a server-owned scope resolver and distinct, configured actor/writer identity. The reservation composition also requires every competing scheduling path to share its boundary or be disabled; manual success does not satisfy that requirement. Implement and test these concrete source seams with injected synthetic dependencies; do not invent production identifiers or Choice values, substitute advisory browser evidence for trusted revalidation, or treat the non-importable candidate bundle as a deployed solution. Existing Windows SDK runner evidence must be distinguished from current combined-source test results. Second-BSO UAT is still pending.

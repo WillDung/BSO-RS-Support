@@ -1,10 +1,53 @@
 # Current State
 
+## VN LMV IT Free/Busy released and accepted end to end for one approved BSO (2026-12-13)
+
+**Result: advisory Free/Busy works from the actual Candidate Console in VN LMV IT** (app
+`srapp` → Candidate → Schedule Round 1 → Custom Page "ATSugg - Round 1 Availability" →
+`ATSuggAvailabilityBridge`). Released under Issue #64 comment 7667570215 (baseline
+`86f4442`); manifest:
+[CANDIDATE_CONSOLE_FREEBUSY_CUSTOM_PAGE_RELEASE_MANIFEST.json](CANDIDATE_CONSOLE_FREEBUSY_CUSTOM_PAGE_RELEASE_MANIFEST.json).
+
+- **Released:** `SCHEDULING_CUSTOM_PAGE_ENABLED=true` (Console JS/HTML, hash-pinned);
+  Custom Page published with `contextEnabled=true`, `lookupEnabled=true`,
+  `manualActionEnabled=false`; `srapp` published; Bridge `Runtime_enabled_gate` set to
+  `@outputs('Validate_request')` in the tenant (`Validate_request`, the approved-BSO caller
+  gate and Candidate/TA/Location scoping are unchanged). The checked-in
+  [definition.json](../automation/SchedulingAvailabilityBridge/definition.json) intentionally
+  stays the fail-closed template (hard-false gate, empty actor list); the enabled gate and the
+  two approved actor ids are tenant configuration kept out of Git. The flow stays On.
+- **Defects found and fixed during the live Console run:**
+  1. The Schedule button registered `showSchedulingPanel` directly, so the click `Event`
+     arrived as `mode` and the `mode === "new"` guard sent the user to the inline
+     "Free/Busy not enabled" panel instead of the Custom Page. It now wraps the call
+     (`() => showSchedulingPanel("new")`); regression test added.
+  2. Custom Page `OnVisible` used `Value(varCandidate.os_sr_cand_stat)`, which fails because
+     the status is a Choice (page showed "Candidate context could not be verified"). It now
+     compares with `'Candidate Workflow Status'.'Waiting Manual Scheduling'`.
+- **Live Console results (owner approved BSO session `c8d92a53…`):** Online (TA only) and
+  Onsite (TA + Room) return Free/Tentative/Busy intervals and exact events; 15-minute slot
+  selection accepts adjacent end slots and rejects a non-contiguous pick with the contiguity
+  warning; Common Free Windows show minute-exact windows (e.g. 16:00–16:20, 16:25–17:00 VN);
+  switching mode clears prior results and Onsite requires a Room; `Confirm ATSugg manual
+  schedule` stays disabled. Page-initiated Flow runs succeeded in 9.4–13.2 s (limit 120 s).
+  No booking, invitation, Candidate write or new permission occurred.
+- **Second approved BSO identity: NOT verified.** The Dataverse user `7e4f0ce3…` holds the
+  BSO role, but the Bridge is a Power Apps trigger (direct invocation is blocked by the
+  platform, `ListCallbackUrlOperationBlocked`), so it can only be exercised from that user's
+  own signed-in Console session, which is not available to this agent. The gate stays fail
+  closed for that user. Required action: that BSO opens the Console and runs one lookup; if it
+  is refused, set the gate back to `@and(outputs('Validate_request'), equals(false, true))`.
+- **Rollback:** private backups of the prior WebResources, flag-false Custom Page solution
+  export and the Bridge row exist outside Git (restore order: gate hard-false → previous page →
+  previous JS/HTML via ETag PATCH → scoped PublishXml).
+
 ## VN LMV IT Free/Busy live acceptance — flow level (2026-12-13)
 
+Earlier flow-level result (superseded by the release above; the dependencies it lists were
+completed by that release, except the second BSO identity).
+
 **Result: the existing `ATSuggAvailabilityBridge` returns correct minimized Free/Busy for
-Online (TA-only) and Onsite (TA + Room) in VN LMV IT. End-to-end acceptance through the
-Candidate Console and the Custom Page is NOT yet achieved** (see dependencies below).
+Online (TA-only) and Onsite (TA + Room) in VN LMV IT.**
 
 - **Target identity (verified from metadata):** model-driven app `srapp` (BSO-RS-Support,
   Solution `os_sr_bso_rs_support`) in VN LMV IT. The Candidate Console opens from that app.

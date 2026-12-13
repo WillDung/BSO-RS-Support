@@ -31,7 +31,7 @@ Screens:
                 Set(varCandidate, LookUp(Candidates, os_sr_candid = varCandidateId));
                 If(
                     IsBlank(varCandidate) ||
-                    Value(varCandidate.os_sr_cand_stat) <> 100010002,
+                    varCandidate.os_sr_cand_stat <> 'Candidate Workflow Status'.'Waiting Manual Scheduling',
                     Notify("Candidate is inaccessible or no longer waiting for manual scheduling.", NotificationType.Error),
                     Set(varContextReady, true)
                 ))

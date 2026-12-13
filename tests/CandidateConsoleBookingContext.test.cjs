@@ -193,16 +193,22 @@ test("Custom Page handoff rejects inaccessible, stale or conflicting Candidate c
   }
 });
 
-test("Custom Page handoff source stays disabled and is pinned separately from the published release", () => {
-  const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "docs",
+test("Custom Page handoff is enabled only by the approved Free/Busy release manifest", () => {
+  const handoff = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "docs",
     "CANDIDATE_CONSOLE_CUSTOM_PAGE_HANDOFF_LOCAL_MANIFEST.json"), "utf8"));
-  assert.equal(manifest.deploymentEligible, false);
-  assert.equal(manifest.customPageHandoffEnabled, false);
-  assert.match(source, /const SCHEDULING_CUSTOM_PAGE_ENABLED = false;/);
+  assert.equal(handoff.deploymentEligible, false);
+  assert.equal(handoff.customPageHandoffEnabled, false);
+  const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "docs",
+    "CANDIDATE_CONSOLE_FREEBUSY_CUSTOM_PAGE_RELEASE_MANIFEST.json"), "utf8"));
+  assert.equal(manifest.customPageHandoffEnabled, true);
+  assert.equal(manifest.schedulingBindings.manualActionEnabled, false);
+  assert.match(source, /const SCHEDULING_CUSTOM_PAGE_ENABLED = true;/);
   for (const resource of manifest.resources) {
     const bytes = fs.readFileSync(path.join(root, path.basename(resource.name)));
     assert.equal(crypto.createHash("sha256").update(bytes).digest("hex"), resource.sha256);
   }
   const js = manifest.resources.find((resource) => resource.name.endsWith("candidate-console.js"));
   assert.ok(html.includes(`candidate-console.js?v=${js.sha256.slice(0, 12)}`));
+  // The click Event must not be passed as the scheduling mode, or the Custom Page route never opens.
+  assert.match(source, /\$\("schedule-round1-button"\)\.addEventListener\("click", \(\) => showSchedulingPanel\("new"\)\);/);
 });

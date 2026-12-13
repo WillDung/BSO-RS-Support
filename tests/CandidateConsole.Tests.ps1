@@ -1136,6 +1136,9 @@ $localSource = Get-Content -LiteralPath (Join-Path $root 'docs\CANDIDATE_CONSOLE
 $handoffSource = Get-Content -LiteralPath (Join-Path $root 'docs\CANDIDATE_CONSOLE_CUSTOM_PAGE_HANDOFF_LOCAL_MANIFEST.json') -Raw | ConvertFrom-Json
 $handoffSourceMap = @{}
 foreach ($resource in $handoffSource.resources) { $handoffSourceMap[[string]$resource.name] = $resource.sha256 }
+$freeBusyRelease = Get-Content -LiteralPath (Join-Path $root 'docs\CANDIDATE_CONSOLE_FREEBUSY_CUSTOM_PAGE_RELEASE_MANIFEST.json') -Raw | ConvertFrom-Json
+$freeBusyReleaseMap = @{}
+foreach ($resource in $freeBusyRelease.resources) { $freeBusyReleaseMap[[string]$resource.name] = $resource.sha256 }
 Assert-Test ($polishManifest.status -ceq 'LOCAL_ONLY_NOT_DEPLOYED' -and
     $polishManifest.deployment.eligible -eq $false -and
     $polishManifest.deployment.helperCompatibility -ceq 'SUPPORTED_PHASE_2_2C_POLISH_MANIFEST' -and
@@ -1169,11 +1172,14 @@ Assert-Test ($phase22DManifest.status -ceq 'LOCAL_ONLY_NOT_DEPLOYED' -and
     $localSource.ancestorManifest -ceq 'P0_RUNTIME_COMBINED_SOURCE_MANIFEST.json' -and
     $handoffSource.deploymentEligible -eq $false -and
     $handoffSource.ancestorManifest -ceq 'CANDIDATE_CONSOLE_SCHEDULING_2_4_RELEASE_MANIFEST.json' -and
-    $handoffSourceMap['os_/bso/candidate-console.html'] -ceq $currentHtmlHash -and
+    $handoffSourceMap['os_/bso/candidate-console.html'] -ceq 'f07bee35cf6a8f12b750deb7a048e253d228bf518c9b6b9295b8fdaceb48d9ff' -and
     $handoffSourceMap['os_/bso/candidate-console.css'] -ceq $currentStyleHash -and
-    $handoffSourceMap['os_/bso/candidate-console.js'] -ceq $currentScriptHash -and
+    $handoffSourceMap['os_/bso/candidate-console.js'] -ceq 'bfb6865eff5870bb9aa2f464043b5f67ae4a18ba99212435f913a20ab68da6ee' -and
+    $freeBusyReleaseMap['os_/bso/candidate-console.html'] -ceq $currentHtmlHash -and
+    $freeBusyReleaseMap['os_/bso/candidate-console.css'] -ceq $currentStyleHash -and
+    $freeBusyReleaseMap['os_/bso/candidate-console.js'] -ceq $currentScriptHash -and
     $html.Contains("candidate-console.js?v=$($currentScriptHash.Substring(0, 12))")) `
-    'Preserve historical Phase 2.2D pins and verify current source-only Console hashes'
+    'Preserve historical Phase 2.2D and handoff pins and verify the current Free/Busy release Console hashes'
 Assert-Test ($deployment.Contains('[string]$CandidateConsoleReleaseManifestPath') -and
     $deployment.Contains('[string]$CandidateConsolePhase22CReleaseManifestPath') -and
     $deployment.Contains('Get-CandidateConsolePhase22CReleasePlan') -and

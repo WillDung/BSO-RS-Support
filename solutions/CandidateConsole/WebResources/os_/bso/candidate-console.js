@@ -26,7 +26,7 @@
   const AVAILABILITY_POLL_INTERVAL_MS = 2000;
   const AVAILABILITY_POLL_ATTEMPTS = 60;
   const OBSERVED_RESCHEDULE_OPERATIONAL = false;
-  const SCHEDULING_CUSTOM_PAGE_ENABLED = false;
+  const SCHEDULING_CUSTOM_PAGE_ENABLED = true;
   // Mirrors the Candidate Core RecordCall transition; the server remains authoritative.
   function canRecordCall(status) {
     return status === STATUS.needCall;
@@ -5315,7 +5315,7 @@
       renderCandidateRows(currentRows);
     });
     $("waiting-status-button").addEventListener("click", moveToWaitingManualScheduling);
-    $("schedule-round1-button").addEventListener("click", showSchedulingPanel);
+    $("schedule-round1-button").addEventListener("click", () => showSchedulingPanel("new"));
     $("record-interview-result-button").addEventListener("click", showInterviewResultPanel);
     $("reschedule-round1-button").addEventListener("click", () => { void showReschedulePanel(); });
     $("cancel-round1-button").addEventListener("click", showCancellationPanel);

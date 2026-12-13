@@ -1,0 +1,36 @@
+{
+  "manifestVersion": 1,
+  "scope": "SCHEDULING_CUSTOM_PAGE_FREEBUSY_RELEASE",
+  "status": "RELEASED_ACCEPTED_FOR_ONE_APPROVED_BSO_SECOND_BSO_PENDING",
+  "deploymentEligible": true,
+  "baseCommit": "86f4442e865632528d67fc8de46f7d018277ab47",
+  "approval": "Issue #64 comment 7667570215 (owner, 2026-12-13)",
+  "ancestorManifest": "CANDIDATE_CONSOLE_CUSTOM_PAGE_HANDOFF_LOCAL_MANIFEST.json",
+  "resources": [
+    {
+      "name": "os_/bso/candidate-console.html",
+      "webResourceId": "d83e5079-ced1-f111-a05a-7c1e52376817",
+      "previousSha256": "dd9ba67876c3938329726eec077136f7db7ca5fd01fa9512caaa5edea9ce223a",
+      "sha256": "e0bbb322ae8c25a3583cfa2c0dd428818a6bd9cac9b4564d974ffb18a0ff6fe9",
+      "javascriptCacheReference": "candidate-console.js?v=eb21af546b76"
+    },
+    {
+      "name": "os_/bso/candidate-console.css",
+      "webResourceId": "dbf3efa7-ced1-f111-a05a-002248a1ba20",
+      "previousSha256": "27cc97714eaf0e254891ecda227e132443d99f4839c6a5b873680d29d380ce93",
+      "sha256": "27cc97714eaf0e254891ecda227e132443d99f4839c6a5b873680d29d380ce93"
+    },
+    {
+      "name": "os_/bso/candidate-console.js",
+      "webResourceId": "564803aa-ced1-f111-a05c-70a8a581cbfa",
+      "previousSha256": "809468b7453930f791dfa1f12cc8a58583e76b4a4830dc58f6127890ff82ed93",
+      "sha256": "eb21af546b7630ff8b3cebd49d8b439b3b87a3808701a54ce1d94069c7f38fe9"
+    }
+  ],
+  "customPageHandoffEnabled": true,
+  "schedulingBindings": {
+    "contextEnabled": true,
+    "lookupEnabled": true,
+    "manualActionEnabled": false
+  }
+}

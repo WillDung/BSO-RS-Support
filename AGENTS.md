@@ -19,6 +19,8 @@ Use the [minimum necessary security and acceptance policy](docs/MINIMUM_SECURITY
 
 ## Execution preference (owner direction)
 
+- Target the existing BSO-RS-Support model-driven AppModule `srapp` in Solution `os_sr_bso_rs_support`, not Recruitment Candidate Pipeline. Use the existing Candidate Console route and its Round 1 Availability Custom Page. Confirm the app identity before navigating or editing. Owner prefers Claude Sonnet selected explicitly in local VS Code Agent mode, not Copilot Fusion; preserve existing approved MCP/browser tooling and permissions.
+
 - All ATSSug Power Platform implementation, Studio/Flow editing and authorized runtime acceptance must target the existing LMV IT environment (VN LMV IT). Do not switch to DEV, Sandbox or another environment without explicit owner direction. This target choice does not grant additional access or supersede applicable execution restrictions. Keep private environment identifiers outside public Git.
 
 - Free/Busy is the sole P0 focus until live acceptance. Do not divert to unrelated UI/UX or security refactoring.

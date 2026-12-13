@@ -15,7 +15,14 @@ Then inspect only the relevant specialized design, requirement, security, integr
 
 ## Required preflight
 
-Before implementation, report the requested outcome, current factual state, relevant files, bounded proposed changes, dependencies and risks, and a focused validation plan. Do not implement until the requested phase and scope are clear. Obtain explicit approval before material architecture or product-decision changes. Trivial documentation corrections do not require approval unless they alter a business decision.
+Use the [minimum necessary security and acceptance policy](docs/MINIMUM_SECURITY_AND_ACCEPTANCE.md). For already-authorized work, reuse verified evidence and proceed directly with the smallest relevant change and focused validation. Do not repeat preflight, inventories, approvals, or successful unchanged tests. Obtain explicit approval only when the task requires a material architecture/product decision or exceeds its authorized scope. Preserve essential native authorization, data protection and transactional integrity; do not bypass applicable external restrictions.
+
+## Execution preference (owner direction)
+
+- Free/Busy is the sole P0 focus until live acceptance. Do not divert to unrelated UI/UX or security refactoring.
+- For Power Apps Studio and Power Automate, prefer the existing authenticated local Windows Execution Agent with Playwright for deterministic browser operations and Computer Use for visual/editor interaction. Use supported tool capabilities, not a cloud checkout lacking the required session.
+- Prefer actual execution over manual handoff when tools are available and the action is permitted. If one UI tool cannot operate a control, use the other for a permitted operation. Do not switch tools or identities to circumvent an execution or data-use restriction.
+- Keep project-specific gates and duplicate checks at the lowest necessary level. Preserve applicable native permissions, external restrictions, and evidence of actual outcomes. If execution is genuinely blocked, state the exact dependency once and avoid repetitive blocked attempts.
 
 ## Guardrails
 

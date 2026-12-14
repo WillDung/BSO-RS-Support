@@ -171,6 +171,14 @@ The owner explicitly confirms ATSSug submissions are paused and no transactions 
 
 ## Production-to-Production delivery (OWNER CORRECTION, 2026-12-06)
 
+Both the current environment and the future destination environment are Production environments, as explicitly confirmed by the owner. The current Production environment is used by the owner as Developer/Admin to develop and validate ATSSug; later the solution will be published into another person's Production environment. This supersedes the previous DEV-first classification. Development activity does not change the environment type.
+
+- Prioritize functional delivery in the current Production environment using existing authorized access and applicable Production change controls. Do not classify the target as DEV or use DEV-only exceptions merely to expedite release. Historical tooling labels and organization-specific development branches must be independently checked for compatibility with actual Production classification.
+- Separate current-target release acceptance from future destination acceptance. Do not require the future destination's identities, sharing or connections to qualify the current target; preserve security and authorization for all actual current-target users and data.
+- Reuse the Core 1.0.16 artifact and existing offline evidence where compatible. Verify actual target classification, supported runtime paths, exact package/configuration migration, recovery and relevant security evidence. No blind repinning, permissions expansion or bypass of mandatory controls.
+- Prepare portable solution deployment, with destination-specific connection references, environment variables, identity and role mappings, record access and business UAT. Do not carry source-environment identity bindings into destination blindly.
+- Keep Calendar activation separate. No new DEV environment or governance framework requested. No live Apply, permission or configuration mutation authorized by this documentation correction alone.
+
 **Source:** owner decision at commit `b2057ca4bf599880b28f1fce03f77a87e46ab752`. Both the current environment and the future destination are Production; development activity does not change the environment type. Use existing authorized access and applicable Production controls, not DEV-only exceptions. Qualify the current target independently of the future destination's identities, sharing and connections, without weakening current-target security.
 
 Reuse the Core 1.0.16 artifact and verified evidence where compatible. Prepare a portable Solution with destination-specific identity, role, access, variable and connection mapping; do not copy source bindings blindly. Keep Calendar activation separate. This decision does not authorize live Apply, permission changes or configuration mutations.
@@ -183,6 +191,52 @@ Reuse the Core 1.0.16 artifact and verified evidence where compatible. Prepare a
 - NORMAL operations must still validate the authenticated caller, explicit business policy, record scope, transaction, audit and idempotency; neither administrator bypass nor impersonation is part of the application workflow. The corrective policy requires actor ownership or effective record Write in addition to Read, so shared-record coverage must be verified separately.
 - Synthetic isolation retains its separate restrictive caller and guard contract. Core Recruitment qualification is independent of Calendar activation; the existing Calendar requester/writer boundary is not expanded.
 - This decision does not authorize role or Dataverse changes, policy activation, deployment or Apply. Source-only test results do not establish live authorization or transaction behavior.
+## Two equivalent business users (OWNER CLARIFICATION, 2026-12-06)
+
+**Source:** Owner confirms one of the two users is the owner personally and the other performs equivalent business duties. ATSSug is a Lightweight Internal Application for two equivalent recruitment users.
+
+- Both users require the same business capabilities, not necessarily identical Dataverse administrative roles. Preserve legitimate existing administrative assignments subject to organizational policy; do not treat administrator rights as proof of ordinary-user authorization or rely on bypass/impersonation to implement business operations.
+- Verify both actual identities locally and their permitted Core access. The observed System Administrator inheritance for BSO 2 requires confirmation of legitimate existing scope; the reported missing Candidate Create privilege for BSO 1 requires checking the actual server-side authorization path. Do not grant privileges, elevate execution, or bypass checks to make tests pass.
+- Both users are intended to use recruitment workflows including Create/Edit, Record Call, Manual Scheduling and results/history; Calendar and booking are separate acceptance scope. Existing requester/writer runtime authorization remains unchanged until separately qualified.
+- Reconcile only verified candidate-specific security baseline evidence after resolving the actual access findings. Do not require identical roles or historical headcount. Preserve Core 1.0.15, verified rollback, and 106-row membership. Read-only Preflight only; no rebuild, new rights, role changes, Apply, deploy or activation.
+
+## BSO dual-role acceptance and independent Core release (OWNER APPROVED, CONDITIONAL VERIFICATION, 2026-12-06)
+
+**Source:** Product Owner approves the two existing BSO accounts and permits BSO User 2 to also be the technical Result Writer, conditional on verifying exact identities and appropriate effective access. Apply Lightweight Internal Application.
+
+- Supersedes the earlier requirement that the technical Result Writer must not be a BSO application user. The Calendar requester and Result Writer must still be distinct principals. Preserve caller/initiator checks, existing connector authorization and the single configured Calendar requester; no implicit second requester.
+- Confirm the two actual accounts locally with the owner, including the dual-role identity. Review effective Core access for both, including inherited rights and the writer's elevated access, against intended business scope. No additional privileges, new identities, role changes or blanket acceptance of unauthorized access.
+- Core Recruitment deployment qualification is independent of Calendar activation. Keep Calendar/automatic booking disabled pending separate runtime authorization and acceptance. Do not treat a Calendar-only issue as a Core blocker if independence and relevant security invariants are verified. Do not waive shared security requirements.
+- Once the approved principals and current effective security scope are verified, reconcile the candidate-specific security fingerprint and protected baseline consistently, retaining historical evidence and disclosing any unavailable historical principal snapshot. Run existing read-only Preflight. Keep identity details outside Git.
+- Preserve the qualified Core 1.0.15 package, verified 1.0.13 rollback and approved 106-row Solution membership. No rebuild, new permissions, Dataverse writes, Apply, deployment, registration, publish or activation authorized.
+
+## Two official BSO users (OWNER APPROVED, CONDITIONAL IDENTITY VERIFICATION, 2026-12-06)
+
+**Supersession:** the dual-role decision above permits the verified second BSO to be the Result Writer; the remaining identity and security requirements below still apply.
+
+**Source:** Product Owner explicitly approves two official BSO users for ATSSug, conditional on verifying that the two existing directly assigned BSO-role accounts are the intended authorized users. Apply Lightweight Internal Application and existing rights only.
+
+- This supersedes the historical single-BSO application-user headcount, not the existing Calendar runtime's single configured requester binding. The second user's Calendar access remains subject to the existing authorization boundary; do not enable a second requester or change routing implicitly.
+- Confirm both actual principals against owner-authorized identities using protected local evidence. The observed count of two direct assignments is not identity approval by itself. Preserve the distinct technical result-writer identity; it is not automatically an approved BSO user.
+- Reconcile the current security baseline using the exact verified assignment set, canonical privilege maps, relevant security metadata and existing effective access. Verify no unauthorized principal, privilege expansion or unexpected team assignment. If the historical hash cannot be decomposed, record that limitation and review the current scope explicitly; do not claim historical equality.
+- Once identity and security scope are verified, update only the candidate-specific security fingerprint and associated protected baseline consistently. Do not change historical pins, roles, team membership, privileges or Dataverse data to satisfy release tooling. Keep identity values and detailed evidence outside Git.
+- Run the existing read-only Core 1.0.15 Preflight after reconciliation; preserve the qualified artifact and verified rollback. No rebuild, new permissions, registration, Apply, deployment, publish or activation is authorized by this decision.
+- Any future implementation for two-user Calendar requester support must preserve caller/initiator checks and requester/result-writer separation and use existing authorized rights. This decision is not live Calendar acceptance.
+
+## Lightweight Internal Application (OWNER REQUIREMENT, 2026-12-06)
+
+**Source:** Product Owner directive: ATSSug serves only two users; avoid excessive barriers. Apply **Lightweight Internal Application — BUSINESS FIRST** across development, release and operations.
+
+- Optimize for a small internal application, not enterprise-scale release governance. Prioritize working recruitment workflows, usability and acceptance by the actual users.
+- Prefer simple existing architecture, permissions, connections and tooling. Do not introduce new infrastructure, certificates, privileges or release frameworks by default.
+- Simplify project-added release gates: use target identity, affected package/assembly/handler/API/dependency checks and relevant security invariants. Whole-Solution version or membership drift alone should not block an assembly-only update when the relevant dependencies and security boundaries have been verified. Reconcile relevant drift; never blindly repin or disable validation.
+- Reuse verified previous artifacts or existing supported recovery mechanisms. Avoid mandatory custom rollback frameworks or repeated rehearsals for every routine release unless required by risk or organizational policy.
+- Keep release manifests, journals, documentation and approvals minimal; avoid repeated comprehensive security reviews where the security boundary has not changed. Retain necessary audit evidence and applicable organizational requirements. Project-specific CMS signing may be removed only when confirmed not mandatory.
+- Prefer focused regression tests plus real business UAT. Offline test results are not evidence of live functionality. Prioritize Create/Edit Candidate, Record Call, Manual Scheduling, Calendar availability, authorized Outlook/Teams booking, Reschedule/Cancel, results and history.
+- One Product Owner decision path for project-level approvals; this does not replace mandatory organizational approvals or authorize an unspecified live mutation.
+- Minimum release path: Build/Test → verified recovery option → exact-target scoped deployment → business UAT → GO LIVE.
+- Preserve data, least privilege, confidentiality, correct environment, recovery capability and existing authorized connector boundaries. Two application users does not imply two BSO requesters, changing the existing requester/result-writer separation, or expanding roles. Existing specific business and security decisions remain in force unless explicitly superseded.
+- Apply these principles to Core 1.0.15 and Calendar work. Review and implement narrow tooling changes where justified; this policy entry is not evidence that gates have already been changed, nor authorization to bypass existing checks, merge code, deploy, publish or activate.
 
 ## Combined Calendar participants (APPROVED, 2026-11-11)
 
@@ -197,6 +251,8 @@ Reuse the Core 1.0.16 artifact and verified evidence where compatible. Prepare a
 Actual mapping, privilege-preservation and provider results are recorded in [Current State](CURRENT_STATE.md).
 
 ## Single-BSO Check Calendar (APPROVED, 2026-11-07)
+
+**2026-12-06 clarification:** the two-official-BSO decision above supersedes the historical application-user headcount only; the existing single Calendar requester binding and technical identity separation remain unchanged.
 
 **Source:** the owner's "SIMPLIFY TO SINGLE-BSO CHECK CALENDAR" request.
 

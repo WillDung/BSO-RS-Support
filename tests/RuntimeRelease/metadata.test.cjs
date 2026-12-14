@@ -39,3 +39,39 @@ test('existing fields are never recreated or silently altered', () => {
     assert.throws(() => plan({tables: [current, current]}), /Ambiguous/);
     assert.throws(() => plan({tables: []}), /Existing Interview/);
 });
+
+test('staged schema covers the command, typed response and exact reservation dependencies', () => {
+    const stage = require('../../solutions/BookingRuntimeMetadata/stage-b.cjs');
+    const inventory = {tables: [{logicalName: 'os_sr_intv', ownership: 'UserOwned',
+        optimisticConcurrency: true, columns: [], keys: []}]};
+    const proposed = stage(inventory);
+    assert.equal(proposed.activation, false);
+    const fields = proposed.tables.flatMap(t => t.columns);
+    assert.equal(fields.length, 68);
+    assert.equal(proposed.relationships.length, 10);
+    assert.equal(new Set(proposed.relationships.map(r => r.schemaName)).size, 10);
+    assert.ok(fields.filter(c => c.type === 'DateTime').every(c =>
+        c.behavior === 'UserLocal' && c.wire === 'UTC'));
+    const approved = new Set(fields.map(c => c.logicalName));
+    const legacy = new Set('cand chg end loc nts recat ref res rnd rnts rsn stat strt ta'.split(' ')
+        .map(s => 'os_sr_intv_' + s));
+    for (const folder of ['CandidateCore', 'AvailabilityQuery']) {
+        const root = path.resolve(__dirname, '../../solutions', folder);
+        for (const file of fs.readdirSync(root, {recursive: true}).filter(f => f.endsWith('.cs'))) {
+            const text = fs.readFileSync(path.join(root, file), 'utf8');
+            for (const column of text.match(/\bos_sr_intv_[a-z0-9_]+/g) ?? [])
+                assert.ok(approved.has(column) || legacy.has(column), column);
+        }
+    }
+    const [api, command] = proposed.registrations;
+    assert.ok(proposed.registrations.every(r => r.private && !r.register && r.stage === 30));
+    const read = file => fs.readFileSync(path.resolve(__dirname, '../../solutions', file), 'utf8');
+    const writer = read('AvailabilityQuery/BookingRuntime/ApiBookingComposition.cs');
+    const response = read('AvailabilityQuery/BookingRuntime/ApiBookingHost.cs');
+    const names = (source, pattern) => [...new Set([...source.matchAll(pattern)].map(m => m[1]))].sort();
+    assert.deepEqual(names(writer, /request\["(\w+)"\] =/g), Object.keys(command.required).sort());
+    assert.deepEqual(names(response, /output\["(\w+)"\] =/g), Object.keys(api.outputs).sort());
+    assert.deepEqual(command.methods, ['Begin', 'Verify']);
+    inventory.tables[0].optimisticConcurrency = false;
+    assert.throws(() => stage(inventory));
+});

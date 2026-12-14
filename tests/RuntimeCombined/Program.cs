@@ -476,6 +476,9 @@ internal static partial class Program
     {
         private ParameterCollection inputs = null!;
         private readonly ParameterCollection outputs = new();
+        private readonly ParameterCollection shared = new();
+        internal IPluginExecutionContext? Parent { get; set; }
+        internal Guid EffectiveUser { get; set; } = BookingWriter;
         private string message = null!;
         private int depth;
         private bool transaction;
@@ -498,7 +501,9 @@ internal static partial class Program
             "get_MessageName" => message,
             "get_InputParameters" => inputs,
             "get_OutputParameters" => outputs,
-            "get_UserId" => BookingWriter,
+            "get_SharedVariables" => shared,
+            "get_ParentContext" => Parent,
+            "get_UserId" => EffectiveUser,
             "get_InitiatingUserId" => initiating,
             "get_OrganizationId" => Organization,
             "get_Stage" => 30,

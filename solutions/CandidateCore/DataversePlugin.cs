@@ -50,28 +50,28 @@ namespace os_sr_cact
                 context.UserId != context.InitiatingUserId || context.InitiatingUserId != request.Actor)
                 throw new OperationError("MANUAL_RESERVATION_TRANSACTION_REQUIRED");
             policy.RequireReady(context);
-            if (request.Action == "CancelRound1" ||
-                request.Action == "RequestReschedule" && request.ObservedSchedule == null)
-                throw new OperationError("MANUAL_RESERVATION_RELEASE_PROOF_UNAVAILABLE");
-            if (request.Action != ActionRequest.ManualScheduleAction && request.Action != "RequestReschedule")
-                throw new OperationError("SHARED_SCHEDULING_BOUNDARY_UNAVAILABLE");
         }
 
         public void AfterExecution(IOrganizationService service, IPluginExecutionContext context,
             ActionRequest request, ActionResult result, DataverseStore store)
         {
-            if (request.Action == "RequestReschedule")
+            if (request.Action == "RequestReschedule" || request.Action == "CancelRound1")
             {
                 var observed = request.ObservedSchedule;
-                if (observed == null || observed.CandidateId != request.CandidateId ||
+                if ((observed != null && observed.CandidateId != request.CandidateId) ||
                     result.CandidateId != request.CandidateId)
                     throw new OperationError("MANUAL_RESERVATION_RELEASE_PROOF_UNAVAILABLE");
                 try
                 {
-                    new BookingRuntime.DataverseReservationStore(service, context, settings)
-                        .ReleaseManualReschedule(new BookingRuntime.ManualRescheduleReleaseProof
+                    var claims = new BookingRuntime.DataverseReservationStore(service, context, settings);
+                    var scheduleId = result.Replay ? claims.ReleasedSchedule(request.Correlation) :
+                        store.UpdatedRound1ScheduleId;
+                    if (scheduleId == Guid.Empty || (observed != null && observed.ScheduleId != scheduleId))
+                        throw new OperationError("MANUAL_RESERVATION_RELEASE_PROOF_UNAVAILABLE");
+                    claims.ReleaseManualSchedule(new BookingRuntime.ManualReleaseProof
                         {
-                            ScheduleId = observed.ScheduleId, CandidateId = observed.CandidateId,
+                            Cancellation = request.Action == "CancelRound1",
+                            ScheduleId = scheduleId, CandidateId = result.CandidateId,
                             ActorId = request.Actor, CorrelationId = request.Correlation,
                             Fingerprint = request.Fingerprint, ResultPending = ActionRequest.ResultPending,
                             Waiting = ActionRequest.Waiting, Scheduled = ActionRequest.Scheduled,
@@ -84,7 +84,7 @@ namespace os_sr_cact
                 }
                 return;
             }
-            if (request.Action != ActionRequest.ManualScheduleAction) return;
+            if (!ActionRequest.IsScheduleConfirmation(request.Action)) return;
             var schedule = store.GetCurrentRound1Schedule(result.CandidateId);
             if (schedule == null || schedule.Status != ActionRequest.ScheduleActive ||
                 schedule.CandidateId != request.CandidateId ||
@@ -1353,6 +1353,9 @@ namespace os_sr_cact
             return ReadBackSchedule(request, id, candidateId, scheduleStatus);
         }
 
+#if BOOKING_RUNTIME_SOURCE
+        internal Guid UpdatedRound1ScheduleId { get; private set; }
+#endif
         public InterviewScheduleState UpdateRound1Schedule(
             ActionRequest request, InterviewScheduleState schedule, int scheduleStatus)
         {
@@ -1393,6 +1396,9 @@ namespace os_sr_cact
                     Target = row,
                     ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches
                 }));
+#if BOOKING_RUNTIME_SOURCE
+            UpdatedRound1ScheduleId = schedule.Id;
+#endif
             return ReadBackSchedule(request, schedule.Id, schedule.CandidateId, scheduleStatus);
         }
 

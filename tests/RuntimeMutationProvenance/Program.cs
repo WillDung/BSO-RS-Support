@@ -1,4 +1,8 @@
 internal static class MutationMain
 {
-    private static void Main() => Program.MutationProvenanceTests();
+    private static void Main()
+    {
+        Program.MutationProvenanceTests();
+        Program.HostTests();
+    }
 }

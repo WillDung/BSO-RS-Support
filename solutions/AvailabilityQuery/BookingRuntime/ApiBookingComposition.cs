@@ -10,6 +10,9 @@ namespace os_sr_avqg.BookingRuntime
     // Supplied by a future, independently reviewed host; none of these gates imply deployment.
     internal sealed class BookingApiSettings
     {
+#if STAGE_B
+        internal BookingApiSettings ForInvocation() => (BookingApiSettings)MemberwiseClone();
+#endif
         internal bool Enabled { get; set; }
         internal bool SchemaApproved { get; set; }
         internal bool IdentityBound { get; set; }

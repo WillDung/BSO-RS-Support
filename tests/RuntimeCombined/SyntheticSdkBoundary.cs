@@ -82,7 +82,7 @@ internal sealed class SyntheticSdkBoundary : IOrganizationService
             response.Results["AccessRights"] = CandidateWriteAccess &&
                 access.Principal.LogicalName == "systemuser" && access.Principal.Id == ActorId &&
                 access.Target.LogicalName == "os_sr_cand" && access.Target.Id == CandidateId
-                ? AccessRights.WriteAccess : AccessRights.None;
+                ? AccessRights.ReadAccess | AccessRights.WriteAccess : AccessRights.None;
             return response;
         }
         if (request is RetrieveEntityRequest entity && entity.LogicalName == "os_sr_bkw")

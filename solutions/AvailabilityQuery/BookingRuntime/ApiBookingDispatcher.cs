@@ -90,11 +90,24 @@ namespace os_sr_avqg.BookingRuntime
     }
 
 #if !AVAILABILITY_ONLY_PACKAGE
-    // Registration and a separately reviewed composition are deliberately absent.
+    // Public registration remains disabled. Only a trusted composition root can inject a host.
     public sealed class CandidateBookingApiPlugin : IPlugin
     {
+#if STAGE_B
+        private readonly BookingApiHost? host;
+        public CandidateBookingApiPlugin() { }
+        internal CandidateBookingApiPlugin(BookingApiHost host) => this.host = host;
+
+        public void Execute(IServiceProvider serviceProvider)
+        {
+            if (host == null) throw new InvalidPluginExecutionException("BOOKING_API_DISABLED");
+            try { host.Execute(serviceProvider); }
+            catch (Exception) { throw new InvalidPluginExecutionException("BOOKING_API_REJECTED"); }
+        }
+#else
         public void Execute(IServiceProvider serviceProvider) =>
             throw new InvalidPluginExecutionException("BOOKING_API_DISABLED");
+#endif
     }
 #endif
 }

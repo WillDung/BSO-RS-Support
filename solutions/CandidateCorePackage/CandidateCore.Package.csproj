@@ -32,4 +32,15 @@
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="All" />
     <PackageReference Include="Microsoft.PowerApps.MSBuild.Plugin" Version="1.52.1" PrivateAssets="All" />
   </ItemGroup>
+  <PropertyGroup Condition="'$(BookingCandidate)' == 'true' and '$(Configuration)' == 'Release'">
+    <DefineConstants>$(DefineConstants);STAGE_B;BOOKING_RUNTIME_SOURCE</DefineConstants>
+    <Version>1.0.21</Version>
+    <AssemblyVersion>1.0.21.0</AssemblyVersion>
+    <FileVersion>1.0.21.0</FileVersion>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(BookingCandidate)' == 'true' and '$(Configuration)' == 'Release'">
+    <Compile Include="../CandidateCore/BookingRuntime/*.cs" Link="BookingRuntime/%(Filename)%(Extension)" />
+    <Compile Include="../AvailabilityQuery/BookingRuntime/ReferenceProvenance.cs" Link="BookingRuntime/ReferenceProvenance.cs" />
+    <Reference Include="System.Runtime.Serialization" />
+  </ItemGroup>
 </Project>

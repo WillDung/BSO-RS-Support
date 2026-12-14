@@ -48,6 +48,17 @@ internal sealed class ReservationStoreSettings
     public int CancelledScheduleStatusValue { get; set; }
     public int WithdrawnScheduleStatusValue { get; set; }
     public int MaximumIntervalMinutes { get; set; }
+
+#if STAGE_B
+    internal ReservationStoreSettings ForManualCaller(Guid caller)
+    {
+        if (caller == Guid.Empty || caller == AuthorizedWriterId || AuthorizedWriterId == Guid.Empty)
+            throw new ReservationStoreException("RESERVATION_TRANSACTION_REQUIRED");
+        var copy = (ReservationStoreSettings)MemberwiseClone();
+        copy.AuthorizedWriterId = caller;
+        return copy;
+    }
+#endif
 }
 
 internal sealed class ReservationRequest
@@ -79,8 +90,9 @@ internal sealed class ReservationReleaseRequest
     public Guid ProofCorrelationId { get; set; }
 }
 
-internal sealed class ManualRescheduleReleaseProof
+internal sealed class ManualReleaseProof
 {
+    public bool Cancellation { get; set; }
     public Guid ScheduleId { get; set; }
     public Guid CandidateId { get; set; }
     public Guid ActorId { get; set; }
@@ -233,7 +245,20 @@ internal sealed class DataverseReservationStore
     public ReservationStoreResult Release(ReservationReleaseRequest request) =>
         Release(request, null);
 
-    internal ReservationStoreResult ReleaseManualReschedule(ManualRescheduleReleaseProof request, bool replay)
+    internal Guid ReleasedSchedule(Guid correlation)
+    {
+        RequireReady();
+        if (correlation == Guid.Empty) throw Error("RESERVATION_RELEASE_INVALID");
+        var rows = Find(new ConditionExpression(ReleaseCorrelationColumn, ConditionOperator.Equal,
+            correlation.ToString("D")), MaximumReservationRows() + 1);
+        var id = rows.FirstOrDefault()?.GetAttributeValue<EntityReference>(ScheduleIdColumn)?.Id;
+        if (!id.HasValue || id == Guid.Empty || rows.Count != 3 ||
+            rows.Any(row => row.GetAttributeValue<EntityReference>(ScheduleIdColumn)?.Id != id))
+            throw Error("RESERVATION_RELEASE_BINDING_INVALID");
+        return id.Value;
+    }
+
+    internal ReservationStoreResult ReleaseManualSchedule(ManualReleaseProof request, bool replay)
     {
         RequireReady();
         if (request == null || request.ScheduleId == Guid.Empty || request.CandidateId == Guid.Empty ||
@@ -258,7 +283,7 @@ internal sealed class DataverseReservationStore
         return result;
     }
 
-    private ReservationStoreResult Release(ReservationReleaseRequest request, ManualRescheduleReleaseProof? manualReschedule)
+    private ReservationStoreResult Release(ReservationReleaseRequest request, ManualReleaseProof? manual)
     {
         RequireReady();
         ValidateReleaseRequest(request);
@@ -279,7 +304,7 @@ internal sealed class DataverseReservationStore
         rows = FindByOperation(request.OperationId);
         schedule = service.Retrieve(ScheduleTable, request.ScheduleId, ScheduleColumns);
         ValidateReleaseBinding(request, rows, schedule);
-        if (manualReschedule == null) ValidateReleaseProof(request, schedule);
+        if (manual == null) ValidateReleaseProof(request, schedule);
         else
         {
             var scheduleRows = Find(new ConditionExpression(ScheduleIdColumn, ConditionOperator.Equal,
@@ -287,7 +312,7 @@ internal sealed class DataverseReservationStore
             if (rows.Count == 0 || scheduleRows.Count != rows.Count ||
                 scheduleRows.Any(row => row.GetAttributeValue<string>(OperationIdColumn) != request.OperationId.ToString("D")))
                 throw Error("RESERVATION_RELEASE_BINDING_INVALID");
-            ValidateManualRescheduleProof(request, manualReschedule, rows, schedule);
+            ValidateManualProof(request, manual, rows, schedule);
         }
         var currentKeys = BuildKeysFromSchedule(schedule, request.OperationId,
             settings.Round1OptionValue);
@@ -307,7 +332,8 @@ internal sealed class DataverseReservationStore
 
         if (rows.All(IsReleased))
         {
-            var expectedReason = manualReschedule == null ? ReleaseReason(request.Proof) : ManualRescheduleReceiptAction;
+            var expectedReason = manual == null ? ReleaseReason(request.Proof) :
+                manual.Cancellation ? ManualCancellationReceiptAction : ManualRescheduleReceiptAction;
             if (rows.Any(row =>
                 row.GetAttributeValue<string>(ReleaseReasonColumn) != expectedReason ||
                 row.GetAttributeValue<string>(ReleaseCorrelationColumn) !=
@@ -336,7 +362,8 @@ internal sealed class DataverseReservationStore
             var update = new Entity(ReservationTable, row.Id) { RowVersion = row.RowVersion };
             update[ActiveKeyColumn] = ReleasedKey(request.OperationId, originalKey);
             update[ReleasedAtColumn] = now;
-            update[ReleaseReasonColumn] = manualReschedule == null ? ReleaseReason(request.Proof) : ManualRescheduleReceiptAction;
+            update[ReleaseReasonColumn] = manual == null ? ReleaseReason(request.Proof) :
+                manual.Cancellation ? ManualCancellationReceiptAction : ManualRescheduleReceiptAction;
             update[ReleaseCorrelationColumn] = request.ProofCorrelationId.ToString("D");
             update[ReleaseActorColumn] = new EntityReference("systemuser", request.ActorId);
             service.Execute(new UpdateRequest
@@ -698,7 +725,7 @@ internal sealed class DataverseReservationStore
         RequireReceipt(request, cancellationAction);
     }
 
-    private void ValidateManualRescheduleProof(ReservationReleaseRequest release, ManualRescheduleReleaseProof request,
+    private void ValidateManualProof(ReservationReleaseRequest release, ManualReleaseProof request,
         IReadOnlyCollection<Entity> rows, Entity schedule)
     {
         var owner = schedule.GetAttributeValue<EntityReference>("ownerid");
@@ -706,7 +733,8 @@ internal sealed class DataverseReservationStore
         if (schedule.Id != request.ScheduleId || request.CandidateId != release.CandidateId ||
             owner?.LogicalName != "systemuser" || owner.Id != request.ActorId ||
             ReadRoomId(schedule.GetAttributeValue<EntityReference>("os_sr_intv_loc")) == null ||
-            schedule.GetAttributeValue<OptionSetValue>("os_sr_intv_stat")?.Value != settings.WithdrawnScheduleStatusValue ||
+            schedule.GetAttributeValue<OptionSetValue>("os_sr_intv_stat")?.Value !=
+                (request.Cancellation ? settings.CancelledScheduleStatusValue : settings.WithdrawnScheduleStatusValue) ||
             schedule.GetAttributeValue<OptionSetValue>("os_sr_intv_res")?.Value != request.ResultPending ||
             schedule.GetAttributeValue<OptionSetValue>("os_sr_intv_bkst") != null ||
             (schedule.GetAttributeValue<OptionSetValue>("os_sr_intv_mod") is OptionSetValue mode && mode.Value != settings.OfflineModeValue) ||
@@ -724,7 +752,8 @@ internal sealed class DataverseReservationStore
             throw Error("RESERVATION_RELEASE_NOT_PROVEN");
         RequireExactManualReceipt(release.OperationId, "RecordManualRound1Schedule", fingerprint,
             release.CandidateId, request.Waiting, request.Scheduled);
-        RequireExactManualReceipt(request.CorrelationId, ManualRescheduleReceiptAction, request.Fingerprint,
+        RequireExactManualReceipt(request.CorrelationId,
+            request.Cancellation ? ManualCancellationReceiptAction : ManualRescheduleReceiptAction, request.Fingerprint,
             release.CandidateId, request.Scheduled, request.NeedCall);
     }
 
@@ -742,7 +771,9 @@ internal sealed class DataverseReservationStore
         var receipt = page.Entities.Count == 1 ? page.Entities[0] : null;
         var candidate = receipt?.GetAttributeValue<EntityReference>("os_sr_oprc_cand");
         if (page.MoreRecords || receipt == null || candidate?.LogicalName != CandidateTable ||
-            candidate.Id != candidateId || receipt.GetAttributeValue<string>("os_sr_oprc_cact") != action ||
+            candidate.Id != candidateId || (receipt.GetAttributeValue<string>("os_sr_oprc_cact") != action &&
+                !(action == "RecordManualRound1Schedule" &&
+                  receipt.GetAttributeValue<string>("os_sr_oprc_cact") == "MarkRound1Scheduled")) ||
             receipt.GetAttributeValue<string>("os_sr_oprc_hash") != fingerprint ||
             receipt.GetAttributeValue<string>("os_sr_oprc_ver") != "1" ||
             receipt.GetAttributeValue<int?>("os_sr_oprc_prevstat") != previous ||

@@ -163,6 +163,31 @@ internal static partial class Program
 
     private static void ObservedRescheduleTests()
     {
+        foreach (var action in new[] { "CancelRound1", "RequestReschedule" })
+        {
+            var f = new ObservedFixture(seedSchedule: false);
+            var ctx = f.CreateManualScheduleThroughHost();
+            ctx.InputParameters.Clear();
+            ctx.OutputParameters.Clear();
+            ctx.InputParameters["ActionType"] = action;
+            ctx.InputParameters["CandidateId"] = Candidate;
+            ctx.InputParameters["CorrelationId"] = Guid.NewGuid();
+            ctx.InputParameters["ExpectedStatus"] = ActionRequest.Scheduled;
+            ctx.InputParameters["Reason"] = "Synthetic change";
+            if (action == "RequestReschedule")
+            {
+                ctx.InputParameters["InterviewerId"] = Ta;
+                ctx.InputParameters["LocationId"] = Room;
+                ctx.InputParameters["StartAt"] = f.Now.Date.AddDays(4).AddHours(3);
+                ctx.InputParameters["EndAt"] = f.Now.Date.AddDays(4).AddHours(4);
+            }
+            f.InvokeManual(ctx);
+            Check(f.ReleasedCount() == 3 && f.Reservations().All(row =>
+                row.GetAttributeValue<string>("os_sr_bkrs_relrsn") == action), "atomic release " + action);
+            f.InvokeManual(ctx);
+            Check((string)ctx.OutputParameters["ResultCode"] == "DuplicateReplay" &&
+                f.ReleasedCount() == 3 && f.Service.Count("os_sr_oprc") == 2, "release replay " + action);
+        }
         {
             var f = new ObservedFixture(seedSchedule: false);
             try

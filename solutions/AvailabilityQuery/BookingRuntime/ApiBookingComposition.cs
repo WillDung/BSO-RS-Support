@@ -31,11 +31,78 @@ namespace os_sr_avqg.BookingRuntime
     }
 
     // Must resolve and validate scope from server-owned Candidate/isolation evidence.
-    // No resolver is provided until that binding has been approved.
     internal interface IBookingApiScopeResolver
     {
         Guid Resolve(IOrganizationService callerService, IPluginExecutionContext context,
             Entity candidate);
+    }
+
+    // The host supplies trusted isolation evidence independently of the API request.
+    // Reload on every authorization because a booking can change the Candidate version.
+    internal sealed class BookingScopeEvidence
+    {
+        internal Guid OrganizationId { get; }
+        internal Guid ActorId { get; }
+        internal Guid CandidateId { get; }
+        internal string CandidateVersion { get; }
+        internal Guid ScopeId { get; }
+
+        internal BookingScopeEvidence(Guid organizationId, Guid actorId, Guid candidateId,
+            string candidateVersion, Guid scopeId) =>
+            (OrganizationId, ActorId, CandidateId, CandidateVersion, ScopeId) =
+            (organizationId, actorId, candidateId, candidateVersion, scopeId);
+    }
+
+    internal sealed class ServerBookingApiScopeResolver : IBookingApiScopeResolver
+    {
+        private readonly Func<Guid, BookingScopeEvidence?> load;
+
+        internal ServerBookingApiScopeResolver(Func<Guid, BookingScopeEvidence?> load) =>
+            this.load = load ?? throw new ArgumentNullException(nameof(load));
+
+        public Guid Resolve(IOrganizationService callerService, IPluginExecutionContext context,
+            Entity candidate)
+        {
+            if (callerService == null || context == null || context.OrganizationId == Guid.Empty ||
+                context.InitiatingUserId == Guid.Empty || candidate == null ||
+                candidate.LogicalName != "os_sr_cand" || candidate.Id == Guid.Empty ||
+                string.IsNullOrWhiteSpace(candidate.RowVersion))
+                return Guid.Empty;
+
+            BookingScopeEvidence? evidence;
+            try { evidence = load(candidate.Id); }
+            catch (Exception) { return Guid.Empty; }
+
+            return evidence != null && evidence.OrganizationId == context.OrganizationId &&
+                evidence.ActorId == context.InitiatingUserId && evidence.CandidateId == candidate.Id &&
+                evidence.CandidateVersion == candidate.RowVersion ? evidence.ScopeId : Guid.Empty;
+        }
+    }
+
+    // Construct per server-approved binding. Never populate from InputParameters.
+    // The host owns the scope assignment, Dataverse owns the current row version.
+    internal sealed class DataverseBookingScopeLoader : IBookingApiScopeResolver
+    {
+        private readonly Guid organization, actor, candidateId, scope;
+
+        internal DataverseBookingScopeLoader(Guid organization, Guid actor, Guid candidateId, Guid scope) =>
+            (this.organization, this.actor, this.candidateId, this.scope) =
+            (organization, actor, candidateId, scope);
+
+        public Guid Resolve(IOrganizationService callerService, IPluginExecutionContext context, Entity candidate)
+        {
+            if (scope == Guid.Empty || context == null || candidate == null ||
+                context.OrganizationId != organization || context.InitiatingUserId != actor ||
+                candidate.Id != candidateId) return Guid.Empty;
+
+            return new ServerBookingApiScopeResolver(id =>
+            {
+                var current = callerService.Retrieve("os_sr_cand", id, new ColumnSet("versionnumber"));
+                if (current == null || current.LogicalName != "os_sr_cand" || current.Id != candidateId)
+                    return null;
+                return new BookingScopeEvidence(organization, actor, current.Id, current.RowVersion, scope);
+            }).Resolve(callerService, context, candidate);
+        }
     }
 
     internal sealed class DataverseBookingApiComposition : IBookingApiComposition

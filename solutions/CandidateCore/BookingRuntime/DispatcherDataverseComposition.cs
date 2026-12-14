@@ -17,6 +17,56 @@ namespace os_sr_cact.BookingRuntime
         void RequireProviderDispatchDisabled(IPluginExecutionContext context);
     }
 
+    // Both synchronous hosts must use the same deployed lock/claim tables.
+    // Host attestations are server settings, never fields on the command.
+    internal sealed class SharedSchedulingBoundary : IBookingReservationBoundaryPolicy, IManualReservationServerPolicy
+    {
+        private readonly Guid organization, writer;
+        private readonly bool ready, providerDisabled;
+
+        internal SharedSchedulingBoundary(Guid organization, Guid writer,
+            bool pathsEnrolled = false, bool backfillComplete = false,
+            bool keysActive = false, bool isolationVerified = false, bool providerDisabled = false)
+        {
+            this.organization = organization;
+            this.writer = writer;
+            ready = organization != Guid.Empty && writer != Guid.Empty && pathsEnrolled &&
+                backfillComplete && keysActive && isolationVerified;
+            this.providerDisabled = providerDisabled;
+        }
+
+        private void RequireTransaction(IPluginExecutionContext context)
+        {
+            if (!ready || context == null || context.OrganizationId != organization ||
+                !context.IsInTransaction || context.Stage != 30 || context.Mode != 0 ||
+                context.Depth < 1 || context.InitiatingUserId == Guid.Empty)
+                throw new OperationError("SHARED_SCHEDULING_BOUNDARY_UNAVAILABLE");
+        }
+
+        public void RequireReady(IPluginExecutionContext context)
+        {
+            RequireTransaction(context);
+            if (context.Depth != 1 || context.UserId != context.InitiatingUserId ||
+                context.UserId == writer ||
+                (context.MessageName != "os_sr_cact" && context.MessageName != "os_sr_obsact2"))
+                throw new OperationError("MANUAL_RESERVATION_TRANSACTION_REQUIRED");
+        }
+
+        public void RequireSharedBoundary(IPluginExecutionContext context)
+        {
+            RequireTransaction(context);
+            if (context.MessageName != BookingSdkDispatcher.MessageName ||
+                context.UserId != writer || context.InitiatingUserId == writer)
+                throw new OperationError("SHARED_SCHEDULING_BOUNDARY_UNAVAILABLE");
+        }
+
+        public void RequireProviderDispatchDisabled(IPluginExecutionContext context)
+        {
+            RequireSharedBoundary(context);
+            if (!providerDisabled) throw new OperationError("SHARED_SCHEDULING_BOUNDARY_UNAVAILABLE");
+        }
+    }
+
     internal interface IBookingWorkReferencePolicy
     {
         string Create(IOrganizationService service, IPluginExecutionContext context,
@@ -30,6 +80,39 @@ namespace os_sr_cact.BookingRuntime
     internal interface IBookingWorkerIdentityPolicy
     {
         void Authorize(IPluginExecutionContext context, Guid actorId, Guid operationId, Guid candidateId);
+        void RequireWork(IPluginExecutionContext context, WorkItem item);
+    }
+
+    // Only the server host can supply this binding. The operation and Candidate are
+    // checked against persisted intent, receipt, work and claims by VerifyForMutation.
+    internal sealed class BookingWorkerBinding : IBookingWorkerIdentityPolicy
+    {
+        private readonly Guid organization, writer, worker, actor, scope;
+
+        internal BookingWorkerBinding(Guid organization, Guid writer, Guid worker, Guid actor, Guid scope)
+        {
+            if (organization == Guid.Empty || scope == Guid.Empty || writer == Guid.Empty ||
+                worker == Guid.Empty || actor == Guid.Empty || writer == worker ||
+                writer == actor || worker == actor)
+                throw new OperationError("BOOKING_WORKER_BINDING_INVALID");
+            (this.organization, this.writer, this.worker, this.actor, this.scope) =
+                (organization, writer, worker, actor, scope);
+        }
+
+        public void Authorize(IPluginExecutionContext context, Guid actorId, Guid operationId, Guid candidateId)
+        {
+            if (context == null || context.OrganizationId != organization || context.UserId != writer ||
+                context.InitiatingUserId != worker || context.MessageName != BookingSdkDispatcher.MessageName ||
+                !context.IsInTransaction || context.Mode != 0 || context.Stage != 30 || context.Depth < 1 ||
+                actorId != actor || operationId == Guid.Empty || candidateId == Guid.Empty)
+                throw new OperationError("BOOKING_WORKER_DENIED");
+        }
+
+        public void RequireWork(IPluginExecutionContext context, WorkItem item)
+        {
+            Authorize(context, item.ActorId, item.OperationId, item.CandidateId);
+            if (item.ScopeId != scope) throw new OperationError("BOOKING_WORKER_DENIED");
+        }
     }
 
     // Everything required to prove provider-mutation provenance. Absent => fail closed.
@@ -103,6 +186,9 @@ namespace os_sr_cact.BookingRuntime
             var item = new WorkItemDataverseStore(service, context, provenance.WorkPolicy,
                 provenance.WorkSettings).Read(operationId);
             BookingWorkBinding.Require(service, context, binding, item, provenance.References);
+            // The configured worker-only path must also reject the persisted actor
+            // initiating directly (the generic binding check permits that actor).
+            provenance.Worker.RequireWork(context, item);
             new DataverseReservationStore(service, context, settings, worker).Verify(binding.Reservation);
         }
     }

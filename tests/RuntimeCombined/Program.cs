@@ -27,6 +27,7 @@ internal static partial class Program
         MissingBoundaryGuaranteesRollBack();
         ReplayRejectsMissingEvidence();
         InvalidContextAndAccessAreRejected();
+        ChangedScopeRejectsIssuedGrant();
         DisabledWorkerDoesNotDispatch();
         Console.WriteLine($"PASS: {assertions} combined source transaction assertions; worker/provider E2E unavailable");
     }
@@ -183,7 +184,7 @@ internal static partial class Program
                 host.Submit(input);
                 throw new Exception("FAIL: missing boundary guarantee accepted");
             }
-            catch (InvalidOperationException error) when (error.Message == "SYNTHETIC_BOUNDARY_UNAVAILABLE")
+            catch (OperationError error) when (error.Message == "SHARED_SCHEDULING_BOUNDARY_UNAVAILABLE")
             {
                 Check(string.IsNullOrEmpty(host.Grant().GetAttributeValue<string>("os_sr_bkgr_opid")) &&
                     host.Fixture.Service.Count("os_sr_intv") == 0 &&
@@ -192,6 +193,28 @@ internal static partial class Program
                     host.Fixture.Service.Count("os_sr_bkw") == 0,
                     "missing shared boundary or disabled-provider guarantee rolls back");
             }
+        }
+    }
+
+    private static void ChangedScopeRejectsIssuedGrant()
+    {
+        var host = new CombinedHost();
+        var input = SubmitInput(host.Capability(), "Onsite");
+        host.Fixture.Resolver.ScopeId = Guid.NewGuid();
+        host.ApiSettings.ScopeResolver = new DataverseBookingScopeLoader(Organization, Actor,
+            Candidate, host.Fixture.Resolver.ScopeId.Value);
+        input["ScopeId"] = BookingScope; // A client cannot restore the old binding.
+        try
+        {
+            host.Submit(input);
+            throw new Exception("FAIL: grant reused after scope change");
+        }
+        catch (CandidateBookingContractException error)
+        {
+            Check(error.Message == "BOOKING_CAPABILITY_EXPIRED_OR_CONSUMED" &&
+                string.IsNullOrEmpty(host.Grant().GetAttributeValue<string>("os_sr_bkgr_opid")) &&
+                host.Fixture.Service.Count("os_sr_intv") == 0 && host.WorkCreateAttempts == 0,
+                "scope drift invalidates the grant before intent or work creation");
         }
     }
 
@@ -297,6 +320,7 @@ internal static partial class Program
         internal readonly SyntheticSdkBoundary Service;
         internal readonly SyntheticPolicy Policy;
         private readonly BookingApiDispatcher api;
+        internal readonly BookingApiSettings ApiSettings;
         private readonly ServiceFactory factory;
         internal int WorkCreateAttempts;
 
@@ -321,27 +345,32 @@ internal static partial class Program
                 if (request.RequestName != BookingSdkDispatcher.MessageName) return null;
                 if (!Fixture.Service.TransactionActive) throw new InvalidOperationException("SYNTHETIC_TRANSACTION_REQUIRED");
                 var context = CombinedContext.Create(request.Parameters, BookingSdkDispatcher.MessageName, 2);
+                var shared = new SharedSchedulingBoundary(Organization, BookingWriter,
+                    pathsEnrolled: Policy.SharedBoundaryAvailable, backfillComplete: true,
+                    keysActive: true, isolationVerified: true, providerDisabled: Policy.ProviderDisabled);
                 var commands = new BookingCommandDispatcher(Service, Service, context, Fixture.Store,
-                    boundary, new DataverseBookingReservationComposition(settings, boundary),
-                    new DataverseBookingWorkItemComposition(settings, workSettings, boundary, boundary), BookingWriter);
+                    boundary, new DataverseBookingReservationComposition(settings, shared),
+                    new DataverseBookingWorkItemComposition(settings, workSettings, boundary, shared), BookingWriter);
                 new BookingSdkDispatcher(commands).Execute(context);
                 var response = new OrganizationResponse();
                 foreach (var pair in context.OutputParameters) response.Results[pair.Key] = pair.Value;
                 return response;
             };
             Service.OnCreate = entity => { if (entity.LogicalName == "os_sr_bkw") WorkCreateAttempts++; };
-            api = new BookingApiDispatcher(new DataverseBookingApiComposition(new BookingApiSettings
+            ApiSettings = new BookingApiSettings
             {
                 Enabled = true, SchemaApproved = true, IdentityBound = true, UniqueGrantKeyConfigured = true,
                 OrganizationId = Organization, ActorId = Actor, WriterId = BookingWriter, RoleId = Role,
-                ScopeResolver = new SyntheticScopeResolver(), WaitingStatus = ActionRequest.Waiting,
+                ScopeResolver = new DataverseBookingScopeLoader(Organization, Actor, Candidate, BookingScope),
+                WaitingStatus = ActionRequest.Waiting,
                 ScheduledStatus = ActionRequest.Scheduled, OnlineModeValue = 1, OnsiteModeValue = 2,
                 ActiveScheduleStatus = ActionRequest.ScheduleActive,
                 AllowedModes = new[] { InterviewMode.Online, InterviewMode.Onsite },
                 AllowedDurations = new[] { 30, 60 },
                 StateValues = Enum.GetValues<BookingPersistenceState>()
                     .ToDictionary(state => state.ToString(), StateValue)
-            }), BookingWriter);
+            };
+            api = new BookingApiDispatcher(new DataverseBookingApiComposition(ApiSettings), BookingWriter);
         }
 
         internal CandidateBookingCapabilityV1 Capability()
@@ -432,16 +461,6 @@ internal static partial class Program
         }
         public void RequireDispatchQuiescence(IPluginExecutionContext context, WorkItem item) =>
             throw new InvalidOperationException("SYNTHETIC_OUTCOME_UNAVAILABLE");
-    }
-
-    private sealed class SyntheticScopeResolver : IBookingApiScopeResolver
-    {
-        public Guid Resolve(IOrganizationService callerService, IPluginExecutionContext context, Entity candidate)
-        {
-            if (candidate.Id != Candidate || context.InitiatingUserId != Actor)
-                throw new InvalidOperationException("SYNTHETIC_SCOPE_DENIED");
-            return BookingScope;
-        }
     }
 
     private sealed class ServiceFactory : IOrganizationServiceFactory

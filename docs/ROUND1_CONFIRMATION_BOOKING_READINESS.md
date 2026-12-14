@@ -124,3 +124,30 @@ registration or live Graph write exists; the private Candidate Core API is untou
   project can reuse them. Historical runs of that project are not current evidence.
 - **Remaining gaps:** production worker identity policy and settings, server-owned scope resolver for `ApiBookingComposition`,
   shared reservation boundary covering competing manual scheduling, importable solution metadata with resolved Choice values, writer settings.
+
+## Booking API scope validation (2026-12-14)
+
+Issue #64, local changes against `0e446e7`. [ServerBookingApiScopeResolver](../solutions/AvailabilityQuery/BookingRuntime/ApiBookingComposition.cs)
+loads server evidence on each authorization after the existing caller role, Candidate read and write-access checks.
+It requires an exact organization, initiating actor, Candidate and row version match and a nonempty scope.
+Missing, stale or failed lookups yield `BOOKING_AUTHORIZATION_REQUIRED`. An absent resolver still disables composition.
+[DataverseBookingScopeLoader](../solutions/AvailabilityQuery/BookingRuntime/ApiBookingComposition.cs) requires a server-approved organization, actor, Candidate and scope binding for the invocation. It rereads the Candidate version through the caller service. Only synthetic hosts supply these settings here.
+
+[BookingWorkerBinding and SharedSchedulingBoundary](../solutions/CandidateCore/BookingRuntime/DispatcherDataverseComposition.cs) check the authenticated worker against persisted work and gate the existing manual and booking stores on shared enrollment, backfill, key activation and transaction isolation evidence. Both stores lock Candidate/Round and resources before checking overlaps. Synthetic races exercised both commit orders and retained claims after an uncertain outcome. Existing public entry points and provider gates are unchanged.
+
+The [offline metadata planner](../solutions/BookingRuntimeMetadata/plan.cjs) selects source dependencies from the proposal, adds the cancellation proof timestamp and leaves booking-only Interview columns optional for existing manual rows. This is a proposed delta for review. Target comparison, Choice integers, date behaviors, registrations, identity settings and shared lock/backfill verification remain open.
+
+Focused synthetic results against the local changes follow. Run each .NET project with `dotnet run --project tests/<suite>/<suite>.Tests.csproj --no-restore` after local dependency restore.
+
+| Suite | Passed assertions |
+| --- | ---: |
+| RuntimeApiComposition | 43 |
+| RuntimeCombined | 27 |
+| RuntimeMutationProvenance | 26 |
+| RuntimeDispatcher | 201 |
+| RuntimeReservation | 89 |
+| RuntimeStage2Core | 11 |
+| RuntimeStage2Combined | 43 including RuntimeCombined |
+
+`node --test tests/RuntimeRelease/metadata.test.cjs` passed both tests. No worker/provider end-to-end run or live change occurred.
+The earlier snapshot compilation issue was resolved separately at `0e446e7` (16 assertions reported by the owner).

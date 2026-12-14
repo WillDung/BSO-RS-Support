@@ -26,6 +26,27 @@ internal static class Program
         var resolved = dependencies.Authorization.Resolve(caller, Candidate);
         Check(resolved.ScopeId == Scope && resolved.CandidateRowVersion == "v1",
             "authorized caller and scope resolved from server binding");
+        settings.ScopeResolver = new DataverseBookingScopeLoader(Org, Actor, Candidate, Scope);
+        context.InputParameters["ScopeId"] = Guid.NewGuid();
+        Check(dependencies.Authorization.Resolve(caller, Candidate).ScopeId == Scope && sdk.ScopeReads == 1,
+            "scope comes only from the server binding and a fresh caller read");
+        sdk.ScopeVersion = "v2";
+        Reject(() => dependencies.Authorization.Resolve(caller, Candidate), "BOOKING_AUTHORIZATION_REQUIRED");
+        sdk.ScopeVersion = null;
+        Reject(() => dependencies.Authorization.Resolve(caller, Candidate), "BOOKING_AUTHORIZATION_REQUIRED");
+        sdk.ScopeVersion = "v1";
+        foreach (var invalid in new[]
+        {
+            new DataverseBookingScopeLoader(Guid.NewGuid(), Actor, Candidate, Scope),
+            new DataverseBookingScopeLoader(Org, Writer, Candidate, Scope),
+            new DataverseBookingScopeLoader(Org, Actor, Guid.NewGuid(), Scope),
+            new DataverseBookingScopeLoader(Org, Actor, Candidate, Guid.Empty)
+        })
+        {
+            settings.ScopeResolver = invalid;
+            Reject(() => dependencies.Authorization.Resolve(caller, Candidate), "BOOKING_AUTHORIZATION_REQUIRED");
+        }
+        settings.ScopeResolver = new DataverseBookingScopeLoader(Org, Actor, Candidate, Scope);
         sdk.WriteAccess = false;
         Reject(() => dependencies.Authorization.Resolve(caller, Candidate), "BOOKING_AUTHORIZATION_REQUIRED");
         sdk.WriteAccess = true;
@@ -33,9 +54,27 @@ internal static class Program
         Reject(() => dependencies.Authorization.Resolve(caller, Candidate), "BOOKING_AUTHORIZATION_REQUIRED");
         sdk.RoleAccess = true;
         Reject(() => dependencies.Authorization.Resolve(caller, Guid.NewGuid()), "BOOKING_AUTHORIZATION_REQUIRED");
+        BookingScopeEvidence? current = Evidence();
+        settings.ScopeResolver = new ServerBookingApiScopeResolver(_ => current);
+        Check(dependencies.Authorization.Resolve(caller, Candidate).ScopeId == Scope, "fresh scope");
+        foreach (var invalid in new BookingScopeEvidence?[]
+        {
+            null, new(Guid.NewGuid(), Actor, Candidate, "v1", Scope),
+            new(Org, Writer, Candidate, "v1", Scope),
+            new(Org, Actor, Guid.NewGuid(), "v1", Scope),
+            new(Org, Actor, Candidate, "v0", Scope),
+            new(Org, Actor, Candidate, "v1", Guid.Empty)
+        })
+        {
+            current = invalid;
+            Reject(() => dependencies.Authorization.Resolve(caller, Candidate), "BOOKING_AUTHORIZATION_REQUIRED");
+        }
+        settings.ScopeResolver = new ServerBookingApiScopeResolver(_ => throw new Exception("private detail"));
+        Reject(() => dependencies.Authorization.Resolve(caller, Candidate), "BOOKING_AUTHORIZATION_REQUIRED");
+        Check(sdk.CommandCalls == 0, "scope failures do not dispatch commands");
         settings.ScopeResolver = null;
         Reject(() => composition.Create(sdk, sdk, context), "BOOKING_API_DISABLED");
-        settings.ScopeResolver = new ScopeBinding();
+        settings.ScopeResolver = new ServerBookingApiScopeResolver(id => id == Candidate ? Evidence() : null);
         settings.Enabled = false;
         Reject(() => composition.Create(sdk, sdk, context), "BOOKING_API_DISABLED");
         settings.Enabled = true;
@@ -145,7 +184,7 @@ internal static class Program
     {
         Enabled = true, SchemaApproved = true, IdentityBound = true, UniqueGrantKeyConfigured = true,
         OrganizationId = Org, ActorId = Actor, WriterId = Writer, RoleId = Role,
-        ScopeResolver = new ScopeBinding(), WaitingStatus = 7, ScheduledStatus = 8,
+        ScopeResolver = new ServerBookingApiScopeResolver(id => id == Candidate ? Evidence() : null), WaitingStatus = 7, ScheduledStatus = 8,
         OnlineModeValue = 1, OnsiteModeValue = 2, ActiveScheduleStatus = 3,
         AllowedModes = new[] { InterviewMode.Online }, AllowedDurations = new[] { 30 },
         StateValues = new Dictionary<string, int>
@@ -168,11 +207,7 @@ internal static class Program
         throw new Exception("Expected " + message);
     }
 
-    private sealed class ScopeBinding : IBookingApiScopeResolver
-    {
-        public Guid Resolve(IOrganizationService service, IPluginExecutionContext context, Entity candidate) =>
-            candidate.Id == Candidate && context.InitiatingUserId == Actor ? Scope : Guid.Empty;
-    }
+    private static BookingScopeEvidence Evidence() => new(Org, Actor, Candidate, "v1", Scope);
 
     private sealed class Sdk : IOrganizationService
     {
@@ -180,8 +215,17 @@ internal static class Program
         public string LastCommand = "";
         public int CommandCalls;
         public Entity? Intent;
-        public Entity Retrieve(string table, Guid id, ColumnSet columns) =>
-            new Entity(table, id) { RowVersion = "v1", ["os_sr_cand_stat"] = new OptionSetValue(7) };
+        public int ScopeReads;
+        public string? ScopeVersion = "v1";
+        public Entity Retrieve(string table, Guid id, ColumnSet columns)
+        {
+            if (table == "os_sr_cand" && columns.Columns.SequenceEqual(new[] { "versionnumber" }))
+            {
+                ScopeReads++;
+                return new Entity(table, id) { RowVersion = ScopeVersion ?? throw new Exception("private") };
+            }
+            return new Entity(table, id) { RowVersion = "v1", ["os_sr_cand_stat"] = new OptionSetValue(7) };
+        }
         public EntityCollection RetrieveMultiple(QueryBase query)
         {
             var table = ((QueryExpression)query).EntityName;

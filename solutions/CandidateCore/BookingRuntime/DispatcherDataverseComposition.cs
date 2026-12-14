@@ -271,6 +271,7 @@ namespace os_sr_cact.BookingRuntime
         internal ReservationRequest Reservation { get; private set; } = null!;
         internal string IntentVersion { get; private set; } = "";
         internal string ReferenceFingerprint { get; private set; } = "";
+        internal Guid CareerId { get; private set; }
 
         internal static PersistedBookingBinding Load(IOrganizationService service,
             IPluginExecutionContext context, ReservationStoreSettings settings,
@@ -356,7 +357,7 @@ namespace os_sr_cact.BookingRuntime
                 .Replace("-", "").ToLowerInvariant();
             return new PersistedBookingBinding
             {
-                Reservation = reservation, IntentVersion = row.RowVersion, ReferenceFingerprint = referenceHash
+                Reservation = reservation, IntentVersion = row.RowVersion, ReferenceFingerprint = referenceHash, CareerId = career
             };
         }
 

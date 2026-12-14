@@ -8,7 +8,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <NoWarn>$(NoWarn);NU1701;CS8600;CS8601;CS8602;CS8603;CS8604;CS8618</NoWarn>
-    <DefineConstants>$(DefineConstants);BOOKING_RUNTIME_SOURCE</DefineConstants>
+    <DefineConstants>$(DefineConstants);STAGE_B;BOOKING_RUNTIME_SOURCE</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../RuntimeSnapshot/SnapshotSupport.cs" />

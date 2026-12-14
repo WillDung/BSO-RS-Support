@@ -16,7 +16,7 @@
   <PropertyGroup Condition="'$(AvailabilityOnlyPackage)' == 'true' and '$(Configuration)' == 'Release'">
     <DefineConstants>$(DefineConstants);AVAILABILITY_ONLY_PACKAGE</DefineConstants>
   </PropertyGroup>
-  <ItemGroup>
+  <ItemGroup Condition="'$(BookingCandidate)' != 'true' or '$(Configuration)' != 'Release'">
     <Compile Remove="BookingRuntime/ApiBookingComposition.cs" />
     <Compile Remove="BookingRuntime/ApiBookingStatusReader.cs" />
   </ItemGroup>
@@ -32,4 +32,13 @@
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="All" />
     <PackageReference Include="Microsoft.PowerApps.MSBuild.Plugin" Version="1.52.1" PrivateAssets="All" />
   </ItemGroup>
+  <ItemGroup Condition="'$(BookingCandidate)' == 'true' and '$(Configuration)' == 'Release'">
+    <Compile Include="../CandidateCore/BookingRuntime/HostBinding.cs" Link="BookingRuntime/HostBinding.cs" />
+  </ItemGroup>
+  <PropertyGroup Condition="'$(BookingCandidate)' == 'true' and '$(Configuration)' == 'Release'">
+    <DefineConstants>$(DefineConstants);STAGE_B;BOOKING_RUNTIME_SOURCE</DefineConstants>
+    <Version>1.0.5</Version>
+    <AssemblyVersion>1.0.5.0</AssemblyVersion>
+    <FileVersion>1.0.5.0</FileVersion>
+  </PropertyGroup>
 </Project>

@@ -143,7 +143,20 @@ namespace os_sr_cact.BookingRuntime
 
     public sealed class CandidateBookingCommandPlugin : IPlugin
     {
+#if STAGE_B
+        private readonly BookingCommandHost? host;
+        public CandidateBookingCommandPlugin() { }
+        internal CandidateBookingCommandPlugin(BookingCommandHost host) => this.host = host;
+
+        public void Execute(IServiceProvider serviceProvider)
+        {
+            if (host == null) throw new InvalidPluginExecutionException("BOOKING_COMMAND_DISABLED");
+            try { host.Execute(serviceProvider); }
+            catch (Exception) { throw new InvalidPluginExecutionException("BOOKING_COMMAND_REJECTED"); }
+        }
+#else
         public void Execute(IServiceProvider serviceProvider) =>
             throw new InvalidPluginExecutionException("BOOKING_COMMAND_DISABLED");
+#endif
     }
 }

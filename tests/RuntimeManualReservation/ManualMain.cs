@@ -58,15 +58,13 @@ internal static class ManualMain
         using (var tx = Begin(db))
         {
             var service = new ReadAccessService(tx);
-            Reject(() => boundary.BeforeExecution(service, context,
-                Request("CancelRound1", first.CandidateId!.Value, Start, Start.AddMinutes(23))),
-                "MANUAL_RESERVATION_RELEASE_PROOF_UNAVAILABLE");
-            Reject(() => boundary.BeforeExecution(service, context,
-                Request("RequestReschedule", first.CandidateId!.Value, Start, Start.AddMinutes(23))),
-                "MANUAL_RESERVATION_RELEASE_PROOF_UNAVAILABLE");
-            Reject(() => boundary.BeforeExecution(service, context,
-                Request("MarkRound1Scheduled", first.CandidateId!.Value, Start, Start.AddMinutes(23))),
-                "SHARED_SCHEDULING_BOUNDARY_UNAVAILABLE");
+            foreach (var action in new[] { "CancelRound1", "RequestReschedule" })
+                Reject(() => Apply(boundary, service, context,
+                    Request(action, first.CandidateId!.Value, Start, Start.AddMinutes(23)), false),
+                    "MANUAL_RESERVATION_RELEASE_PROOF_UNAVAILABLE");
+            Reject(() => Apply(boundary, service, context,
+                Request("MarkRound1Scheduled", first.CandidateId!.Value, Start, Start.AddMinutes(23)), true),
+                "RESERVATION_NOT_FOUND");
             Reject(() => boundary.BeforeExecution(service, Context(false), first),
                 "MANUAL_RESERVATION_TRANSACTION_REQUIRED");
             policy.Ready = false;

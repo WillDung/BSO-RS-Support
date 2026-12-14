@@ -57,6 +57,9 @@ namespace os_sr_cact
             if (actorId == Guid.Empty || actorId != policy.FirstActor && actorId != policy.SecondActor)
                 throw new OperationError("NORMAL_BUSINESS_ACTOR_REJECTED");
             if (!CandidateOperation.MutationMatrix.ContainsKey(action) &&
+#if FLOW_BOOKING_SOURCE
+                action != "os_sr_flowbook" &&
+#endif
                 action != Round1Availability.CapabilitiesAction &&
                 action != Round1Availability.QueryAction)
                 throw new OperationError("NORMAL_BUSINESS_ACTION_REJECTED");

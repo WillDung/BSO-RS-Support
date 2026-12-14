@@ -10,13 +10,14 @@ internal static partial class Program
         private readonly Fixture fixture;
         internal bool Fail;
         internal bool Drift;
+        internal bool UseIntent { get; set; }
         internal SnapshotResolverFactory(Fixture fixture) => this.fixture = fixture;
         public IReferenceContextResolver Create(IOrganizationService service, IPluginExecutionContext context) => this;
         public ReferenceContext Resolve(ReferenceLookup lookup)
         {
             if (Fail) throw new InvalidOperationException();
             var intent = fixture.Service.GetByValue("os_sr_intv", "os_sr_intv_idem", lookup.OperationId.ToString("D"));
-            return new ReferenceContext
+            var reference = new ReferenceContext
             {
                 OperationId = lookup.OperationId, CandidateId = lookup.CandidateId, QueryId = lookup.QueryId,
                 ActorId = Actor, ScopeId = BookingScope, CandidateVersion = "1", IntentVersion = intent.RowVersion,
@@ -30,6 +31,23 @@ internal static partial class Program
                 CareerId = Career, CareerVersion = "1",
                 CvUrl = Drift ? "https://example.invalid/changed" : "https://example.invalid/cv", CvVersion = "candidate-url-v1"
             };
+            if (UseIntent)
+            {
+                reference.StartUtc = intent.GetAttributeValue<DateTime>("os_sr_intv_strt");
+                reference.EndUtc = intent.GetAttributeValue<DateTime>("os_sr_intv_end");
+                reference.CandidateVersion = intent.GetAttributeValue<string>("os_sr_intv_cvrv");
+                reference.CandidateMailbox = "synthetic.candidate@example.invalid";
+                reference.TaMailbox = "synthetic.ta@example.invalid";
+                reference.RoomMailbox = "synthetic.room@example.invalid";
+                reference.CvUrl = fixture.Resolver.CvUrl;
+                if (!intent.Contains("os_sr_intv_loc"))
+                {
+                    reference.Mode = "online";
+                    reference.RoomId = null;
+                    reference.RoomVersion = reference.RoomMailbox = reference.RoomMailboxVersion = null;
+                }
+            }
+            return reference;
         }
     }
 

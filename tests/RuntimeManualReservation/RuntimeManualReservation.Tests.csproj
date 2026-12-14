@@ -11,6 +11,7 @@
     <DefineConstants>$(DefineConstants);BOOKING_RUNTIME_SOURCE</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../AvailabilityQueryOfflineBridge/JavaScriptSerializerShim.cs" />
     <Compile Remove="WorkerActor/**/*.cs" />
     <Compile Include="../RuntimeReservation/Program.cs" Link="ReservationHarness.cs" />
     <Compile Include="../../solutions/CandidateCore/DataversePlugin.cs" Link="DataversePlugin.cs" />

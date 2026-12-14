@@ -40,6 +40,7 @@ internal static class Program
             PartialAcquisitionRollback);
         Run("Online reserves TA without a Room",
             OnlineWithoutRoom);
+        Run("manual and automatic overlap races in both commit orders", MixedRaces);
         Run("manual schedules share Candidate/Round and resource reservations",
             ManualSchedulingUsesSameBoundary);
         Run("interval, timezone, actor, and scope validation fail closed",
@@ -339,15 +340,12 @@ internal static class Program
         tx.Commit();
     }
 
-    private static void ManualSchedulingUsesSameBoundary()
+    private static ReservationRequest SeedManual(FakeDataverse db, Guid candidate, Guid ta, Guid room, Guid? scope = null)
     {
-        var db = new FakeDataverse();
-        var request = BookingRequest(Guid.NewGuid(), CandidateA, TaA, RoomA, Start.AddMinutes(5), Start.AddMinutes(35));
+        var request = BookingRequest(Guid.NewGuid(), candidate, ta, room, Start.AddMinutes(5), Start.AddMinutes(35));
         request.OperationKind = ReservationOperationKind.ManualSchedule;
-        request.OperationId = request.ScheduleId;
+        request.ScopeId = scope;
         request.ExpectedScheduleStatusValue = Values.Active;
-        request.RequestFingerprint = Fingerprint(request.OperationId, request.CandidateId,
-            request.TeachingAssistantId, request.RoomId, request.StartUtc, request.EndUtc);
         var schedule = Schedule(request);
         schedule.Attributes.Remove("os_sr_intv_mod");
         schedule.Attributes.Remove("os_sr_intv_idem");
@@ -355,6 +353,44 @@ internal static class Program
         schedule.Attributes.Remove("os_sr_intv_bkst");
         schedule.Attributes.Remove("os_sr_intv_scop");
         db.SeedSchedule(schedule);
+        return request;
+    }
+
+    private static void MixedRaces()
+    {
+        foreach (var manualWins in new[] { true, false })
+        foreach (var conflict in new[] { "candidate", "TA", "room" })
+        {
+            var db = new FakeDataverse();
+            var manual = SeedManual(db, CandidateA, TaA, RoomA);
+            var start = Start.AddMinutes(conflict == "candidate" ? 60 : 30);
+            var booking = BookingRequest(Guid.NewGuid(), conflict == "candidate" ? CandidateA : CandidateB,
+                conflict == "TA" ? TaA : TaB, conflict == "room" ? RoomA : RoomB, start, start.AddMinutes(30));
+            db.SeedSchedule(Schedule(booking));
+            var winner = manualWins ? manual : booking;
+            var loser = manualWins ? booking : manual;
+            using var first = db.Begin();
+            using var second = db.Begin();
+            Store(first.Service, Context()).Acquire(winner);
+            Store(second.Service, Context()).Acquire(loser);
+            first.Commit();
+            Throws<FakeDataverse.FakeConcurrencyException>(second.Commit);
+            second.Rollback();
+            Equal(1, db.CountOperations());
+            Equal(3, db.ReservationCount);
+            using var replay = db.Begin();
+            Equal(true, Store(replay.Service, Context()).Verify(winner).Replay);
+            replay.Commit();
+            using var retry = db.Begin();
+            ThrowsCode(() => Store(retry.Service, Context()).Acquire(loser), "RESERVATION_CONFLICT");
+            retry.Rollback();
+        }
+    }
+
+    private static void ManualSchedulingUsesSameBoundary()
+    {
+        var db = new FakeDataverse();
+        var request = SeedManual(db, CandidateA, TaA, RoomA, Scope);
         using (var tx = db.Begin())
         {
             Equal(3, Store(tx.Service, Context()).Acquire(request).ReservationCount);
@@ -529,6 +565,11 @@ internal static class Program
             "RESERVATION_RELEASE_NOT_PROVEN");
         uncertainTx.Rollback();
         Equal(3, db.ReservationCount);
+        var manual = SeedManual(db, CandidateB, TaB, RoomA);
+        using var competing = db.Begin();
+        ThrowsCode(() => Store(competing.Service, Context()).Acquire(manual), "RESERVATION_CONFLICT");
+        competing.Rollback();
+        Equal(1, db.CountOperations());
     }
 
     private static void ConfirmedCancellationRelease()

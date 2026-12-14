@@ -22,6 +22,11 @@ internal static partial class Program
             if (context.InitiatingUserId != TrustedWorker || actorId != Actor || candidateId != Candidate)
                 throw new OperationError("SYNTHETIC_WORKER_DENIED");
         }
+        public void RequireWork(IPluginExecutionContext context, WorkItem item)
+        {
+            if (context.InitiatingUserId != item.ActorId)
+                Authorize(context, item.ActorId, item.OperationId, item.CandidateId);
+        }
         public void RequireSharedBoundary(IPluginExecutionContext context) => RequireReady(context);
         public void RequireProviderDispatchDisabled(IPluginExecutionContext context) => RequireReady(context);
         public void RequireReady(IPluginExecutionContext context)
@@ -98,6 +103,38 @@ internal static partial class Program
             ready.VerifyForMutation(sdk, workerContext, fixture.Store, request.OperationId, Guid.NewGuid())),
             "BOOKING_BINDING_INVALID");
 
+        BookingWorkerBinding Binding(Guid? org = null, Guid? worker = null, Guid? writer = null,
+            Guid? actor = null, Guid? scope = null) => new(org ?? Organization, writer ?? BookingWriter,
+                worker ?? TrustedWorker, actor ?? Actor, scope ?? BookingScope);
+        var shared = new SharedSchedulingBoundary(Organization, BookingWriter, pathsEnrolled: true,
+            backfillComplete: true, keysActive: true, isolationVerified: true, providerDisabled: true);
+        void Verify(BookingWorkerBinding binding, IPluginExecutionContext context) =>
+            fixture.Service.Transaction(() => new DataverseBookingReservationComposition(settings, shared,
+                new BookingMutationProvenance(binding, referencePolicy, policy, workSettings))
+                .VerifyForMutation(sdk, context, fixture.Store, request.OperationId, request.CandidateId));
+        Reject(() => new SharedSchedulingBoundary(Organization, BookingWriter)
+            .RequireSharedBoundary(workerContext), "SHARED_SCHEDULING_BOUNDARY_UNAVAILABLE");
+        Reject(() => new SharedSchedulingBoundary(Organization, BookingWriter, pathsEnrolled: true,
+            backfillComplete: true, keysActive: true).RequireSharedBoundary(workerContext),
+            "SHARED_SCHEDULING_BOUNDARY_UNAVAILABLE");
+        Reject(() => shared.RequireReady(workerContext), "MANUAL_RESERVATION_TRANSACTION_REQUIRED");
+        Reject(() => shared.RequireSharedBoundary(CombinedContext.Create(new ParameterCollection(),
+            BookingSdkDispatcher.MessageName, transaction: false)), "SHARED_SCHEDULING_BOUNDARY_UNAVAILABLE");
+        Reject(() => Verify(Binding(), otherContext), "BOOKING_WORKER_DENIED");
+        Verify(Binding(), workerContext);
+        Check(fixture.Service.Count("os_sr_bkw") == 1, "configured worker verifies existing work");
+        Reject(() => Binding(worker: Guid.Empty), "BOOKING_WORKER_BINDING_INVALID");
+        Reject(() => Binding(worker: Actor), "BOOKING_WORKER_BINDING_INVALID");
+        Reject(() => Binding(worker: BookingWriter), "BOOKING_WORKER_BINDING_INVALID");
+        Reject(() => Binding(scope: Guid.Empty), "BOOKING_WORKER_BINDING_INVALID");
+        actorContext.InputParameters["WorkerId"] = TrustedWorker;
+        Reject(() => Verify(Binding(), actorContext), "BOOKING_WORKER_DENIED");
+        Reject(() => Verify(Binding(org: Guid.NewGuid()), workerContext), "BOOKING_WORKER_DENIED");
+        Reject(() => Verify(Binding(writer: Guid.NewGuid()), workerContext), "BOOKING_WORKER_DENIED");
+        Reject(() => Verify(Binding(worker: UntrustedWorker), workerContext), "BOOKING_WORKER_DENIED");
+        Reject(() => Verify(Binding(actor: Guid.NewGuid()), workerContext), "BOOKING_WORKER_DENIED");
+        Reject(() => Verify(Binding(scope: Guid.NewGuid()), workerContext), "BOOKING_WORKER_DENIED");
+
         resolver.Fail = true;
         Reject(() => fixture.Service.Transaction(() =>
             ready.VerifyForMutation(sdk, workerContext, fixture.Store, request.OperationId, request.CandidateId)),
@@ -105,6 +142,7 @@ internal static partial class Program
         resolver.Fail = false;
 
         resolver.Drift = true;
+        Reject(() => Verify(Binding(), workerContext), "BOOKING_WORK_BINDING_CONFLICT");
         Reject(() => fixture.Service.Transaction(() =>
             ready.VerifyForMutation(sdk, workerContext, fixture.Store, request.OperationId, request.CandidateId)),
             "BOOKING_WORK_BINDING_CONFLICT");

@@ -1,5 +1,9 @@
 # Current State
 
+## Booking scope, worker identity and scheduling reservations (2026-12-14, offline only)
+
+The [booking source update](ROUND1_CONFIRMATION_BOOKING_READINESS.md#booking-api-scope-validation-2026-12-14) adds a caller-scoped Dataverse loader, worker checks, a shared scheduling policy and an offline metadata comparison tool. Synthetic tests covered conflicting manual and automatic transactions. Booking remains disabled. Production bindings, target metadata and live transaction isolation remain unverified. Second-BSO UAT remains pending.
+
 ## Scheduling Assistant V2.1b — PUBLISHED and live-verified in VN LMV IT `srapp` (2026-12-13)
 
 Owner approval: Issue #64 comment 7673299033 (baseline `af9ae95`). The Custom Page was republished from Studio (no Console,

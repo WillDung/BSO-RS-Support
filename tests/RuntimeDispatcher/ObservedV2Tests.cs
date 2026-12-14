@@ -165,6 +165,21 @@ internal static partial class Program
     {
         {
             var f = new ObservedFixture(seedSchedule: false);
+            try
+            {
+                f.CreateManualScheduleThroughHost(competingBooking: true);
+                throw new Exception("overlapping manual transaction succeeded");
+            }
+            catch (InvalidPluginExecutionException error) when (error.Message == "RESERVATION_CONFLICT")
+            {
+                Check(f.Service.Count("os_sr_intv") == 1 && f.Reservations().Count == 3 &&
+                    f.Service.Count("os_sr_csh") == 0 && f.Service.Count("os_sr_oprc") == 0 &&
+                    f.Service.Get("os_sr_cand", Candidate).GetAttributeValue<OptionSetValue>("os_sr_cand_stat").Value
+                        == ActionRequest.Waiting, "competing booking rolls back all manual writes");
+            }
+        }
+        {
+            var f = new ObservedFixture(seedSchedule: false);
             var manual = f.CreateManualScheduleThroughHost();
             var schedule = f.Schedule;
             var receipt = f.OriginalReceipt();
@@ -545,9 +560,12 @@ internal static partial class Program
             foreach (var key in new[] { $"CAND-{Candidate:D}-R01", $"TA-{Ta:D}", $"ROOM-{Room:D}" })
                 Service.Create(new Entity("os_sr_bklk") { ["os_sr_bklk_key"] = key });
         }
-        internal IPluginExecutionContext CreateManualScheduleThroughHost()
+        internal IPluginExecutionContext CreateManualScheduleThroughHost(bool competingBooking = false)
         {
             SeedLocks();
+            var candidate = Service.Get("os_sr_cand", Candidate);
+            candidate["ownerid"] = new EntityReference("systemuser", Actor);
+            Service.Update(candidate);
             var definition = new Entity("environmentvariabledefinition", Guid.NewGuid())
             {
                 ["schemaname"] = "os_sr_ncrcfg", ["statecode"] = new OptionSetValue(0)
@@ -557,10 +575,12 @@ internal static partial class Program
             {
                 ["environmentvariabledefinitionid"] = definition.ToEntityReference(),
                 ["statecode"] = new OptionSetValue(0),
-                ["value"] = $"v1|enabled=true|organizationId={organization:D}"
+                ["value"] = $"v2|enabled=true|organizationId={organization:D}|firstActor={Actor:D}|secondActor={Guid.NewGuid():D}"
             });
             Access.Candidate = AccessRights.ReadAccess | AccessRights.WriteAccess;
-            Boundary = new DataverseManualReservationBoundary(ReservationSettings(), new ReadyReservationPolicy());
+            Boundary = new DataverseManualReservationBoundary(ReservationSettings(),
+                new SharedSchedulingBoundary(organization, BookingWriter, pathsEnrolled: true,
+                    backfillComplete: true, keysActive: true, isolationVerified: true, providerDisabled: true));
             var context = ObservedContext.Create("os_sr_cact", organization);
             context.InputParameters["ActionType"] = ActionRequest.ManualScheduleAction;
             context.InputParameters["CorrelationId"] = Guid.NewGuid();
@@ -570,6 +590,30 @@ internal static partial class Program
             context.InputParameters["LocationId"] = Room;
             context.InputParameters["StartAt"] = Now.Date.AddDays(2).AddHours(3).AddMinutes(7);
             context.InputParameters["EndAt"] = Now.Date.AddDays(2).AddHours(3).AddMinutes(30);
+            if (competingBooking)
+            {
+                var competing = SeedCompetitor();
+                competing.OperationKind = ReservationOperationKind.Booking;
+                competing.ExpectedScheduleStatusValue = ActionRequest.ScheduleProposed;
+                competing.StartUtc = Now.Date.AddDays(2).AddHours(3);
+                competing.EndUtc = competing.StartUtc.AddMinutes(15);
+                competing.ScopeId = Guid.NewGuid();
+                var row = Service.Get("os_sr_intv", competing.ScheduleId);
+                row["os_sr_intv_stat"] = new OptionSetValue(competing.ExpectedScheduleStatusValue);
+                row["os_sr_intv_strt"] = competing.StartUtc;
+                row["os_sr_intv_end"] = competing.EndUtc;
+                row["os_sr_intv_idem"] = competing.OperationId.ToString("D");
+                row["os_sr_intv_bkhsh"] = competing.RequestFingerprint;
+                row["os_sr_intv_scop"] = competing.ScopeId.Value.ToString("D");
+                row["os_sr_intv_mod"] = new OptionSetValue(ReservationSettings().OfflineModeValue);
+                row["os_sr_intv_bkst"] = new OptionSetValue(ReservationSettings().RequestedStateValue);
+                Service.Update(row);
+                var command = ObservedContext.Create(BookingSdkDispatcher.MessageName, organization);
+                ((ObservedContext)(object)command).User = BookingWriter;
+                var settings = ReservationSettings();
+                settings.AuthorizedWriterId = BookingWriter;
+                Service.Transaction(() => new DataverseReservationStore(Access, command, settings).Acquire(competing));
+            }
             InvokeManual(context);
             Schedule = Service.FindSchedule(Candidate, ActionRequest.ScheduleActive)!.Id;
             return context;

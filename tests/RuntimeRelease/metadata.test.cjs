@@ -59,7 +59,13 @@ test('staged schema covers the command, typed response and exact reservation dep
         const root = path.resolve(__dirname, '../../solutions', folder);
         for (const file of fs.readdirSync(root, {recursive: true}).filter(f => f.endsWith('.cs'))) {
             const text = fs.readFileSync(path.join(root, file), 'utf8');
-            for (const column of text.match(/\bos_sr_intv_[a-z0-9_]+/g) ?? [])
+            // The Flow variant is a separate build and has an additional organizer snapshot.
+            const flowFields = require('../../automation/Round1Booking/metadata.cjs').tables[0].columns;
+            for (const block of text.matchAll(/#if FLOW_BOOKING_SOURCE\b([\s\S]*?)#endif/g))
+                for (const column of block[1].match(/\bos_sr_intv_[a-z0-9_]+/g) ?? [])
+                    assert.ok(flowFields.some(c => c.logicalName === column) || legacy.has(column), column);
+            const original = text.replace(/#if FLOW_BOOKING_SOURCE\b[\s\S]*?#endif/g, '');
+            for (const column of original.match(/\bos_sr_intv_[a-z0-9_]+/g) ?? [])
                 assert.ok(approved.has(column) || legacy.has(column), column);
         }
     }

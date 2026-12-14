@@ -132,7 +132,12 @@ internal sealed class DataverseReservationStore
     private const string TeachingAssistantTable = "os_sr_ta";
     private const string RoomTable = "os_sr_loc";
     private const int DataverseDuplicateRecordErrorCode = unchecked((int)0x80040237);
+#if FLOW_BOOKING_SOURCE
+    // Exact-minute requests use interval overlap under the same resource locks.
+    private const int BucketMinutes = 1;
+#else
     private const int BucketMinutes = 15;
+#endif
     private const int Round1 = 1;
     private const string ActiveKeyColumn = "os_sr_bkrs_key";
     private const string OriginalKeyColumn = "os_sr_bkrs_origkey";

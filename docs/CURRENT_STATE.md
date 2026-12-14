@@ -1,5 +1,9 @@
 # Current State
 
+## Round 1 Booking Flow (2026-12-14, offline only)
+
+The [owner decision](PRODUCT_DECISIONS.md#round-1-booking-via-power-automate-owner-direction-2026-12-14) supersedes the worker rollout priority below. [Flow, Confirm and Core 1.0.22](../automation/Round1Booking/README.md) are disabled candidates. Trusted server evidence, connection identity, metadata, shared manual enrollment and live acceptance remain open. No change to published functionality.
+
 ## Booking scope, worker identity and scheduling reservations (2026-12-14, offline only)
 
 The [booking source update](ROUND1_CONFIRMATION_BOOKING_READINESS.md#booking-api-scope-validation-2026-12-14) adds a caller-scoped Dataverse loader, worker checks, a shared scheduling policy and an offline metadata comparison tool. Synthetic tests covered conflicting manual and automatic transactions. Booking remains disabled. Production bindings, target metadata and live transaction isolation remain unverified. Second-BSO UAT remains pending.

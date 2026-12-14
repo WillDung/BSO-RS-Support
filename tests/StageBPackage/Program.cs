@@ -10,6 +10,7 @@ using Microsoft.Xrm.Sdk.Metadata;
 // Offline validation only. No organization service or dispatch path.
 using var doc = JsonDocument.Parse(File.ReadAllBytes(args[0]));
 var schema = doc.RootElement;
+bool flow = args.Length == 4 && args[3] == "--flow";
 var requests = new List<OrganizationRequest>();
 string Name(JsonElement item) => item.GetProperty("logicalName").GetString();
 Label Caption(string text) => new(text, 1033);
@@ -30,6 +31,8 @@ foreach (var table in tables)
         {
             "Choice" => new PicklistAttributeMetadata { OptionSet = new OptionSetMetadata
                 { IsGlobal = false, OptionSetType = OptionSetType.Picklist } },
+            "Email" when flow => new StringAttributeMetadata { Format = StringFormat.Email,
+                MaxLength = column.GetProperty("maxLength").GetInt32() },
             "String" => new StringAttributeMetadata { MaxLength = column.GetProperty("maxLength").GetInt32() },
             "DateTime" => new DateTimeAttributeMetadata
                 { DateTimeBehavior = DateTimeBehavior.UserLocal, Format = Microsoft.Xrm.Sdk.Metadata.DateTimeFormat.DateAndTime },
@@ -80,7 +83,8 @@ foreach (var table in tables)
                 KeyAttributes = key.GetProperty("columns").EnumerateArray().Select(x => x.GetString()).ToArray() } });
     }
 }
-if (fields != 68 || keys != 6 || links.Count != 10 || requests.OfType<CreateEntityRequest>().Count() != 5 ||
+if ((fields, keys, links.Count, requests.OfType<CreateEntityRequest>().Count()) !=
+        (flow ? (37, 3, 6, 2) : (68, 6, 10, 5)) ||
     schema.GetProperty("deployable").GetBoolean() || schema.GetProperty("activation").GetBoolean())
     throw new Exception("Unexpected schema scope");
 foreach (var request in requests)
@@ -92,9 +96,11 @@ foreach (var request in requests)
 Console.WriteLine($"PASS: {requests.Count} offline SDK metadata requests serialized. No server validation.");
 foreach (var registration in schema.GetProperty("registrations").EnumerateArray())
 {
+    if (flow && (registration.GetProperty("message").GetString() != "os_sr_flowbook" ||
+        schema.GetProperty("registrations").GetArrayLength() != 1)) throw new Exception("Unexpected action");
     var api = registration.GetProperty("message").GetString() == "os_sr_bkapi";
     var name = api ? "os_sr_avqg" : "os_sr_cact";
-    var version = api ? "1.0.5" : "1.0.21";
+    var version = flow ? "1.0.22" : api ? "1.0.5" : "1.0.21";
     var file = Path.Combine(args[1], $"{name}_pkg.{version}.nupkg");
     using var zip = ZipFile.OpenRead(file);
     var entry = zip.Entries.Single(x => x.FullName.EndsWith(".dll"));
@@ -110,10 +116,12 @@ foreach (var registration in schema.GetProperty("registrations").EnumerateArray(
         throw new Exception("Unexpected version " + product);
     var plugin = assembly.GetType(registration.GetProperty("handler").GetString(), true);
     var types = assembly.GetExportedTypes().Where(t => typeof(IPlugin).IsAssignableFrom(t)).Select(t => t.Name).Order().ToArray();
-    string[] expected = api ? ["CandidateBookingApiPlugin","CompleteAvailabilityQuery","ProtectAvailabilityQuery"] :
+    string[] expected = flow ?
+        ["ApplyCandidateAction","FlowBookingPlugin","ProtectCandidateCore","SyntheticIsolationGuard","SyntheticIsolationReadGuard"] :
+        api ? ["CandidateBookingApiPlugin","CompleteAvailabilityQuery","ProtectAvailabilityQuery"] :
         ["ApplyCandidateAction","CandidateBookingCommandPlugin","ProtectCandidateCore","SyntheticIsolationGuard","SyntheticIsolationReadGuard"];
     if (!types.SequenceEqual(expected)) throw new Exception(string.Join(",", types));
     try { ((IPlugin)Activator.CreateInstance(plugin)).Execute(null); throw new Exception("Unexpected activation"); }
-    catch (InvalidPluginExecutionException error) when (error.Message == (api ? "BOOKING_API_DISABLED" : "BOOKING_COMMAND_DISABLED")) { }
+    catch (InvalidPluginExecutionException error) when (error.Message == (flow ? "FLOW_BOOKING_DISABLED" : api ? "BOOKING_API_DISABLED" : "BOOKING_COMMAND_DISABLED")) { }
     Console.WriteLine($"PASS: {name} {product} exact DLL, {types.Length} plugin types, disabled public booking entry");
 }

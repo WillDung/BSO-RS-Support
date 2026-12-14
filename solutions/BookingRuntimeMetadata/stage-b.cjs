@@ -47,6 +47,19 @@ function stage(inventory) {
     assert.ok(blockers.every(b => b.endsWith('approved Choice integers') || b.endsWith('resolve UTC storage behavior')));
     const ids = Object.values(choices).flatMap(Object.values);
     assert.equal(new Set(ids).size, ids.length);
+    const relationships = describeTables(review);
+    return {solution: 'os_sr_bso_rs_support', app: 'srapp', deployable, activation: false,
+        status: 'PROPOSAL_REQUIRES_APPROVAL_AND_TARGET_READBACK', tables: review, relationships,
+        registrations: handlers.map(h => ({...h, private: true, function: false, binding: 'Global',
+            mode: 'Synchronous', stage: 30, register: false})), bindings,
+        prerequisites: ['Read back choice integers, UTC round trips, relationship and BigInt support',
+            'Verify ApplicationRequired Location with Online and no room before allowing Online',
+            'Quiesce competing writes, reconcile active and uncertain claims, then seed unique lock rows',
+            'Require transactional enrollment and prove both race orders before dispatch'],
+        lockFormats: ['CAND-{candidate:D}-R01','TA-{ta:D}','ROOM-{room:D}']};
+}
+
+function describeTables(review) {
     const relationships = [];
     for (const table of review) {
         const name = table.logicalName;
@@ -75,16 +88,9 @@ function stage(inventory) {
             key.requiredState = 'Active';
         }
     }
-    return {solution: 'os_sr_bso_rs_support', app: 'srapp', deployable, activation: false,
-        status: 'PROPOSAL_REQUIRES_APPROVAL_AND_TARGET_READBACK', tables: review, relationships,
-        registrations: handlers.map(h => ({...h, private: true, function: false, binding: 'Global',
-            mode: 'Synchronous', stage: 30, register: false})), bindings,
-        prerequisites: ['Read back choice integers, UTC round trips, relationship and BigInt support',
-            'Verify ApplicationRequired Location with Online and no room before allowing Online',
-            'Quiesce competing writes, reconcile active and uncertain claims, then seed unique lock rows',
-            'Require transactional enrollment and prove both race orders before dispatch'],
-        lockFormats: ['CAND-{candidate:D}-R01','TA-{ta:D}','ROOM-{room:D}']};
+    return relationships;
 }
 
 module.exports = stage;
+module.exports.describeTables = describeTables;
 if (require.main === module) console.log(JSON.stringify(stage(JSON.parse(fs.readFileSync(process.argv[2], 'utf8'))), null, 2));

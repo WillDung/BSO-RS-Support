@@ -2,6 +2,10 @@
 
 This log separates explicit product rules from choices requiring confirmation. Dated entries identify the applicable decision and acceptance evidence; a design proposal is not approval.
 
+## Round 1 Booking via Power Automate (OWNER DIRECTION, 2026-12-14)
+
+[Issue 64 owner direction](https://github.com/WillDung/BSO-RS-Support/issues/64#issuecomment-7702043772) selects one invoker-scoped Booking Flow with an atomic Core operation. Preserve the earlier worker branch and packages for evidence. Pause the blanket worker schema and queue rollout. Keep V2.1b and the read-only Bridge unchanged. The [disabled source candidate](../automation/Round1Booking/README.md) requires separate release and live acceptance decisions.
+
 ## NORMAL advisory Free/Busy test-data decision (OWNER APPROVED, 2026-12-12)
 
 The owner removes the ATSSug project-specific synthetic-only data requirement

@@ -1,0 +1,73 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const def = require('../../automation/Round1Booking/build.cjs')();
+const metadata = require('../../automation/Round1Booking/metadata.cjs');
+const a = new Map();
+function walk(actions,depth=1) {
+    for (const [name,v] of Object.entries(actions || {})) {
+        assert(!a.has(name),name);
+        assert(depth<=8,name);
+        for (const prior of Object.keys(v.runAfter || {})) assert(Object.hasOwn(actions,prior),name+' after '+prior);
+        a.set(name,v);
+        walk(v.actions,depth+1);
+        walk(v.else?.actions,depth+1);
+    }
+}
+test('action dependencies, secure invoker binding, disabled gates',()=>{
+    walk(def.actions);
+    for (const [,name] of JSON.stringify(def).matchAll(/(?:outputs|body|actions|items)\('([^']+)'\)/g))
+        assert(a.has(name),name);
+    assert.deepEqual(def.parameters.approvedBsoUserIds.defaultValue,[]);
+    assert.match(a.get('Runtime_enabled_gate').expression,/equals\(false, true\)/);
+    assert.match(a.get('Same_caller').expression,/azureactivedirectoryobjectid/);
+    assert.match(a.get('Dispatch_only_while_fresh').expression,/equals\(false,true\).*expiresAtUtc/);
+    for (const v of a.values()) if (v.inputs?.host)
+        assert(metadata.connections.some(c=>!c.binding && c.source==='Invoker' && c.api===v.inputs.host.connectionName));
+});
+test('only a fresh exact selection and single-use claim can reach the event POST',()=>{
+    const fresh=a.get('Fresh_selection');
+    assert.match(fresh.expression,/Book.*expiresAtUtc.*Available.*Containing_window/);
+    assert.match(a.get('Containing_window').inputs.where,/lessOrEquals.*greaterOrEquals/);
+    assert.equal(fresh.actions.Claim.inputs.parameters['item/Command'],'Claim');
+    assert.match(fresh.actions.Dispatch_once.expression,/DispatchOnce.*OperationId.*Organizer.*TaAddress.*RoomAddress/);
+    const posts=[...a.values()].filter(v=>v.inputs?.parameters?.['request/url']==='/v1.0/me/events');
+    assert.deepEqual(posts,[fresh.actions.Dispatch_once.actions.Dispatch_only_while_fresh.actions.Create_event]);
+    assert.equal(posts[0].inputs.parameters['request/method'],'POST');
+    assert.equal(posts[0].inputs.retryPolicy.type,'none');
+    assert.match(a.get('Base_event').inputs.transactionId,/requestId/);
+    assert.match(a.get('Event_body').inputs,/onsite.*teamsForBusiness/);
+    assert.equal(a.get('Room_attendee').inputs.type,'resource');
+    for(const role of ['Candidate','Ta']) assert.equal(a.get(role+'_attendee').inputs.type,'required');
+    assert.match(a.get('Base_event').inputs.attendees,/Room_attendee'\)\),createArray\(outputs\('Candidate_attendee'\),outputs\('Ta_attendee'\)\)\)$/);
+});
+test('uncertain or pending outcomes have readback only, verified completion',()=>{
+    assert.deepEqual(a.get('Mark_unknown').runAfter.Create_event,['Failed','TimedOut']);
+    assert.doesNotMatch(JSON.stringify(a.get('Reconcile_only')),/Create_event|DispatchOnce|\/me\/events/);
+    assert.match(a.get('Unique_match').expression,/nextLink.*Matching_transaction/);
+    assert.match(a.get('Matching_transaction').inputs.where,/transactionId.*isCancelled/);
+    for(const name of ['Verified','May_finish']) assert.match(a.get(name).expression,/Verified/);
+    for(const name of ['Finished','Recovered']) assert.match(a.get(name).expression,/Confirmed.*OperationId/);
+});
+test('minimal proposal matches commands and contains no worker tables',()=>{
+    assert.equal(metadata.deployable,false);
+    assert.deepEqual(metadata.tables.map(t=>t.logicalName),['os_sr_intv','os_sr_bkrs','os_sr_bklk']);
+    assert.equal(metadata.tables.flatMap(t=>t.keys).length,3);
+    assert(metadata.tables[0].columns.every(c=>c && !c.required));
+    for (const v of a.values()) if(v.inputs?.host?.operationId==='PerformUnboundAction'){
+        const params=v.inputs.parameters;
+        assert.equal(params.actionName,metadata.action.uniqueName);
+        for(const field in metadata.action.inputs)
+            assert(metadata.action.optional.includes(field)||Object.hasOwn(params,'item/'+field));
+    }
+});
+test('Confirm retains the original selection for recovery and cannot patch status',()=>{
+    const fx = name=>fs.readFileSync(__dirname+'/../../solutions/CandidateConsole/CustomPageSource/BookingConfirm.'+name+'.fx','utf8');
+    const source=fx('OnSelect');
+    for(const s of [source,fx('DisplayMode')]) assert.match(s,/bookingEnabled: false/);
+    assert.doesNotMatch(source,/Patch\(|os_sr_cact|SendEmail/);
+    assert.match(source,/If\(!varBookingPending,\s+Set\(varSaveCorrelation, GUID\(\)\)/);
+    assert.match(source,/ATSuggRound1Booking.Run\(varBookingAttempt.payload/);
+    assert.deepEqual(def.triggers.manual.inputs.schema.required,['text','text_1','text_2','text_3']);
+});

@@ -2244,6 +2244,19 @@ namespace os_sr_cact
                 throw new OperationError("UNSUPPORTED_EXECUTION_CONTEXT");
         }
 
+#if FLOW_BOOKING_SOURCE
+        internal Entity? FlowIntent(Guid operationId) => FindIntent(operationId);
+
+        // Completion changes the fenced row versions. Read the committed receipt by
+        // schedule correlation rather than recomputing it from post-commit versions.
+        internal bool HasFlowCompletion(Guid scheduleId, Guid candidateId)
+        {
+            var receipt = FindReceipt(scheduleId);
+            return receipt != null && receipt.GetAttributeValue<string>("os_sr_oprc_cact") == "RecordBookingOutcome" &&
+                receipt.GetAttributeValue<EntityReference>("os_sr_oprc_cand")?.Id == candidateId &&
+                receipt.GetAttributeValue<string>("os_sr_oprc_hash")?.Length == 64;
+        }
+#endif
         private Entity? FindIntent(Guid operationId)
         {
             var query = new QueryExpression(IntentTable)
@@ -2251,6 +2264,9 @@ namespace os_sr_cact
                 ColumnSet = new ColumnSet("os_sr_intv_cand", "os_sr_intv_idem", "os_sr_intv_bkst",
                     "os_sr_intv_bkhsh", "os_sr_intv_cvrv", "os_sr_intv_evt", "os_sr_intv_mod",
                     "os_sr_intv_scop", "os_sr_intv_careid", "os_sr_intv_ta", "os_sr_intv_loc",
+#if FLOW_BOOKING_SOURCE
+                    "os_sr_intv_orgeml", "os_sr_intv_stat",
+#endif
                     "os_sr_intv_strt", "os_sr_intv_end", "ownerid", "versionnumber"),
                 TopCount = 2
             };

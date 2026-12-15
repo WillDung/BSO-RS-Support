@@ -57,13 +57,9 @@ namespace os_sr_cact
 
     public sealed class FlowBookingPlugin : IPlugin
     {
-        private readonly FlowBooking? operation;
-        public FlowBookingPlugin() { }
-        internal FlowBookingPlugin(FlowBooking operation) => this.operation = operation;
-
         public void Execute(IServiceProvider provider)
         {
-            if (operation == null) throw new InvalidPluginExecutionException("FLOW_BOOKING_DISABLED");
+            if (provider == null) throw new InvalidPluginExecutionException("FLOW_BOOKING_DISABLED");
             try
             {
                 var ctx = (IPluginExecutionContext)provider.GetService(typeof(IPluginExecutionContext));
@@ -75,7 +71,7 @@ namespace os_sr_cact
                 var caller = factory.CreateOrganizationService(actor);
                 var input = ctx.InputParameters;
                 var candidate = (Guid)input["CandidateId"];
-                var version = NormalBusinessAuthorization.Require(caller, ctx.OrganizationId, actor,
+                var version = NormalBusinessAuthorization.Require(factory.CreateOrganizationService(null), ctx.OrganizationId, actor,
                     ctx.MessageName, candidate, out _);
                 var room = input.TryGetValue("Room", out var r) ? (string?)r : null;
                 var selection = new BookingIntentRequest {
@@ -88,8 +84,12 @@ namespace os_sr_cact
                 };
                 var core = new DataverseStore(caller, ctx, (ITracingService)provider.GetService(typeof(ITracingService)),
                     ctx.MessageName, _ => { }, new UnavailableRound1AvailabilityProvider());
-                operation.Execute(caller, ctx, core, selection, (string)input["Command"], (Guid)input["TaId"],
-                    string.IsNullOrEmpty(room) ? null : Guid.ParseExact(room, "D"),
+                var roomId = string.IsNullOrEmpty(room) ? (Guid?)null : Guid.ParseExact(room, "D");
+                var ta = (Guid)input["TaId"];
+                var command = (string)input["Command"];
+                var runtime = FlowRuntime.Bind(factory.CreateOrganizationService(null), caller,
+                    ctx, selection, ta, roomId, command);
+                runtime.Execute(caller, ctx, core, selection, command, ta, roomId,
                     input.TryGetValue("EventId", out var hint) ? (string?)hint : null, ctx.OutputParameters);
             }
             catch (Exception) { throw new InvalidPluginExecutionException("FLOW_BOOKING_REJECTED"); }
@@ -104,9 +104,6 @@ namespace os_sr_cact
         internal FlowBooking(IFlowBookingAuthority authority, BookingPersistenceSettings settings,
             ReservationStoreSettings reservations) =>
             (this.authority, this.settings, this.reservations) = (authority, settings, reservations);
-
-        internal ApplyCandidateAction ManualHandler() => new ApplyCandidateAction(
-            new DataverseManualReservationBoundary(reservations, authority));
 
         internal void Execute(IOrganizationService caller, IPluginExecutionContext ctx, IOperationStore core,
             BookingIntentRequest input, string command, Guid ta, Guid? room, string? eventHint, ParameterCollection output)

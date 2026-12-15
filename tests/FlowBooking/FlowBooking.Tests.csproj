@@ -15,6 +15,7 @@
     <Compile Remove="WorkerActor/**/*.cs" />
     <Compile Include="../BookingPersistence/*.cs" />
     <Compile Include="../../solutions/CandidateCore/FlowBooking.cs" />
+    <Compile Include="../../solutions/CandidateCore/FlowRuntime.cs" />
     <Compile Include="../../solutions/AvailabilityQuery/*.cs" />
     <Compile Include="../../solutions/AvailabilityQuery/BookingTransport/*.cs" />
     <Compile Include="../../solutions/CandidateCore/DataversePlugin.cs" Link="DataversePlugin.cs" />

@@ -26,10 +26,13 @@ try {
     dotnet build $project -c Release -t:Rebuild --source $cache -p:FlowBookingCandidate=true -p:NuGetAudit=false --nologo |
         Tee-Object -FilePath os_sr_cact.log
     $bin = Join-Path (Split-Path $project) 'bin/Release'
-    Copy-Item -LiteralPath "$bin/net462/os_sr_cact.dll","$bin/os_sr_cact_pkg.1.0.22.nupkg" -Destination $output
+    Copy-Item -LiteralPath "$bin/net462/os_sr_cact.dll","$bin/os_sr_cact_pkg.1.0.23.nupkg" -Destination $output
     $test = "$repo/tests/StageBPackage/StageBPackage.csproj"
     dotnet restore $test --source $cache -p:NuGetAudit=false
     dotnet run --project $test --no-restore -- $schema $output $sha --flow | Tee-Object -FilePath validation.log
+    $hostTest = "$repo/tests/FlowBooking/FlowBooking.Tests.csproj"
+    dotnet restore $hostTest --source $cache -p:NuGetAudit=false
+    dotnet run --project $hostTest --no-restore -- "$output/os_sr_cact.dll" | Tee-Object -FilePath host-validation.log
     if ((git -C $repo rev-parse HEAD) -ne $sha -or (git -C $repo status --porcelain)) {
         throw 'Source changed while building.'
     }

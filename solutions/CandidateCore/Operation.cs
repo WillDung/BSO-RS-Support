@@ -400,7 +400,11 @@ namespace os_sr_cact
         public Guid Id { get; set; }
         public Guid CandidateId { get; set; }
         public Guid InterviewerId { get; set; }
+#if FLOW_BOOKING_SOURCE
+        public Guid? LocationId { get; set; }
+#else
         public Guid LocationId { get; set; }
+#endif
         public DateTime StartAt { get; set; }
         public DateTime EndAt { get; set; }
         public string Notes { get; set; } = "";

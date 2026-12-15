@@ -71,3 +71,27 @@ test('Confirm retains the original selection for recovery and cannot patch statu
     assert.match(source,/ATSuggRound1Booking.Run\(varBookingAttempt.payload/);
     assert.deepEqual(def.triggers.manual.inputs.schema.required,['text','text_1','text_2','text_3']);
 });
+
+test('connector bodies, Teams capability and correlated recovery',()=>{
+    assert.match(a.get('Online_calendar').expression,/not.*onsite/);
+    assert.equal(a.get('Read_calendar_capability').inputs.parameters['request/url'],
+        '/v1.0/me/calendar?$select=allowedOnlineMeetingProviders');
+    assert.match(a.get('Fresh_selection').expression,/allowedOnlineMeetingProviders.*teamsForBusiness/);
+    assert.match(a.get('Has_event_id').expression,/json\(string\(body\('Create_event'\).*transactionId/);
+    for(const gate of ['Verified','May_finish','Already_completed'])
+        assert.match(a.get(gate).expression,/OperationId.*requestId/);
+    assert.equal(a.get('Create_event').inputs.parameters['request/headers']['Content-Type'],'application/json');
+    assert.match(a.get('Matching_transaction').inputs.from,/json\(string\(body\('Read_calendar'\)/);
+});
+test('proof is server-only and all typed proof fields match the disabled dependency contract',()=>{
+    const code=fs.readFileSync(__dirname+'/../../solutions/CandidateCore/FlowRuntime.cs','utf8');
+    const expected={DateTime:'DateTime',Guid:'Guid',int:'Integer',string:'String',bool:'Boolean'};
+    const proof=metadata.proofDependency;
+    assert.equal(proof.provided,false);
+    assert(!JSON.stringify(def).includes(proof.uniqueName));
+    assert.deepEqual(Object.fromEntries([...code.matchAll(/Get<(\w+)>\("(\w+)"\)/g)].map(m=>[m[2],expected[m[1]]])),proof.outputs);
+    assert.deepEqual([...code.matchAll(/query\["(\w+)"\] =/g)].map(m=>m[1]).sort(), Object.keys(proof.inputs).sort());
+    assert.equal(metadata.deploymentSetting.create,false);
+    for(const c of metadata.tables[0].columns.filter(c=>c.type==='Choice'))
+        for(const n of Object.values(c.proposedLocalOptions)) assert(code.includes(String(n)));
+});

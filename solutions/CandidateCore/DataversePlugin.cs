@@ -50,6 +50,21 @@ namespace os_sr_cact
                 context.UserId != context.InitiatingUserId || context.InitiatingUserId != request.Actor)
                 throw new OperationError("MANUAL_RESERVATION_TRANSACTION_REQUIRED");
             policy.RequireReady(context);
+#if FLOW_BOOKING_SOURCE
+            if (request.Action == "RequestReschedule" || request.Action == "CancelRound1")
+            {
+                var schedules = new QueryExpression("os_sr_intv") {
+                    TopCount = 2, ColumnSet = new ColumnSet("os_sr_intv_bkst","os_sr_intv_evt","os_sr_intv_idem")
+                };
+                schedules.Criteria.AddCondition("os_sr_intv_cand", ConditionOperator.Equal, request.CandidateId!.Value);
+                schedules.Criteria.AddCondition("os_sr_intv_rnd", ConditionOperator.Equal, ActionRequest.Round1);
+                schedules.Criteria.AddCondition("os_sr_intv_stat", ConditionOperator.Equal, ActionRequest.ScheduleActive);
+                var page = service.RetrieveMultiple(schedules);
+                if (page.MoreRecords || page.Entities.Any(row => row.Contains("os_sr_intv_bkst") ||
+                    row.Contains("os_sr_intv_evt") || row.Contains("os_sr_intv_idem")))
+                    throw new OperationError("EXTERNAL_SCHEDULE_RECONCILIATION_REQUIRED");
+            }
+#endif
         }
 
         public void AfterExecution(IOrganizationService service, IPluginExecutionContext context,
@@ -451,9 +466,16 @@ namespace os_sr_cact
                 var store = new DataverseStore(systemService, context, trace, request.Action,
                     stage => createCandidateStage = stage, availabilityProvider, isolation,
                     authorizedCandidateVersion: authorizedCandidateVersion);
-                manualReservationBoundary?.BeforeExecution(systemService, context, request);
+                var boundary = manualReservationBoundary;
+#if FLOW_BOOKING_SOURCE
+                if (boundary == null && normalBusiness && isolation == null &&
+                    (ActionRequest.IsScheduleConfirmation(request.Action) ||
+                     request.Action == "RequestReschedule" || request.Action == "CancelRound1"))
+                    boundary = FlowRuntime.Manual(systemService, context);
+#endif
+                boundary?.BeforeExecution(systemService, context, request);
                 var result = CandidateOperation.Execute(request, store);
-                manualReservationBoundary?.AfterExecution(systemService, context, request, result, store);
+                boundary?.AfterExecution(systemService, context, request, result, store);
                 if (action == "CreateCandidate") createCandidateStage = "RESPONSE";
                 context.OutputParameters["ResultCode"] = result.Replay ? "DuplicateReplay" : "Applied";
                 if (result.Previous.HasValue) context.OutputParameters["PreviousStatus"] = result.Previous.Value;
@@ -1305,7 +1327,11 @@ namespace os_sr_cact
             var location = row.GetAttributeValue<EntityReference>("os_sr_intv_loc");
             if (row.Id == Guid.Empty || candidate == null || candidate.LogicalName != "os_sr_cand" ||
                 interviewer == null || interviewer.LogicalName != "os_sr_ta" ||
+#if FLOW_BOOKING_SOURCE
+                (location == null ? !ConfirmedOnline(row, status) : location.LogicalName != "os_sr_loc" || location.Id == Guid.Empty) ||
+#else
                 location == null || location.LogicalName != "os_sr_loc" ||
+#endif
                 row.GetAttributeValue<OptionSetValue>("os_sr_intv_rnd")?.Value != ActionRequest.Round1 ||
                 !row.Contains("os_sr_intv_strt") || !row.Contains("os_sr_intv_end") ||
                 (status.HasValue && !acceptedStatuses.Contains(status.Value)) ||
@@ -1317,7 +1343,11 @@ namespace os_sr_cact
                 Id = row.Id,
                 CandidateId = candidate.Id,
                 InterviewerId = interviewer.Id,
+#if FLOW_BOOKING_SOURCE
+                LocationId = location?.Id,
+#else
                 LocationId = location.Id,
+#endif
                 StartAt = row.GetAttributeValue<DateTime>("os_sr_intv_strt"),
                 EndAt = row.GetAttributeValue<DateTime>("os_sr_intv_end"),
                 Notes = row.GetAttributeValue<string>("os_sr_intv_nts") ?? "",
@@ -1329,6 +1359,23 @@ namespace os_sr_cact
                 RowVersion = row.RowVersion
             };
         }
+
+#if FLOW_BOOKING_SOURCE
+        private bool ConfirmedOnline(Entity row, int? status)
+        {
+            // Keep legacy/manual reads independent of proposed schema until a missing Location
+            // needs a positive, version-matched Online confirmation. Never infer mode from null.
+            if (status != ActionRequest.ScheduleActive || string.IsNullOrEmpty(row.RowVersion) ||
+                action == "CancelRound1" || action == "RequestReschedule") return false;
+            var evidence = systemService.Retrieve("os_sr_intv", row.Id, new ColumnSet(
+                "versionnumber", "os_sr_intv_mod", "os_sr_intv_bkst", "os_sr_intv_evt", "os_sr_intv_idem"));
+            return evidence.Id == row.Id && evidence.RowVersion == row.RowVersion &&
+                evidence.GetAttributeValue<OptionSetValue>("os_sr_intv_mod")?.Value == 100064000 &&
+                evidence.GetAttributeValue<OptionSetValue>("os_sr_intv_bkst")?.Value == 100064013 &&
+                !string.IsNullOrWhiteSpace(evidence.GetAttributeValue<string>("os_sr_intv_evt")) &&
+                Guid.TryParseExact(evidence.GetAttributeValue<string>("os_sr_intv_idem"), "D", out var id) && id != Guid.Empty;
+        }
+#endif
 
         public InterviewScheduleState CreateRound1Schedule(
             ActionRequest request, Guid candidateId, int scheduleStatus)

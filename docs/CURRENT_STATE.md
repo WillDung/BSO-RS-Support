@@ -1,5 +1,9 @@
 # Current State
 
+## Booking runtime binding (2026-12-15, disabled)
+
+[Core 1.0.23 and the Flow candidate](../automation/Round1Booking/README.md) wire default caller-scoped hosts and shared manual reservations. Production remains on packaged Core 1.0.16 and AVQ 1.0.3. Independent evidence, linked Career, settings, schema, per-invoker write capability and live transaction acceptance remain unavailable or unverified. The synthetic public-host tests do not establish production readiness.
+
 ## Round 1 Booking Flow (2026-12-14, offline only)
 
 The [owner decision](PRODUCT_DECISIONS.md#round-1-booking-via-power-automate-owner-direction-2026-12-14) supersedes the worker rollout priority below. [Flow, Confirm and Core 1.0.22](../automation/Round1Booking/README.md) are disabled candidates. Trusted server evidence, connection identity, metadata, shared manual enrollment and live acceptance remain open. No change to published functionality.

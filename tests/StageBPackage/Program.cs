@@ -100,7 +100,7 @@ foreach (var registration in schema.GetProperty("registrations").EnumerateArray(
         schema.GetProperty("registrations").GetArrayLength() != 1)) throw new Exception("Unexpected action");
     var api = registration.GetProperty("message").GetString() == "os_sr_bkapi";
     var name = api ? "os_sr_avqg" : "os_sr_cact";
-    var version = flow ? "1.0.22" : api ? "1.0.5" : "1.0.21";
+    var version = flow ? "1.0.23" : api ? "1.0.5" : "1.0.21";
     var file = Path.Combine(args[1], $"{name}_pkg.{version}.nupkg");
     using var zip = ZipFile.OpenRead(file);
     var entry = zip.Entries.Single(x => x.FullName.EndsWith(".dll"));

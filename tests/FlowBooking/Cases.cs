@@ -4,7 +4,12 @@ using Microsoft.Xrm.Sdk;
 
 internal static class FlowMain
 {
-    public static void Main() => Program.FlowTests();
+    public static void Main(string[] args)
+    {
+        if (args.Length == 1)
+            Program.HostTests(System.Reflection.Assembly.Load(File.ReadAllBytes(args[0])));
+        else { Program.FlowTests(); Program.HostTests(); }
+    }
 }
 
 internal static partial class Program

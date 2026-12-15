@@ -28,7 +28,7 @@ function server(command, previous, event) {
     return connector('shared_commondataserviceforapps','PerformUnboundAction',args,previous);
 }
 const graph = (method,url,previous,body) => connector('shared_webcontents','InvokeHttp',
-    {'request/method':method,'request/url':url,...(body ? {'request/body':body} : {})},previous);
+    {'request/method':method,'request/url':url,...(body ? {'request/body':body,'request/headers':{'Content-Type':'application/json'}} : {})},previous);
 function build() {
     const d = JSON.parse(bridge);
     const schema = d.triggers.manual.inputs.schema;
@@ -47,7 +47,7 @@ function build() {
     // Verify the same delegated Graph principal before the calendar read.
     caller.actions = {
         Read_organizer:graph('GET','/v1.0/me?$select=id,mail'),
-        Same_caller:gate("@and(not(empty(body('Read_organizer')?['mail'])), equals(toLower(body('Read_organizer')?['id']), toLower(first(body('Get_invoker_systemuser')?['value'])?['azureactivedirectoryobjectid'])))",
+        Same_caller:gate("@and(not(empty(json(string(body('Read_organizer')))?['mail'])), equals(toLower(json(string(body('Read_organizer')))?['id']), toLower(first(body('Get_invoker_systemuser')?['value'])?['azureactivedirectoryobjectid'])))",
             chain,'Read_organizer',{Organizer_refused:structuredClone(caller.else.actions.Set_caller_unauthorized_result_override)})
     };
     const command = "triggerBody()?['text_3']";
@@ -70,13 +70,13 @@ function build() {
         emailAddress:{address:"@body('Claim')?['"+key+"']"},type:resource?'resource':'required'},
         runtimeConfiguration:secure,runAfter:after(previous)});
     const create = graph('POST','/v1.0/me/events',null,"@string(outputs('Event_body'))");
-    const checkpoint = server('Observe',null,"@body('Create_event')?['id']");
-    const finish = server('Complete',null,"@body('Create_event')?['id']");
+    const checkpoint = server('Observe',null,"@json(string(body('Create_event')))?['id']");
+    const finish = server('Complete',null,"@json(string(body('Create_event')))?['id']");
     const dispatch = {
         Create_event:create,
-        Has_event_id:gate("@not(empty(body('Create_event')?['id']))",{
+        Has_event_id:gate("@and(not(empty(json(string(body('Create_event')))?['id'])),equals(toLower(coalesce(json(string(body('Create_event')))?['transactionId'],'')),toLower("+operation+")))",{
             Observe:checkpoint,
-            Verified:gate("@equals(body('Observe')?['State'],'Verified')",{
+            Verified:gate("@and(equals(body('Observe')?['State'],'Verified'),equals(toLower(body('Observe')?['OperationId']),toLower("+operation+")))",{
                 Complete:finish,
                 Finished:gate("@and(equals(body('Complete')?['State'],'Confirmed'),equals(toLower(body('Complete')?['OperationId']),toLower("+operation+")))",{
                     Confirmed:status('Confirmed')
@@ -95,15 +95,18 @@ function build() {
             runAfter:after('Base_event'),runtimeConfiguration:secure},
         Dispatch_only_while_fresh:gate("@and(equals(false,true),"+fresh+",greater(ticks("+start+"),ticks(utcNow())))",dispatch,'Event_body')
     };
-    const confirmedClaim = "@and(equals(body('Claim')?['State'],'DispatchOnce'),equals(toLower(body('Claim')?['OperationId']),toLower("+operation+")),equals(toLower(body('Claim')?['Organizer']),toLower(body('Read_organizer')?['mail'])),equals(toLower(body('Claim')?['TaAddress']),toLower(body('Get_TA_by_ID')?['os_sr_ta_eml'])),not(empty(body('Claim')?['CandidateAddress'])),if("+onsite+",equals(toLower(body('Claim')?['RoomAddress']),toLower(body('Get_Room_by_ID')?['os_sr_loc_rmeml'])),empty(body('Claim')?['RoomAddress'])))";
+    const confirmedClaim = "@and(equals(body('Claim')?['State'],'DispatchOnce'),equals(toLower(body('Claim')?['OperationId']),toLower("+operation+")),equals(toLower(body('Claim')?['Organizer']),toLower(json(string(body('Read_organizer')))?['mail'])),equals(toLower(body('Claim')?['TaAddress']),toLower(body('Get_TA_by_ID')?['os_sr_ta_eml'])),not(empty(body('Claim')?['CandidateAddress'])),if("+onsite+",equals(toLower(body('Claim')?['RoomAddress']),toLower(body('Get_Room_by_ID')?['os_sr_loc_rmeml'])),empty(body('Claim')?['RoomAddress'])))";
+    // Fail closed for Online before acquiring a claim if this calendar cannot host Teams.
+    const calendar = graph('GET','/v1.0/me/calendar?$select=allowedOnlineMeetingProviders',null);
     const booking = {
         Containing_window:{type:'Query',inputs:{from:'@'+result+"?['commonFreeWindows']",
             where:"@and(lessOrEquals(ticks(item()?['startUtc']),ticks("+start+")),greaterOrEquals(ticks(item()?['endUtc']),ticks("+end+")))"},runAfter:{}},
-        Fresh_selection:gate(valid,{
+        Online_calendar:gate('@not('+onsite+')',{Read_calendar_capability:calendar},'Containing_window'),
+        Fresh_selection:gate("@and("+valid.slice(1)+",if("+onsite+",true,contains(coalesce(json(string(body('Read_calendar_capability')))?['allowedOnlineMeetingProviders'],json('[]')),'teamsForBusiness')))",{
             Before_claim:status('ReconciliationRequired'),
             Claim:server('Claim','Before_claim'),
             Dispatch_once:gate(confirmedClaim,handoff,'Claim')
-        },'Containing_window')
+        },'Online_calendar')
     };
     root.Book_if_available = gate("@and(empty(variables('resultOverrideJson')),not(empty(variables('resultJson'))))",
         booking,'Try_request');
@@ -112,18 +115,18 @@ function build() {
     root.Reconcile_only = gate("@and(equals(variables('bookingState'),'LookupRequired'),equals("+command+",'Reconcile'))",{
         Pending_lookup:status('ReconciliationRequired'),
         Read_calendar:lookup,
-        Matching_transaction:{type:'Query',inputs:{from:"@body('Read_calendar')?['value']",
+        Matching_transaction:{type:'Query',inputs:{from:"@json(string(body('Read_calendar')))?['value']",
             where:"@and(equals(toLower(coalesce(item()?['transactionId'],'')),toLower("+operation+")),equals(item()?['isCancelled'],false),not(empty(item()?['id'])))"},
             runtimeConfiguration:secure,runAfter:after('Read_calendar')},
-        Unique_match:gate("@and(empty(body('Read_calendar')?['@odata.nextLink']),equals(length(body('Matching_transaction')),1))",{
+        Unique_match:gate("@and(empty(json(string(body('Read_calendar')))?['@odata.nextLink']),equals(length(body('Matching_transaction')),1))",{
             Observe_again:server('Observe',null,hint),
-            May_finish:gate("@equals(body('Observe_again')?['State'],'Verified')",{
+            May_finish:gate("@and(equals(body('Observe_again')?['State'],'Verified'),equals(toLower(body('Observe_again')?['OperationId']),toLower("+operation+")))",{
                 Finish_again:server('Complete',null,hint),
                 Recovered:gate("@and(equals(body('Finish_again')?['State'],'Confirmed'),equals(toLower(body('Finish_again')?['OperationId']),toLower("+operation+")))",{
                     Set_recovered:status('Confirmed')
                 },'Finish_again')
             },'Observe_again',{
-                Already_completed:gate("@equals(body('Observe_again')?['State'],'Confirmed')",{Replayed:status('Confirmed')},null,{
+                Already_completed:gate("@and(equals(body('Observe_again')?['State'],'Confirmed'),equals(toLower(body('Observe_again')?['OperationId']),toLower("+operation+")))",{Replayed:status('Confirmed')},null,{
                     Still_pending:status("@if(equals(body('Observe_again')?['State'],'RoomPending'),'RoomPending','ReconciliationRequired')")
                 })
             })

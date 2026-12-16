@@ -1,5 +1,9 @@
 # Current State
 
+## Confirm Booking preflight (2026-12-16, disabled)
+
+[Core 1.0.25 and manual Career source](../automation/Round1Booking/README.md) are under review. Production still runs Core 1.0.16. Both BSOs lack direct Candidate and Interview write privileges. 1.0.24 used those privileges for persistence. The revision keeps authenticated reference reads and uses the existing authorized Core transaction pattern. Dedicated writer binding, protected manual maintenance, deployment and separate acceptance are outstanding. The accepted organizer-only pilot must not be repeated.
+
 ## Booking runtime binding (2026-12-15, disabled)
 
 [Core 1.0.23 and the Flow candidate](../automation/Round1Booking/README.md) wire default caller-scoped hosts and shared manual reservations. Production remains on packaged Core 1.0.16 and AVQ 1.0.3. Independent evidence, linked Career, settings, schema, per-invoker write capability and live transaction acceptance remain unavailable or unverified. The synthetic public-host tests do not establish production readiness.

@@ -126,7 +126,7 @@ namespace os_sr_cact
             return new NormalBusinessPolicy(enabled == "true", organization, firstActor, secondActor, provider);
         }
 
-        private static NormalBusinessPolicy ReadPolicy(IOrganizationService service)
+        internal static NormalBusinessPolicy ReadPolicy(IOrganizationService service)
         {
             var definitions = new QueryExpression("environmentvariabledefinition")
             {

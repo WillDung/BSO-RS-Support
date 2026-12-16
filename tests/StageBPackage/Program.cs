@@ -16,6 +16,16 @@ string Name(JsonElement item) => item.GetProperty("logicalName").GetString();
 Label Caption(string text) => new(text, 1033);
 var tables = schema.GetProperty("tables").EnumerateArray().ToArray();
 var links = schema.GetProperty("relationships").EnumerateArray().ToDictionary(x => x.GetProperty("lookup").GetString());
+if (flow)
+{
+    var additions = schema.GetProperty("additions").EnumerateArray().ToArray();
+    if (tables.Sum(t => t.GetProperty("columns").GetArrayLength()) != 37 ||
+        tables.Sum(t => t.GetProperty("keys").GetArrayLength()) != 3 ||
+        !additions.Select(Name).SequenceEqual(new[] {"os_sr_bkev","os_sr_lgcar","os_sr_cand"}))
+        throw new Exception("Unexpected Booking delta");
+    tables = tables.Concat(additions).ToArray();
+    links.Add("os_sr_cand_lgcar", schema.GetProperty("careerRelationship"));
+}
 var seen = new HashSet<string>();
 int fields = 0, keys = 0;
 foreach (var table in tables)
@@ -31,6 +41,10 @@ foreach (var table in tables)
         {
             "Choice" => new PicklistAttributeMetadata { OptionSet = new OptionSetMetadata
                 { IsGlobal = false, OptionSetType = OptionSetType.Picklist } },
+            "Memo" when flow => new MemoAttributeMetadata { MaxLength = column.GetProperty("maxLength").GetInt32(),
+                IsAuditEnabled = new BooleanManagedProperty(false) },
+            "Url" when flow => new StringAttributeMetadata { Format = StringFormat.Url,
+                MaxLength = column.GetProperty("maxLength").GetInt32() },
             "Email" when flow => new StringAttributeMetadata { Format = StringFormat.Email,
                 MaxLength = column.GetProperty("maxLength").GetInt32() },
             "String" => new StringAttributeMetadata { MaxLength = column.GetProperty("maxLength").GetInt32() },
@@ -64,7 +78,7 @@ foreach (var table in tables)
                         Assign = CascadeType.NoCascade, Share = CascadeType.NoCascade, Unshare = CascadeType.NoCascade,
                         Reparent = CascadeType.NoCascade, Merge = CascadeType.NoCascade } } });
         }
-        else if (field == name + "_nm")
+        else if (field == name + "_nm" || (flow && field == "os_sr_lgcar_ttl"))
         {
             requests.Add(new CreateEntityRequest { PrimaryAttribute = (StringAttributeMetadata)attribute,
                 HasActivities = false, HasNotes = false, Entity = new EntityMetadata { SchemaName = name,
@@ -84,14 +98,57 @@ foreach (var table in tables)
     }
 }
 if ((fields, keys, links.Count, requests.OfType<CreateEntityRequest>().Count()) !=
-        (flow ? (37, 3, 6, 2) : (68, 6, 10, 5)) ||
+        (flow ? (44, 4, 7, 4) : (68, 6, 10, 5)) ||
     schema.GetProperty("deployable").GetBoolean() || schema.GetProperty("activation").GetBoolean())
     throw new Exception("Unexpected schema scope");
+if (flow)
+{
+    foreach (var fence in schema.GetProperty("referenceFences").EnumerateArray())
+    {
+        string table = fence.GetProperty("table").GetString();
+        string column = fence.GetProperty("column").GetString();
+        if (column != table + "_bkfenc" || !seen.Add(column)) throw new Exception("Fence mismatch");
+        requests.Add(new CreateAttributeRequest { EntityName = table, Attribute = new StringAttributeMetadata {
+            SchemaName = column, DisplayName = Caption(column), MaxLength = 36,
+            RequiredLevel = new AttributeRequiredLevelManagedProperty(AttributeRequiredLevel.None) } });
+    }
+    if (seen.Count != 48) throw new Exception("Missing fence");
+    // Bind only to retrieved target metadata after approval. Never fabricate metadata or plug-in IDs.
+    var api = schema.GetProperty("action");
+    string name = api.GetProperty("uniqueName").GetString();
+    var action = new Entity("customapi") {
+        ["uniquename"]=name, ["name"]=name, ["displayname"]=name,
+        ["bindingtype"]=new OptionSetValue(0), ["allowedcustomprocessingsteptype"]=new OptionSetValue(0),
+        ["isfunction"]=false, ["isprivate"]=false
+    };
+    requests.Add(new CreateRequest { Target = action });
+    var optional = api.GetProperty("optional").EnumerateArray().Select(x=>x.GetString()).ToArray();
+    foreach (var input in new[]{true,false})
+        foreach(var field in api.GetProperty(input?"inputs":"outputs").EnumerateObject())
+        {
+            var child = new Entity(input?"customapirequestparameter":"customapiresponseproperty") {
+                ["uniquename"]=field.Name, ["name"]=name+"."+field.Name, ["displayname"]=field.Name,
+                ["type"]=new OptionSetValue(field.Value.GetString() switch {
+                    "DateTime"=>1, "String"=>10, "Guid"=>12, _=>throw new Exception(field.Name) })
+            };
+            if(input) child["isoptional"]=optional.Contains(field.Name);
+            requests.Add(new CreateRequest { Target=child });
+        }
+}
+var index = 0;
 foreach (var request in requests)
 {
     request["SolutionUniqueName"] = schema.GetProperty("solution").GetString();
     using var buffer = new MemoryStream();
-    new DataContractSerializer(request.GetType()).WriteObject(buffer, request);
+    var serializer = new DataContractSerializer(request.GetType());
+    serializer.WriteObject(buffer, request);
+    if (flow)
+    {
+        buffer.Position = 0;
+        var check = (OrganizationRequest)serializer.ReadObject(buffer);
+        if (check.RequestName != request.RequestName) throw new Exception("SDK round trip");
+        File.WriteAllBytes(Path.Combine(args[1],$"{++index:D2}-{request.GetType().Name}.xml"),buffer.ToArray());
+    }
 }
 Console.WriteLine($"PASS: {requests.Count} offline SDK metadata requests serialized. No server validation.");
 foreach (var registration in schema.GetProperty("registrations").EnumerateArray())
@@ -100,7 +157,7 @@ foreach (var registration in schema.GetProperty("registrations").EnumerateArray(
         schema.GetProperty("registrations").GetArrayLength() != 1)) throw new Exception("Unexpected action");
     var api = registration.GetProperty("message").GetString() == "os_sr_bkapi";
     var name = api ? "os_sr_avqg" : "os_sr_cact";
-    var version = flow ? "1.0.23" : api ? "1.0.5" : "1.0.21";
+    var version = flow ? "1.0.24" : api ? "1.0.5" : "1.0.21";
     var file = Path.Combine(args[1], $"{name}_pkg.{version}.nupkg");
     using var zip = ZipFile.OpenRead(file);
     var entry = zip.Entries.Single(x => x.FullName.EndsWith(".dll"));

@@ -87,7 +87,7 @@ namespace os_sr_cact
                 var roomId = string.IsNullOrEmpty(room) ? (Guid?)null : Guid.ParseExact(room, "D");
                 var ta = (Guid)input["TaId"];
                 var command = (string)input["Command"];
-                var runtime = FlowRuntime.Bind(factory.CreateOrganizationService(null), caller,
+                var runtime = FlowRuntime.Bind(factory.CreateOrganizationService(null),
                     ctx, selection, ta, roomId, command);
                 runtime.Execute(caller, ctx, core, selection, command, ta, roomId,
                     input.TryGetValue("EventId", out var hint) ? (string?)hint : null, ctx.OutputParameters);

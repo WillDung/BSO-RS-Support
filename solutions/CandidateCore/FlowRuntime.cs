@@ -67,7 +67,7 @@ namespace os_sr_cact
             return binding == null ? null : new DataverseManualReservationBoundary(binding.Settings(), binding);
         }
 
-        internal static FlowBooking Bind(IOrganizationService control,
+        internal static FlowBooking Bind(IOrganizationService control, IOrganizationService caller,
             IPluginExecutionContext ctx, BookingIntentRequest input, Guid ta, Guid? room, string command)
         {
             var binding = Read(control, ctx) ?? throw new OperationError("FLOW_BOOKING_DISABLED");
@@ -85,7 +85,7 @@ namespace os_sr_cact
                 control.Retrieve("systemuser", binding.writer, new ColumnSet("isdisabled"))
                     .GetAttributeValue<bool?>("isdisabled") != false)
                 throw new OperationError("FLOW_WRITER_REJECTED");
-            var authority = new CallerProof(binding, control, input, ta, room, command,
+            var authority = new CallerProof(binding, control, caller, input, ta, room, command,
                 (Guid)ctx.InputParameters["EvidenceId"]);
             return new FlowBooking(authority, new BookingPersistenceSettings {
                 Enabled = true, SchemaApproved = true, ApiIdentityBound = true,
@@ -114,22 +114,24 @@ namespace os_sr_cact
             MaximumIntervalMinutes = 480
         };
 
-        // Only the protected evidence row is consumed under the control service.
-        // Business reads, reservations and transitions retain the initiating caller.
+        // Do not use the persistence service to resolve user-visible references, even on
+        // the post-fence re-read. An inaccessible Candidate or Career must fail closed.
         private sealed class CallerProof : IFlowBookingAuthority
         {
             private readonly FlowRuntime binding;
+            private readonly IOrganizationService reader;
             private readonly Guid ta, candidate;
             private readonly Guid? room;
             private readonly Dictionary<string, object> proof;
             private readonly bool claiming;
             private BookingReferenceVersions versions = new BookingReferenceVersions();
 
-            internal CallerProof(FlowRuntime binding, IOrganizationService control, BookingIntentRequest input,
+            internal CallerProof(FlowRuntime binding, IOrganizationService control, IOrganizationService reader, BookingIntentRequest input,
                 Guid ta, Guid? room, string command, Guid id)
             {
                 claiming = command == "Claim";
                 this.binding = binding;
+                this.reader = reader;
                 this.ta = ta;
                 this.room = room;
                 candidate = input.CandidateId;
@@ -197,7 +199,7 @@ namespace os_sr_cact
                 {
                     var set = new ColumnSet(columns);
                     set.AddColumns("statecode", "versionnumber");
-                    var row = service.Retrieve(table, id, set);
+                    var row = reader.Retrieve(table, id, set);
                     if (row.Id != id || row.LogicalName != table || string.IsNullOrEmpty(row.RowVersion) ||
                         row.GetAttributeValue<OptionSetValue>("statecode")?.Value != 0)
                         throw new OperationError("FLOW_REFERENCE_CHANGED");
@@ -209,9 +211,16 @@ namespace os_sr_cact
                 var link = c.GetAttributeValue<EntityReference>("os_sr_cand_lgcar");
                 if (link?.LogicalName != "os_sr_lgcar" || link.Id != Get<Guid>("CareerId"))
                     throw new OperationError("FLOW_CAREER_REQUIRED");
-                var career = Active("os_sr_lgcar", link.Id, "os_sr_lgcar_ctry", "os_sr_lgcar_extid");
+                var career = Active("os_sr_lgcar", link.Id, "os_sr_lgcar_ctry", "os_sr_lgcar_extid",
+                    "os_sr_lgcar_ttl", "os_sr_lgcar_url");
                 if (career.GetAttributeValue<string>("os_sr_lgcar_ctry") != "VN" ||
-                    string.IsNullOrWhiteSpace(career.GetAttributeValue<string>("os_sr_lgcar_extid")))
+                    string.IsNullOrWhiteSpace(career.GetAttributeValue<string>("os_sr_lgcar_ttl")) ||
+                    !System.Text.RegularExpressions.Regex.IsMatch(career.GetAttributeValue<string>("os_sr_lgcar_extid") ?? "",
+                        @"\A[0-9]{1,100}\z") ||
+                    !Uri.TryCreate(career.GetAttributeValue<string>("os_sr_lgcar_url"), UriKind.Absolute, out var source) ||
+                    source.Scheme != Uri.UriSchemeHttps || source.Host != "www.lego.com" || !source.IsDefaultPort ||
+                    source.UserInfo.Length != 0 || !System.Text.RegularExpressions.Regex.IsMatch(source.AbsolutePath,
+                        @"\A/[a-z]{2}-[a-z]{2}/careers/job/[a-zA-Z0-9-]+/?\z"))
                     throw new OperationError("FLOW_CAREER_REQUIRED");
                 if (claiming && (Get<string>("CandidateVersion") != c.RowVersion ||
                     Get<string>("TaVersion") != t.RowVersion || Get<string>("CareerVersion") != career.RowVersion ||
@@ -238,13 +247,13 @@ namespace os_sr_cact
                 {
                     var request = new RetrieveAttributeRequest { EntityLogicalName = "os_sr_intv",
                         LogicalName = "os_sr_intv_loc", RetrieveAsIfPublished = false };
-                    var location = ((RetrieveAttributeResponse)caller.Execute(request)).AttributeMetadata as LookupAttributeMetadata;
+                    var location = ((RetrieveAttributeResponse)reader.Execute(request)).AttributeMetadata as LookupAttributeMetadata;
                     if (location?.RequiredLevel?.Value != AttributeRequiredLevel.None ||
                         location.Targets?.Length != 1 || location.Targets[0] != "os_sr_loc")
                         throw new OperationError("ONLINE_LOCATION_BLOCKED");
                 }
                 var organizer = Get<string>("Organizer");
-                var user = caller.Retrieve("systemuser", actor, new ColumnSet("internalemailaddress","isdisabled","azureactivedirectoryobjectid"));
+                var user = reader.Retrieve("systemuser", actor, new ColumnSet("internalemailaddress","isdisabled","azureactivedirectoryobjectid"));
                 var addresses = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
                     organizer, references.CandidateEmail, references.TaEmail
                 };

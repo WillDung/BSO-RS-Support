@@ -1,0 +1,28 @@
+{
+  "published": false,
+  "library": "os_/bso/manual-career.js",
+  "admin": {
+    "table": "os_sr_lgcar",
+    "form": "Main",
+    "fields": ["os_sr_lgcar_ttl", "os_sr_lgcar_extid", "os_sr_lgcar_url", "os_sr_lgcar_ctry", "statecode"],
+    "onLoad": "BsoCareer.adminLoad",
+    "onSave": "BsoCareer.adminSave",
+    "passExecutionContext": true,
+    "view": {
+      "name": "Active Vietnam Careers",
+      "fetchxml": "<fetch><entity name='os_sr_lgcar'><attribute name='os_sr_lgcarid'/><attribute name='os_sr_lgcar_ttl'/><attribute name='os_sr_lgcar_extid'/><attribute name='os_sr_lgcar_url'/><attribute name='os_sr_lgcar_ctry'/><order attribute='os_sr_lgcar_ttl'/><order attribute='os_sr_lgcar_extid'/><filter><condition attribute='statecode' operator='eq' value='0'/><condition attribute='os_sr_lgcar_ctry' operator='eq' value='VN'/></filter></entity></fetch>",
+      "columns": ["os_sr_lgcar_ttl", "os_sr_lgcar_extid", "os_sr_lgcar_url", "os_sr_lgcar_ctry"]
+    }
+  },
+  "candidate": {
+    "table": "os_sr_cand",
+    "form": "Existing main",
+    "fields": ["os_sr_cand_pos", "os_sr_cand_lgcar"],
+    "onLoad": "BsoCareer.candidateLoad",
+    "passExecutionContext": true,
+    "disableRecentItems": true,
+    "allowQuickCreate": false,
+    "readOnlySelectionCommand": "BsoCareer.selectPosting",
+    "commandParameter": "PrimaryControl"
+  }
+}

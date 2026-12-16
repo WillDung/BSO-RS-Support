@@ -71,7 +71,8 @@ namespace os_sr_cact
                 var caller = factory.CreateOrganizationService(actor);
                 var input = ctx.InputParameters;
                 var candidate = (Guid)input["CandidateId"];
-                var version = NormalBusinessAuthorization.Require(factory.CreateOrganizationService(null), ctx.OrganizationId, actor,
+                var control = factory.CreateOrganizationService(null);
+                var version = NormalBusinessAuthorization.Require(control, ctx.OrganizationId, actor,
                     ctx.MessageName, candidate, out _);
                 var room = input.TryGetValue("Room", out var r) ? (string?)r : null;
                 var selection = new BookingIntentRequest {
@@ -82,14 +83,16 @@ namespace os_sr_cact
                         _ => throw new OperationError("BOOKING_MODE_INVALID") },
                     StartUtc = (DateTime)input["StartUtc"], EndUtc = (DateTime)input["EndUtc"]
                 };
-                var core = new DataverseStore(caller, ctx, (ITracingService)provider.GetService(typeof(ITracingService)),
+                // As in ApplyCandidateAction, the authorized Core transaction owns persistence.
+                // Caller-visible references and Graph proof remain bound to the initiating BSO.
+                var core = new DataverseStore(control, ctx, (ITracingService)provider.GetService(typeof(ITracingService)),
                     ctx.MessageName, _ => { }, new UnavailableRound1AvailabilityProvider());
                 var roomId = string.IsNullOrEmpty(room) ? (Guid?)null : Guid.ParseExact(room, "D");
                 var ta = (Guid)input["TaId"];
                 var command = (string)input["Command"];
-                var runtime = FlowRuntime.Bind(factory.CreateOrganizationService(null),
+                var runtime = FlowRuntime.Bind(control, caller,
                     ctx, selection, ta, roomId, command);
-                runtime.Execute(caller, ctx, core, selection, command, ta, roomId,
+                runtime.Execute(control, ctx, core, selection, command, ta, roomId,
                     input.TryGetValue("EventId", out var hint) ? (string?)hint : null, ctx.OutputParameters);
             }
             catch (Exception) { throw new InvalidPluginExecutionException("FLOW_BOOKING_REJECTED"); }
@@ -105,7 +108,7 @@ namespace os_sr_cact
             ReservationStoreSettings reservations) =>
             (this.authority, this.settings, this.reservations) = (authority, settings, reservations);
 
-        internal void Execute(IOrganizationService caller, IPluginExecutionContext ctx, IOperationStore core,
+        internal void Execute(IOrganizationService persistence, IPluginExecutionContext ctx, IOperationStore core,
             BookingIntentRequest input, string command, Guid ta, Guid? room, string? eventHint, ParameterCollection output)
         {
             var actor = ctx.InitiatingUserId;
@@ -121,16 +124,16 @@ namespace os_sr_cact
                 (command != "Claim" && command != "Observe" && command != "Complete" && command != "Uncertain"))
                 throw new OperationError("FLOW_BOOKING_INVALID");
             authority.RequireReady(ctx);
-            var store = new BookingPersistenceStore(caller, ctx, core, settings, authority);
-            var locks = new DataverseReservationStore(caller, ctx, reservations);
+            var store = new BookingPersistenceStore(persistence, ctx, core, settings, authority);
+            var locks = new DataverseReservationStore(persistence, ctx, reservations);
             var row = store.FlowIntent(input.OperationId);
-            var refs = authority.Resolve(caller, input.CandidateId, input.Mode);
+            var refs = authority.Resolve(persistence, input.CandidateId, input.Mode);
             if (refs == null || refs.CandidateId != input.CandidateId || refs.TaId != ta || refs.RoomId != room ||
                 (input.Mode == BookingMode.Offline) != room.HasValue || !refs.TaActive || !refs.CareerActive ||
                 (room.HasValue && !refs.RoomActive) || !Uri.TryCreate(refs.CvUrl, UriKind.Absolute, out var cv) ||
                 cv.Scheme != Uri.UriSchemeHttps || !string.IsNullOrEmpty(cv.UserInfo))
                 throw new OperationError("BOOKING_REFERENCE_CHANGED");
-            var evidence = authority.Verify(caller, actor, input, refs, eventHint);
+            var evidence = authority.Verify(persistence, actor, input, refs, eventHint);
             if (evidence == null || evidence.OrganizerActor != actor || !evidence.LinkedVietnamCareer ||
                 string.IsNullOrWhiteSpace(evidence.Organizer) || (input.Mode == BookingMode.Online && !evidence.OnlineLocationVerified))
                 throw new OperationError("BOOKING_AUTHORIZATION_REQUIRED");
@@ -149,7 +152,7 @@ namespace os_sr_cact
                 var created = store.BeginOrRead(input);
                 if (created.Replay) return;
                 row = store.FlowIntent(input.OperationId) ?? throw new OperationError("BOOKING_INTENT_NOT_FOUND");
-                Patch(caller, row, "os_sr_intv_orgeml", evidence.Organizer);
+                Patch(persistence, row, "os_sr_intv_orgeml", evidence.Organizer);
                 row = store.FlowIntent(input.OperationId)!;
             }
             else
@@ -212,7 +215,7 @@ namespace os_sr_cact
             if (command == "Uncertain")
             {
                 if (state == settings.StateValues[BookingPersistenceState.ProviderAttemptStarted])
-                    Patch(caller, row, "os_sr_intv_err", "RECONCILIATION_REQUIRED");
+                    Patch(persistence, row, "os_sr_intv_err", "RECONCILIATION_REQUIRED");
                 return;
             }
             var match = evidence.Match;

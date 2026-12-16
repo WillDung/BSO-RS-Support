@@ -74,6 +74,9 @@ internal static partial class Program
             Assert(FlowRuntime.Manual(service,ctx)!=null);
             Mode("booking"); Reject();
             service.ProofEnabled=true;
+            service.BadSource=true; Reject(); service.BadSource=false;
+            service.DenyCareer=true; Reject(); service.DenyCareer=false;
+            service.OtherOwner=true; Reject(); service.OtherOwner=false;
             service.WrongOrganization=true; Reject(); service.WrongOrganization=false;
             service.WrongWriter=true; Reject(); service.WrongWriter=false;
             service.Expired=true; Reject(); service.Expired=false;
@@ -142,6 +145,10 @@ internal static partial class Program
             Assert(Run("Uncertain")=="ReconciliationRequired");
             Mode("enrolled");
             service.Event=true;
+            service.OtherOwner=true;
+            try { Run("Observe"); throw new Exception("lost actor access after claim"); }
+            catch(InvalidPluginExecutionException) { Assert(db.Count("os_sr_csh")==2); }
+            service.OtherOwner=false;
             service.BadTransaction=true;
             Assert(Run("Observe")=="ReconciliationRequired");
             service.BadTransaction=false;
@@ -153,6 +160,10 @@ internal static partial class Program
                 service.PendingRoom=false;
             }
             Assert(Run("Observe")=="Verified");
+            service.DenyCareer=true;
+            try { Run("Complete"); throw new Exception("lost Career access"); }
+            catch(InvalidPluginExecutionException) { Assert(db.Count("os_sr_csh")==2); }
+            service.DenyCareer=false;
             Assert(Run("Complete")=="Confirmed");
             Assert(Run("Complete")=="Confirmed");
             Assert(db.Count("os_sr_csh")==3 && db.Count("os_sr_oprc")==4);
@@ -228,13 +239,34 @@ internal static partial class Program
         public IOrganizationService CreateOrganizationService(Guid? userId)
         {
             if (userId != null && userId != context.InitiatingUserId) throw new Exception("unexpected SDK identity");
-            return service;
+            if(userId == null || context.MessageName != "os_sr_flowbook") return service;
+            var caller = DispatchProxy.Create<IOrganizationService, ReadOnlyActor>();
+            ((ReadOnlyActor)(object)caller).Source = service;
+            return caller;
         }
         public void Trace(string format, params object[] args) { }
     }
 
+    private class ReadOnlyActor : DispatchProxy
+    {
+        internal HostAccess Source = null!;
+        protected override object? Invoke(MethodInfo? method, object?[]? args)
+        {
+            if(method?.Name == "Retrieve" && args![0] is string table &&
+                table is "systemuser" or "os_sr_cand" or "os_sr_ta" or "os_sr_loc" or "os_sr_lgcar")
+            {
+                if(Source.DenyCareer && table=="os_sr_lgcar") throw new UnauthorizedAccessException();
+                return Source.Retrieve(table,(Guid)args[1]!, (ColumnSet)args[2]!);
+            }
+            if(method?.Name=="Execute" && args![0] is RetrieveAttributeRequest request)
+                return Source.Execute(request);
+            throw new UnauthorizedAccessException("No direct BSO persistence");
+        }
+    }
+
     private sealed class HostAccess(FakeOrganizationService inner) : IOrganizationService
     {
+        internal bool BadSource, DenyCareer, OtherOwner;
         internal bool ProofEnabled, WrongActor, Event, OnlineAllowed;
         internal bool WrongWriter, Expired, ForeignCareer, MissingLink, BadTransaction, PendingRoom, WrongOrganization;
         internal readonly Guid writer = Guid.NewGuid(), principal = Guid.NewGuid();
@@ -266,10 +298,13 @@ internal static partial class Program
             if (table=="systemuser") return new Entity(table,id) { ["azureactivedirectoryobjectid"]=principal, ["internalemailaddress"]=Mail, ["isdisabled"]=false };
             var row=inner.Retrieve(table,id,columns);
             row["statecode"]=new OptionSetValue(0);
-            row["ownerid"]=new EntityReference("systemuser",Actor);
+            row["ownerid"]=new EntityReference("systemuser",OtherOwner?Guid.NewGuid():Actor);
             if(!MissingLink) row["os_sr_cand_lgcar"]=new EntityReference("os_sr_lgcar",Career);
             row["os_sr_lgcar_ctry"]=ForeignCareer?"XX":"VN";
-            row["os_sr_lgcar_extid"]="synthetic";
+            row["os_sr_lgcar_extid"]="0000000001";
+            row["os_sr_lgcar_ttl"]="Synthetic";
+            row["os_sr_lgcar_url"]=BadSource?"https://www.lego.com.invalid/en-us/careers/job/test":
+                "https://www.lego.com/en-us/careers/job/synthetic-test";
             row["os_sr_cand_eml"]="candidate@example.invalid";
             row["os_sr_ta_eml"]="ta@example.invalid";
             row["os_sr_loc_rmeml"]="room@example.invalid";
@@ -281,7 +316,7 @@ internal static partial class Program
             {
                 if(access.Principal.Id!=Actor) throw new Exception("wrong actor");
                 var response=new RetrievePrincipalAccessResponse();
-                response.Results["AccessRights"]=DenyAccess ? AccessRights.None : AccessRights.ReadAccess | AccessRights.WriteAccess;
+                response.Results["AccessRights"]=DenyAccess ? AccessRights.None : AccessRights.ReadAccess;
                 return response;
             }
             if(request is RetrieveAttributeRequest)

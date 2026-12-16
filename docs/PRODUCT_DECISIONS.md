@@ -2,6 +2,10 @@
 
 This log separates explicit product rules from choices requiring confirmation. Dated entries identify the applicable decision and acceptance evidence; a design proposal is not approval.
 
+## Manual LEGO Career for GO LIVE (owner decision, 2026-12-16)
+
+[Issue 64 decision](https://github.com/WillDung/BSO-RS-Support/issues/64#issuecomment-7762728927) defers automatic sync until after GO LIVE. Authorized administrators curate active Vietnam jobs from official LEGO Careers and retire closed entries. Preserve the displayed Job ID as text including leading zeros, title, country and official posting URL. BSO selection uses exactly one matching title or explicit manual resolution. Booking requires a saved valid Career link and CV URL. See the [disabled implementation](../automation/Round1Booking/README.md).
+
 ## Round 1 Booking via Power Automate (OWNER DIRECTION, 2026-12-14)
 
 [Issue 64 owner direction](https://github.com/WillDung/BSO-RS-Support/issues/64#issuecomment-7702043772) selects one invoker-scoped Booking Flow with an atomic Core operation. Preserve the earlier worker branch and packages for evidence. Pause the blanket worker schema and queue rollout. Keep V2.1b and the read-only Bridge unchanged. The [disabled source candidate](../automation/Round1Booking/README.md) requires separate release and live acceptance decisions.

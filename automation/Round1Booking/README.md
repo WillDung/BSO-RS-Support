@@ -15,7 +15,15 @@ pwsh -File scripts/Build-FlowBooking.ps1 -OutputDirectory (Join-Path $env:LOCALA
 
 The build writes source JSON, [OnSelect](../../solutions/CandidateConsole/CustomPageSource/BookingConfirm.OnSelect.fx), [DisplayMode](../../solutions/CandidateConsole/CustomPageSource/BookingConfirm.DisplayMode.fx), Core DLL and package, hashes and validation logs outside Git. It exercises the disabled public plugin and serializes proposed schema requests offline. No solution export or tenant validation is implied. AVQ stays unchanged for this path.
 
-## Disabled release candidate 1.0.24
+## Manual Career maintenance and linkage
+
+Use the [official Vietnam recruiting page](https://www.lego.com/en-us/careers/lego-manufacturing-vietnam) and follow the individual job listing. Verify that the listing still accepts applications in Vietnam. Copy the displayed Job ID as text, title and canonical HTTPS job URL. Confirm VN and maintain Active or Inactive using the native state commands. Retire closed postings without deleting old links. A changed ID represents another posting. Verification is manual. No sync or posting data is included.
+
+After separate approval, use the supported form designer and [binding source](career-forms.json) with the [library](../../solutions/CandidateConsole/WebResources/os_/bso/manual-career.js). Restrict editing to authorized administrators. Add the four fields to the generated Career main form and use the active view filter and Job ID columns for lookup resolution. Hide quick create and recent suggestions. Bind the listed handlers with execution context. Add Position and Career to the existing Candidate main form if absent. Preserve existing links. Resolve zero or multiple exact matches manually. An editable form suggests the single exact match without autosaving. A read-only BSO uses the selection command to identify the Job ID for an authorized editor to link and save. Do not grant Candidate writes or BSO Career administration. Verify Career read access and editor authorization before rollout. Reopen the Candidate after saving. Server validation still requires an active VN link, official URL, ID, title and CV.
+
+## Disabled release candidate 1.0.25
+
+Both approved callers have Basic Candidate read and no direct Candidate, Interview, History or reference write privilege. Keep the initiating principal for row authorization, Graph identity and all reference reads including the post-fence check. Normal business policy requires read plus ownership or write access on the exact Candidate. Normal mode has no synthetic scope. The proposed change uses Core transaction persistence after that check, with unchanged actor, request fingerprint, evidence and version fences. Require owner review and cross-user negative tests. No new BSO write role is proposed.
 
 The accepted BSO 1 pilot proved organizer-only transport. Do not rerun it. The generated Flow uses Invoker Graph and Dataverse for the business actions. Only protected evidence creation uses a separate Dataverse connection. The [connector operations](https://learn.microsoft.com/en-us/connectors/commondataserviceforapps/) and [API parameter types](https://learn.microsoft.com/en-us/power-apps/developer/data-platform/reference/entities/customapirequestparameter) require target validation.
 

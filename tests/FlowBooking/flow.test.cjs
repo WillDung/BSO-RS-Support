@@ -23,7 +23,7 @@ test('action dependencies, secure invoker binding, disabled gates',()=>{
     assert.match(a.get('Runtime_enabled_gate').expression,/equals\(false, true\)/);
     assert.match(a.get('Same_caller').expression,/azureactivedirectoryobjectid/);
     assert.match(a.get('Dispatch_only_while_fresh').expression,/equals\(false,true\).*expiresAtUtc/);
-    for (const v of a.values()) if (v.inputs?.host)
+    for (const v of a.values()) if (v.inputs?.host && v.inputs.host.connectionName !== 'booking_writer')
         assert(metadata.connections.some(c=>!c.binding && c.source==='Invoker' && c.api===v.inputs.host.connectionName));
 });
 test('only a fresh exact selection and single-use claim can reach the event POST',()=>{
@@ -44,7 +44,7 @@ test('only a fresh exact selection and single-use claim can reach the event POST
 });
 test('uncertain or pending outcomes have readback only, verified completion',()=>{
     assert.deepEqual(a.get('Mark_unknown').runAfter.Create_event,['Failed','TimedOut']);
-    assert.doesNotMatch(JSON.stringify(a.get('Reconcile_only')),/Create_event|DispatchOnce|\/me\/events/);
+    assert.doesNotMatch(JSON.stringify(a.get('Reconcile_only')),/Create_event|DispatchOnce|"request\/method":"POST"/);
     assert.match(a.get('Unique_match').expression,/nextLink.*Matching_transaction/);
     assert.match(a.get('Matching_transaction').inputs.where,/transactionId.*isCancelled/);
     for(const name of ['Verified','May_finish']) assert.match(a.get(name).expression,/Verified/);
@@ -83,15 +83,37 @@ test('connector bodies, Teams capability and correlated recovery',()=>{
     assert.equal(a.get('Create_event').inputs.parameters['request/headers']['Content-Type'],'application/json');
     assert.match(a.get('Matching_transaction').inputs.from,/json\(string\(body\('Read_calendar'\)/);
 });
-test('proof is server-only and all typed proof fields match the disabled dependency contract',()=>{
-    const code=fs.readFileSync(__dirname+'/../../solutions/CandidateCore/FlowRuntime.cs','utf8');
-    const expected={DateTime:'DateTime',Guid:'Guid',int:'Integer',string:'String',bool:'Boolean'};
-    const proof=metadata.proofDependency;
-    assert.equal(proof.provided,false);
-    assert(!JSON.stringify(def).includes(proof.uniqueName));
-    assert.deepEqual(Object.fromEntries([...code.matchAll(/Get<(\w+)>\("(\w+)"\)/g)].map(m=>[m[2],expected[m[1]]])),proof.outputs);
-    assert.deepEqual([...code.matchAll(/query\["(\w+)"\] =/g)].map(m=>m[1]).sort(), Object.keys(proof.inputs).sort());
+test('only the dedicated writer publishes protected evidence and invokers consume IDs',()=>{
+    const writer=metadata.connections.find(c=>c.alias==='booking_writer');
+    assert(writer.requiresSeparateApproval && !writer.binding && writer.source==='Embedded');
+    const writes=[...a.values()].filter(v=>v.inputs?.host?.connectionName===writer.alias);
+    assert.equal(writes.length,5);
+    for(const v of writes){
+        assert.equal(v.inputs.host.operationId,'CreateRecord');
+        assert.equal(v.inputs.parameters.entityName,'os_sr_bkevs');
+        assert.equal(v.inputs.retryPolicy.type,'none');
+        assert.deepEqual(v.runtimeConfiguration.secureData.properties,['inputs','outputs']);
+    }
+    for(const name of ['Claim','Observe','Complete','Observe_again','Finish_again']){
+        const v=a.get(name);
+        assert.equal(v.inputs.host.connectionName,'shared_commondataserviceforapps');
+        const [source]=Object.keys(v.runAfter);
+        assert(writes.includes(a.get(source)));
+        assert.equal(v.inputs.parameters['item/EvidenceId'],"@body('"+source+"')?['os_sr_bkevid']");
+    }
+    for (const suffix of ['','_again']){
+        const get=a.get('Read_exact'+suffix);
+        assert.equal(get.inputs.parameters['request/method'],'GET');
+        assert.match(get.inputs.parameters['request/url'],/uriComponent.*transactionId.*attendees.*onlineMeeting/);
+        for(const phase of ['Observe','Complete']){
+            const proof=a.get('Evidence_'+phase+suffix).inputs;
+            assert.match(proof.Transaction,/Read_exact.*transactionId/);
+            assert.match(proof.Teams,/teamsForBusiness.*joinUrl/);
+            assert.match(proof.RoomAccepted,/Resource.*accepted/);
+            assert.match(proof.CheckedUtc,/Before_read/);
+        }
+    }
     assert.equal(metadata.deploymentSetting.create,false);
-    for(const c of metadata.tables[0].columns.filter(c=>c.type==='Choice'))
-        for(const n of Object.values(c.proposedLocalOptions)) assert(code.includes(String(n)));
+    assert.equal(metadata.careerRelationship.lookup,'os_sr_cand_lgcar');
+    assert.equal(metadata.referenceFences.length,4);
 });

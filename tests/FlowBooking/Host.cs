@@ -47,6 +47,8 @@ internal static partial class Program
             string Run(string command)
             {
                 p["Command"]=command;
+                p["EvidenceId"]=service.Publish(p);
+                if(service.Event) p["EventId"]="synthetic";
                 ctx.OutputParameters.Clear();
                 db.Transaction(()=>plugin.Execute(provider));
                 return (string)ctx.OutputParameters["State"];
@@ -64,15 +66,19 @@ internal static partial class Program
             void Mode(string mode)
             {
                 var row=db.Get("environmentvariablevalue",config.Id);
-                row["value"]=$"v1|{Org:D}|{mode}";
+                row["value"]=mode=="disabled" ? $"v1|{Org:D}|disabled" : $"v2|{Org:D}|{mode}|{service.writer:D}";
                 db.Update(row);
             }
             Mode("disabled"); Reject();
             Mode("enrolled"); Reject();
             Assert(FlowRuntime.Manual(service,ctx)!=null);
             Mode("booking"); Reject();
-            Assert(service.Proofs==1);
             service.ProofEnabled=true;
+            service.WrongOrganization=true; Reject(); service.WrongOrganization=false;
+            service.WrongWriter=true; Reject(); service.WrongWriter=false;
+            service.Expired=true; Reject(); service.Expired=false;
+            service.ForeignCareer=true; Reject(); service.ForeignCareer=false;
+            service.MissingLink=true; Reject(); service.MissingLink=false;
             service.WrongOrganizer=true; Reject(); service.WrongOrganizer=false;
             service.WrongActor=true; Reject(); service.WrongActor=false;
             service.DenyAccess=true; Reject(); service.DenyAccess=false;
@@ -125,6 +131,8 @@ internal static partial class Program
                 ["os_sr_cand_stat"]=new OptionSetValue(ActionRequest.Waiting) });
             db.Create(new Entity("os_sr_bklk") { ["os_sr_bklk_key"]=$"CAND-{competitor:D}-R01" });
             Assert(Run("Claim")=="DispatchOnce");
+            try { db.Transaction(()=>plugin.Execute(provider)); throw new Exception("evidence replay"); }
+            catch(InvalidPluginExecutionException) { Assert(db.Count("os_sr_intv")==2); }
             try { Schedule(start.AddMinutes(15)); throw new Exception("manual overlap"); }
             catch(InvalidPluginExecutionException ex) when(ex.Message.Contains("RESERVATION_CONFLICT"))
             { Assert(db.Count("os_sr_intv")==2 && db.Count("os_sr_csh")==1); }
@@ -134,6 +142,16 @@ internal static partial class Program
             Assert(Run("Uncertain")=="ReconciliationRequired");
             Mode("enrolled");
             service.Event=true;
+            service.BadTransaction=true;
+            Assert(Run("Observe")=="ReconciliationRequired");
+            service.BadTransaction=false;
+            if(onsite)
+            {
+                service.PendingRoom=true;
+                Assert(Run("Observe")=="RoomPending");
+                Assert(Run("Complete")=="ReconciliationRequired");
+                service.PendingRoom=false;
+            }
             Assert(Run("Observe")=="Verified");
             Assert(Run("Complete")=="Confirmed");
             Assert(Run("Complete")=="Confirmed");
@@ -218,8 +236,8 @@ internal static partial class Program
     private sealed class HostAccess(FakeOrganizationService inner) : IOrganizationService
     {
         internal bool ProofEnabled, WrongActor, Event, OnlineAllowed;
-        internal int Proofs;
-        private readonly Guid scope = Guid.NewGuid(), principal = Guid.NewGuid();
+        internal bool WrongWriter, Expired, ForeignCareer, MissingLink, BadTransaction, PendingRoom, WrongOrganization;
+        internal readonly Guid writer = Guid.NewGuid(), principal = Guid.NewGuid();
         internal bool WrongOrganizer, DenyAccess, StaleVersion;
         public Guid Create(Entity entity) => inner.Create(entity);
         public void Update(Entity entity) => inner.Update(entity);
@@ -249,6 +267,9 @@ internal static partial class Program
             var row=inner.Retrieve(table,id,columns);
             row["statecode"]=new OptionSetValue(0);
             row["ownerid"]=new EntityReference("systemuser",Actor);
+            if(!MissingLink) row["os_sr_cand_lgcar"]=new EntityReference("os_sr_lgcar",Career);
+            row["os_sr_lgcar_ctry"]=ForeignCareer?"XX":"VN";
+            row["os_sr_lgcar_extid"]="synthetic";
             row["os_sr_cand_eml"]="candidate@example.invalid";
             row["os_sr_ta_eml"]="ta@example.invalid";
             row["os_sr_loc_rmeml"]="room@example.invalid";
@@ -272,29 +293,36 @@ internal static partial class Program
                 response.Results["AttributeMetadata"]=lookup;
                 return response;
             }
-            if(request.RequestName!="os_sr_bkproof") return inner.Execute(request);
-            Proofs++;
-            if(!ProofEnabled) throw new NotSupportedException();
-            var r=new OrganizationResponse();
-            foreach(var field in request.Parameters) r[field.Key]=field.Value;
-            bool onsite=request.Parameters.Contains("RoomId");
-            if(!onsite) r["RoomId"]=Guid.Empty;
-            r["Contract"]=1; r["ActorId"]=WrongActor?Guid.NewGuid():Actor; r["OrganizationId"]=Org;
-            r["ScopeId"]=scope; r["CareerId"]=Career; r["LinkedVietnamCareer"]=true;
+            return inner.Execute(request);
+        }
+        internal Guid Publish(ParameterCollection request)
+        {
+            if(!ProofEnabled) return Guid.NewGuid();
+            var r=new Dictionary<string,object>();
+            foreach(var key in new[]{"OperationId","CandidateId","TaId","StartUtc","EndUtc","Command"}) r[key]=request[key];
+            bool onsite=request.Contains("Room");
+            r["RoomId"]=onsite ? Room : Guid.Empty;
+            r["ActorId"]=WrongActor?Guid.NewGuid():Actor; r["OrganizationId"]=WrongOrganization?Guid.NewGuid():Org;
+            r["CareerId"]=Career;
+            r["Online"]=!onsite; r["IsOrganizer"]=true;
             r["OrganizerObjectId"]=WrongOrganizer?Guid.NewGuid():principal;
-            r["Organizer"]=Mail; r["CheckedUtc"]=DateTime.UtcNow;
+            r["Organizer"]=Mail; r["CheckedUtc"]=DateTime.UtcNow.AddMinutes(Expired?-6:0);
             r["CandidateVersion"]=inner.Get("os_sr_cand",Candidate).RowVersion;
             r["CareerVersion"]=inner.Get("os_sr_lgcar",Career).RowVersion;
             r["TaVersion"]=StaleVersion?"stale":inner.Get("os_sr_ta",Ta).RowVersion;
             r["RoomVersion"]=inner.Get("os_sr_loc",Room).RowVersion;
             r["Matches"]=Event?1:0; r["TaFree"]=!Event; r["RoomFree"]=!Event;
-            r["EventId"]="synthetic"; r["Transaction"]=request["OperationId"];
+            r["EventId"]="synthetic"; r["Transaction"]=BadTransaction?Guid.NewGuid():request["OperationId"];
             r["EventStartUtc"]=request["StartUtc"]; r["EventEndUtc"]=request["EndUtc"];
             r["Cancelled"]=false; r["EventOrganizer"]=Mail;
             r["RequiredCandidate"]="candidate@example.invalid"; r["RequiredTa"]="ta@example.invalid";
             r["Resource"]="room@example.invalid"; r["AttendeeCount"]=onsite?3:2;
-            r["Teams"]=!onsite; r["RoomAccepted"]=true;
-            return r;
+            r["Teams"]=!onsite; r["RoomAccepted"]=!PendingRoom;
+            var author=new EntityReference("systemuser",WrongWriter?Actor:writer);
+            return inner.Create(new Entity("os_sr_bkev"){
+                ["createdby"]=author, ["modifiedby"]=author, ["createdon"]=DateTime.UtcNow,
+                ["os_sr_bkev_data"]=System.Text.Json.JsonSerializer.Serialize(r)
+            });
         }
     }
 }

@@ -45,13 +45,14 @@
   </ItemGroup>
   <PropertyGroup Condition="'$(FlowBookingCandidate)' == 'true' and '$(Configuration)' == 'Release'">
     <DefineConstants>$(DefineConstants);FLOW_BOOKING_SOURCE;BOOKING_RUNTIME_SOURCE;CANDIDATE_V1_COMPAT</DefineConstants>
-    <Version>1.0.23</Version>
-    <AssemblyVersion>1.0.23.0</AssemblyVersion>
-    <FileVersion>1.0.23.0</FileVersion>
+    <Version>1.0.24</Version>
+    <AssemblyVersion>1.0.24.0</AssemblyVersion>
+    <FileVersion>1.0.24.0</FileVersion>
   </PropertyGroup>
   <ItemGroup Condition="'$(FlowBookingCandidate)' == 'true' and '$(Configuration)' == 'Release'">
     <Compile Include="../CandidateCore/BookingRuntime/ReservationStore.cs" Link="ReservationStore.cs" />
     <Compile Include="../CandidateCore/FlowBooking.cs" Link="FlowBooking.cs" />
+    <Reference Include="System.Runtime.Serialization" />
     <Compile Include="../CandidateCore/FlowRuntime.cs" Link="FlowRuntime.cs" />
   </ItemGroup>
   <Target Name="SelectOneBookingVariant" BeforeTargets="CoreCompile">

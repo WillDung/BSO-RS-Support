@@ -28,7 +28,7 @@ try {
     dotnet build $project -c Release -t:Rebuild --source $cache -p:FlowBookingCandidate=true -p:NuGetAudit=false --nologo |
         Tee-Object -FilePath os_sr_cact.log
     $bin = Join-Path (Split-Path $project) 'bin/Release'
-    Copy-Item -LiteralPath "$bin/net462/os_sr_cact.dll","$bin/os_sr_cact_pkg.1.0.25.nupkg" -Destination $output
+    Copy-Item -LiteralPath "$bin/net462/os_sr_cact.dll","$bin/os_sr_cact_pkg.1.0.26.nupkg" -Destination $output
     $test = "$repo/tests/StageBPackage/StageBPackage.csproj"
     dotnet restore $test --source $cache -p:NuGetAudit=false
     dotnet run --project $test --no-restore -- $schema $output $sha --flow | Tee-Object -FilePath validation.log
@@ -47,6 +47,7 @@ try {
         command='pwsh -File scripts/Build-FlowBooking.ps1 -OutputDirectory <new external directory>'
         node=(node --version)
         files=$files; deployable=$false; bookingEnabled=$false
+        coreVersion='1.0.26'; writerBound=$false; writerModes=@('dedicated','trusted-admin')
         status='OFFLINE_DISABLED_CORE_FLOW_AND_MANUAL_CAREER_SOURCE'
     } | ConvertTo-Json -Depth 6 | Set-Content manifest.json -Encoding utf8
     pwsh -NoProfile -File "$repo/tests/FlowBooking/Delta.ps1" $output

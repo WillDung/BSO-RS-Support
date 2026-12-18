@@ -2,6 +2,10 @@
 // Build one Power Apps V2 definition. Inline the accepted minute-exact reader;
 // never call or modify the published advisory Flow or reuse its owner connection.
 const fs = require('node:fs');
+const writer = require('./metadata.cjs').connections.filter(c=>c.source==='Embedded');
+if (writer.length !== 1 || writer[0].alias !== 'booking_writer' ||
+    writer[0].api !== 'shared_commondataserviceforapps' || writer[0].binding)
+    throw Error('Expected one unbound evidence writer alias');
 const path = require('node:path');
 const bridge = fs.readFileSync(path.join(__dirname, '../SchedulingAvailabilityBridge/definition.json'), 'utf8');
 const secure = {secureData:{properties:['inputs','outputs']}};
@@ -73,7 +77,9 @@ function publish(command, previous, suffix='') {
         entityName:'os_sr_bkevs','item/os_sr_bkev_nm':'@'+operation,
         'item/os_sr_bkev_data':"@string(outputs('"+name+"'))"
     },name);
-    write.inputs.host.connectionName='booking_writer';
+    // The embedded writer never supplies Graph identity or a business command.
+    // Dataverse owns the internal Prefer header. Only the returned row ID crosses into Core.
+    write.inputs.host.connectionName=writer[0].alias;
     return {[name]:compose(data,previous),['Write_'+command+suffix]:write};
 }
 function readback(id, suffix) {

@@ -14,13 +14,14 @@ namespace os_sr_cact
     {
         private readonly Guid actor, org;
         private readonly bool dispatch;
-        private readonly Guid writer;
-        private FlowRuntime(IPluginExecutionContext ctx, bool dispatch, Guid writer = default)
+        private readonly Guid writer, adminObjectId;
+        private FlowRuntime(IPluginExecutionContext ctx, bool dispatch, Guid writer = default, Guid adminObjectId = default)
         {
             actor = ctx.InitiatingUserId;
             org = ctx.OrganizationId;
             this.dispatch = dispatch;
             this.writer = writer;
+            this.adminObjectId = adminObjectId;
             RequireReady(ctx);
         }
 
@@ -54,11 +55,15 @@ namespace os_sr_cact
             if (value == prefix + "disabled") return null;
             if (value == prefix + "enrolled") return new FlowRuntime(ctx, false);
             var parts = (value ?? "").Split('|');
-            if (parts.Length != 4 || parts[0] != "v2" || parts[1] != ctx.OrganizationId.ToString("D") ||
+            var adminObjectId = Guid.Empty;
+            var dedicated = parts.Length == 4 && parts[0] == "v2";
+            var admin = parts.Length == 6 && parts[0] == "v3" && parts[4] == "trusted-admin" &&
+                Guid.TryParseExact(parts[5], "D", out adminObjectId) && adminObjectId != Guid.Empty;
+            if ((!dedicated && !admin) || parts[1] != ctx.OrganizationId.ToString("D") ||
                 (parts[2] != "booking" && parts[2] != "enrolled") ||
                 !Guid.TryParseExact(parts[3], "D", out var writer) || writer == Guid.Empty)
                 throw new OperationError("FLOW_CONFIG_INVALID");
-            return new FlowRuntime(ctx, parts[2] == "booking", writer);
+            return new FlowRuntime(ctx, parts[2] == "booking", writer, adminObjectId);
         }
 
         internal static IManualReservationBoundary? Manual(IOrganizationService control, IPluginExecutionContext ctx)
@@ -80,10 +85,18 @@ namespace os_sr_cact
                 throw new OperationError("FLOW_BOOKING_DISABLED");
             var settings = binding.Settings();
             var policy = NormalBusinessAuthorization.ReadPolicy(control);
+            // The approved BSO 1 occupies the second Normal policy slot in this deployment.
+            // Require both protected pins. A role name, actor order or the invoker alone is insufficient.
+            var admin = binding.adminObjectId != Guid.Empty;
             if (binding.writer == Guid.Empty || binding.writer == policy.FirstActor ||
-                binding.writer == policy.SecondActor || binding.writer == policy.AvailabilityProvider.ResultWriterUserId ||
-                control.Retrieve("systemuser", binding.writer, new ColumnSet("isdisabled"))
-                    .GetAttributeValue<bool?>("isdisabled") != false)
+                (binding.writer == policy.SecondActor) != admin ||
+                binding.writer == policy.AvailabilityProvider.ResultWriterUserId)
+                throw new OperationError("FLOW_WRITER_REJECTED");
+            var user = control.Retrieve("systemuser", binding.writer,
+                new ColumnSet("isdisabled", "accessmode", "azureactivedirectoryobjectid"));
+            if (user.Id != binding.writer || user.GetAttributeValue<bool?>("isdisabled") != false ||
+                (admin && (user.GetAttributeValue<OptionSetValue>("accessmode")?.Value != 0 ||
+                    user.GetAttributeValue<Guid>("azureactivedirectoryobjectid") != binding.adminObjectId)))
                 throw new OperationError("FLOW_WRITER_REJECTED");
             var authority = new CallerProof(binding, control, caller, input, ta, room, command,
                 (Guid)ctx.InputParameters["EvidenceId"]);

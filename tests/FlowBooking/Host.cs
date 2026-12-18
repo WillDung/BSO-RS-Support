@@ -18,6 +18,7 @@ internal static partial class Program
             if (!condition) throw new Exception($"host check {count+1}");
             count++;
         }
+        foreach(var scenario in new[] { "dedicated", "admin", "ordinary" })
         foreach(var onsite in new[] { true, false })
         {
             var f = new Fixture(allowLegacyOutcomes:false);
@@ -41,7 +42,12 @@ internal static partial class Program
                 db.Create(new Entity("environmentvariablevalue") {
                     ["environmentvariabledefinitionid"]=id, ["statecode"]=new OptionSetValue(0), ["value"]=value });
             }
-            Config("os_sr_ncrcfg",$"v2|enabled=true|organizationId={Org:D}|firstActor={Actor:D}|secondActor={Guid.NewGuid():D}");
+            var admin = scenario=="ordinary" ? Guid.NewGuid() : Actor;
+            var ordinary = scenario=="ordinary" ? Actor : Guid.NewGuid();
+            var dedicated = scenario=="dedicated";
+            if(!dedicated) service.writer=admin;
+            var normal=$"v2|enabled=true|organizationId={Org:D}|firstActor={ordinary:D}|secondActor={admin:D}";
+            Config("os_sr_ncrcfg",normal);
             foreach(var key in new[] { $"CAND-{Candidate:D}-R01", $"TA-{Ta:D}", $"ROOM-{Room:D}" })
                 db.Create(new Entity("os_sr_bklk") { ["os_sr_bklk_key"]=key });
             string Run(string command)
@@ -63,17 +69,60 @@ internal static partial class Program
             Config("os_sr_flowcfg","bad");
             Reject();
             var config=db.GetByValue("environmentvariablevalue","value","bad");
-            void Mode(string mode)
+            void Configure(string value)
             {
                 var row=db.Get("environmentvariablevalue",config.Id);
-                row["value"]=mode=="disabled" ? $"v1|{Org:D}|disabled" : $"v2|{Org:D}|{mode}|{service.writer:D}";
+                row["value"]=value;
                 db.Update(row);
+            }
+            void Mode(string mode)
+            {
+                Configure(mode=="disabled" ? $"v1|{Org:D}|disabled" : dedicated
+                    ? $"v2|{Org:D}|{mode}|{service.writer:D}"
+                    : $"v3|{Org:D}|{mode}|{admin:D}|trusted-admin|{service.WriterObject:D}");
             }
             Mode("disabled"); Reject();
             Mode("enrolled"); Reject();
             Assert(FlowRuntime.Manual(service,ctx)!=null);
             Mode("booking"); Reject();
             service.ProofEnabled=true;
+            service.OnlineAllowed=true;
+            Mode("disabled"); Reject();
+            Mode("enrolled"); Reject();
+            foreach(var bad in new[]{
+                $"v2|{Org:D}|booking|{admin:D}",
+                $"v2|{Org:D}|booking|{ordinary:D}",
+                $"v3|{Org:D}|booking|{admin:D}|trusted-admin|{Guid.NewGuid():D}",
+                $"v3|{Org:D}|booking|{admin:D}|trusted-admin|{Guid.Empty:D}",
+                $"v3|{Org:D}|booking|{admin:D}|trusted-admin",
+                $"v3|{Org:D}|booking|{admin:D}|admin|{service.WriterObject:D}",
+                $"v3|{Guid.NewGuid():D}|booking|{admin:D}|trusted-admin|{service.WriterObject:D}"
+            }) { Configure(bad); Reject(); }
+            var approved=service.writer;
+            foreach(var impostor in new[]{ ordinary,Guid.NewGuid() })
+            {
+                service.writer=impostor;
+                Configure($"v3|{Org:D}|booking|{impostor:D}|trusted-admin|{service.WriterObject:D}");
+                Reject();
+            }
+            service.writer=approved;
+            Mode("booking");
+            service.writer=ordinary; Reject(); service.writer=approved;
+            service.Disabled=true; Reject(); service.Disabled=false;
+            if(!dedicated){service.NonInteractive=true; Reject(); service.NonInteractive=false;}
+            var policy=db.GetByValue("environmentvariablevalue","value",normal);
+            void SetNormal(string value)
+            {
+                var row=db.Get("environmentvariablevalue",policy.Id);
+                row["value"]=value;
+                db.Update(row);
+            }
+            SetNormal("v3"+normal.Substring(2)+$"|providerOperational=false|resultWriterUserId={approved:D}");
+            Reject();
+            SetNormal(normal);
+            service.Delegated=true; Reject(); service.Delegated=false;
+            service.Tampered=true; Reject(); service.Tampered=false;
+            service.OtherRecord=true; Reject(); service.OtherRecord=false;
             service.BadSource=true; Reject(); service.BadSource=false;
             service.DenyCareer=true; Reject(); service.DenyCareer=false;
             service.OtherOwner=true; Reject(); service.OtherOwner=false;
@@ -269,7 +318,10 @@ internal static partial class Program
         internal bool BadSource, DenyCareer, OtherOwner;
         internal bool ProofEnabled, WrongActor, Event, OnlineAllowed;
         internal bool WrongWriter, Expired, ForeignCareer, MissingLink, BadTransaction, PendingRoom, WrongOrganization;
-        internal readonly Guid writer = Guid.NewGuid(), principal = Guid.NewGuid();
+        internal Guid writer = Guid.NewGuid();
+        private readonly Guid principal = Guid.NewGuid(), alternate = Guid.NewGuid();
+        internal Guid WriterObject => writer==Actor ? principal : alternate;
+        internal bool Disabled, NonInteractive, Delegated, Tampered, OtherRecord;
         internal bool WrongOrganizer, DenyAccess, StaleVersion;
         public Guid Create(Entity entity) => inner.Create(entity);
         public void Update(Entity entity) => inner.Update(entity);
@@ -295,7 +347,9 @@ internal static partial class Program
         }
         public Entity Retrieve(string table, Guid id, ColumnSet columns)
         {
-            if (table=="systemuser") return new Entity(table,id) { ["azureactivedirectoryobjectid"]=principal, ["internalemailaddress"]=Mail, ["isdisabled"]=false };
+            if (table=="systemuser") return new Entity(table,id) { ["azureactivedirectoryobjectid"]=id==Actor?principal:alternate,
+                ["internalemailaddress"]=Mail, ["isdisabled"]=Disabled && id==writer,
+                ["accessmode"]=new OptionSetValue(NonInteractive?4:0) };
             var row=inner.Retrieve(table,id,columns);
             row["statecode"]=new OptionSetValue(0);
             row["ownerid"]=new EntityReference("systemuser",OtherOwner?Guid.NewGuid():Actor);
@@ -353,11 +407,14 @@ internal static partial class Program
             r["RequiredCandidate"]="candidate@example.invalid"; r["RequiredTa"]="ta@example.invalid";
             r["Resource"]="room@example.invalid"; r["AttendeeCount"]=onsite?3:2;
             r["Teams"]=!onsite; r["RoomAccepted"]=!PendingRoom;
-            var author=new EntityReference("systemuser",WrongWriter?Actor:writer);
-            return inner.Create(new Entity("os_sr_bkev"){
-                ["createdby"]=author, ["modifiedby"]=author, ["createdon"]=DateTime.UtcNow,
-                ["os_sr_bkev_data"]=System.Text.Json.JsonSerializer.Serialize(r)
-            });
+            if(OtherRecord) r["CandidateId"]=Guid.NewGuid();
+            var author=new EntityReference("systemuser",WrongWriter?Guid.NewGuid():writer);
+            var proof=new Entity("os_sr_bkev"){
+                ["createdby"]=author, ["modifiedby"]=Tampered?new EntityReference("systemuser",Guid.NewGuid()):author,
+                ["createdon"]=DateTime.UtcNow, ["os_sr_bkev_data"]=System.Text.Json.JsonSerializer.Serialize(r)
+            };
+            if(Delegated) proof["createdonbehalfby"]=new EntityReference("systemuser",Actor);
+            return inner.Create(proof);
         }
     }
 }

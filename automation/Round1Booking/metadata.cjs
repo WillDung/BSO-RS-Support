@@ -14,9 +14,10 @@ const metadata = {
             api:'shared_commondataserviceforapps',alias:'booking_writer',source:'Embedded',binding:null,
             only:'CreateRecord os_sr_bkev',requiresSeparateApproval:true}),
     deploymentSetting:{schemaName:'os_sr_flowcfg',type:'String',defaultValue:null,
-        format:'v1|<organization-guid>|disabled or v2|<organization-guid>|<enrolled or booking>|<writer-systemuserid>',create:false},
+        format:'v1|<organization-guid>|disabled or v2|<organization-guid>|<enrolled or booking>|<writer-systemuserid> or '+
+            'v3|<organization-guid>|<enrolled or booking>|<writer-systemuserid>|trusted-admin|<writer-entra-objectid>',create:false},
     evidence:{table:'os_sr_bkev',maxAgeSeconds:300,optimisticConcurrency:true,
-        writer:'dedicated create only',caller:'none',consumer:'Core transaction'},
+        writer:'dedicated or explicitly pinned trusted admin',adminPolicySlot:'secondActor',caller:'none',consumer:'Core transaction'},
     action:{uniqueName:'os_sr_flowbook',binding:'Global',isFunction:false,isPrivate:false,
         allowedCustomProcessingStepType:'None',plugin:'os_sr_cact.FlowBookingPlugin',
         inputs:{EvidenceId:'Guid',Command:'String',OperationId:'Guid',CandidateId:'Guid',TaId:'Guid',Room:'String',

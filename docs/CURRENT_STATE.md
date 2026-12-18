@@ -1,5 +1,9 @@
 # Current State
 
+## Protected writer candidate (2026-12-18, disabled)
+
+[Core 1.0.26](../automation/Round1Booking/README.md) adds an explicit trusted administrator option. The target Availability steps already name the same administrator as result writer. Embedded connection eligibility and this overlap require review. No binding, deployment or activation.
+
 ## Confirm Booking preflight (2026-12-16, disabled)
 
 [Core 1.0.25 and manual Career source](../automation/Round1Booking/README.md) are under review. Production still runs Core 1.0.16. Both BSOs lack direct Candidate and Interview write privileges. 1.0.24 used those privileges for persistence. The revision keeps authenticated reference reads and uses the existing authorized Core transaction pattern. Dedicated writer binding, protected manual maintenance, deployment and separate acceptance are outstanding. The accepted organizer-only pilot must not be repeated.

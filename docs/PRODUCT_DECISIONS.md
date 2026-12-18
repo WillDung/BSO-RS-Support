@@ -2,6 +2,10 @@
 
 This log separates explicit product rules from choices requiring confirmation. Dated entries identify the applicable decision and acceptance evidence; a design proposal is not approval.
 
+## Protected Booking evidence writer (owner decision, 2026-12-16)
+
+[Issue 64 decision](https://github.com/WillDung/BSO-RS-Support/issues/64#issuecomment-7765080535) permits the explicitly configured Developer/Admin who is BSO 1 to be trusted for Booking evidence creation. Preserve Availability requester and result-writer controls, personal business and Graph calls, ordinary BSO isolation and change audit. Review any existing Availability overlap and platform restrictions before binding. No grant or deployment is implied. See [release controls](../automation/Round1Booking/README.md).
+
 ## Manual LEGO Career for GO LIVE (owner decision, 2026-12-16)
 
 [Issue 64 decision](https://github.com/WillDung/BSO-RS-Support/issues/64#issuecomment-7762728927) defers automatic sync until after GO LIVE. Authorized administrators curate active Vietnam jobs from official LEGO Careers and retire closed entries. Preserve the displayed Job ID as text including leading zeros, title, country and official posting URL. BSO selection uses exactly one matching title or explicit manual resolution. Booking requires a saved valid Career link and CV URL. See the [disabled implementation](../automation/Round1Booking/README.md).

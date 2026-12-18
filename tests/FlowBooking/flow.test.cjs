@@ -83,14 +83,19 @@ test('connector bodies, Teams capability and correlated recovery',()=>{
     assert.equal(a.get('Create_event').inputs.parameters['request/headers']['Content-Type'],'application/json');
     assert.match(a.get('Matching_transaction').inputs.from,/json\(string\(body\('Read_calendar'\)/);
 });
-test('only the dedicated writer publishes protected evidence and invokers consume IDs',()=>{
+test('only the embedded evidence writer publishes protected evidence and invokers consume IDs',()=>{
     const writer=metadata.connections.find(c=>c.alias==='booking_writer');
     assert(writer.requiresSeparateApproval && !writer.binding && writer.source==='Embedded');
+    assert.equal(metadata.connections.filter(c=>c.source==='Embedded').length,1);
+    assert(!JSON.stringify(def.triggers).includes(writer.alias));
+    assert.match(metadata.deploymentSetting.format,/trusted-admin.*entra-objectid/);
     const writes=[...a.values()].filter(v=>v.inputs?.host?.connectionName===writer.alias);
     assert.equal(writes.length,5);
     for(const v of writes){
         assert.equal(v.inputs.host.operationId,'CreateRecord');
         assert.equal(v.inputs.parameters.entityName,'os_sr_bkevs');
+        assert.deepEqual(Object.keys(v.inputs.parameters).sort(),['entityName','item/os_sr_bkev_data','item/os_sr_bkev_nm']);
+        assert.match(v.inputs.parameters['item/os_sr_bkev_data'],/^@string\(outputs\('Evidence_/);
         assert.equal(v.inputs.retryPolicy.type,'none');
         assert.deepEqual(v.runtimeConfiguration.secureData.properties,['inputs','outputs']);
     }
